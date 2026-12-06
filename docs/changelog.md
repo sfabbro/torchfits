@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Performance
 - staging: Copy small filesystem files without a lock or sidecar each
 - remote: Pool VOSpace clients instead of making one per file
+- table: Read ASCII table rows at once and convert them as CFITSIO does
 
 ## [1.4.0] — 2026-12-06
 

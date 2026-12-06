@@ -1,0 +1,221 @@
+"""ASCII-table columns read from whole rows match fits_read_col exactly.
+
+The native reader reads an ASCII table's row span at once and converts each
+field with CFITSIO's own converters; ``TORCHFITS_TABLE_BUFFERED=0`` keeps the
+per-column ``fits_read_col`` path. Both must give the same values, dtypes and
+errors for every TFORM an ASCII table may carry.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+
+import torchfits
+
+_BLOCK = 2880
+
+
+def _card(key: str, value: object) -> bytes:
+    if isinstance(value, bool):
+        text = "T" if value else "F"
+    elif isinstance(value, str):
+        text = f"'{value:<8}'"
+    else:
+        text = str(value)
+    return f"{key:<8}= {text:>20}".ljust(80).encode()
+
+
+def _pad(data: bytes, fill: bytes = b"\0") -> bytes:
+    return data + fill * (-len(data) % _BLOCK)
+
+
+_PRIMARY = _pad(
+    b"".join(
+        [_card("SIMPLE", True), _card("BITPIX", 8), _card("NAXIS", 0), b"END".ljust(80)]
+    ),
+    b" ",
+)
+
+
+def _row(columns: list[tuple], fields: list[str | bytes]) -> bytes:
+    """One record: numbers right-justified, strings left-justified."""
+    out = b""
+    for (_, tform, width), field in zip(columns, fields, strict=True):
+        field = field.encode() if isinstance(field, str) else field
+        assert len(field) <= width
+        out += field.ljust(width) if tform.startswith("A") else field.rjust(width)
+    return out
+
+
+def _ascii_file(path: Path, columns: list[tuple], rows: list, extra=()) -> str:
+    """columns: (name, tform, width); rows: each a list of field texts."""
+    naxis1 = sum(width for _, _, width in columns)
+    rows = [_row(columns, fields) for fields in rows]
+    cards = [
+        _card("XTENSION", "TABLE"),
+        _card("BITPIX", 8),
+        _card("NAXIS", 2),
+        _card("NAXIS1", naxis1),
+        _card("NAXIS2", len(rows)),
+        _card("PCOUNT", 0),
+        _card("GCOUNT", 1),
+        _card("TFIELDS", len(columns)),
+    ]
+    tbcol = 1
+    for i, (name, tform, width) in enumerate(columns, 1):
+        cards += [
+            _card(f"TTYPE{i}", name),
+            _card(f"TFORM{i}", tform),
+            _card(f"TBCOL{i}", tbcol),
+        ]
+        tbcol += width
+    cards += [_card(k, v) for k, v in extra]
+    header = _pad(b"".join(cards) + b"END".ljust(80), b" ")
+    assert all(len(r) == naxis1 for r in rows)
+    path.write_bytes(_PRIMARY + header + _pad(b"".join(rows), b" "))
+    return str(path)
+
+
+_OLD_PATH = """
+import sys, torch, torchfits
+kw = eval(sys.argv[3])
+try:
+    out = {k: v for k, v in torchfits.table.read_torch(sys.argv[1], hdu=1, **kw).items()}
+except Exception as exc:
+    out = {"__error__": type(exc).__name__}
+torch.save(out, sys.argv[2])
+"""
+
+
+def _old_path(path: str, tmp_path: Path, **kw) -> dict:
+    """The same read on the per-column fits_read_col path."""
+    dest = tmp_path / "old.pt"
+    env = dict(os.environ, TORCHFITS_TABLE_BUFFERED="0")
+    subprocess.run(
+        [sys.executable, "-c", _OLD_PATH, path, str(dest), repr(kw)],
+        check=True,
+        env=env,
+        timeout=120,
+    )
+    return torch.load(dest)
+
+
+def _same(path: str, tmp_path: Path, **kw) -> dict:
+    old = _old_path(path, tmp_path, **kw)
+    new = torchfits.table.read_torch(path, hdu=1, **kw)
+    assert set(new) == set(old)
+    for name, value in old.items():
+        assert new[name].dtype == value.dtype, name
+        assert torch.equal(new[name], value), name
+    return new
+
+
+def test_every_ascii_number_format_matches_fits_read_col(tmp_path):
+    columns = [
+        ("SHORT", "I4", 4),  # TSHORT (width <= 4)
+        ("LONG", "I8", 8),  # TLONG
+        ("F", "F8.3", 8),  # TFLOAT, explicit and implied decimals
+        ("FD", "F12.4", 12),  # TDOUBLE (F wider than 7)
+        ("E", "E10.3", 10),  # TFLOAT with exponents
+        ("D", "D14.6", 14),  # TDOUBLE with D exponents
+        ("NAME", "A6", 6),
+    ]
+    rows = [
+        ["12", "-42", "1.500", "12345678", "1.25E+02", "1.000000D+03", "label1"],
+        ["-  3", "-  12345", "42", "-1.5", "-2.5E-1", "-3.5D-2", "label2"],
+        ["", "0", "0", "0", "0", "0", ""],
+        [
+            "9999",
+            "99999999",
+            "-999.999",
+            "-9999999.999",
+            "9.999E+30",
+            "-9.99999D+99",
+            "zzzzzz",
+        ],
+        ["+7", "+123", "+.25", "+.0001", "+1E1", "+1D1", "ab cd"],
+        ["1", "2", "1500", "5", "125", "1", "x"],  # implied decimals
+    ]
+    path = _ascii_file(tmp_path / "formats.fits", columns, rows)
+    new = _same(path, tmp_path)
+    assert new["SHORT"].dtype == torch.int16 and new["LONG"].dtype == torch.int32
+    assert new["SHORT"].tolist()[:3] == [12, -3, 0]
+    # A field without a decimal point takes the TFORM's implied decimals.
+    assert new["FD"][0].item() == pytest.approx(1234.5678)
+    assert new["F"][5].item() == pytest.approx(1.5)
+    assert new["E"][5].item() == pytest.approx(0.125)
+
+
+def test_scaled_and_windowed_ascii_reads_match(tmp_path):
+    columns = [("N", "I6", 6), ("X", "F10.2", 10)]
+    rows = [[f"{i}", f"{i * 0.25:.2f}"] for i in range(-50, 250)]
+    path = _ascii_file(
+        tmp_path / "scaled.fits",
+        columns,
+        rows,
+        extra=[("TSCAL1", 0.5), ("TZERO1", 100.0)],
+    )
+    _same(path, tmp_path)
+    _same(path, tmp_path, start_row=37, num_rows=101)
+    _same(path, tmp_path, columns=["X"], where="X > 10")
+
+
+def test_columns_with_and_without_tnull_match(tmp_path):
+    """Columns with a TNULLn stay on fits_read_col; the others do not."""
+    columns = [("S", "A5", 5), ("T", "A5", 5), ("N", "I3", 3), ("M", "I5", 5)]
+    rows = [
+        [b"ab\0cd", "NULL", "1", "10"],
+        ["  x", "NULL", "2", "-20"],
+        ["", "abc", "3", "30"],
+        ["hello", "world", "4", "0"],
+    ]
+    path = _ascii_file(
+        tmp_path / "strings.fits",
+        columns,
+        rows,
+        extra=[("TNULL2", "NULL"), ("TNULL4", "-999")],
+    )
+    new = _same(path, tmp_path)
+    assert bytes(new["S"][0].tolist()) == b"ab   "  # up to the NUL, then blanks
+    assert new["N"].tolist() == [1, 2, 3, 4]
+    assert new["M"].tolist() == [10, -20, 30, 0]
+
+
+def test_a_table_larger_than_one_chunk_matches(tmp_path):
+    """Past 8 MiB of rows the span is read and converted in chunks."""
+    n = 330_000
+    rows = [[f"{i}", f"{(i % 997) * 0.5:.1f}", f"{i % 7}"] for i in range(n)]
+    path = _ascii_file(
+        tmp_path / "big.fits",
+        [("I", "I9", 9), ("F", "F12.1", 12), ("J", "I9", 9)],
+        rows,
+    )
+    new = _same(path, tmp_path)
+    assert new["I"].tolist() == list(range(n))
+
+
+def test_a_malformed_ascii_number_raises_on_both_paths(tmp_path):
+    path = _ascii_file(tmp_path / "bad.fits", [("N", "I4", 4)], [["12"], ["1x34"]])
+    old = _old_path(path, tmp_path)
+    assert "__error__" in old
+    with pytest.raises((RuntimeError, OSError, ValueError)):
+        torchfits.table.read_torch(path, hdu=1)
+
+
+def test_a_gzipped_ascii_table_matches(tmp_path):
+    """No raw descriptor: the rows come through fits_read_tblbytes."""
+    import gzip
+
+    columns = [("N", "I6", 6), ("X", "E12.5", 12), ("S", "A4", 4)]
+    rows = [[f"{i}", f"{i / 7:.5E}", f"s{i % 100}"] for i in range(2000)]
+    plain = _ascii_file(tmp_path / "plain.fits", columns, rows)
+    packed = tmp_path / "packed.fits.gz"
+    packed.write_bytes(gzip.compress(Path(plain).read_bytes()))
+    new = _same(str(packed), tmp_path, start_row=11, num_rows=1500)
+    assert new["N"].tolist() == list(range(10, 1510))

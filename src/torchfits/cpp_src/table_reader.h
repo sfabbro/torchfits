@@ -189,6 +189,14 @@ private:
     void extract_column_data(const uint8_t* buffer, long num_rows, const ColumnInfo& col, uint8_t* dest,
                              bool allow_parallel = true);
 
+    // --- ASCII-table reads (table_reader_ascii.cpp) ---
+    // Fills the numeric and plain string columns of col_indices from whole
+    // rows read at once; returns the columns left for fits_read_col.
+    std::vector<int> read_ascii_columns(
+        const std::vector<int>& col_indices,
+        long start_row, long num_rows,
+        std::unordered_map<int, ColumnData>& result);
+
     // --- variable-length arrays (table_reader_vla.cpp) ---
     std::vector<native::Tensor> read_vla_column(int col_idx, long start_row, long num_rows, const ColumnInfo& col);
     std::pair<native::Tensor, native::Tensor> read_vla_column_flat(

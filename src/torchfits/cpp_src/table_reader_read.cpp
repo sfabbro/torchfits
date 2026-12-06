@@ -335,9 +335,9 @@ std::vector<std::pair<std::string, TableReader::ColumnData>> TableReader::read_c
 
     allocate_fixed_columns(fixed_shapes, use_buffered && num_rows > 0, result);
 
-    auto read_column_by_column = [&]() {
+    auto read_column_by_column = [&](const std::vector<int>& cols) {
         // Read column by column
-        for (int col_idx : col_indices) {
+        for (int col_idx : cols) {
             const auto& col = columns_[col_idx];
 
             if (col.type == FITSColumnType::VARIABLE) {
@@ -484,10 +484,18 @@ std::vector<std::pair<std::string, TableReader::ColumnData>> TableReader::read_c
             read_columns_buffered(col_indices, start_row, num_rows, result);
         } catch (const std::exception&) {
             // Fallback for CFITSIO edge cases where tblbytes reads fail.
-            read_column_by_column();
+            read_column_by_column(col_indices);
+        }
+    } else if (is_ascii_ && table_buffered_read_enabled()) {
+        // Whole rows at once, converted as fits_read_col converts them
+        // (table_reader_ascii.cpp); the columns it does not take stay here.
+        const std::vector<int> left =
+            read_ascii_columns(col_indices, start_row, num_rows, result);
+        if (!left.empty()) {
+            read_column_by_column(left);
         }
     } else {
-        read_column_by_column();
+        read_column_by_column(col_indices);
     }
 
     // Post-process with one map lookup per column. The per-column order
