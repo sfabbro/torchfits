@@ -184,10 +184,18 @@ raw fd (compressed or borrowed inputs) it reads whole rows with
 `fits_read_tblbytes` a chunk at a time instead. Controlled by
 `TORCHFITS_TABLE_BUFFERED`.
 
+### ASCII-table rows
+
+An ASCII table's row window is read once (`pread` on a raw fd, else
+`fits_read_tblbytes`, 8 MiB of rows at a time) and each numeric or string
+field is converted with CFITSIO's own ASCII converters, the ones
+`fits_read_col` applies. Columns with a `TNULLn` go to the column-by-column
+path. Controlled by `TORCHFITS_TABLE_BUFFERED`.
+
 ### Column-by-column path
 
 Uses `fits_read_col` per column. Handles VLA, BIT, complex and ASCII-table
-columns with type-specific dispatch, and every column when
+columns with a `TNULLn` with type-specific dispatch, and every column when
 `TORCHFITS_TABLE_BUFFERED=0`.
 
 ### Variable-length (VLA) columns
