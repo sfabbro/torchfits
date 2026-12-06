@@ -162,13 +162,26 @@ inline void run_column_gather(const ColumnGather& g, const uint8_t* rows, long b
     const uint8_t* src = rows + g.offset;
     switch (g.kind) {
         case ColumnGather::Kind::Logical: {
-            bool* out = reinterpret_cast<bool*>(dest);
-            for (long i = begin; i < end; i++) {
-                const uint8_t* src_cell = src + static_cast<size_t>(i) * g.row_stride;
-                bool* out_cell = out + static_cast<size_t>(i) * g.repeat;
-                for (size_t j = 0; j < g.repeat; j++) {
-                    const uint8_t v = src_cell[j];
-                    out_cell[j] = (v == 'T' || v == '1' || v == 1);
+            // 'T' (and '1' or 1) is true. Bitwise, not ||: the short-circuit
+            // compiled to a branch per byte, and with the per-cell loop made
+            // a 1-element logical column cost twice a 4-byte swap.
+            const auto truth = [](uint8_t v) {
+                return static_cast<bool>((v == 'T') | (v == '1') | (v == 1));
+            };
+            bool* out = reinterpret_cast<bool*>(dest) + static_cast<size_t>(begin) * g.repeat;
+            const uint8_t* s = src + static_cast<size_t>(begin) * g.row_stride;
+            const size_t n = static_cast<size_t>(end - begin);
+            if (g.repeat == 1) {
+                for (size_t i = 0; i < n; ++i) {
+                    out[i] = truth(s[i * g.row_stride]);
+                }
+                return;
+            }
+            for (size_t i = 0; i < n; ++i) {
+                const uint8_t* src_cell = s + i * g.row_stride;
+                bool* out_cell = out + i * g.repeat;
+                for (size_t j = 0; j < g.repeat; ++j) {
+                    out_cell[j] = truth(src_cell[j]);
                 }
             }
             return;
