@@ -17,7 +17,7 @@ import pytest
 
 import torchfits._C as cpp
 
-N_ROWS = 150_000  # several 512 KiB pread tiles and mmap row blocks
+N_ROWS = 150_000  # several 128 KiB pread tiles and mmap row blocks
 
 # (name, TFORM, big-endian NumPy storage dtype, cell shape)
 COLUMNS = [

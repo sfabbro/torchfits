@@ -24,7 +24,7 @@ import torch
 import torchfits._C as cpp
 import torchfits.table as table
 
-N_ROWS = 30_000  # 56-byte rows: ~1.7 MB, several 512 KiB tiles
+N_ROWS = 30_000  # 56-byte rows: ~1.7 MB, several 128 KiB tiles
 
 # name, TFORM, extra header cards, big-endian numpy dtype (per cell)
 COLUMNS = [

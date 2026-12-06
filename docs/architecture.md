@@ -177,7 +177,7 @@ so the pixels are bit for bit CFITSIO's.
 ### Buffered row path
 
 Serves every fixed-width binary-table projection (full rows, a few columns, or
-a single column). For a plain local file the row window is split into ~512 KiB
+a single column). For a plain local file the row window is split into ~128 KiB
 tiles of whole rows; each pool thread `pread`s a tile into its own
 cache-resident scratch and gathers every requested column out of it. Without a
 raw fd (compressed or borrowed inputs) it reads whole rows with

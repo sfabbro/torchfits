@@ -140,7 +140,7 @@ void TableReader::read_columns_buffered(
     }
 }
 
-// Direct-I/O buffered read: the row window is split into ~512 KiB tiles
+// Direct-I/O buffered read: the row window is split into ~128 KiB tiles
 // of whole rows, and each pool thread preads one tile into its own
 // cache-resident scratch and gathers every requested column out of it
 // before claiming the next. The 16 MiB serial scratch it replaces sent
@@ -156,7 +156,11 @@ void TableReader::read_columns_pread_tiled(
     int data_fd) {
     const size_t row_width_size = internal::checked_nonnegative_cast<size_t>(
         row_width_bytes_, "Invalid table geometry for scratch row width");
-    constexpr size_t kTileBytes = 512u * 1024u;
+    // 128 KiB, not 512: a 1.3 MB window was three tiles, so one helper
+    // woken late or on a busy core held a third of the read. On a loaded M2
+    // the 100k-row, 13-byte-row read took 130-135 us against 145-245 us, and
+    // the 1M-row read 846-857 us against 910-1030 us; 64 KiB lost at 1M rows.
+    constexpr size_t kTileBytes = 128u * 1024u;
     const long rows_per_tile = std::max<long>(
         1L, std::min<long>(num_rows, static_cast<long>(kTileBytes / row_width_size)));
     const size_t tile_bytes = internal::checked_nonnegative_multiply<size_t>(
