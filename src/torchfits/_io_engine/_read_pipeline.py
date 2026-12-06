@@ -628,20 +628,17 @@ def _read_batch_hdus(
         and all(isinstance(h, int) and not isinstance(h, bool) for h in hdu)
     )
     if native_ok:
-        if mmap is False:
-            use_mmap = False
-        elif mmap is True:
-            use_mmap = True
-        else:
-            use_mmap = None
+        # mmap="auto" resolves to a plain read like a one-HDU read does. It
+        # used to skip the batch, so a 3-band cutout opened its file once
+        # per band: 175-186 against 93 us a sample on an M2.
+        use_mmap = resolve_image_mmap(path, hdu[0], mmap, cache_capacity)
         data = None
-        if use_mmap is not None:
-            try:
-                data = cpp_module.read_hdus_batch(path, list(hdu), use_mmap)
-            except read_exc_types as exc:
-                # e.g. a table among the HDUs: the per-HDU loop handles it
-                # (and raises per HDU for mode='image').
-                logger.debug("read_hdus_batch failed (%s); falling back per HDU", exc)
+        try:
+            data = cpp_module.read_hdus_batch(path, list(hdu), use_mmap)
+        except read_exc_types as exc:
+            # e.g. a table among the HDUs: the per-HDU loop handles it
+            # (and raises per HDU for mode='image').
+            logger.debug("read_hdus_batch failed (%s); falling back per HDU", exc)
         if data is not None:
             if len(data) != len(hdu):
                 # Never pair tensors with the wrong HDUs: fall

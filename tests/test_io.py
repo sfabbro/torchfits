@@ -98,6 +98,11 @@ class TestIORead:
         io.read("file.fits", hdu=[0, 1], mmap=False)
         mock_cpp.read_hdus_batch.assert_called_once_with("file.fits", [0, 1], False)
 
+    def test_read_batch_hdus_mmap_auto_opens_the_file_once(self, mock_cpp):
+        """mmap='auto' reads without a map, as one native multi-HDU read."""
+        io.read("file.fits", hdu=[0, 1])
+        mock_cpp.read_hdus_batch.assert_called_once_with("file.fits", [0, 1], False)
+
     def test_read_fp16(self, mock_cpp):
         """Test fp16 conversion."""
         res = io.read("file.fits", hdu=0, fp16=True, scale_on_device=False)
