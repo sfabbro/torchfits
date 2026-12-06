@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Performance
+- staging: Copy small filesystem files without a lock or sidecar each
+
 ## [1.4.0] — 2026-12-06
 
 Final release of 1.4.0rc4, with no code changes. The full wheel matrix was

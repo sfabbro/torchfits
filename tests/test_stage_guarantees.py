@@ -1,7 +1,7 @@
 """stage() guarantees the per-entry protocol gives every file.
 
 One fetch per node however many processes stage the same files, metadata
-(and pins) published with each entry, a progress callback on the calling
+(and pins) published with each entry that needs it, a progress callback on the calling
 thread that stops the call when it raises, and crash-safe partials.
 """
 
@@ -58,9 +58,14 @@ def test_processes_staging_the_same_files_fetch_each_once(tmp_path, sources):
     fetched = [int(p.communicate(timeout=120)[0].strip()) for p in procs]
     assert all(p.returncode == 0 for p in procs)
     assert sum(fetched) == len(sources)
-    for path in dest.iterdir():
-        if store.is_entry_name(path.name):
-            assert store.read_sidecar(path)["size"] == path.stat().st_size
+    # Small filesystem copies carry their source's size and mtime, no sidecar.
+    by_entry = {store.entry_name(fs.FileSource(s).cache_key): s for s in sources}
+    entries = [p for p in dest.iterdir() if store.is_entry_name(p.name)]
+    assert sorted(p.name for p in entries) == sorted(by_entry)
+    for path in entries:
+        assert path.read_bytes() == Path(by_entry[path.name]).read_bytes()
+        assert store.file_entry_is_current(by_entry[path.name], path)
+        assert not store.sidecar_path(path).exists()
 
 
 def test_progress_runs_on_the_calling_thread_and_a_raise_stops_it(

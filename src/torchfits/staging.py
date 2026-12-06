@@ -5,8 +5,9 @@
 node-local tier when one is detected (``$SLURM_TMPDIR``, CANFAR ``/scratch``,
 ``TORCHFITS_LOCAL_CACHE``), else the shared cache -- or into an explicit
 directory, in parallel, before training starts. Each transfer is the cache's
-own: one fetch per node under a file lock, retried on transient failures,
-proven complete (and ``DATASUM``-checked) before it becomes visible.
+own: one fetch per node under a file lock (small filesystem files under one
+lock on the directory), retried on transient failures, proven complete (and
+``DATASUM``-checked) before it becomes visible.
 
 Torch-free: ``torchfits cache stage`` uses it from the shell.
 """
@@ -16,6 +17,7 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import stat as stat_module
 import threading
 import time
 from collections.abc import Iterable
@@ -31,16 +33,10 @@ __all__ = ["StageProgress", "StageResult", "stage"]
 #: pool and promoted by the calling thread (see :func:`stage`).
 SMALL_OBJECT_BYTES = 1024 * 1024
 #: Filesystem files at least this large are copied side by side, up to
-#: LOCAL_STREAMS at a time; smaller ones one after another.
+#: LOCAL_STREAMS at a time; smaller ones one after another, by the calling
+#: thread, without entry locks (``_cache_store.fill_small_file``).
 LOCAL_PARALLEL_BYTES = 4 * 1024 * 1024
 LOCAL_STREAMS = 4
-
-
-def _file_size(item: str) -> int:
-    try:
-        return os.stat(Path(item.removeprefix("file://")).expanduser()).st_size
-    except OSError:
-        return 0
 
 
 class StageResult(list[str]):
@@ -98,21 +94,49 @@ class StageResult(list[str]):
             self.cleanup()
 
 
-def _expand_directories(items: list[str]) -> list[str]:
-    """A filesystem directory stands for every regular file under it."""
+def _files_under(directory: str, sizes: dict[str, int]) -> list[str]:
+    """Every regular file under *directory* (no symlinks), in path order,
+    recording each size: one ``scandir`` per directory instead of three
+    ``stat`` calls per file."""
+    found: list[tuple[list[str], str]] = []
+    pending = [directory]
+    while pending:
+        current = pending.pop()
+        try:
+            listing = list(os.scandir(current))
+        except OSError:
+            continue
+        for item in listing:
+            try:
+                if item.is_dir(follow_symlinks=False):
+                    pending.append(item.path)
+                elif item.is_file(follow_symlinks=False):
+                    sizes[item.path] = item.stat(follow_symlinks=False).st_size
+                    found.append((item.path.split(os.sep), item.path))
+            except OSError:
+                continue
+    found.sort()
+    return [path for _, path in found]
+
+
+def _expand_directories(items: list[str], sizes: dict[str, int]) -> list[str]:
+    """A filesystem directory stands for every regular file under it;
+    *sizes* receives the size of each file found or named."""
     from torchfits._sources import is_fetchable_url
 
     out: list[str] = []
     for item in items:
         if not is_fetchable_url(item):
-            path = Path(item.removeprefix("file://")).expanduser()
-            if path.is_dir():
-                out.extend(
-                    str(p)
-                    for p in sorted(path.rglob("*"))
-                    if p.is_file() and not p.is_symlink()
-                )
+            path = os.path.expanduser(item.removeprefix("file://"))
+            try:
+                st = os.stat(path)
+            except OSError:
+                out.append(item)  # reported by its transfer
                 continue
+            if stat_module.S_ISDIR(st.st_mode):
+                out.extend(_files_under(path, sizes))
+                continue
+            sizes[item] = st.st_size
         out.append(item)
     return out
 
@@ -272,7 +296,8 @@ def stage(
         items = [os.fspath(sources)]
     else:
         items = [os.fspath(s) for s in sources]
-    unique = list(dict.fromkeys(_expand_directories(items)))
+    sizes: dict[str, int] = {}
+    unique = list(dict.fromkeys(_expand_directories(items, sizes)))
     root = Path(to).expanduser() if to is not None else None
     target_root = root if root is not None else store.tiers()[0].root
     if (
@@ -334,11 +359,16 @@ def stage(
                     store.touch(path)  # a fresh entry's sidecar is already new
                 if manifest:
                     size = meta.get("size")
+                    version = meta.get("version")
+                    if version is None and not is_fetchable_url(item):
+                        # A filesystem copy hit has no sidecar: it matched the
+                        # source's current version.
+                        version = FileSource(item).stat().to_json()
                     record = {
                         "source": shown,
                         "path": str(path),
                         "size": size if isinstance(size, int) else path.stat().st_size,
-                        "version": meta.get("version"),
+                        "version": version,
                         "datasum": meta.get("datasum"),
                         "fetched": fetched,
                         "pinned": bool(meta.get("pinned")),
@@ -430,7 +460,7 @@ def stage(
     local_items = [i for i in order if not is_fetchable_url(i)]
     # Large filesystem files are in-kernel copies that release the
     # interpreter: a few run side by side; small ones stay on this thread.
-    large_local = [i for i in local_items if _file_size(i) >= LOCAL_PARALLEL_BYTES]
+    large_local = [i for i in local_items if sizes.get(i, 0) >= LOCAL_PARALLEL_BYTES]
     if len(large_local) > 1:
         parallel = set(large_local)
         local_items = [i for i in local_items if i not in parallel]
@@ -449,6 +479,36 @@ def stage(
         and not store.offline()
         and (root is not None or len(store.tiers()) == 1)
     )
+    from torchfits._sources.fs import FileSource
+
+    def copy_small_files(items: list[str]) -> set[str]:
+        """Small filesystem files, copied by this thread without entry locks
+        (``store.fill_small_file``) under one lock on the directory: processes
+        staging the same files take turns, and the later ones find each copy
+        made. Returns the items done; the rest take the regular path."""
+        done: set[str] = set()
+        last: Path | None = None
+        with store.entry_lock(fast_root / "small-copies"):
+            for item in items:
+                source = FileSource(item)
+                dest = store.entry_path(source.cache_key, fast_root)
+                copied = store.fill_small_file(
+                    source,
+                    dest,
+                    limit=LOCAL_PARALLEL_BYTES,
+                    pinned=pin,
+                    progress=add_bytes,
+                )
+                if copied is None:
+                    continue
+                done.add(item)
+                if copied:
+                    last = dest
+                finish(item, dest, copied, None)
+        if last is not None:
+            store.enforce_budget(last)  # once per call, not per file
+        return done
+
     # Worker threads only transfer: this thread finishes every source (its
     # record, its decoded entry, the progress callback), so a callback runs
     # here and a raise from it stops the call -- nothing new starts.
@@ -474,6 +534,10 @@ def stage(
                     futures[pool.submit(fetch_ahead, item)] = ("ahead", item)
                 else:
                     futures[pool.submit(transfer, item)] = ("transfer", item)
+        # Decoded staging and offline runs keep the regular path.
+        if local_items and layout is None and not store.offline():
+            copied = copy_small_files(local_items)
+            queue = [item for item in queue if item not in copied]
         while futures or queue:
             done: set[Future[Any]] = set()
             if futures:

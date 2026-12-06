@@ -467,9 +467,20 @@ A filesystem path given to `stage()` (or to a dataset staged with
 `make_loader(stage=...)`) is copied with `copy_file_range` (in-kernel, and
 server-side where the filesystem supports it), falling back to `sendfile` and
 then to large `pread`/`pwrite` buffers; files of 256 MiB or more are copied as
-four concurrent 64 MiB streams, files of 4 MiB or more up to four at a time,
-and files of 1 MiB or less in one read and one write. The copy is rejected
-and retried if the file changes while it is being copied.
+four concurrent 64 MiB streams, and files of 4 MiB or more up to four at a
+time. A smaller file is read once, checked in memory, written under a
+temporary name and renamed into place. It takes no lock of its own: one lock
+on the staging directory makes ranks that stage the same files take turns,
+so each file is still copied once per node. A copy is published only whole,
+and is rejected and retried if the file changes while it is being copied.
+
+A copy carries its source's modification time. It is current while its size
+and modification time match the source's (rsync's quick check), so a warm
+`stage()` costs two `stat` calls per file and no metadata file. A changed
+file is copied again. Filesystem copies go straight to the node-local tier,
+never also into the shared cache: the source already sits on a shared
+filesystem. 128 small files (64 × 64 `float32` FITS) stage in about the time
+`cp -r` takes.
 
 ## Security
 

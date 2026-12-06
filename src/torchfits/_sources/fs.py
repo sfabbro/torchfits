@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -51,6 +52,15 @@ def _strip_file_scheme(uri: str) -> str:
     if uri.lower().startswith("file://"):
         return uri[len("file://") :]
     return uri
+
+
+def stamp_mtime(fd: int, path: Path | str, mtime_ns: int) -> None:
+    """Give a copy (open as *fd*) its source's mtime: the cache's version
+    stamp of a filesystem entry (``_cache_store.file_entry_is_current``)."""
+    if os.utime in os.supports_fd:
+        os.utime(fd, ns=(time.time_ns(), mtime_ns))
+    else:  # Windows
+        os.utime(path, ns=(time.time_ns(), mtime_ns))
 
 
 def _version_of(st: os.stat_result) -> SourceVersion:
@@ -106,7 +116,9 @@ class FileSource(Source):
             version = _version_of(before)
             size = before.st_size
             if size <= SMALL_BYTES:
-                return self._copy_small(src, tmp, version, size, progress)
+                return self._copy_small(
+                    src, tmp, version, size, before.st_mtime_ns, progress
+                )
             start = 0
             if tmp.is_file() and _resume_matches(meta_path, version):
                 start = min(tmp.stat().st_size, size)
@@ -145,6 +157,7 @@ class FileSource(Source):
                         raise
                 else:
                     _copy_span(src, dst, start, remaining, check, progress)
+                stamp_mtime(dst, tmp, before.st_mtime_ns)
                 if durable():
                     os.fsync(dst)
             finally:
@@ -168,6 +181,7 @@ class FileSource(Source):
         tmp: Path,
         version: SourceVersion,
         size: int,
+        version_mtime_ns: int,
         progress: Progress | None,
     ) -> FetchResult:
         """A small file in one read and one write, handed back in memory so
@@ -185,6 +199,7 @@ class FileSource(Source):
             view = memoryview(data)
             while view:
                 view = view[os.write(dst, view) :]
+            stamp_mtime(dst, tmp, version_mtime_ns)
             if durable():
                 os.fsync(dst)
         finally:

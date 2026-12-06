@@ -7,7 +7,10 @@ Beside an entry live its hidden sidecar ``.<name>.json`` (source URI, the
 version it was fetched at, size, pin flag; its mtime is the LRU clock), its
 lock ``.<name>.lock`` and, while a transfer runs, ``<name>[.<host>].partial``
 plus ``.partial.meta`` (resume validators). An entry is identified by its
-source URI and validated against the source version recorded in the sidecar.
+source URI and validated against the source version recorded in the sidecar;
+a filesystem copy is validated by its own size and mtime (stamped with the
+source's, see :func:`file_entry_is_current`), and a small one has no sidecar
+unless pinned and no lock file of its own (:func:`fill_small_file`).
 
 Tiers. The *shared* tier is :func:`torchfits.cache.remote_cache_root`
 (``TORCHFITS_REMOTE_CACHE`` or ``$TORCHFITS_CACHE_DIR/remote``): it persists
@@ -15,7 +18,8 @@ across jobs and may sit on a shared filesystem. The node-local *fast* tier is
 ``TORCHFITS_LOCAL_CACHE`` or, when unset, auto-detected: ``$SLURM_TMPDIR``, the
 per-job ``$TMPDIR`` under PBS/LSF/SGE, or CANFAR's ``/scratch``. With a local
 tier, a fetch lands in the shared tier once and is copied to the local tier;
-reads use the local copy. ``TORCHFITS_LOCAL_CACHE=off`` disables it.
+reads use the local copy. A filesystem source is copied to the local tier
+only. ``TORCHFITS_LOCAL_CACHE=off`` disables it.
 
 Safety. A transfer writes a partial file under an exclusive ``flock`` on the
 entry, so one process per node fetches and every other waits and then reuses
@@ -45,6 +49,7 @@ import logging
 import os
 import secrets
 import socket
+import stat as stat_module
 import threading
 import time
 import urllib.parse
@@ -470,6 +475,9 @@ def _lockless(entry: Path) -> bool:
 
 
 _LOCK_FLAGS = os.O_CREAT | os.O_RDWR | _base.O_NOFOLLOW | _base.O_CLOEXEC
+_NEW_FILE_FLAGS = (
+    os.O_WRONLY | os.O_CREAT | os.O_EXCL | _base.O_NOFOLLOW | _base.O_CLOEXEC
+)
 _thread_locks: dict[str, threading.Lock] = {}
 _thread_locks_guard = threading.Lock()
 
@@ -1009,17 +1017,21 @@ _touched: dict[str, float] = {}
 
 
 def touch(entry: Path | str) -> None:
-    """Mark *entry* recently used (sidecar mtime), at most once a minute."""
+    """Mark *entry* recently used, at most once a minute: its sidecar's
+    mtime, or a bare entry's access time (its mtime is the version stamp of
+    a filesystem copy, see :func:`file_entry_is_current`)."""
     now = time.monotonic()
     key = os.fspath(entry)
     last = _touched.get(key)
     if last is not None and now - last < _TOUCH_INTERVAL:
         return
     _touched[key] = now
-    path = Path(key)
-    side = sidecar_path(path)
+    side = sidecar_path(Path(key))
     try:
-        os.utime(side if side.exists() else path)
+        if side.exists():
+            os.utime(side)
+        else:
+            os.utime(key, ns=(time.time_ns(), os.stat(key).st_mtime_ns))
     except OSError:
         pass
 
@@ -1056,7 +1068,7 @@ def list_entries(tier: Tier) -> list[EntryInfo]:
         except OSError:
             continue
         entry = Path(item.path)
-        last_used = st.st_mtime
+        last_used = st.st_atime  # a bare entry's clock (see touch)
         meta: dict[str, Any] = {}
         if f".{item.name}.json" in names:  # no failed open per bare entry
             meta = read_sidecar(entry)
@@ -1628,7 +1640,12 @@ def copy_between_tiers(
 
 
 def upstream_for(key: str, dest: Path) -> Path | None:
-    """The shared-tier entry backing a local-tier *dest*, if tiers apply."""
+    """The shared-tier entry backing a local-tier *dest*, if tiers apply.
+
+    Never for a filesystem source: it already sits on the shared filesystem,
+    and a second copy in the shared tier is only a slower first stage."""
+    if key.startswith("file://"):
+        return None
     managed = tiers()
     if len(managed) < 2 or not _same_dir(dest.parent, managed[0].root):
         return None
@@ -1679,6 +1696,10 @@ def fill(
 
 def entry_is_complete_for(source: Source, entry: Path) -> bool:
     """A cached *entry* is usable for *source* (complete; current for files)."""
+    from torchfits._sources.fs import FileSource
+
+    if isinstance(source, FileSource):
+        return file_entry_is_current(source.path, entry)
     # An entry this process proved complete and that has not changed since
     # (one stat) needs no magic read: warm stage() hits were paying one.
     if not is_verified(entry) and (
@@ -1686,21 +1707,148 @@ def entry_is_complete_for(source: Source, entry: Path) -> bool:
     ):
         if not entry_is_complete(entry):
             return False
-    from torchfits._sources.fs import FileSource
+    return True
 
-    if isinstance(source, FileSource):
-        # Filesystem versions cost one stat: always revalidate.
-        recorded = SourceVersion.from_json(read_sidecar(entry).get("version"))
+
+def _same_mtime(entry_ns: int, source_ns: int) -> bool:
+    """*entry_ns* is *source_ns* as the entry's filesystem stored it: some
+    keep microseconds or whole seconds and truncate the rest."""
+    if entry_ns == source_ns:
+        return True
+    for unit in (1_000, 1_000_000_000):
+        if entry_ns % unit == 0 and entry_ns == source_ns - source_ns % unit:
+            return True
+    return False
+
+
+def file_entry_is_current(path: str, entry: Path | str) -> bool:
+    """A filesystem copy is current while its size and mtime are its
+    source's: every copy is stamped with the source's mtime and published by
+    a rename (rsync's quick check), so this costs two ``stat`` calls and no
+    sidecar. A vanished source keeps serving its copy."""
+    try:
+        st = os.stat(entry)
+    except OSError:
+        return False
+    try:
+        src = os.stat(path)
+    except OSError:
+        return True
+    return st.st_size == src.st_size and _same_mtime(st.st_mtime_ns, src.st_mtime_ns)
+
+
+def fill_small_file(
+    source: Source,
+    dest: Path,
+    *,
+    limit: int,
+    pinned: bool = False,
+    progress: Progress | None = None,
+) -> bool | None:
+    """Copy a filesystem file of at most *limit* bytes into *dest* without
+    the entry lock: ``True`` when copied, ``False`` when *dest* already holds
+    it, ``None`` for the regular path (:func:`ensure`) -- a larger or
+    compressed file, an existing stale entry, or any failure, which that path
+    retries and reports.
+
+    The file is read whole, proven complete in memory, written under a name
+    unique to this thread, stamped with the source's mtime (its version, see
+    :func:`file_entry_is_current`) and renamed into place: concurrent copies
+    of one file each publish a complete entry, and the last rename wins. No
+    lock file and, unless *pinned*, no sidecar: on APFS each was a file
+    creation as costly as the copy itself (#297).
+    """
+    from torchfits._sources.fs import FileSource, _version_of, stamp_mtime
+
+    assert isinstance(source, FileSource)
+    started = time.perf_counter()
+    try:
+        fd = _posix.open(source.path, os.O_RDONLY | _base.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if st.st_size > limit or not stat_module.S_ISREG(st.st_mode):
+            return None
         try:
-            current = source.stat()
-        except OSError:
-            return recorded is not None  # source gone: keep serving the copy
-        return current.matches(recorded)
+            have = os.stat(dest)
+        except FileNotFoundError:
+            have = None
+        if have is not None:
+            if have.st_size == st.st_size and _same_mtime(
+                have.st_mtime_ns, st.st_mtime_ns
+            ):
+                return False
+            return None  # stale: replaced (with its sidecar) under the lock
+        data = _posix.pread(fd, st.st_size + 1, 0)
+        while len(data) < st.st_size + 1:
+            more = _posix.pread(fd, st.st_size + 1 - len(data), len(data))
+            if not more:
+                break
+            data += more
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(data) != st.st_size or (
+        data[:9] != b"SIMPLE  =" and data.startswith(FITS_PAYLOAD_MAGIC)
+    ):
+        return None  # changing underneath, or compressed: the regular path
+    tmp = Path(f"{dest}.{os.getpid()}.{threading.get_ident():x}.partial")
+    try:
+        _, datasum = _validate_payload(
+            source, tmp, FetchResult(framed=True, payload=data)
+        )
+    except OSError:
+        return None
+    try:
+        out = _posix.open(tmp, _NEW_FILE_FLAGS, 0o644)
+    except OSError:
+        return None
+    try:
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(out, view) :]
+            stamp_mtime(out, tmp, st.st_mtime_ns)
+            if _base.durable():
+                os.fsync(out)
+        finally:
+            os.close(out)
+        now = os.stat(source.path)
+        if (now.st_size, now.st_mtime_ns, now.st_ino) != (
+            st.st_size,
+            st.st_mtime_ns,
+            st.st_ino,
+        ):
+            raise OSError("changed while being copied")
+        os.replace(tmp, dest)
+    except OSError:
+        _unlink(tmp)
+        return None
+    meta = _entry_meta(
+        source,
+        FetchResult(framed=True, version=_version_of(st)),
+        st.st_size,
+        datasum,
+        pinned=pinned,
+    )
+    if pinned:
+        write_sidecar(dest, meta, fresh=True)
+    _fresh.entry = (str(dest), _mark_verified(dest), meta)
+    count("remote_misses")
+    _record_fetch(source, st.st_size, time.perf_counter() - started)
+    if progress is not None:
+        progress(st.st_size)
     return True
 
 
 def revalidate(source: Source, entry: Path) -> bool:
     """True when *entry* still holds the source's current version."""
+    from torchfits._sources.fs import FileSource
+
+    if isinstance(source, FileSource):
+        return file_entry_is_current(source.path, entry)
     recorded = SourceVersion.from_json(read_sidecar(entry).get("version"))
     if recorded is None:
         return False

@@ -716,8 +716,9 @@ def test_forked_child_does_not_inherit_a_held_entry_lock(shared):
 
 
 def test_touch_takes_an_entry_path_or_its_str(tmp_path, monkeypatch):
-    """touch() marks an entry used by its sidecar's mtime, else its own,
-    given a Path or (the warm resolve path) a str."""
+    """touch() marks an entry used by its sidecar's mtime, else by its own
+    access time (a bare entry's mtime is its version stamp), given a Path or
+    (the warm resolve path) a str."""
     monkeypatch.setattr(store, "_touched", {})
     bare = tmp_path / "bare.fits"
     bare.write_bytes(b"x")
@@ -729,12 +730,13 @@ def test_touch_takes_an_entry_path_or_its_str(tmp_path, monkeypatch):
         os.utime(p, ns=(0, 0))
     store.touch(str(bare))
     store.touch(with_side)
-    assert bare.stat().st_mtime_ns > 0
+    assert bare.stat().st_atime_ns > 0
+    assert bare.stat().st_mtime_ns == 0  # the version stamp is kept
     assert side.stat().st_mtime_ns > 0
     assert with_side.stat().st_mtime_ns == 0  # the sidecar carries the mark
     os.utime(bare, ns=(0, 0))
     store.touch(str(bare))  # within the interval: no second utime
-    assert bare.stat().st_mtime_ns == 0
+    assert bare.stat().st_atime_ns == 0
 
 
 def test_fresh_sidecar_ignores_a_record_of_an_older_copy(tmp_path):
