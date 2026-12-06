@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - staging: Copy small filesystem files without a lock or sidecar each
 - remote: Pool VOSpace clients instead of making one per file
 - table: Read ASCII table rows at once and convert them as CFITSIO does
+- table: Read binary-table row windows in 128 KiB tiles
+- table: Gather logical columns without a branch per byte
+
+### Docs
+- architecture: Describe the ASCII-table row read
 
 ## [1.4.0] — 2026-12-06
 
