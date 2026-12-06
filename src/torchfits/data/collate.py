@@ -10,6 +10,8 @@ from typing import Any
 import torch
 from torch.utils.data import Sampler
 
+from ._packed import _SMALL_BYTES, shared_empty
+
 # Payload dict keys that are per-batch metadata, not per-sample tensors.
 _STATE_KEY = "state"
 _META_KEY = "meta"
@@ -25,24 +27,44 @@ def _pinned_empty(shape: tuple[int, ...], dtype: torch.dtype) -> torch.Tensor:
     return torch.empty(shape, dtype=dtype, pin_memory=True)
 
 
-def _stack(values: list[torch.Tensor]) -> torch.Tensor:
-    """``torch.stack``, into pinned host memory under ``pin_memory=True``.
+def _batch_empty(
+    shape: tuple[int, ...], dtype: torch.dtype, device: torch.device
+) -> torch.Tensor | None:
+    """Where a host batch tensor goes, when not ordinary memory.
 
-    Stacking straight into page-locked memory makes the batch the one host
-    copy of the samples (a decoded ``blocks`` cache entry maps its pages, so
-    that copy reads the page cache directly) and lets the DataLoader's own
-    pinning and :class:`DevicePrefetcher` skip a second copy before the
+    Under ``pin_memory=True``, page-locked memory: the batch is then the one
+    host copy of the samples (a decoded ``blocks`` cache entry maps its
+    pages, so that copy reads the page cache directly), and the DataLoader's
+    own pinning and :class:`DevicePrefetcher` skip a second copy before the
     ``non_blocking`` transfer.
+
+    In a DataLoader worker, shared memory for a large tensor, as
+    ``default_collate`` allocates: a worker's batch leaves through shared
+    memory, and a tensor in private memory is copied once more on its way
+    (a 50 MB batch of 3-band 128 px cutouts). Small tensors are packed into
+    one buffer instead (:mod:`torchfits.data._packed`).
     """
-    first = values[0]
+    if device.type != "cpu":
+        return None
+    if _PIN_STACK.get():
+        return _pinned_empty(shape, dtype)
     if (
-        _PIN_STACK.get()
-        and first.device.type == "cpu"
-        and all(v.device.type == "cpu" and v.dtype == first.dtype for v in values)
-        and all(v.shape == first.shape for v in values)
+        dtype.itemsize * math.prod(shape) > _SMALL_BYTES
+        and torch.utils.data.get_worker_info() is not None
     ):
-        out = _pinned_empty((len(values), *first.shape), first.dtype)
-        return torch.stack(values, out=out)
+        return shared_empty(shape, dtype)
+    return None
+
+
+def _stack(values: list[torch.Tensor]) -> torch.Tensor:
+    """``torch.stack``, into the memory :func:`_batch_empty` picks."""
+    first = values[0]
+    if all(v.device == first.device and v.dtype == first.dtype for v in values) and all(
+        v.shape == first.shape for v in values
+    ):
+        out = _batch_empty((len(values), *first.shape), first.dtype, first.device)
+        if out is not None:
+            return torch.stack(values, out=out)
     return torch.stack(values)
 
 
@@ -74,7 +96,12 @@ def _pad_stack(
             f"{sorted({tuple(v.shape) for v in values})}"
         )
     max_shape = [max(v.shape[d] for v in values) for d in range(first.ndim)]
-    out = first.new_full((len(values), *max_shape), fill)
+    batch_shape = (len(values), *max_shape)
+    out = _batch_empty(batch_shape, first.dtype, first.device)
+    if out is None:
+        out = first.new_full(batch_shape, fill)
+    else:
+        out.fill_(fill)
     for i, v in enumerate(values):
         index: tuple[Any, ...] = (i, *(slice(0, s) for s in v.shape))
         out[index] = v

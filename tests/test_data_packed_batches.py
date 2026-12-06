@@ -1,8 +1,9 @@
-"""Batches whose small tensors leave DataLoader workers in one buffer.
+"""Batches that leave DataLoader workers through shared memory.
 
 ``make_loader(..., device=..., num_workers > 0)`` packs each batch's small
 tensors into one shared-memory buffer in the worker, and its DevicePrefetcher
-rebuilds the batch from views of it: the batch a training loop sees must be
+rebuilds the batch from views of it; ``fits_collate_fn`` stacks a large
+tensor straight into shared memory. The batch a training loop sees must be
 the batch the collate built.
 """
 
@@ -17,12 +18,15 @@ from multiprocessing.reduction import ForkingPickler
 
 import torch.multiprocessing  # noqa: F401  registers the tensor reductions
 
+import torchfits
 from torchfits.data import (
     DevicePrefetcher,
+    FitsImageDataset,
     FitsTableDataset,
     FitsTableIterableDataset,
     make_loader,
 )
+from torchfits.data import collate
 from torchfits.data._packed import PackedBatch, PackingCollate, pack_batch
 from torchfits.hdu import HDUList, TableHDU, TensorHDU
 
@@ -186,3 +190,47 @@ def test_the_prefetcher_unpacks_a_packed_batch_from_any_loader():
     batch = _mixed_batch()
     out = list(DevicePrefetcher([pack_batch(batch)], "cpu"))
     _same(batch, out[0])
+
+
+class _Worker:
+    """What get_worker_info() returns in a DataLoader worker."""
+
+    id = 0
+    num_workers = 1
+
+
+def test_large_worker_stacks_are_built_in_shared_memory(monkeypatch):
+    g = torch.Generator().manual_seed(8)
+    cutouts = [torch.randn(3, 128, 128, generator=g) for _ in range(8)]  # 1.5 MiB
+    small = [torch.randn(4, generator=g) for _ in range(8)]
+    ragged = [torch.randn(3, 100 + i, 128, generator=g) for i in range(8)]
+    assert not collate._stack(cutouts).is_shared()
+
+    monkeypatch.setattr(torch.utils.data, "get_worker_info", lambda: _Worker())
+    out = collate._stack(cutouts)
+    assert out.is_shared() and torch.equal(out, torch.stack(cutouts))
+    assert not collate._stack(small).is_shared()  # packed later instead
+
+    padded, sizes = collate._pad_stack(ragged, -1.0, "flux")
+    assert padded.is_shared() and padded.shape == (8, 3, 107, 128)
+    assert sizes == [tuple(v.shape) for v in ragged]
+    for i, v in enumerate(ragged):
+        n = v.shape[1]
+        assert torch.equal(padded[i, :, :n], v)
+        assert bool((padded[i, :, n:] == -1.0).all())
+
+
+def test_large_image_batches_from_workers_equal_in_process_batches(tmp_path):
+    paths = []
+    for i in range(48):
+        path = str(tmp_path / f"cut{i}.fits")
+        image = torch.arange(64 * 96, dtype=torch.float32).reshape(64, 96) + i
+        torchfits.write(path, image, overwrite=True)
+        paths.append(path)
+    ds = FitsImageDataset(paths)
+    kw = dict(batch_size=16, seed=6, drop_last=False)  # 384 KiB batches
+    want = _batches(make_loader(ds, num_workers=0, **kw))
+    got = _batches(make_loader(ds, num_workers=2, **kw))
+    assert len(got) == len(want) == 3
+    for a, b in zip(want, got):
+        _same(a, b)

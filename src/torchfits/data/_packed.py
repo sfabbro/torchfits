@@ -117,6 +117,21 @@ class PackedBatch:
         return f"PackedBatch({self.buffer.numel()} bytes)"
 
 
+def shared_empty(shape: tuple[int, ...], dtype: torch.dtype) -> torch.Tensor:
+    """An uninitialised contiguous tensor in shared memory.
+
+    Pickled to another process (a DataLoader worker's batch) it is sent as
+    it is; a tensor in private memory is first copied into shared memory.
+    """
+    numel = 1
+    for n in shape:
+        numel *= n
+    nbytes = numel * dtype.itemsize
+    storage = torch.UntypedStorage._new_shared(nbytes)  # type: ignore[no-untyped-call]
+    flat = torch.empty(0, dtype=dtype).set_(storage, 0, (numel,), (1,))
+    return flat.view(shape)
+
+
 def pack_batch(batch: Any) -> Any:
     """*batch* as a :class:`PackedBatch` when it holds two or more small
     tensors, else *batch* itself."""
@@ -137,8 +152,7 @@ def pack_batch(batch: Any) -> Any:
         return batch
     # Straight into shared memory, as default_collate allocates in a worker:
     # pickling a storage that is already shared copies nothing.
-    storage = torch.UntypedStorage._new_shared(total)  # type: ignore[no-untyped-call]
-    buffer = torch.empty(0, dtype=torch.uint8).set_(storage, 0, (total,), (1,))
+    buffer = shared_empty((total,), torch.uint8)
     for tensor, offset in found:
         dest = buffer[offset : offset + tensor.nbytes].view(tensor.dtype)
         dest.view(tensor.shape).copy_(tensor)

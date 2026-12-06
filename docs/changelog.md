@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - table: Read ASCII table rows at once and convert them as CFITSIO does
 - table: Read binary-table row windows in 128 KiB tiles
 - table: Gather logical columns without a branch per byte
+- Read a list of HDUs with one open under mmap="auto"
+- data: Carry a batch's small tensors from workers in one buffer
+- data: Stack a worker's large batch tensors in shared memory
 
 ### Docs
 - architecture: Describe the ASCII-table row read
