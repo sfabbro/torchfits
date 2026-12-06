@@ -1,0 +1,112 @@
+"""VOSpace transfers borrow pooled ``vos.Client`` objects (#299).
+
+A new client per file set up TLS sessions to the service and a data node
+for every file; one client shared by every thread overflowed its connection
+pool. A transfer borrows an idle client and returns it.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import types
+
+import pytest
+
+from torchfits._sources import vos as vos_source
+
+
+class _Client:
+    made: list["_Client"] = []
+
+    def __init__(self) -> None:
+        _Client.made.append(self)
+        self.busy = False
+
+    def copy(self, uri, dest):
+        assert not self.busy, "a client served two transfers at once"
+        self.busy = True
+        try:
+            with open(dest, "wb") as handle:
+                handle.write(b"SIMPLE  =" + b" " * 2871)
+            _Client.gate.wait(timeout=10)
+        finally:
+            self.busy = False
+
+
+@pytest.fixture
+def fake_vos(monkeypatch, tmp_path):
+    module = types.ModuleType("vos")
+    module.Client = _Client  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "vos", module)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(vos_source, "_idle", [])
+    monkeypatch.setattr(vos_source, "_idle_key", None)
+    _Client.made = []
+    _Client.gate = threading.Barrier(1)
+    return module
+
+
+def _fetch(tmp_path, name):
+    source = vos_source.VosSource(f"vos:alice/{name}.fits")
+    source.download(tmp_path / f"{name}.partial")
+
+
+def test_sequential_transfers_reuse_one_client(fake_vos, tmp_path):
+    for i in range(5):
+        _fetch(tmp_path, f"f{i}")
+    assert len(_Client.made) == 1
+
+
+def test_concurrent_transfers_each_borrow_their_own(fake_vos, tmp_path):
+    _Client.gate = threading.Barrier(4)
+    threads = [
+        threading.Thread(target=_fetch, args=(tmp_path, f"f{i}")) for i in range(4)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert len(_Client.made) == 4
+    # Returned, and reused by the next round.
+    _Client.gate = threading.Barrier(1)
+    for i in range(4):
+        _fetch(tmp_path, f"g{i}")
+    assert len(_Client.made) == 4
+
+
+def test_a_renewed_certificate_gets_new_clients(fake_vos, tmp_path):
+    cert = tmp_path / "home" / ".ssl" / "cadcproxy.pem"
+    cert.parent.mkdir(parents=True)
+    cert.write_text("old")
+    _fetch(tmp_path, "a")
+    _fetch(tmp_path, "b")
+    assert len(_Client.made) == 1
+    cert.write_text("renewed proxy")
+    _fetch(tmp_path, "c")
+    assert len(_Client.made) == 2
+
+
+def test_a_client_whose_transfer_failed_is_dropped(fake_vos, tmp_path, monkeypatch):
+    def broken(self, uri, dest):
+        raise OSError("connection reset")
+
+    monkeypatch.setattr(_Client, "copy", broken)
+    with pytest.raises(OSError):
+        _fetch(tmp_path, "a")
+    assert vos_source._idle == []
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_never_reuses_the_parents_clients(fake_vos, tmp_path):
+    _fetch(tmp_path, "a")
+    (parent_client,) = _Client.made
+    read, write = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - the child
+        _fetch(tmp_path, "b")
+        os.write(write, b"1" if _Client.made[-1] is not parent_client else b"0")
+        os._exit(0)
+    os.waitpid(pid, 0)
+    assert os.read(read, 1) == b"1"
