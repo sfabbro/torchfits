@@ -50,6 +50,7 @@ from .datasets import (
 )
 from .._worker_threads import share_cpus_in_worker
 from .collate import ShapeBucketBatchSampler, fits_collate_fn
+from ._packed import PackingCollate
 from .multiband import Band, Ext, FitsMultiBandDataset
 from .prefetch import DevicePrefetcher
 from .remote import resolve_local_path
@@ -1708,6 +1709,10 @@ def make_loader(
         When set, return a :class:`DevicePrefetcher` that yields batches
         already on this device, copying the next batch while the current one
         is used (CUDA copy stream; MPS one batch ahead; CPU pass-through).
+        With workers, each batch's small tensors (up to 256 KiB each, such as
+        catalog columns) leave the worker in one shared-memory buffer and
+        reach the device as views of one copy of it, instead of one transfer
+        per tensor.
     device_transform : callable or None
         Applied to each batch on the device after the copy (requires
         ``device``); for ``(payload, label)`` batches it gets the payload.
@@ -1808,6 +1813,21 @@ def make_loader(
             # pinned memory (one host copy; the DataLoader's pinning and the
             # DevicePrefetcher then leave them as they are).
             collate_fn = functools.partial(collate_fn, pin_memory=True)
+
+    if num_workers > 0 and device is not None:
+        # The DevicePrefetcher below unpacks them: a batch's small tensors
+        # (catalog columns) reach this process in one shared buffer instead
+        # of one transfer each (see torchfits.data._packed).
+        if collate_fn is None:
+            # DataLoader's own: default_collate when it batches, else
+            # default_convert on each sample.
+            batching = batch_size is not None or "batch_sampler" in loader_kwargs
+            collate_fn = (
+                torch.utils.data.default_collate
+                if batching
+                else torch.utils.data.default_convert
+            )
+        collate_fn = PackingCollate(collate_fn)
 
     loader_args: dict[str, Any] = dict(
         batch_size=batch_size,

@@ -10,6 +10,7 @@ from typing import Any
 import torch
 
 from .._io_engine.device import to_device, validate_device
+from ._packed import PackedBatch
 
 
 def _map_tensors(obj: Any, fn: Callable[[torch.Tensor], torch.Tensor]) -> Any:
@@ -165,6 +166,8 @@ class DevicePrefetcher:
         device = self.device
         if device.type == "cpu":
             for batch in self.loader:
+                if type(batch) is PackedBatch:
+                    batch = batch.unpack()
                 yield (
                     batch
                     if self.transform is None
@@ -187,6 +190,9 @@ class DevicePrefetcher:
             except StopIteration:
                 return False
             if stream is None:
+                if type(batch) is PackedBatch:
+                    # MPS: the host views, moved (and downcast) one by one.
+                    batch = batch.unpack()
                 moved = batch_to(
                     batch, device, non_blocking=self.non_blocking, pin_memory=pin
                 )
@@ -196,6 +202,15 @@ class DevicePrefetcher:
             # does not wait on the compute stream: the copy of the next batch
             # runs while the current training step does.
             with torch.cuda.stream(stream):
+                if type(batch) is PackedBatch:
+                    # One copy of the packed buffer; its tensors are views of
+                    # the device copy. Unpacked tensors move below.
+                    buffer = batch.buffer
+                    if pin and not buffer.is_pinned():
+                        buffer = buffer.pin_memory()
+                    batch = batch.unpack(
+                        buffer.to(device, non_blocking=self.non_blocking)
+                    )
                 moved = batch_to(
                     batch, device, non_blocking=self.non_blocking, pin_memory=pin
                 )
