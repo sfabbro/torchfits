@@ -1,0 +1,5 @@
+sha256: 6feb487ab84665845658b7713a2cb430278cb6d61523ae96b01b6f553848a9b6
+first: # Post-link guard for the torch-free core split.
+last: message(STATUS "check_core_link: ${CMAKE_TARGET} resolves every CFITSIO symbol")
+
+found: none
