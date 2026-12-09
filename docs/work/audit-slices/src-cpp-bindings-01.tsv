@@ -1,0 +1,3 @@
+path	evidence
+src/torchfits/cpp_src/bindings.cpp	docs/work/audit-notes/src-cpp-bindings-01/bindings.txt
+src/torchfits/cpp_src/fits_bindings.cpp	docs/work/audit-notes/src-cpp-bindings-01/fits_bindings.txt

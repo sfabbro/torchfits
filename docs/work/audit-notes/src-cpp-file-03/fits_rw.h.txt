@@ -1,0 +1,5 @@
+sha256: 028a0b2067bba151f551493b77b135317c7987570c7fde8a15a756d54ec2212e
+first: #pragma once
+last: } // namespace torchfits
+
+found: create_fits_file unlinks a literal-disk clobber path before fits_create_diskfile, so an existing file whose path contains '[' and is longer than 1024 bytes is deleted and the call returns 105, and a space after '!' leaves that existing file unreplaced with status 105.

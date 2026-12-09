@@ -1,0 +1,23 @@
+command: g++ -std=c++17 -O0 -o /tmp/probe_fits_rw /tmp/probe_fits_rw.cpp -lcfitsio && echo '--- run ---' && /tmp/probe_fits_rw; echo EXIT:$?; echo '--- cfitsio ---'; pkg-config --modversion cfitsio
+
+The program calls a copy of create_fits_file from src/torchfits/cpp_src/fits_rw.h lines 178-190 (unlink, then fits_create_diskfile, when needs_literal_disk_name from security.h is true). Planted files hold the bytes shown below. A path whose length is greater than FLEN_FILENAME-1 (1024) is the long case. The space case passes "! " plus an existing literal path.
+
+output:
+--- run ---
+cfitsio FLEN_FILENAME=1025 FILE_NOT_CREATED=105 URL_PARSE_ERROR=125
+long literal length=1107 needs_literal=1
+before long literal status=0 exists=1 bytes=13 prefix=[ORIGINAL-LONG]
+after long literal status=105 exists=0 bytes=0 prefix=[<missing>]
+long plain length=1108 needs_literal=0
+before long plain status=0 exists=1 bytes=14 prefix=[ORIGINAL-PLAIN]
+after long plain status=125 exists=1 bytes=14 prefix=[ORIGINAL-PLAIN]
+space literal input=[! /tmp/probe-fits-rw/[br]/exists.fits]
+after space literal status=105 exists=1 bytes=16 prefix=[ORIGINAL-BRACKET]
+space plain input=[! /tmp/probe-fits-rw/plain.fits]
+after space plain status=0 exists=1 bytes=2880 prefix=[END             ]
+after bang no space status=0 exists=1 bytes=2880 prefix=[END             ]
+EXIT:0
+--- cfitsio ---
+4.3.1
+
+Vendored CFITSIO 4.7.0 (extern/VERSIONS.txt, tag cfitsio-4.7.0) ffinit takes the same disk-file branch: if strlen(url) > FLEN_FILENAME-1 it returns FILE_NOT_CREATED before creating the file. FLEN_FILENAME is 1025 in that tag's fitsio.h. The run above is libcfitsio 4.3.1, which returns that same status after the unlink.
