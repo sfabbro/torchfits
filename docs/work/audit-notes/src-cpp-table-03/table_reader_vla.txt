@@ -1,0 +1,5 @@
+sha256: b45dfe4e002cb3cbd4b43f76e28e966d0aa183c38ad4e399b1ab704a5c65389e
+first: // TableReader variable-length array (P/Q) columns: descriptors are read and
+last: }  // namespace torchfits
+
+found: A 1PK cell with TZERO=9223372036854775808 holding physical values 0, 1, and 2**63+1 reads back as float64 0.0, 0.0, and 2**63; the same stored bytes in a fixed K column read back as uint64 0, 1, and 9223372036854775809.

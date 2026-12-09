@@ -1,0 +1,3 @@
+path	line	class	evidence
+src/torchfits/cpp_src/table_reader_vla.cpp	231	PROVEN	docs/work/audit-notes/src-cpp-table-03/proof.txt
+src/torchfits/cpp_src/table_reader_read.cpp	531	PROVEN	docs/work/audit-notes/src-cpp-table-03/proof.txt

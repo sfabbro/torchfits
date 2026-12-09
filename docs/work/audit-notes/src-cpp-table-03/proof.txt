@@ -1,0 +1,17 @@
+re-run: /tmp/tf-venv/bin/python /tmp/proof_src_cpp_table_03.py reproduced the values below. The 1PK column is float64 because its CFITSIO typecode is negative, so ensure_column_scale does not mark it unsigned, and read_vla_column_flat then adds TZERO in float64.
+
+command: /tmp/tf-venv/bin/python /tmp/proof_src_cpp_table_03.py
+torchfits: 1.4.0
+source match: git diff --stat 2ff45fcf -- src/torchfits/cpp_src/table_reader_vla.cpp src/torchfits/cpp_src/table_reader_read.cpp
+ src/torchfits/cpp_src/table_reader_read.cpp | 16 ++++++++++++----
+ 1 file changed, 12 insertions(+), 4 deletions(-)
+table_reader_vla.cpp is unchanged since the 1.4.0 commit. The read.cpp diff is the ASCII-column dispatch; the BIT scale-then-bool post-process is the same code the wheel ran.
+
+output:
+input physical uint64 [0, 1, 9223372036854775809]
+stored int64 [-9223372036854775808, -9223372036854775807, 1]
+vla dtype torch.float64 values [0.0, 0.0, 9.223372036854776e+18]
+fixed dtype torch.uint64 values [0, 1, 9223372036854775809]
+vla rounded [0, 0, 9223372036854775808]
+bit TSCAL=1 TNULL=0 [[True, True, True, True, True, True, True, True]]
+bit no TNULL [[True, False, True, False, True, True, False, False]]

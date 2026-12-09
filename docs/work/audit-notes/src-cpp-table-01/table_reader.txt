@@ -1,0 +1,5 @@
+sha256: 3afcd49cbc88002cadf4982ad0e7cf6f1a812fa88493ef6ab18d6d240b24d6b6
+first: #pragma once
+last: } // namespace torchfits
+
+found: none

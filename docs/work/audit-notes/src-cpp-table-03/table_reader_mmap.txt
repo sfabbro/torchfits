@@ -1,0 +1,5 @@
+sha256: 437fa41aa327cd4b5d54570a9d56d9aa8656dc94d154941b052cd3a06a3b20e9
+first: // TableReader mmap paths: whole-window reads from a read-only mapping and
+last: }  // namespace torchfits
+
+found: none

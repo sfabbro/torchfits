@@ -1,0 +1,5 @@
+sha256: 48cd2adc440df5bbeb89d2a4fdb92e50f83b70d0c157fd43d9f50089c8ff1227
+first: // TableReader::read_columns: column resolution, dispatch to the buffered or
+last: }  // namespace torchfits
+
+found: An 8X column stored as byte 0xAC with TSCAL=1 and TNULL=0 reads back as eight True values; the same byte with no TNULL reads back as True, False, True, False, True, True, False, False.
