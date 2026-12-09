@@ -1,0 +1,94 @@
+command: pixi run python /tmp/audit_table_bindings.py
+exit: 0
+
+script:
+"""Reproductions for table_bindings.cpp. Not a product test."""
+import subprocess
+import textwrap
+
+import torch
+import torchfits
+import torchfits._C as C
+from torchfits._io_engine._write_helpers import _delete_header_key_if_supported
+
+
+def section(title):
+    print(f"\n== {title}")
+
+
+section("duplicate column name")
+dup = "/tmp/tf-audit/dup-proof.fits"
+torchfits.table.write(dup, {"COL2": [1, 2, 3], "y": [10, 20, 30]}, overwrite=True)
+_delete_header_key_if_supported(dup, 1, "TTYPE2")
+header = torchfits.read_header(dup, 1)
+print("TTYPE", {k: v for k, v in header.items() if str(k).startswith("TTYPE")})
+full = C.read_fits_table(dup, 1)
+print("read_fits_table", full["COL2"].tolist())
+filt = C.read_fits_table_filtered(dup, 1, [], [("COL2", ">", 1)])
+print("read_fits_table_filtered all columns", filt["COL2"].tolist())
+filt_default = C.read_fits_table_filtered(dup, 1, filters=[("COL2", ">", 1)])
+print("read_fits_table_filtered default columns", filt_default["COL2"].tolist())
+named = C.read_fits_table_filtered(dup, 1, ["COL2"], [("COL2", ">", 1)])
+print("read_fits_table_filtered ['COL2']", named["COL2"].tolist())
+raw = C.read_fits_table_filtered_raw(dup, 1, [], [("COL2", ">", 1)])
+import numpy as np
+arr = np.frombuffer(raw["COL2"]["data"], dtype=raw["COL2"]["dtype"])
+print("read_fits_table_filtered_raw", arr.tolist())
+
+section("stream writer nrows")
+stream = "/tmp/tf-audit/stream-proof.fits"
+torchfits.table.write(stream, {"A": torch.tensor([1, 2], dtype=torch.int32)}, overwrite=True)
+writer = C.TableStreamWriter(stream, 1)
+print("after open read_nrows", torchfits.read_nrows(stream, 1))
+writer.write_rows({"A": torch.tensor([3, 4], dtype=torch.int32)})
+print("after write_rows read_nrows", torchfits.read_nrows(stream, 1))
+print("after write_rows data", C.read_fits_table(stream, 1)["A"].tolist())
+writer.close()
+print("after close read_nrows", torchfits.read_nrows(stream, 1))
+print("after close data", C.read_fits_table(stream, 1)["A"].tolist())
+
+control = "/tmp/tf-audit/stream-control.fits"
+torchfits.table.write(control, {"A": torch.tensor([1, 2], dtype=torch.int32)}, overwrite=True)
+writer = C.TableStreamWriter(control, 1)
+writer.write_rows({"A": torch.tensor([3, 4], dtype=torch.int32)})
+writer.close()
+print("control no mid read_nrows", torchfits.read_nrows(control, 1))
+print("control data", C.read_fits_table(control, 1)["A"].tolist())
+
+fresh = textwrap.dedent(
+    f"""
+    import torchfits, torchfits._C as C
+    print("fresh process nrows", torchfits.read_nrows({stream!r}, 1))
+    print("fresh process data", C.read_fits_table({stream!r}, 1)["A"].tolist())
+    """
+)
+proc = subprocess.run(
+    ["pixi", "run", "python", "-c", fresh],
+    cwd="/agent/repos/torchfits",
+    capture_output=True,
+    text=True,
+    check=True,
+)
+print(proc.stdout.rstrip())
+
+output:
+== duplicate column name
+TTYPE {'TTYPE1': 'COL2'}
+read_fits_table [1, 2, 3]
+read_fits_table_filtered all columns [20, 30]
+read_fits_table_filtered default columns [20, 30]
+read_fits_table_filtered ['COL2'] [2, 3]
+read_fits_table_filtered_raw [2, 3]
+
+== stream writer nrows
+after open read_nrows 2
+after write_rows read_nrows 2
+after write_rows data [1, 2]
+after close read_nrows 2
+after close data [1, 2, 3, 4]
+control no mid read_nrows 4
+control data [1, 2, 3, 4]
+fresh process nrows 4
+fresh process data [1, 2, 3, 4]
+
+re-run: /tmp/tf-venv/bin/python /tmp/audit_table_bindings.py matched the rows above until its fresh-process step, which calls pixi and pixi is not installed. A fresh venv process then printed nrows 4 and data [1, 2, 3, 4].

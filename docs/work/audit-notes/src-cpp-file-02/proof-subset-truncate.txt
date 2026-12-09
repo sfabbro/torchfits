@@ -1,0 +1,7 @@
+$ pixi run python /tmp/audit_trunc_proof.py
+before 8 8
+truncated 0
+exit:135
+SIGBUS 7
+
+re-run: /tmp/tf-venv/bin/python /tmp/audit_trunc_proof.py exited 135 with SIGBUS. The hdu-index, raw-replace, and uint16 BZERO scripts were re-run in the same session and printed the same values.

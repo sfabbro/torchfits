@@ -1,0 +1,3 @@
+Code trace for ImageStreamWriter. Not a run. A name starting with | was not passed to it, because CFITSIO treats that prefix as a command.
+
+FITSFile's constructor calls check_fits_filename_security. ImageStreamWriter's constructor calls create_fits_file on the caller path and does not call that check. create_fits_file then calls fits_create_file or fits_create_diskfile.

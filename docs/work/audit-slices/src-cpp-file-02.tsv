@@ -1,0 +1,4 @@
+path	evidence
+src/torchfits/cpp_src/fits_file.cpp	docs/work/audit-notes/src-cpp-file-02/fits_file.cpp.txt
+src/torchfits/cpp_src/fits_file.h	docs/work/audit-notes/src-cpp-file-02/fits_file.h.txt
+src/torchfits/cpp_src/fits_handle.h	docs/work/audit-notes/src-cpp-file-02/fits_handle.h.txt
