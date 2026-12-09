@@ -1,0 +1,5 @@
+sha256: ab57789ac6c8cf0f5b520cb80ad817ef822c95fc1261962e6d7a421abf1a502e
+first: """Fallback read paths for the unified FITS read dispatcher.
+last:     return (table_data, header) if return_header else table_data
+
+found: none

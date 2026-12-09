@@ -1,0 +1,6 @@
+sha256: 084976a79127569d28a6e9f0b743abfbf950edba1559d470b5c1f309baf4bce4
+first: """Tile-compression controls for ``write(compress=...)``.
+last:     return True
+
+found: integer_values_as_float on int8 [-1, 7] with BLANK=-1 returns [-1.0, 7.0], and write(int_to_float=True) of that image reads the blank pixel back as -1.0 instead of NaN.
+found: write(compress="NONE") of a 2x2 float image reads at HDU 0 as an empty tensor of shape (0,), while write(compress=False) reads [0.0, 1.0, 2.0, 3.0] from that HDU.

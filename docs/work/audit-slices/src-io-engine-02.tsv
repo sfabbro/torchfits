@@ -1,0 +1,5 @@
+path	evidence
+src/torchfits/_io_engine/_read_pipeline.py	docs/work/audit-notes/src-io-engine-02/_read_pipeline.txt
+src/torchfits/_io_engine/_read_pipeline_fallback.py	docs/work/audit-notes/src-io-engine-02/_read_pipeline_fallback.txt
+src/torchfits/_io_engine/_tile_compression.py	docs/work/audit-notes/src-io-engine-02/_tile_compression.txt
+src/torchfits/_io_engine/_write_coerce.py	docs/work/audit-notes/src-io-engine-02/_write_coerce.txt

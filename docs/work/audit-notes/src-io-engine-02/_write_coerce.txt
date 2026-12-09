@@ -1,0 +1,5 @@
+sha256: 722f82ac252857eb4a18cdd38e857e9b03ac4638cb95df7576d23bc6ae9b0ed2
+first: """Coerce ``torchfits.write`` inputs into the HDU lists the writers take.
+last:     return hdus_to_write
+
+found: write of uint16 [[0, 7], [8, 9]] with BLANK=0 and int_to_float=True reads the blank pixel back as 0.0 instead of NaN, because the stored code is -32768 and BLANK is left at 0.

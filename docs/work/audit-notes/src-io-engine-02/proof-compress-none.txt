@@ -1,0 +1,9 @@
+$ /tmp/tf-venv/bin/python /tmp/audit_src_io_engine_02_none.py
+compress False nhdu 1
+ hdu 0 ZCMPTYPE None NAXIS 2 shape (2, 2) data [0.0, 1.0, 2.0, 3.0]
+compress 'NONE' nhdu 2
+ hdu 0 ZCMPTYPE None NAXIS 0 shape (0,) data []
+ hdu 1 ZCMPTYPE None NAXIS 2 shape (2, 2) data [0.0, 1.0, 2.0, 3.0]
+compress 'none' nhdu 2
+ hdu 0 ZCMPTYPE None NAXIS 0 shape (0,) data []
+ hdu 1 ZCMPTYPE None NAXIS 2 shape (2, 2) data [0.0, 1.0, 2.0, 3.0]
