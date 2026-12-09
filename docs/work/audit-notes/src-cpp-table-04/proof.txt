@@ -1,0 +1,34 @@
+re-run: the same script printed tile0 fraction 0.9411, tile0 inside the cut, and the first-80-row read raising "heap extends past the end of the file". Case B, first tile 10 percent of the heap, still read the first 30 rows.
+
+command: /tmp/tf-venv/bin/python -u /tmp/probe_ztable_proof.py
+torchfits 1.4.0
+native /tmp/torchfits-build/src/torchfits/cpp_src/_C.cpython-312-x86_64-linux-gnu.so
+A ZTILELEN 80 ZNAXIS2 85
+A descriptors (len, off) [(320118, 0), (20028, 320118)] pcount 340146
+A tile0 fraction 0.9411
+A cut_size 345898 tile0_end 325910 tile0_inside True
+A tile1_end 345938 tile1_past_cut True
+A tile0 gunzip matches original 80 rows True nbytes 320000
+A read ValueError: corrupt tile-compressed table: heap extends past the end of the file
+Traceback (most recent call last):
+  File "/tmp/probe_ztable_proof.py", line 87, in <module>
+    read_rows(cut_a, 80)
+  File "/tmp/probe_ztable_proof.py", line 68, in read_rows
+    return torchfits.table.read_torch(path, 1, start_row=1, num_rows=n)["a"].numpy()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/tf-venv/lib/python3.12/site-packages/torchfits/_table/read.py", line 614, in read_torch
+    path, hdu = _localize_compressed_table(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/tf-venv/lib/python3.12/site-packages/torchfits/_table/read.py", line 132, in _localize_compressed_table
+    return ztable.localize(path, hdu, **request)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/tf-venv/lib/python3.12/site-packages/torchfits/_table/ztable.py", line 938, in localize
+    _write_decoded(
+  File "/tmp/tf-venv/lib/python3.12/site-packages/torchfits/_table/ztable.py", line 569, in _write_decoded
+    _native().ztable_decode(
+ValueError: corrupt tile-compressed table: heap extends past the end of the file
+A uncut full match True
+B tile lens [120058, 120058, 120058, 120058, 120058, 120058, 120058, 120058, 120058, 120058] pcount 1200580
+B first fraction 0.1 last len 120058
+B cut_size 1206480 tile0_inside True last_past_cut True
+B read match True shape (30, 4000)
