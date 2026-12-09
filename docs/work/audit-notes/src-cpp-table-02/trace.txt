@@ -1,0 +1,3 @@
+Code trace for the integer filter. Not a run. This machine is little-endian.
+
+table_reader_filter.cpp loads each 4-byte cell and passes it through bswap_32 before the comparison. There is no host_is_little_endian test. On a big-endian host the FITS bytes 00 00 00 01 are already the value 1, and the swap makes 16777216.

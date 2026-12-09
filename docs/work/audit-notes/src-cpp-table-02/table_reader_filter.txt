@@ -1,0 +1,6 @@
+sha256: 44f8eadf12abc1bb0b3e04fac1c69e36534864b9b6d87cc69e795989709e8ff6
+first: // TableReader::read_columns_mmap_filtered: windowed WHERE pushdown. The
+last: }  // namespace torchfits
+
+found: A literal TFORM 1S column stored as signed bytes -128, 0, 127, -1 reads back as 0, -128, -1, 127. On that file, read_fits_table_filtered S == 0 returns the zero row, and S == -1, S == -128, and S < 0 return no rows. The same values written as 1B with TZERO=-128 filter correctly.
+found: Integer cells are always byte-swapped, so on a big-endian host the FITS bytes 00 00 00 01 (value 1) compare as 16777216.

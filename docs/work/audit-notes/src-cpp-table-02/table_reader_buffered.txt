@@ -1,0 +1,5 @@
+sha256: ca52e8047de3e30f8fb1770bfb7ec5829d42912cbc0856f4526dd7349eeec19a
+first: // TableReader buffered fixed-width reads: whole rows are read (tiled
+last: }  // namespace torchfits
+
+found: none
