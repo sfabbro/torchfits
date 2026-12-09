@@ -1,0 +1,6 @@
+sha256: 3daab3b4d6785843f7e8130c1eec205e322f084fd1722d13e1424db34357d17f
+first: #pragma once
+last: } // namespace torchfits
+
+found: A leading '!' or space is kept by cfitsio_stat_path, so write_fits_file('!'+path) leaves read_num_hdus(path) at 1 after the file has 2 HDUs, and write_fits_file(' '+path, overwrite=True) leaves it at 2 after the file has 1.
+found: A trailing space makes has_cfitsio_extended_filename_syntax return false, so read_keys(path+"[1] ") fails to open the file while path+"[1]" returns PROBE EXT.

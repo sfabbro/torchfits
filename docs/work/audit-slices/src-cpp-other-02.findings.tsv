@@ -1,0 +1,3 @@
+path	line	class	evidence
+src/torchfits/cpp_src/security.h	41	PROVEN	docs/work/audit-notes/src-cpp-other-02/proof.txt
+src/torchfits/cpp_src/security.h	18	PROVEN	docs/work/audit-notes/src-cpp-other-02/proof.txt

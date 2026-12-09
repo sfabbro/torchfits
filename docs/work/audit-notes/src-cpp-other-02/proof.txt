@@ -1,0 +1,120 @@
+re-run: /tmp/audit02-e2e.py printed bang cached 1 fresh 2, space cached 2 fresh 1, and the trailing-space filter failed to open.
+
+\s in the C probe means a space. Names passed to CFITSIO are local paths; the checker_only lines call check_fits_filename_security and are not opened.
+
+Input '!'+path to write_fits_file (overwrite=False) replaces path with 2 HDUs, but cfitsio_stat_path keeps the '!' so read_num_hdus(path) stays 1 until the cache is cleared (fresh 2).
+Input ' '+path with overwrite=True replaces path with 1 HDU, but the leading space is kept, so read_num_hdus(path) stays 2 (fresh 1).
+Input path+'[1] ' makes has_cfitsio_extended_filename_syntax false (extended=0 literal=1). read_keys fails. path+'[1]' returns PROBE EXT. ffopen of the same trailing-space name reads hdu 2 probe EXT; ffdkopn returns 104.
+
+command: g++ -std=c++17 -O0 -o /tmp/audit02-probe /tmp/audit02-probe.cpp -I src/torchfits/cpp_src -I extern/cfitsio -L /tmp/torchfits-build/src/torchfits/cpp_src -ltorchfits_core -Wl,-rpath,/tmp/torchfits-build/src/torchfits/cpp_src && /tmp/audit02-probe
+
+output:
+planted /tmp/audit02-files/real.fits bytes=11520
+name=[/tmp/audit02-files/real.fits]
+  security=accept extended=0 literal=0
+  stat_path=[/tmp/audit02-files/real.fits] stat_rc=0 errno=0
+parse input=[/tmp/audit02-files/real.fits] status=0 urltype=[file://] infile=[/tmp/audit02-files/real.fits] extspec=[]
+ffopen input=[/tmp/audit02-files/real.fits] open_status=0 hdu=1 probe=[PRIMARY]
+ffdkopn input=[/tmp/audit02-files/real.fits] open_status=0 hdu=1 probe=[PRIMARY]
+name=[\s/tmp/audit02-files/real.fits]
+  security=accept extended=0 literal=0
+  stat_path=[\s/tmp/audit02-files/real.fits] stat_rc=-1 errno=2
+parse input=[\s/tmp/audit02-files/real.fits] status=0 urltype=[file://] infile=[\s/tmp/audit02-files/real.fits] extspec=[]
+ffopen input=[\s/tmp/audit02-files/real.fits] open_status=0 hdu=1 probe=[PRIMARY]
+ffdkopn input=[\s/tmp/audit02-files/real.fits] open_status=0 hdu=1 probe=[PRIMARY]
+name=[\s\s/tmp/audit02-files/real.fits]
+  security=accept extended=0 literal=0
+  stat_path=[\s\s/tmp/audit02-files/real.fits] stat_rc=-1 errno=2
+parse input=[\s\s/tmp/audit02-files/real.fits] status=0 urltype=[file://] infile=[\s\s/tmp/audit02-files/real.fits] extspec=[]
+ffopen input=[\s\s/tmp/audit02-files/real.fits] open_status=0 hdu=1 probe=[PRIMARY]
+ffdkopn input=[\s\s/tmp/audit02-files/real.fits] open_status=0 hdu=1 probe=[PRIMARY]
+name=[\t/tmp/audit02-files/real.fits]
+  security=accept extended=0 literal=0
+  stat_path=[\t/tmp/audit02-files/real.fits] stat_rc=-1 errno=2
+parse input=[\t/tmp/audit02-files/real.fits] status=0 urltype=[file://] infile=[\t/tmp/audit02-files/real.fits] extspec=[]
+ffopen input=[\t/tmp/audit02-files/real.fits] open_status=104
+ffdkopn input=[\t/tmp/audit02-files/real.fits] open_status=104
+name=[\n/tmp/audit02-files/real.fits]
+  security=accept extended=0 literal=0
+  stat_path=[\n/tmp/audit02-files/real.fits] stat_rc=-1 errno=2
+parse input=[\n/tmp/audit02-files/real.fits] status=0 urltype=[file://] infile=[\n/tmp/audit02-files/real.fits] extspec=[]
+ffopen input=[\n/tmp/audit02-files/real.fits] open_status=104
+ffdkopn input=[\n/tmp/audit02-files/real.fits] open_status=104
+name=[!/tmp/audit02-files/real.fits]
+  security=accept extended=0 literal=0
+  stat_path=[!/tmp/audit02-files/real.fits] stat_rc=-1 errno=2
+parse input=[!/tmp/audit02-files/real.fits] status=0 urltype=[file://] infile=[!/tmp/audit02-files/real.fits] extspec=[]
+ffopen input=[!/tmp/audit02-files/real.fits] open_status=104
+ffdkopn input=[!/tmp/audit02-files/real.fits] open_status=104
+name=[!\s/tmp/audit02-files/real.fits]
+  security=accept extended=0 literal=0
+  stat_path=[!\s/tmp/audit02-files/real.fits] stat_rc=-1 errno=2
+parse input=[!\s/tmp/audit02-files/real.fits] status=0 urltype=[file://] infile=[!\s/tmp/audit02-files/real.fits] extspec=[]
+ffopen input=[!\s/tmp/audit02-files/real.fits] open_status=104
+ffdkopn input=[!\s/tmp/audit02-files/real.fits] open_status=104
+name=[\s!/tmp/audit02-files/real.fits]
+  security=accept extended=0 literal=0
+  stat_path=[\s!/tmp/audit02-files/real.fits] stat_rc=-1 errno=2
+parse input=[\s!/tmp/audit02-files/real.fits] status=0 urltype=[file://] infile=[\s!/tmp/audit02-files/real.fits] extspec=[]
+ffopen input=[\s!/tmp/audit02-files/real.fits] open_status=104
+ffdkopn input=[\s!/tmp/audit02-files/real.fits] open_status=104
+name=[/tmp/audit02-files/real.fits[1]]
+  security=accept extended=1 literal=0
+  stat_path=[/tmp/audit02-files/real.fits] stat_rc=0 errno=0
+parse input=[/tmp/audit02-files/real.fits[1]] status=0 urltype=[file://] infile=[/tmp/audit02-files/real.fits] extspec=[1]
+ffopen input=[/tmp/audit02-files/real.fits[1]] open_status=0 hdu=2 probe=[EXT]
+ffdkopn input=[/tmp/audit02-files/real.fits[1]] open_status=104
+name=[\s/tmp/audit02-files/real.fits[1]]
+  security=accept extended=1 literal=0
+  stat_path=[\s/tmp/audit02-files/real.fits] stat_rc=-1 errno=2
+parse input=[\s/tmp/audit02-files/real.fits[1]] status=0 urltype=[file://] infile=[\s/tmp/audit02-files/real.fits] extspec=[1]
+ffopen input=[\s/tmp/audit02-files/real.fits[1]] open_status=0 hdu=2 probe=[EXT]
+ffdkopn input=[\s/tmp/audit02-files/real.fits[1]] open_status=104
+name=[!/tmp/audit02-files/real.fits[1]]
+  security=accept extended=1 literal=0
+  stat_path=[!/tmp/audit02-files/real.fits] stat_rc=-1 errno=2
+parse input=[!/tmp/audit02-files/real.fits[1]] status=0 urltype=[file://] infile=[!/tmp/audit02-files/real.fits] extspec=[1]
+ffopen input=[!/tmp/audit02-files/real.fits[1]] open_status=104
+ffdkopn input=[!/tmp/audit02-files/real.fits[1]] open_status=104
+name=[/tmp/audit02-files/real.fits[1]\s]
+  security=accept extended=0 literal=1
+  stat_path=[/tmp/audit02-files/real.fits[1]\s] stat_rc=-1 errno=2
+parse input=[/tmp/audit02-files/real.fits[1]\s] status=0 urltype=[file://] infile=[/tmp/audit02-files/real.fits] extspec=[1]
+ffopen input=[/tmp/audit02-files/real.fits[1]\s] open_status=0 hdu=2 probe=[EXT]
+ffdkopn input=[/tmp/audit02-files/real.fits[1]\s] open_status=104
+name=[/tmp/audit02-files/real.fits[1]\n]
+  security=accept extended=0 literal=1
+  stat_path=[/tmp/audit02-files/real.fits[1]\n] stat_rc=-1 errno=2
+parse input=[/tmp/audit02-files/real.fits[1]\n] status=125 urltype=[file://] infile=[/tmp/audit02-files/real.fits] extspec=[1]
+ffopen input=[/tmp/audit02-files/real.fits[1]\n] open_status=125
+ffdkopn input=[/tmp/audit02-files/real.fits[1]\n] open_status=104
+stat_path bang=[!/tmp/audit02-files/victim.fits]
+stat_path bang_space=[!\s/tmp/audit02-files/victim.fits]
+ffinit bang status=0 cfitsio_status=0
+victim_exists=1 victim_bytes=2880
+victim_prefix=[END     ]
+checker_only [|safe] reject
+checker_only [\s|safe] reject
+checker_only [!|safe] reject
+checker_only [!!\s|safe] reject
+checker_only [\n|safe] reject
+checker_only [!\s\n|safe] reject
+checker_only [sh://safe] reject
+checker_only [SH://safe] reject
+checker_only [!\ssh://safe] reject
+checker_only [\sfile.fits] accept
+checker_only [!file.fits] accept
+
+command: TORCHFITS_SHARED_META_VALIDATE_INTERVAL_MS=60000 PYTHONNOUSERSITE=1 /tmp/tf-venv/bin/python /tmp/audit02-e2e.py
+
+output:
+bang before 1
+bang cached 1
+bang fresh 2
+space before 2
+space cached 2
+space fresh 1
+plain {'PROBE': 'PRIMARY'}
+leadingspace {'PROBE': 'PRIMARY'}
+filter {'PROBE': 'EXT'}
+filter trailing space RuntimeError Could not open FITS file: /tmp/audit02-files/real.fits[1]  (failed to find or open the following file: (ffopen); /tmp/audit02-files/real.fits[1])
