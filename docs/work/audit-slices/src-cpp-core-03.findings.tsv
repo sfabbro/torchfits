@@ -1,0 +1,2 @@
+path	line	class	evidence
+src/torchfits/cpp_src/core/tile_parallel.cpp	1265	PROVEN	docs/work/audit-notes/src-cpp-core-03/proof-pcount-shift.txt
