@@ -1,0 +1,5 @@
+sha256: a507d7a67be6ea57a5bf2393da4fc2cf3997eb68e33eff56308f285012f6c29b
+first: """WHERE filtering helpers for table reads."""
+last:     return filtered
+
+found: none

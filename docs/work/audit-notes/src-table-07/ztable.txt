@@ -1,0 +1,6 @@
+sha256: a1b0a1917e7de85a5375c1fa4cf00ff70d1f82c72a6974f39b857e25c29a26f7
+first: """Tiled table compression (FITS 4.0 section 10.3; ``fpack -table``).
+last: ]
+
+found: A GZIP_1 table of 49152 rows by 2048 zero bytes (ZTILELEN 1024), cut to the 17280-byte block boundary inside the second tile, makes a read of the first 1024 rows raise ValueError "ZNAXIS1 x ZNAXIS2 + ZPCOUNT = 100663296 bytes cannot come from 17280 compressed bytes"; that tile's 9180-byte block is inside the file, gunzips to the original 2097152 zero bytes, and the native decoder returns those rows.
+found: A GZIP_1 table of 85 rows (ZTILELEN 40) with THEAP 96, equal to the compressed NAXIS1*NAXIS2 where the heap starts and with the data bytes otherwise unchanged, makes a read raise ValueError "corrupt tile-compressed table: invalid ZNAXISn/ZPCOUNT"; the native decoder returns the original 85 rows of both columns.

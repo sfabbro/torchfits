@@ -1,0 +1,19 @@
+re-run: the same script printed the same four cells, the same empty where results, and the latin1 values ['ab', 'c', '', 'wxyz'].
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python /tmp/proof_src_table_03.py
+
+nul bytes [b'ab \x00', b'c\x00\x00\x00', b'  \x00\x00', b'wxyz']
+nul last [0, 0, 0, 122]
+default ["'ab '", "'c'", "'  '", "'wxyz'"]
+ascii ["'ab '", "'c'", "'  '", "'wxyz'"]
+utf-8 ["'ab '", "'c'", "'  '", "'wxyz'"]
+latin1 ["'ab'", "'c'", "''", "'wxyz'"]
+strip false ["'ab '", "'c'", "'  '", "'wxyz'"]
+where S == 'ab' []
+where S == 'ab ' ["'ab '"]
+where S == '' []
+where S == '  ' ["'  '"]
+where S == 'c' ["'c'"]
+where S == 'wxyz' ["'wxyz'"]
+space bytes [b'ab  ', b'c   ', b'    ', b'wxyz']
+space default ["'ab'", "'c'", "''", "'wxyz'"]

@@ -1,0 +1,60 @@
+re-run: the cut file still raises the 100663296-byte ValueError while the native decoder returns 1024 by 2048 zeros. THEAP 96 still raises invalid ZNAXISn/ZPCOUNT while the native decoder returns both 85-row columns.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -u /tmp/probe_src_table_07.py
+torchfits 1.4.0
+native /tmp/torchfits-build/src/torchfits/cpp_src/_C.cpython-312-x86_64-linux-gnu.so
+A write 49152 x 2048 zeros GZIP_1 ZTILELEN 1024
+A ZTILELEN 1024 ZNAXIS2 49152 ZCTYP1 GZIP_1 NAXIS2 48 PCOUNT 440640 uncomp 100663296 file 449280
+A tile0 (len, off) (9180, 0) tile1 (9180, 9180)
+A cut 17280 tile0_end 15708 tile0_inside True tile1_end 24888 tile1_past_cut True fraction 0.0208
+A tile0 gunzip 2097152 bytes all_zero True equals one tile True
+A stored_cap 17280 threshold 71827456 refuses True
+A uncut sum 0
+A cut read ValueError: corrupt tile-compressed table: ZNAXIS1 x ZNAXIS2 + ZPCOUNT = 100663296 bytes cannot come from 17280 compressed bytes
+Traceback (most recent call last):
+  File "/tmp/probe_src_table_07.py", line 24, in show
+    return fn()
+           ^^^^
+  File "/tmp/probe_src_table_07.py", line 99, in <lambda>
+    show("A cut read", lambda: torchfits.table.read_torch(cut_path, 1, start_row=1, num_rows=1024))
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/read.py", line 614, in read_torch
+    path, hdu = _localize_compressed_table(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/read.py", line 132, in _localize_compressed_table
+    return ztable.localize(path, hdu, **request)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/ztable.py", line 938, in localize
+    _write_decoded(
+  File "/agent/repos/torchfits/src/torchfits/_table/ztable.py", line 554, in _write_decoded
+    _check_plausible(packed, geom, src)
+  File "/agent/repos/torchfits/src/torchfits/_table/ztable.py", line 525, in _check_plausible
+    raise ValueError(
+ValueError: corrupt tile-compressed table: ZNAXIS1 x ZNAXIS2 + ZPCOUNT = 100663296 bytes cannot come from 17280 compressed bytes
+A native shape (1024, 2048) sum 0 all_zero True
+B write 85 rows GZIP_1 ZTILELEN 40
+B packed {'NAXIS1': '32', 'NAXIS2': '3', 'PCOUNT': '9232', 'ZTILELEN': '40', 'ZNAXIS1': '168', 'ZNAXIS2': '85', 'ZPCOUNT': '1360', 'ZCTYP1': "'GZIP_1  '", 'ZCTYP2': "'GZIP_1  '"}
+B THEAP to add 96 equals compressed NAXIS1*NAXIS2
+B data identical True THEAP 96
+B read ValueError: corrupt tile-compressed table: invalid ZNAXISn/ZPCOUNT
+Traceback (most recent call last):
+  File "/tmp/probe_src_table_07.py", line 24, in show
+    return fn()
+           ^^^^
+  File "/tmp/probe_src_table_07.py", line 146, in <lambda>
+    show("B read", lambda: torchfits.table.read_torch(dst_b, 1))
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/read.py", line 614, in read_torch
+    path, hdu = _localize_compressed_table(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/read.py", line 132, in _localize_compressed_table
+    return ztable.localize(path, hdu, **request)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/ztable.py", line 906, in localize
+    geom = _geometry(packed, plain)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/ztable.py", line 480, in _geometry
+    raise ValueError("corrupt tile-compressed table: invalid ZNAXISn/ZPCOUNT")
+ValueError: corrupt tile-compressed table: invalid ZNAXISn/ZPCOUNT
+B native a match True shape (85, 40)
+B native v match True nrows 85

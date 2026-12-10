@@ -1,0 +1,5 @@
+sha256: 5db178dbe02e56d31b61fbab73c0d6a6ea72a6b059c109b929f7985f77713737
+first: """Private per-call C++ FITS handles/readers (CFITSIO §4 Option A).
+last:     return cpp.TableReader(path, int(hdu))
+
+found: none

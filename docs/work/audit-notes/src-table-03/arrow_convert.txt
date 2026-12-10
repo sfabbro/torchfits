@@ -1,0 +1,5 @@
+sha256: 48c572462deab66f9244eecd3b24da571ca3c3ae46f0e72d7bdf59c50835ead4
+first: """Arrow-native conversion helpers: numpy/torch → pyarrow arrays and record batches."""
+last:     )
+
+found: A 4A column whose cells are the bytes ab space NUL, c and three NULs, two spaces then two NULs, and wxyz reads as ['ab ', 'c', '  ', 'wxyz'], so where S == 'ab' and where S == '' return no rows. The latin1 path reads ['ab', 'c', '', 'wxyz'], and the same widths filled with spaces trim to those values.
