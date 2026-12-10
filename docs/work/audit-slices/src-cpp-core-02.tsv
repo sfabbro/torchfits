@@ -1,0 +1,5 @@
+path	evidence
+src/torchfits/cpp_src/core/metadata_api.cpp	docs/work/audit-notes/src-cpp-core-02/metadata_api.cpp.txt
+src/torchfits/cpp_src/core/metadata_api.h	docs/work/audit-notes/src-cpp-core-02/metadata_api.h.txt
+src/torchfits/cpp_src/core/parallel.cpp	docs/work/audit-notes/src-cpp-core-02/parallel.cpp.txt
+src/torchfits/cpp_src/core/parallel.h	docs/work/audit-notes/src-cpp-core-02/parallel.h.txt

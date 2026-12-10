@@ -1,0 +1,5 @@
+sha256: dccd5fef7d757aaa76143814e21a32fe242bea2cba3b738c12ff010bd3fbe7a9
+first: #include "core/metadata_api.h"
+last: }  // namespace torchfits
+
+found: A byte 0xE9 in an OBJECT value or comment makes read_header and open() drop the following EXPTIME=12.5 card and invent an XPTIME keyword, that comment makes read_header_dict raise UnicodeDecodeError, cut.fits[0] returns 1 HDU where cut.fits reports truncation, a trailing S or X on a complete file reports truncation while Z returns 1, and TTYPE1=COL2 with no TTYPE2 yields colnames ['COL2', 'COL2'] so the stored 20 and 21 are not returned.

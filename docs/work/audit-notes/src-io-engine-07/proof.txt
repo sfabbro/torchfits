@@ -1,0 +1,18 @@
+re-run: the same script printed the same raw window, the same decompressed window, and the same SCI write into HDU 2. torchfits.read of that .fits.gz also returns a 48 by 64 tensor whose first pixels are 32, the gzip file at offset 2880.
+
+$ LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python /tmp/tf-proof-io07.py
+tmpdir /tmp/tmpokffmyj7
+magic b'\x1f\x8b\x08\x00'
+sizes plain 8640 gzip 8663
+read_subset [[116, 117, 118, 119, 120, 121], [180, 181, 182, 183, 184, 185], [244, 245, 246, 247, 248, 249], [52, 53, 54, 55, 56, 57]]
+plain_cut [[131, 132, 133, 134, 135, 136], [195, 196, 197, 198, 199, 200], [3, 4, 5, 6, 7, 8], [67, 68, 69, 70, 71, 72]]
+decomp_cut_match True
+raw_at_data_offset [[116, 117, 118, 119, 120, 121], [180, 181, 182, 183, 184, 185], [244, 245, 246, 247, 248, 249], [52, 53, 54, 55, 56, 57]]
+subset_equals_raw True
+subset_equals_plain False
+full_read_equals_image False full_shape (48, 64)
+read hdu=SCI 2.0
+read_subset SCI 2.0
+after hdu1 2.0
+after hdu2 [[9.0, 9.0], [9.0, 9.0]]
+after read_subset SCI 2.0

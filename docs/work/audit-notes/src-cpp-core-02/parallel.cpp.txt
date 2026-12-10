@@ -1,0 +1,5 @@
+sha256: a567a15c6620fd0aaa5016bfbcf96fde2c0df4cd756460b06b077b57f806ec80
+first: #include "core/parallel.h"
+last: }  // namespace torchfits
+
+found: none

@@ -1,0 +1,6 @@
+sha256: ad0de4101bd16df203451e1d5c0a2cccd6765c999d5c069f76b770541cbb88ce
+first: """In-place image section updates: ``torchfits.write_subset()``.
+last:     _drop_cached_copies(path)
+
+found: write_subset of a 2x2 block of nines at (0, 0) with hdu='SCI' on a file whose HDU 1 is HDUNAME=SCI (value 2) and whose HDU 2 is EXTNAME=SCI (value 3) leaves HDU 1 at 2 and sets HDU 2's corner to 9, while read_subset(path, 'SCI', 0, 0, 2, 2) returns 2.
+
