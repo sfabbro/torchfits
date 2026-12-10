@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the audit checker commit in the decision log
 - work: Add the full-tree audit checker
 - work: Record the HDU splice and gzip publish checks
+- work: Record the unsigned write-helper checks
 
 ## [1.4.0] — 2026-12-06
 
