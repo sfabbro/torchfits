@@ -1,0 +1,3 @@
+path	evidence
+src/torchfits/_io_engine/range_cache.py	docs/work/audit-notes/src-io-engine-06/range_cache.txt
+src/torchfits/_io_engine/range_fetch.py	docs/work/audit-notes/src-io-engine-06/range_fetch.txt

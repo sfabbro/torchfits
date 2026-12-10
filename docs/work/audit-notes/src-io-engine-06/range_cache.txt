@@ -1,0 +1,6 @@
+sha256: ba44f5d5ef896797dbef97a7915b6f46778ce2581122e109128938b32aabac0d
+first: """On-disk byte-range cache for partial remote reads.
+last:         _log.debug("cache invalidation for %s failed", path, exc_info=True)
+
+found: With TORCHFITS_RANGE_CACHE_TTL=86400, an index validated 200000s ago and a new entry whose _validated_at is 0 return b'AAAAAAAAAAAAAAAA' for read(0, 16) after the object changes to etag "v2" and bytes B, and zero fetches are made.
+found: read_range(100, 132) returning only payload[100:108] makes read(100, 32) return those 8 bytes followed by 24 zero bytes, and the second read does not fetch again.

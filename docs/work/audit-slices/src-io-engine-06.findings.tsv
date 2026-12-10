@@ -1,0 +1,4 @@
+path	line	class	evidence
+src/torchfits/_io_engine/range_cache.py	706	PROVEN	docs/work/audit-notes/src-io-engine-06/proof.txt
+src/torchfits/_io_engine/range_cache.py	1023	PROVEN	docs/work/audit-notes/src-io-engine-06/proof.txt
+src/torchfits/_io_engine/range_fetch.py	101	PROVEN	docs/work/audit-notes/src-io-engine-06/proof.txt
