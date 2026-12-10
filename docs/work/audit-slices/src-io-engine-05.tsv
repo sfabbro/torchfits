@@ -1,0 +1,6 @@
+path	evidence
+src/torchfits/_io_engine/image_meta.py	docs/work/audit-notes/src-io-engine-05/image_meta.txt
+src/torchfits/_io_engine/image_stream.py	docs/work/audit-notes/src-io-engine-05/image_stream.txt
+src/torchfits/_io_engine/options.py	docs/work/audit-notes/src-io-engine-05/options.txt
+src/torchfits/_io_engine/paths.py	docs/work/audit-notes/src-io-engine-05/paths.txt
+src/torchfits/_io_engine/quantize.py	docs/work/audit-notes/src-io-engine-05/quantize.txt

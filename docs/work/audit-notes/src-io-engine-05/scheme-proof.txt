@@ -1,0 +1,10 @@
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -
+Both native modules were loaded from /tmp/torchfits-build/src/torchfits/cpp_src before import torchfits.
+bad = "! !zz://host/a"
+plain = "zz://host/a"
+guard_fits_path(bad); torchfits.read(plain); torchfits.read(bad)
+
+output:
+guard '! !zz://host/a'
+plain UnsupportedURLSchemeError zz://host/a: unsupported URL scheme 'zz'; torchfits reads http, https, s3, gs, az, abfs, abfss, vos, file, ftp, ftps, root, mem URLs and local paths. Download the file first, or check the URL's spelling
+bang RuntimeError Failed to read FITS file '! !zz://host/a': Could not open FITS file: ! !zz://host/a (could not find driver for this file: (ffopen); ! !zz://; ! !zz://host/a)

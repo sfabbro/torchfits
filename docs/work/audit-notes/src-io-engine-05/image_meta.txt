@@ -1,0 +1,6 @@
+sha256: b55b0ccf3d9c3c860fa49fbe0c4004f439a338ef95ac09e582676ad4069e3783
+first: """Image metadata and mmap policy helpers for FITS image reads."""
+last:     raise ValueError("mmap must be bool or 'auto'")
+
+found: float() maps a BSCALE card F to 0.0 and a read_header_dict value 2.5D0 to 1.0, so the reported scale is not the card's value.
+

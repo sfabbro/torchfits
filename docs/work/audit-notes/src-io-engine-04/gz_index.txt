@@ -1,0 +1,6 @@
+sha256: e2c1618175864574c71503c21c03e2ee91a7695ba425beabdf5af159c62ff9f5
+first: """Header index for gzip-compressed FITS files (``*.fits.gz``).
+last:             _index.pop(path, None)
+
+
+found: read_num_hdus returns 3 after a cached 3-HDU .fits.gz is replaced by a same-size 1-HDU gzip whose mtime is restored.

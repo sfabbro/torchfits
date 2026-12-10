@@ -1,0 +1,6 @@
+sha256: baced8bc78b6f9a247ba10fc5e8fcdb5b45baa95792b85676a6d43c7104362f8
+first: """Out-of-core image writes: ``torchfits.image.writer()``.
+last:     )
+
+found: image.writer publishes a FITS file for a path ending in '.bz2 ', while the same name without the trailing space raises ValueError.
+

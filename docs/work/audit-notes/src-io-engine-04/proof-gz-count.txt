@@ -1,0 +1,75 @@
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python /tmp/proof_gz_count.py
+
+script:
+import gzip
+import importlib.util
+import io
+import os
+import sys
+from pathlib import Path
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+load("torchfits._core", base + "/_core.cpython-312-x86_64-linux-gnu.so")
+load("torchfits._C", base + "/_C.cpython-312-x86_64-linux-gnu.so")
+
+import torch
+import torchfits
+from torchfits.hdu import HDUList, TensorHDU
+from torchfits._io_engine import gz_index
+
+root = Path("/tmp/io04-gz")
+root.mkdir(exist_ok=True)
+three = root / "three.fits"
+one = root / "one.fits"
+torchfits.write(
+    three,
+    HDUList([
+        TensorHDU(torch.zeros(2, 2), header={"OBJECT": "prim"}),
+        TensorHDU(torch.arange(6.0).reshape(2, 3), header={"EXTNAME": "SCI"}),
+        TensorHDU(torch.ones(4), header={"EXTNAME": "ERR"}),
+    ]),
+    overwrite=True,
+)
+torchfits.write(one, torch.ones(2, 2), header={"OBJECT": "NEW"}, overwrite=True)
+raw_three = three.read_bytes()
+raw_one = one.read_bytes() + b"\0" * (len(three.read_bytes()) - one.stat().st_size)
+assert len(raw_one) == len(raw_three)
+
+def gz_bytes(data: bytes) -> bytes:
+    buf = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0, compresslevel=0) as handle:
+        handle.write(data)
+    return buf.getvalue()
+
+blob_three = gz_bytes(raw_three)
+blob_one = gz_bytes(raw_one)
+assert len(blob_three) == len(blob_one)
+path = root / "mef.fits.gz"
+path.write_bytes(blob_three)
+gz_index.invalidate(None)
+print("indexed", torchfits.read_num_hdus(str(path)), "direct", gz_index.num_hdus(str(path)))
+st = path.stat()
+path.write_bytes(blob_one)
+os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+now = path.stat()
+print(
+    "same_size", now.st_size == st.st_size,
+    "same_mtime_ns", now.st_mtime_ns == st.st_mtime_ns,
+    "same_ino", now.st_ino == st.st_ino,
+)
+print("stale_api", torchfits.read_num_hdus(str(path)), "stale_index", gz_index.num_hdus(str(path)))
+gz_index.invalidate(str(path))
+print("fresh_api", torchfits.read_num_hdus(str(path)), "fresh_index", gz_index.num_hdus(str(path)))
+
+output:
+indexed 3 direct 3
+same_size True same_mtime_ns True same_ino True
+stale_api 3 stale_index 3
+fresh_api 1 fresh_index 1

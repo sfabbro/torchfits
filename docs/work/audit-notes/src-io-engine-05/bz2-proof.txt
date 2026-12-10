@@ -1,0 +1,11 @@
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -
+Both native modules were loaded from /tmp/torchfits-build/src/torchfits/cpp_src before import torchfits.
+torchfits.image.writer("/tmp/audit-slice05/w.fits.bz2", (2, 2), torch.float32)
+with torchfits.image.writer("/tmp/audit-slice05/w.fits.bz2 ", (2, 2), torch.float32) as w:
+    w.write(torch.zeros(2, 2))
+
+output:
+plain ValueError Writing bzip2-wrapped FITS files ('.bz2') is not supported; use compress='BZIP2_1' for tile compression inside the file.
+space OPENED '/tmp/audit-slice05/w.fits.bz2 '
+published ["'w.fits.bz2 '"]
+bytes b'SIMPLE  =                    T'

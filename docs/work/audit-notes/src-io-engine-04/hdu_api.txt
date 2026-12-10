@@ -1,0 +1,6 @@
+sha256: c95b13ba93f8a3404727e7d2f083e36fc5ec06861e949f989e5f55cf09cc9407
+first: """HDU/header access helpers for root FITS I/O."""
+last:     return call_with_lookup(path, hdu_index, _read_header, path, hdu_index)
+
+
+found: none

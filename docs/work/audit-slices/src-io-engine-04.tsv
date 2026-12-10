@@ -1,0 +1,8 @@
+path	evidence
+src/torchfits/_io_engine/caches.py	docs/work/audit-notes/src-io-engine-04/caches.txt
+src/torchfits/_io_engine/checksum_api.py	docs/work/audit-notes/src-io-engine-04/checksum_api.txt
+src/torchfits/_io_engine/device.py	docs/work/audit-notes/src-io-engine-04/device.txt
+src/torchfits/_io_engine/groups_write.py	docs/work/audit-notes/src-io-engine-04/groups_write.txt
+src/torchfits/_io_engine/gz_index.py	docs/work/audit-notes/src-io-engine-04/gz_index.txt
+src/torchfits/_io_engine/hdu_api.py	docs/work/audit-notes/src-io-engine-04/hdu_api.txt
+src/torchfits/_io_engine/image.py	docs/work/audit-notes/src-io-engine-04/image.txt

@@ -1,0 +1,6 @@
+sha256: 1d81929dc55210b5e5c1d87e9f75a2ed6f685b0f13b7b7a025797a79699316d0
+first: """Read option types for root FITS I/O dispatch."""
+last:     mode: str = "auto"
+
+found: none
+

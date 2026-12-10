@@ -1,0 +1,6 @@
+path	line	class	evidence
+src/torchfits/_io_engine/image_meta.py	107	PROVEN	docs/work/audit-notes/src-io-engine-05/scale-proof.txt
+src/torchfits/_io_engine/image_meta.py	43	PROVEN	docs/work/audit-notes/src-io-engine-05/scale-proof.txt
+src/torchfits/_io_engine/image_stream.py	257	PROVEN	docs/work/audit-notes/src-io-engine-05/bz2-proof.txt
+src/torchfits/_io_engine/paths.py	131	PROVEN	docs/work/audit-notes/src-io-engine-05/scheme-proof.txt
+src/torchfits/_io_engine/quantize.py	386	PROVEN	docs/work/audit-notes/src-io-engine-05/quantize-proof.txt

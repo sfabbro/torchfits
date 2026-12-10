@@ -1,0 +1,6 @@
+sha256: d81be0a4d04f08c552fc8772ab92f1898f01a2c9501e25aa81313add3266c6b3
+first: """Path helpers for CFITSIO extended filenames."""
+last:     return "[" in path[search_start:]
+
+found: guard_fits_path accepts '! !zz://host/a', and reading that path reaches CFITSIO instead of raising UnsupportedURLSchemeError.
+
