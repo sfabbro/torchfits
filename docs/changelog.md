@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Add the full-tree audit checker
 - work: Record the HDU splice and gzip publish checks
 - work: Record the unsigned write-helper checks
+- work: Record the header scan and subset checks
 
 ## [1.4.0] — 2026-12-06
 
