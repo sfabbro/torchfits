@@ -1,0 +1,5 @@
+sha256: 4eff52dd26ca2cf5f002e8987a0f10fd67b19f3554517fea499503419515e0a9
+first: """A streaming VOTable 1.4 writer (``TABLEDATA`` serialization).
+last:     out.write("</TABLEDATA></DATA>\n</TABLE>\n</RESOURCE>\n</VOTABLE>\n")
+
+found: none

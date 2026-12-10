@@ -1,0 +1,5 @@
+sha256: 6bf8d6bc2cf79455f51f1657367d72cbcfc21a8acdcdd2fb9fc7d013189fb58e
+first: """Table read path: scans, reads, WHERE filtering, schema inference, torch streaming."""
+last: ]
+
+found: table.read(path, hdu="EVENTS", time_columns=True) on a file whose image HDU 1 (EXTNAME EVENTS, MJDREF 50000, TIMEUNIT d) precedes table HDU 2 (EXTNAME EVENTS, MJDREF 59000, TIMEUNIT s, TIME=1, PHA=7) returns 1995-10-11T00:00:00 instead of 2020-05-31T00:00:01.

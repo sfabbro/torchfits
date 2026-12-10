@@ -1,0 +1,9 @@
+sha256: 993230367035f8dcc994feef3aef7657b8c779ae10051a9c75866a8c2c9a4f5e
+first: """FITS time columns as Arrow timestamps (``time_columns=``; FITS 4.0 section 9).
+last:     return out
+
+found: TIME=0 with TIMESYS=TT, MJDREF=51544, TIMEUNIT=s and TIMEOFFS=12.5 returns 2000-01-01T00:00:00 instead of 2000-01-01T00:00:12.5.
+found: TIME=0 with MJDREF=51544.5 and only MJDREFI=51544 returns 2000-01-01T00:00:00 instead of 2000-01-01T12:00:00.
+found: TIME=0 with JDREF=2451545.0 and only JDREFI=2451544 returns 1999-12-31T12:00:00 instead of 2000-01-01T12:00:00.
+found: DATEREF='2016-12-31T23:59:60' with TIMESYS=UTC raises ValueError: second must be in 0..59.
+found: DATEREF='+02000-01-01T12:00:00' raises ValueError: DATEREF = '+02000-01-01T12:00:00' is not an ISO-8601 date.

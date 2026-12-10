@@ -1,0 +1,6 @@
+sha256: 3a118a611d4dd436aaf337e51486ac2928ec7421d38384aa71691ba7cf336730
+first: """Private FITS table I/O implementation modules."""
+last: ]
+
+found: none
+

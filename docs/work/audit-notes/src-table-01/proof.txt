@@ -1,0 +1,79 @@
+re-run: the same script printed the ASCII I8 refusal and the CFITSIO read [1, 2, 3, 100000], the stored int64 -9223372036854775808, the uint64 value one low, the TSCAL 0 overflow, the 4A TypeError, the text None, the zero-size maximum error, and the sliced unnest [[1, 2, 3, 4], [5, 6, 7, 8]].
+
+PYTHONUNBUFFERED=1 LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python docs/work/audit-notes/src-table-01/proof.py
+
+
+== ASCII I8 append of 100000 is refused as int16; CFITSIO stores it
+XTENSION TABLE TFORM1 I8
+ValueError Column 'n' has integer FITS format 'I8': 1 value(s) fall outside [-32768, 32767]; nothing was written
+update ValueError Column 'n' has integer FITS format 'I8': 1 value(s) fall outside [-32768, 32767]; nothing was written
+after direct CFITSIO append [1, 2, 3, 100000]
+
+== 1K TSCAL=0.5 replace of 2**62 stores -2**63
+/agent/repos/torchfits/src/torchfits/_table/_mutation_coerce.py:1300: RuntimeWarning: invalid value encountered in cast
+  out = np.where(finite, stored, 0).astype(stored_dtype)
+TFORM 1K TSCAL 0.5 TZERO None
+read [-4.611686018427388e+18, 1.0, 2.0]
+raw stored int64 -9223372036854775808 bytes 8000000000000000
+in-range control
+control read [4.0, 1.0, 2.0]
+
+== uint64 Python list [2**63+1, 2] loses the low bit
+value 9223372036854775809
+np.asarray float64 [9.223372036854776e+18, 2.0]
+exact_int_list uint64 [9223372036854775809, 2]
+coerced float64 [9223372036854775808, 2]
+update read [9223372036854775808, 2] expected [9223372036854775809, 2] delta -1
+append read [0, 9223372036854775808, 2] tail expected [9223372036854775809, 2]
+
+== TSCAL 0 is read as scale 1 and append overflows in CFITSIO
+scaling map TSCAL 0 TZERO 5 {'A': (1.0, 5.0)}
+scaling map TSCAL 0 TZERO 0 {}
+file TSCAL 0.0 TZERO 5 read [5.0, 5.0, 5.0]
+RuntimeError Failed to append rows in FITS table: datatype conversion overflow
+file changed False
+
+== 2D uint8 is inferred as A and insert_column rejects it
+infer 2d uint8 4A
+infer 1d uint8 1B
+infer 2d uint16 4I
+TypeError Column 'pix' string dtype is not supported
+
+== object None becomes the text None
+flatten ['ab  None', 'cd  ef  ']
+TFORM 8A TDIM (4,2)
+flat ['ab  None', 'cd  ef']
+shaped [['ab', 'None'], ['cd', 'ef']]
+
+== empty string cell shape (2, 0) crashes in ljust
+Traceback (most recent call last):
+  File "/agent/repos/torchfits/docs/work/audit-notes/src-table-01/proof.py", line 175, in <module>
+    torchfits.table.write(
+  File "/agent/repos/torchfits/src/torchfits/_table/write.py", line 113, in write
+    _write_single_table(
+  File "/agent/repos/torchfits/src/torchfits/_table/write.py", line 174, in _write_single_table
+    data, schema = shape_cells_for_write(data, schema)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/_cell_shape.py", line 412, in shape_cells_for_write
+    flat, tdim = flatten_cells(str(name), value, given)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/_cell_shape.py", line 386, in flatten_cells
+    return flatten_string_cells(name, value, dim)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/_cell_shape.py", line 371, in flatten_string_cells
+    padded = np.char.ljust(padded, width)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/tf-venv/lib/python3.12/site-packages/numpy/_core/strings.py", line 819, in ljust
+    out_dtype = f"{a.dtype.char}{width.max()}"
+                                 ^^^^^^^^^^^
+  File "/tmp/tf-venv/lib/python3.12/site-packages/numpy/_core/_methods.py", line 41, in _amax
+    return umr_maximum(a, axis, None, out, keepdims, initial, where)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: zero-size array to reduction operation maximum which has no identity
+
+== arrow_unnest ignores a sliced child's offset
+logical [[[3, 4], [5, 6]], [[7, 8], [9, 10]]] outer.offset 0 child.offset 1
+unnest [[1, 2, 3, 4], [5, 6, 7, 8]]
+expected [[3, 4, 5, 6], [7, 8, 9, 10]]
+
+DONE

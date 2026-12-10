@@ -1,0 +1,10 @@
+sha256: 9ef001d3eae5b7f1d110373acb3b1b0b584800499bca1d4ece40d584bb8b42e4
+first: """Table mutation coercion helpers and internal normalization."""
+last: # -- public column mutation API --------------------------------------------------
+
+found: append_rows and update_rows of 100000 into an ASCII column TFORM I8 raise ValueError outside [-32768, 32767], while CFITSIO append of that same int32 array reads back [1, 2, 3, 100000].
+found: replace_column of 2**62 into a 1K column with TSCAL 0.5 stores the raw int64 -9223372036854775808 and reads back -4.611686018427388e+18.
+found: update_rows and append_rows of the Python ints [9223372036854775809, 2] on a uint64 column store 9223372036854775808 instead of 9223372036854775809.
+found: A 1J column with TSCAL 0 and TZERO 5 is scaled as (1.0, 5.0), so append_rows of 10 raises RuntimeError: datatype conversion overflow.
+found: insert_column of a (3, 4) uint8 array infers TFORM 4A and raises TypeError: Column 'pix' string dtype is not supported.
+

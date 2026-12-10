@@ -1,0 +1,77 @@
+re-run: the same script printed 1995-10-11 for the name EVENTS and 2020-05-31 for HDU 2, 2000-01-01T00:00:00 for TIMEOFFS and for the split MJD, 1999-12-31T12:00:00 for the split JD, the leap-second and signed-year ValueErrors, and the appended cell [1, -2147483648].
+
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -u /tmp/audit_src_table_05_proof.py
+
+== hdu name: time keywords from the image, rows from the table ==
+hdu 0 EXTNAME None XTENSION None MJDREF None TIMEUNIT None TTYPE1 None
+hdu 1 EXTNAME EVENTS XTENSION IMAGE MJDREF 50000.0 TIMEUNIT d TTYPE1 None
+hdu 2 EXTNAME EVENTS XTENSION BINTABLE MJDREF 59000.0 TIMEUNIT s TTYPE1 TIME
+read_header EVENTS MJDREF 50000.0 TTYPE1 None
+table.read columns ['TIME', 'PHA'] PHA [7] TIME [1.0]
+time by name (TimestampType(timestamp[ns]), ['1995-10-11T00:00:00+00:00']) PHA [7]
+time by index 2 (TimestampType(timestamp[ns, tz=UTC]), ['2020-05-31T00:00:01+00:00'])
+scan by name (TimestampType(timestamp[ns]), ['1995-10-11T00:00:00+00:00'])
+reader by name (TimestampType(timestamp[ns]), ['1995-10-11T00:00:00+00:00'])
+== TIMEOFFS is not added ==
+TIMEOFFS 12.5 TIMEZERO None
+got (TimestampType(timestamp[ns]), ['2000-01-01T00:00:00+00:00'])
+TIMEZERO control (TimestampType(timestamp[ns]), ['2000-01-01T00:00:12.500000+00:00'])
+== MJDREF lost when only MJDREFI is also present ==
+reference (51544, 0.0, 'MJDREFI/MJDREFF')
+header MJDREF 51544.5 MJDREFI 51544 MJDREFF None
+got (TimestampType(timestamp[ns]), ['2000-01-01T00:00:00+00:00'])
+== JDREF lost when only JDREFI is also present ==
+reference (51543, 0.5, 'JDREFI/JDREFF')
+header JDREF 2451545.0 JDREFI 2451544 JDREFF None
+got (TimestampType(timestamp[ns]), ['1999-12-31T12:00:00+00:00'])
+== DATEREF leap second ==
+stored 2016-12-31T23:59:60
+Traceback (most recent call last):
+  File "/tmp/audit_src_table_05_proof.py", line 141, in <module>
+    print("got", stamp(torchfits.table.read(path, time_columns=True)))
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/read.py", line 452, in read
+    return convert_time_columns(table, header, time_columns)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/time_columns.py", line 390, in convert_time_columns
+    arrays[i], fields[i] = _convert_column(pa, arrays[i], name, header)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/time_columns.py", line 330, in _convert_column
+    ref_days, ref_frac, ref_key = _reference_mjd(header)
+                                  ^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/time_columns.py", line 201, in _reference_mjd
+    when = _parse_iso(dateref)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/time_columns.py", line 218, in _parse_iso
+    return _dt.datetime(
+           ^^^^^^^^^^^^^
+ValueError: second must be in 0..59
+== DATEREF signed five-digit year ==
+stored +02000-01-01T12:00:00
+Traceback (most recent call last):
+  File "/tmp/audit_src_table_05_proof.py", line 153, in <module>
+    print("got", stamp(torchfits.table.read(path, time_columns=True)))
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/read.py", line 452, in read
+    return convert_time_columns(table, header, time_columns)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/time_columns.py", line 390, in convert_time_columns
+    arrays[i], fields[i] = _convert_column(pa, arrays[i], name, header)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/time_columns.py", line 330, in _convert_column
+    ref_days, ref_frac, ref_key = _reference_mjd(header)
+                                  ^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/time_columns.py", line 201, in _reference_mjd
+    when = _parse_iso(dateref)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/time_columns.py", line 215, in _parse_iso
+    raise ValueError(f"DATEREF = {text!r} is not an ISO-8601 date")
+ValueError: DATEREF = '+02000-01-01T12:00:00' is not an ISO-8601 date
+== fixed-size integer null element ==
+column null_count 0 value null_count 1
+converted [[ 1. nan]
+ [ 3.  4.]] float64
+/tmp/audit_src_table_05_proof.py:166: RuntimeWarning: Column 'V' has integer FITS format '2J': 1 non-finite value(s) will become undefined. Cast explicitly to silence this warning.
+  torchfits.table.append_rows(path, pa.table({"V": pa.array([[1, None]], type=pa.list_(pa.int32(), 2))}))
+TNULL1 None TFORM1 2J
+read back [[0, 1], [2, 3], [4, 5], [1, -2147483648]]
