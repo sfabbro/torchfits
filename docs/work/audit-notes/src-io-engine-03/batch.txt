@@ -1,0 +1,5 @@
+sha256: 122e414e8abe7503e0f1fa68d57a855cb4d2a88ce10c285864272f62b9282bfc
+first: """Batch FITS image read helpers."""
+last:     return {"num_files": len(file_paths), "existing_files": existing_files}
+
+found: none

@@ -1,0 +1,9 @@
+sha256: 16824f3a050d7aa7aa9a06acbcdccd3d06c242302b77971cb2b42f8822485791
+first: """Write-path normalization helpers for FITS I/O."""
+last:     )
+
+found: uint16 column [0, 1, 32768, 65535] written with schema bzero=0 is stored as the signed codes [-32768, -32767, 0, 32767] while TZERO stays 0, and reads back as those signed codes.
+found: variable-length int8 cells [[-1, 0, 127], [5]] are written as unsigned bytes with TFORM 1PB and no TZERO, and read back as [[255, 0, 127], [5]].
+found: an ASCII table of uint16 [0, 1, 40000] is given binary TFORM I and raises RuntimeError: Failed to create table, while int16 [1, 2, 3] is written as ASCII TFORM I6.
+found: an HDU list of uint16 [[0, 7], [8, 9]] with BLANK=0, written with int_to_float=True, reads the zero pixel back as 0.0 because the stored code is -32768 and BLANK stays 0.
+found: the same uint16 image written as a dict HDU with BLANK=0 and int_to_float=True reads the zero pixel back as 0.0, with stored code -32768 and BLANK left at 0.

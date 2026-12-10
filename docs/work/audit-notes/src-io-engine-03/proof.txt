@@ -1,0 +1,26 @@
+re-run: the same script printed the same stored codes, the same TFORM values, the same RuntimeError, and the same 0.0 blank pixels. The int8 column with bzero=0 and the ASCII int8 column fail on the same two lines.
+
+$ LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python /tmp/tf-proof-src-io-engine-03.py
+workdir /tmp/tf-io3-proof-bebbrz1r
+--- table bzero left at caller value ---
+helper <i2 [-32768, -32767, 0, 32767] {'u': {'bzero': 0, 'format': 'I', 'bscale': 1.0}}
+bzero0 {'TFORM1': 'I', 'TSCAL1': 1.0, 'TZERO1': 0} [-32768, -32767, 0, 32767]
+plain {'TFORM1': 'I', 'TSCAL1': 1.0, 'TZERO1': 32768} [0, 1, 32768, 65535]
+helper-int8 |u1 [0, 127, 128, 255] {'c': {'bzero': 0, 'format': 'B', 'bscale': 1.0}}
+i8bzero0 {'TFORM1': 'B', 'TSCAL1': 1.0, 'TZERO1': 0} [0, 127, 128, 255]
+i8plain {'TFORM1': 'B', 'TSCAL1': 1.0, 'TZERO1': -128} [-128, -1, 0, 127]
+--- vla int8 ---
+helper-vla list |i1 [-1, 0, 127] None
+vlai8 {'TFORM1': '1PB(3)'} [[255, 0, 127], [5]]
+--- ascii tform ---
+helper-ascii-u16 {'a': {'format': 'I', 'bscale': 1.0, 'bzero': 32768}}
+helper-ascii-i8 {'a': {'format': 'B', 'bscale': 1.0, 'bzero': -128}}
+ascii-i16 {'TFORM1': 'I6'} [1, 2, 3]
+ascii-u16 RuntimeError: Failed to create table
+ascii-i8 RuntimeError: Failed to create table
+--- image BLANK left unchanged ---
+helper-image torch.int16 [-32768, -32761, -32760, -32759] BLANK 0 BZERO 32768.0
+helper-dict torch.int16 [-32768, -32761, -32760, -32759] BLANK 0 BZERO 32768.0
+dict-write ('torch.float32', [0.0, 7.000000476837158, 8.0, 9.0])
+hdul-write ('torch.float32', [0.0, 7.000000476837158, 8.0, 9.0])
+stored-blank ('torch.float32', ['nan', 7.0, 8.0, 9.0])
