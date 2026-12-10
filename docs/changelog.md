@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the range-cache checks
 - work: Record the cache identity and scale checks
 - work: Record the ASCII table schema dtype checks
+- work: Record the string pad and compressed-table checks
 
 ## [1.4.0] — 2026-12-06
 
