@@ -1,0 +1,6 @@
+sha256: 124d16cf82cb404557840e925107e09ad91a41fea0195b7af85ed730184eb756
+first: // Implementation of the torch-free FITS primitives declared in fits_core.h.
+last: }  // namespace torchfits
+
+found: A header whose SIMPLE card ends with byte 0xFF, followed by BITPIX=16, NAXIS=1 and NAXIS1=4, makes read_header return keys ITPIX, AXIS, AXIS1 and ND and omit BITPIX, while the pixels stay [1, 2, 3, 4].
+found: The local image [[0, 1], [2, 3]] at a path the kernel resolves through a directory named http: fails when that path is spelled with ://, raising Name of urltype is too long.

@@ -1,0 +1,5 @@
+path	evidence
+src/torchfits/cpp_src/core/core_bindings.cpp	docs/work/audit-notes/src-cpp-core-01/core_bindings.cpp.txt
+src/torchfits/cpp_src/core/core_export.h	docs/work/audit-notes/src-cpp-core-01/core_export.h.txt
+src/torchfits/cpp_src/core/fits_core.cpp	docs/work/audit-notes/src-cpp-core-01/fits_core.cpp.txt
+src/torchfits/cpp_src/core/fits_core.h	docs/work/audit-notes/src-cpp-core-01/fits_core.h.txt

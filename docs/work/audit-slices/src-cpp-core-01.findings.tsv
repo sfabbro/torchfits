@@ -1,0 +1,3 @@
+path	line	class	evidence
+src/torchfits/cpp_src/core/fits_core.cpp	1017	PROVEN	docs/work/audit-notes/src-cpp-core-01/proof-colon-slash.txt
+src/torchfits/cpp_src/core/fits_core.cpp	1343	PROVEN	docs/work/audit-notes/src-cpp-core-01/proof-header-shift.txt

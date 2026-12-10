@@ -1,0 +1,46 @@
+re-run: the same script printed same_file True, read_local [[0, 1], [2, 3]], and the urltype error for the :// spelling.
+
+command:
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python - <<'PY'
+import importlib.util, os, sys
+from pathlib import Path
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+load("torchfits._core", base + "/_core.cpython-312-x86_64-linux-gnu.so")
+load("torchfits._C", base + "/_C.cpython-312-x86_64-linux-gnu.so")
+import numpy as np
+import torchfits
+
+root = Path("/tmp/tf-proof/http:")
+root.mkdir(parents=True, exist_ok=True)
+local = root / "x.fits"
+image = np.arange(4, dtype=np.int16).reshape(2, 2)
+torchfits.write(str(local), image, overwrite=True)
+aliased = "/tmp/tf-proof/http://x.fits"
+print("local", str(local))
+print("exists_local", local.is_file())
+print("exists_aliased", os.path.exists(aliased))
+print("realpath_aliased", os.path.realpath(aliased))
+print("same_file", os.path.realpath(aliased) == str(local.resolve()))
+print("read_local", torchfits.read(str(local)).numpy().tolist())
+try:
+    print("read_aliased", torchfits.read(aliased).numpy().tolist())
+except Exception as exc:
+    print("read_aliased_error", type(exc).__name__, exc)
+PY
+
+output:
+local /tmp/tf-proof/http:/x.fits
+exists_local True
+exists_aliased True
+realpath_aliased /tmp/tf-proof/http:/x.fits
+same_file True
+read_local [[0, 1], [2, 3]]
+read_aliased_error RuntimeError Failed to read FITS file '/tmp/tf-proof/http://x.fits': Could not open FITS file: /tmp/tf-proof/http://x.fits (Name of urltype is too long.; could not parse the input filename: (ffopen); /tmp/tf-proof/http://x.fits)

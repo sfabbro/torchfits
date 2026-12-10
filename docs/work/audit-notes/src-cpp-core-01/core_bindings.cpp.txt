@@ -1,0 +1,5 @@
+sha256: bd2f3583e772e1494732841f1a1690346ce8b38404b0178d21e480ed4ab25683
+first: // nanobind surface for libtorchfits_core, exposed as ``torchfits._core``.
+last: }
+
+found: none
