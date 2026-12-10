@@ -1,0 +1,5 @@
+path	evidence
+src/torchfits/_io_engine/table_api.py	docs/work/audit-notes/src-io-engine-08/table_api.txt
+src/torchfits/_io_engine/table_reader_api.py	docs/work/audit-notes/src-io-engine-08/table_reader_api.txt
+src/torchfits/_io_engine/table_streaming.py	docs/work/audit-notes/src-io-engine-08/table_streaming.txt
+src/torchfits/_io_engine/write_api.py	docs/work/audit-notes/src-io-engine-08/write_api.txt

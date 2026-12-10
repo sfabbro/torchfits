@@ -1,0 +1,7 @@
+sha256: 476fb39bcc4881fc381fae116479cf97101106349bfff79c77c2502ef44eb549
+first: """Streaming FITS table readers."""
+last:                 return
+
+found: A binary-table column TFORM J, TSCAL 1, TZERO 32768, stored int32 [0, 1, -1, 100], makes stream_table(mmap=True) and TableHDURef.iter_rows raise RuntimeError: Scaled columns not supported for mmap, instead of the physical values [32768.0, 32769.0, 32767.0, 32868.0].
+found: A binary-table column TFORM I, TZERO -32768, stored int16 [0, 1, -1, 100], makes that same mmap stream raise RuntimeError: Scaled columns not supported for mmap, instead of [-32768.0, -32767.0, -32769.0, -32668.0].
+found: stream_table and table.scan(backend='torch') on file:///tmp/io08-proof-k4w5sgwg/rows.fits raise FITSFileNotFoundError, while the file exists and torchfits.read of that URL returns [0, 1, 2, 3, 4].

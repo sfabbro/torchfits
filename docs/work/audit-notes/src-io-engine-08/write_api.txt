@@ -1,0 +1,5 @@
+sha256: 2ffddea833916ee6cda20b4098d4c941722f5bc0e3bdea75d5a4bcf7bf366c4e
+first: """FITS write helpers for the torchfits I/O engine."""
+last:     )
+
+found: none

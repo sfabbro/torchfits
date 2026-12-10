@@ -1,0 +1,5 @@
+sha256: f4e55de2deccc1448f7dabb7d1787bc8bdb7f2e7fa6a1987b35ec36a6751fe00
+first: """Persistent table reader (open once, many column/row reads)."""
+last:     return TableReaderHandle(path, hdu=hdu)
+
+found: none
