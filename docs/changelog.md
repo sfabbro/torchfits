@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the string pad and compressed-table checks
 - work: Record the grouping and interop checks
 - work: Record the table-stream mmap and file URL checks
+- work: Record the row update, time, and table-write checks
 
 ## [1.4.0] — 2026-12-06
 
