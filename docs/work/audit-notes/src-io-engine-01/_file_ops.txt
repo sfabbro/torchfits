@@ -1,0 +1,5 @@
+sha256: 8d7fbb436aeb9a77c4a72f1da88caf73464960d121f489e1be0db6ebeac416ec
+first: """Torch-free file helpers shared by the write and HDU-edit paths.
+last:     raise TypeError("compress must be bool or compression algorithm string")
+
+found: delete_hdu on gzipped.fits, whose bytes start with gzip magic 1f 8b, and on link.fits.gz pointing at gzip-compressed real_body.fits, replaces both with plain FITS bytes that start with SIMPLE.

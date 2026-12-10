@@ -1,0 +1,9 @@
+path	evidence
+src/torchfits/_io_engine/__init__.py	docs/work/audit-notes/src-io-engine-01/__init__.txt
+src/torchfits/_io_engine/_file_ops.py	docs/work/audit-notes/src-io-engine-01/_file_ops.txt
+src/torchfits/_io_engine/_hdu_edit.py	docs/work/audit-notes/src-io-engine-01/_hdu_edit.txt
+src/torchfits/_io_engine/_hdu_lookup.py	docs/work/audit-notes/src-io-engine-01/_hdu_lookup.txt
+src/torchfits/_io_engine/_hdu_rewrite.py	docs/work/audit-notes/src-io-engine-01/_hdu_rewrite.txt
+src/torchfits/_io_engine/_hdu_splice.py	docs/work/audit-notes/src-io-engine-01/_hdu_splice.txt
+src/torchfits/_io_engine/_header_edit.py	docs/work/audit-notes/src-io-engine-01/_header_edit.txt
+src/torchfits/_io_engine/_header_space.py	docs/work/audit-notes/src-io-engine-01/_header_space.txt
