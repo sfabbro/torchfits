@@ -1,0 +1,6 @@
+path	line	class	evidence
+src/torchfits/_table/grouping.py	76	PROVEN	docs/work/audit-notes/src-table-04/proof.txt
+src/torchfits/_table/grouping.py	77	PROVEN	docs/work/audit-notes/src-table-04/proof.txt
+src/torchfits/_table/interop.py	186	PROVEN	docs/work/audit-notes/src-table-04/proof.txt
+src/torchfits/_table/interop.py	437	PROVEN	docs/work/audit-notes/src-table-04/proof.txt
+src/torchfits/_table/interop.py	532	PROVEN	docs/work/audit-notes/src-table-04/proof.txt

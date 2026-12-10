@@ -1,0 +1,64 @@
+re-run: the same script printed the same missing path, the local decoy value 42.0, the RecordBatch TypeError, the 4778 and 13626 byte IPC files, and empty in-memory time attrs.
+
+PYTHONUNBUFFERED=1 LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python /tmp/proof_src_table_04.py
+
+
+==== grouping file: URL (one slash) ====
+real flat reads 9.0 from /tmp/proof-src-table-04/obs/flat.fits
+MEMBER_LOCATION file:/tmp/proof-src-table-04/obs/flat.fits
+resolved path /tmp/proof-src-table-04/obs/file:/tmp/proof-src-table-04/obs/flat.fits
+resolved hdu 1
+read resolved ERROR FITSFileNotFoundError FITS file not found: /tmp/proof-src-table-04/obs/file:/tmp/proof-src-table-04/obs/flat.fits
+same file as file:// file:///tmp/proof-src-table-04/obs/flat.fits
+file:// path /tmp/proof-src-table-04/obs/flat.fits hdu 1
+file:// read 9.0
+
+==== grouping file:// non-local host ====
+MEMBER_LOCATION file://not-a-host/tmp/proof-src-table-04/decoy.fits
+resolved path /tmp/proof-src-table-04/decoy.fits
+resolved hdu 1
+read 42.0
+
+==== write_ipc stream compression ====
+compression='zstd' stream=False bytes=2618 has_lz4=False has_zstd=False
+  equals True
+compression='zstd' stream=True bytes=2618 has_lz4=False has_zstd=False
+  equals True
+compression='lz4' stream=False bytes=4778 has_lz4=False has_zstd=False
+  equals True
+compression='lz4' stream=True bytes=4778 has_lz4=False has_zstd=False
+  equals True
+compression='uncompressed' stream=False bytes=13626 has_lz4=False has_zstd=False
+  equals True
+compression='uncompressed' stream=True ERROR ValueError: Invalid value for compression: 'uncompressed'
+compression=None stream=False bytes=4778 has_lz4=False has_zstd=False
+  equals True
+compression=None stream=True bytes=13626 has_lz4=False has_zstd=False
+  equals True
+
+==== write_parquet RecordBatch stream=False ====
+batch rows {'n': [1, 2, 3], 's': ['a', 'b', 'c']}
+Traceback (most recent call last):
+  File "/tmp/proof_src_table_04.py", line 180, in <module>
+    torchfits.table.write_parquet(out, batch, stream=False)
+  File "/agent/repos/torchfits/src/torchfits/_table/interop.py", line 186, in write_parquet
+    table = pa.Table.from_batches(list(data_iter))
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "pyarrow/table.pxi", line 5012, in pyarrow.lib.Table.from_batches
+TypeError: Cannot convert pyarrow.lib.Int64Array to pyarrow.lib.RecordBatch
+write_csv of the same RecordBatch:
+"n","s"
+1,"a"
+2,"b"
+3,"c"
+
+
+==== to_pandas in-memory time scale ====
+arrow fits_timesys b'TT'
+path attrs {'fits_time_scales': {'TIME': 'TT'}}
+memory attrs {}
+path value 2001-01-01 00:00:00
+memory value 2001-01-01 00:00:00
+dtypes datetime64[ns] datetime64[ns]
+
+DONE

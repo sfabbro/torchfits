@@ -1,0 +1,4 @@
+path	evidence
+src/torchfits/_table/grouping.py	docs/work/audit-notes/src-table-04/grouping.txt
+src/torchfits/_table/interop.py	docs/work/audit-notes/src-table-04/interop.txt
+src/torchfits/_table/mutation.py	docs/work/audit-notes/src-table-04/mutation.txt
