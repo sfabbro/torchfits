@@ -1,4 +1,6 @@
 """Local proofs for src-table-01. No network."""
+# The built extension is loaded before torchfits is imported.
+# ruff: noqa: E402
 import importlib.util
 import os
 import sys
