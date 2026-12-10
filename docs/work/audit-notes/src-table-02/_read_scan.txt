@@ -1,0 +1,5 @@
+sha256: 4116eaf5ad5302c153084d8884b0265acf8e1ea9437be06d9f70994be987f1de
+first: """Scan/chunk read bodies for table I/O."""
+last:     return (selected + base_row0).tolist()  # type: ignore[no-any-return]
+
+found: none
