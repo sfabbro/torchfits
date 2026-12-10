@@ -19,6 +19,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Docs
 - architecture: Describe the ASCII-table row read
+- work: Record the compressed-table heap check
+- work: Record the filename parser checks
+- work: Record the native helper slice
+- work: Record the scaled group-image read
+- work: Record the I/O engine read and write checks
+- work: Start the second audit wave
+- work: Record the ASCII and TFORM reads
+- work: Record the table binding and file-handle reads
+- work: Record the table pack and VLA reads
+- work: Record the bindings and fits_rw reads
+- work: Record the fits_detail.h read
+- work: Start the first audit wave
+- work: Record the audit checker commit in the decision log
+- work: Add the full-tree audit checker
 
 ## [1.4.0] — 2026-12-06
 
