@@ -98,3 +98,37 @@ def test_colon_slash_slash_inside_a_local_path_is_not_a_url(tmp_path):
     assert torchfits.read_header(aliased)["NAXIS1"] == 2
     torchfits.update_header(aliased, {"PROBE": 1})
     assert torchfits.read_header(str(root / "x.fits"))["PROBE"] == 1
+def _planted(path, payload=b"ORIGINAL"):
+    with open(path, "wb") as fh:
+        fh.write(payload)
+    return path
+
+
+def test_clobber_of_a_literal_name_deletes_nothing_when_the_create_fails(tmp_path):
+    # create_fits_file unlinked a literal '[' path before CFITSIO's create:
+    # a name longer than 1024 bytes was deleted and the call returned 105.
+    import torchfits._C as cpp
+
+    deep = tmp_path / "[br]"
+    while len(str(deep)) < 1100:
+        deep = deep / ("d" * 200)
+    deep.mkdir(parents=True)
+    long_path = _planted(str(deep / "exists.fits"))
+    with pytest.raises(RuntimeError):
+        cpp.FITSFile("!" + long_path, 1)
+    assert open(long_path, "rb").read() == b"ORIGINAL"
+    assert os.listdir(deep) == ["exists.fits"]
+    # A space between '!' and the literal name is refused, file untouched.
+    short = _planted(str(tmp_path / "[br]" / "short.fits"))
+    with pytest.raises(RuntimeError):
+        cpp.FITSFile("! " + short, 1)
+    assert open(short, "rb").read() == b"ORIGINAL"
+
+
+def test_clobber_of_a_literal_name_replaces_the_file(bracket_dir):
+    import torchfits._C as cpp
+
+    path = _planted(str(bracket_dir / "f.fits"))
+    cpp.write_fits_file("!" + path, [{"data": torch.ones(2, 2)}], True, False)
+    assert torchfits.read(path).tolist() == [[1.0, 1.0], [1.0, 1.0]]
+    assert os.listdir(bracket_dir) == ["f.fits"]

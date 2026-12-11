@@ -174,7 +174,10 @@ void evict_all_cached_readers();
 // this is the only path that throws from here, and it is documented as such.
 // fits_create_file, except that a name needs_literal_disk_name() flags is
 // created with fits_create_diskfile. CFITSIO's leading '!' (replace an existing
-// file) is honoured for those names too, by removing the file first.
+// file) is honoured for those names too: the existing file is moved aside,
+// and removed only once the create has succeeded (put back otherwise), so a
+// name CFITSIO refuses (longer than FLEN_FILENAME - 1) deletes nothing. The
+// literal name follows the '!' directly: "! name" is refused.
 inline int create_fits_file(fitsfile** fptr, const std::string& path) {
     int status = 0;
     *fptr = nullptr;
@@ -182,8 +185,35 @@ inline int create_fits_file(fitsfile** fptr, const std::string& path) {
     const bool clobber = i != std::string::npos && path[i] == '!';
     const std::string name = clobber ? path.substr(i + 1) : path;
     if (needs_literal_disk_name(name)) {
-        if (clobber) ::unlink(name.c_str());  // ENOENT is fine, as in CFITSIO
+        if (clobber && !name.empty() && name.front() == ' ') {
+            ffpmsg("space between '!' and the file name (create_fits_file)");
+            return FILE_NOT_CREATED;
+        }
+        std::string aside;
+        struct stat st {};
+        if (clobber && ::lstat(name.c_str(), &st) == 0 && !S_ISDIR(st.st_mode)) {
+            for (unsigned n = 0; aside.empty() && n < 100; ++n) {
+                const std::string candidate =
+                    name + ".clobber-" + std::to_string(::getpid()) + "-" + std::to_string(n);
+                struct stat taken {};
+                if (::lstat(candidate.c_str(), &taken) != 0 &&
+                    ::rename(name.c_str(), candidate.c_str()) == 0) {
+                    aside = candidate;
+                }
+            }
+            if (aside.empty()) {
+                ffpmsg("could not move the existing file aside (create_fits_file)");
+                return FILE_NOT_CREATED;
+            }
+        }
         fits_create_diskfile(fptr, name.c_str(), &status);
+        if (!aside.empty()) {
+            if (status == 0) {
+                ::unlink(aside.c_str());
+            } else {
+                ::rename(aside.c_str(), name.c_str());
+            }
+        }
     } else {
         fits_create_file(fptr, path.c_str(), &status);
     }

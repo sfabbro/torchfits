@@ -91,3 +91,39 @@ def test_clobber_prefix_is_rejected(tmp_path, monkeypatch, prefix):
         table.write(prefix + "x.fits", {"a": torch.arange(3)})
     assert torchfits.read("x.fits").tolist() == [[1.0, 1.0], [1.0, 1.0]]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["x.fits"]
+
+
+def _hdus(n):
+    return [{"data": torch.ones(2, 2)}, {"data": torch.zeros(3)}][:n]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda p: cpp.write_fits_file(p, _hdus(1), False, False),
+        lambda p: cpp.write_fits_file_compressed_images(p, _hdus(1), False, "RICE_1"),
+        lambda p: cpp.write_fits_table(p, {"A": torch.arange(3)}, {}, False),
+    ],
+)
+def test_bang_prefix_without_overwrite_keeps_the_file(tmp_path, call):
+    # A leading '!' reached CFITSIO, which replaced the file: MARK=old became
+    # MARK=new (or vanished) although overwrite was False.
+    path = str(tmp_path / "f.fits")
+    torchfits.write(path, torch.ones(2), header={"MARK": "old"})
+    with pytest.raises(ValueError, match="starts with '!'"):
+        call("!" + path)
+    assert torchfits.read_header(path)["MARK"] == "old"
+
+
+@pytest.mark.parametrize("prefix", ["!", " ", " ! "])
+def test_clobber_prefix_invalidates_the_written_file(tmp_path, prefix):
+    # The shared metadata of f.fits was keyed under "!f.fits" / " f.fits",
+    # so a write through that spelling left read_num_hdus at the old count
+    # (2 after the file had 1, 1 after it had 2).
+    path = str(tmp_path / "f.fits")
+    cpp.write_fits_file(path, _hdus(2), False, False)
+    assert cpp.read_num_hdus(path) == 2
+    cpp.write_fits_file(prefix + path, _hdus(1), True, False)
+    assert cpp.read_num_hdus(path) == 1
+    cpp.write_fits_file(prefix + path, _hdus(2), True, False)
+    assert cpp.read_num_hdus(path) == 2

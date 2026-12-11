@@ -52,12 +52,42 @@ inline bool needs_literal_disk_name(const std::string& filename) {
             filename.find("://") != std::string::npos);
 }
 
+// Length of CFITSIO's clobber prefix of `filename`: leading whitespace and
+// '!' marks, with whitespace between them ("! !f.fits" -> 3). CFITSIO skips
+// it, so it is not part of the file's name.
+inline size_t clobber_prefix_length(const std::string& filename) {
+    static constexpr const char* kSpace = " \t\n\r\v\f";
+    size_t i = filename.find_first_not_of(kSpace);
+    while (i != std::string::npos && filename[i] == '!') {
+        i = filename.find_first_not_of(kSpace, i + 1);
+    }
+    return i == std::string::npos ? filename.size() : i;
+}
+
+// The name a writer hands CFITSIO's create: with `overwrite`, one '!' and
+// the bare name, so CFITSIO replaces an existing file; without it, the path
+// as given -- and a '!' prefix is refused, because CFITSIO would delete the
+// existing file the caller asked to keep.
+inline std::string clobber_write_name(const std::string& path, bool overwrite) {
+    const size_t name_at = clobber_prefix_length(path);
+    if (overwrite) return "!" + path.substr(name_at);
+    if (path.find('!') < name_at) {
+        throw std::invalid_argument(
+            "Write path '" + path + "' starts with '!': CFITSIO clobber syntax "
+            "replaces an existing file; pass overwrite=True instead.");
+    }
+    return path;
+}
+
 // The local file whose stat identity stands for `filename`, or "" when there
 // is none. A URL (any "scheme://") is fetched by a CFITSIO driver and has no
 // local identity. An extended-syntax name -- "f.fits[1]", or with an output
 // name, "f.fits(out.fits)[1]" -- reads the base file before the first bracket
-// section that has_cfitsio_extended_filename_syntax() detects.
-inline std::string cfitsio_stat_path(const std::string& filename) {
+// section that has_cfitsio_extended_filename_syntax() detects. A clobber
+// prefix ("!", leading spaces) is not part of the name.
+inline std::string cfitsio_stat_path(const std::string& path) {
+    // "!f.fits" and " f.fits" create or open f.fits.
+    const std::string filename = path.substr(clobber_prefix_length(path));
     if (has_url_scheme(filename)) return std::string();
     if (!has_cfitsio_extended_filename_syntax(filename)) return filename;
     const size_t last_slash = filename.find_last_of('/');

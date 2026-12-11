@@ -357,20 +357,14 @@ void write_fits_table(const char* filename, nb::dict tensor_dict, nb::dict heade
     // The payload is converted with the GIL held; creating the file, writing
     // the table data and closing (flushing) it run without it.
     torchfits::check_fits_filename_security(filename ? filename : "");
+    const std::string write_name =
+        torchfits::clobber_write_name(filename ? filename : "", overwrite);
     fitsfile* fptr;
     int status = 0;
 
     {
         nb::gil_scoped_release release;
-        if (overwrite) {
-            std::string path = filename ? filename : "";
-            if (!path.empty() && path[0] != '!') {
-                path = "!" + path;
-            }
-            status = torchfits::create_fits_file(&fptr, path);
-        } else {
-            status = torchfits::create_fits_file(&fptr, filename ? filename : "");
-        }
+        status = torchfits::create_fits_file(&fptr, write_name);
     }
 
     if (status != 0) {
