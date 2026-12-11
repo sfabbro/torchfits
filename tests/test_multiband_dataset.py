@@ -74,6 +74,28 @@ def test_mef_bands_by_extname_and_extver(tmp_path: Path) -> None:
     assert item["mask"].sum() == 2 * (H * W - 1)
 
 
+def test_extver_directory_follows_a_rewritten_file(tmp_path: Path) -> None:
+    """SCI EXTVER 2 moved from HDU 2 (pixel 9) onto HDU 1 and EXTVER 1 onto
+    HDU 2 (pixel 8): the same dataset's sci=("SCI", 2) returned 8 from the
+    directory it scanned before the rewrite; a new dataset returned 9."""
+    path = tmp_path / "swap.fits"
+
+    def write(order: tuple[int, int]) -> None:
+        hdus = [TensorHDU(torch.empty(0))]
+        for ver in order:
+            pixels = torch.full((2, 2), 7.0 + ver)
+            hdus.append(TensorHDU(pixels, {"EXTNAME": "SCI", "EXTVER": ver}))
+        HDUList(hdus).write(str(path), overwrite=True)
+
+    write((1, 2))
+    ds = FitsMultiBandDataset([str(path)], [Band("a", sci=("SCI", 2))])
+    assert float(ds[0]["flux"][0, 0, 0]) == 9.0
+    write((2, 1))
+    assert float(ds[0]["flux"][0, 0, 0]) == 9.0
+    new = FitsMultiBandDataset([str(path)], [Band("a", sci=("SCI", 2))])
+    assert float(new[0]["flux"][0, 0, 0]) == 9.0
+
+
 def test_multi_file_samples(tmp_path: Path) -> None:
     import torchfits
 

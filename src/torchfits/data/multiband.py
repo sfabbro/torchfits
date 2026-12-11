@@ -263,7 +263,8 @@ class FitsMultiBandDataset(Dataset[Any]):
         self.device = device
         self.mmap = mmap
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
-        self._directories: dict[str, dict[tuple[str, int], int]] = {}
+        # path -> (file version, {(EXTNAME, EXTVER): index})
+        self._directories: dict[str, tuple[Any, dict[tuple[str, int], int]]] = {}
 
     @property
     def band_names(self) -> list[str]:
@@ -345,10 +346,14 @@ class FitsMultiBandDataset(Dataset[Any]):
         return source, local
 
     def _directory(self, local: str) -> dict[tuple[str, int], int]:
-        """``{(EXTNAME, EXTVER): index}`` of *local*, scanned once per file."""
+        """``{(EXTNAME, EXTVER): index}`` of *local*, scanned once per file
+        version (a rewrite that moves the extensions is scanned again)."""
+        from torchfits._io_engine.caches import path_version
+
+        version = path_version(local)
         found = self._directories.get(local)
-        if found is not None:
-            return found
+        if found is not None and found[0] == version:
+            return found[1]
         import torchfits
 
         directory: dict[tuple[str, int], int] = {}
@@ -362,7 +367,7 @@ class FitsMultiBandDataset(Dataset[Any]):
             except (TypeError, ValueError):
                 ver = 1
             directory.setdefault((str(name).strip().upper(), ver), index)
-        self._directories[local] = directory
+        self._directories[local] = (version, directory)
         return directory
 
     def _file_directory(
