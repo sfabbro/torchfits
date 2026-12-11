@@ -564,19 +564,26 @@ def test_a_same_second_last_modified_is_not_trusted_after_the_ttl(
         root = tmp_path / ("lm-" + str(kept))
         source = _MemorySource(
             _blob(300_000), etag='W/"w"', last_modified=last_modified
+def test_last_modified_alone_never_pins_cached_ranges(tmp_path):
+    """Same size and the same Last-Modified, with no ETag, counted as the
+    same object: a 100800-byte body switched from a 300x300 primary (OLD at
+    95040) to a 10x10 primary (NEW at 5760) kept the old prefix and took
+    the new tail. Only a strong ETag pins cached ranges."""
+    lm = "Tue, 15 Nov 1994 12:45:26 GMT"
+    old = range_fetch.SourceStat(100800, None, lm)
+    assert not old.same_version(range_fetch.SourceStat(100800, None, lm))
+    v1 = range_fetch.SourceStat(100800, '"v1"', lm)
+    assert v1.same_version(range_fetch.SourceStat(100800, '"v1"', lm))
+    assert not v1.same_version(range_fetch.SourceStat(100800, '"v2"', lm))
+    # A CDN that drops the ETag on a ranged answer pinned to it.
+    assert v1.same_version(range_fetch.SourceStat(100800, None, lm))
+    for etag in (None, 'W/"w"'):
+        source = _MemorySource(_blob(100_800), etag=etag, last_modified=lm)
+        entry = RangeCache(tmp_path / f"lm-{etag is None}", budget=1 << 30).entry(
+            source
         )
-        entry = RangeCache(root, budget=1 << 30).entry(source)
-        entry.open()
-        entry.ensure([(200_000, 210_000)], gap=0)
-        monkeypatch.setattr(range_cache, "range_cache_ttl", lambda: 0.0)
-        # A rewrite within the same second: same size, same validators.
-        source.data = _blob(300_000, seed=9)
-        again = RangeCache(root, budget=1 << 30).entry(source)
-        again.open()
-        assert ((200_000, 210_000) in again.ranges) is kept
-        if not kept:
-            assert again.read(200_000, 100) == source.data[200_000:200_100]
-        monkeypatch.undo()
+        with pytest.raises(range_cache.PartialUnsupported, match="ETag"):
+            entry.open()
 
 
 def test_offline_mode_refuses_pooled_range_requests(server, tmp_path, monkeypatch):

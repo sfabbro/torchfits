@@ -84,11 +84,16 @@ class SourceStat:
     def same_version(self, other: SourceStat) -> bool:
         """True unless *other* proves a different version of the object.
 
-        Sizes must match. A validator present on both sides must match; one
-        missing on either side (a CDN that drops ``ETag`` on ranged answers)
-        is not proof of a change.
+        Sizes must match. A validator present on both sides must match; an
+        ETag missing on one side (a CDN that drops ``ETag`` on ranged
+        answers to an ``If-Range``/``If-Match`` request pinned to it) is not
+        proof of a change. Without an ETag on either side nothing proves
+        the same body: a rewrite can keep the size and the one-second
+        ``Last-Modified``.
         """
         if self.size != other.size:
+            return False
+        if not self.etag and not other.etag:
             return False
         if self.etag and other.etag and self.etag != other.etag:
             return False
