@@ -1,0 +1,43 @@
+re-run: the same script printed after_inverse=normalized for every normalizer, inverse of physical ones as [[8, 8], [8, 8]], the unweighted center [-1, -0.5, 0, 0.5, 1], LogStretch float32 inf, the inverse 7.943e34, ArcsinhStretch -inf, and identical Lupton rows.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python /tmp/probe_src_transforms_03.py
+
+== state round-trip via t.inverse(t(payload)) ==
+ZScaleNormalize: in=physical after_call=normalized after_inverse=normalized flux_restored=True
+RobustNormalize: in=physical after_call=normalized after_inverse=normalized flux_restored=True
+PercentileClipNormalize: in=physical after_call=normalized after_inverse=normalized flux_restored=True
+MinMaxNormalize: in=physical after_call=normalized after_inverse=normalized flux_restored=True
+GlobalScalarNorm: in=physical after_call=normalized after_inverse=normalized flux_restored=True
+SigmaNormalize: in=physical after_call=normalized after_inverse=normalized flux_restored=True
+InterquantileScale: in=physical after_call=normalized after_inverse=normalized flux_restored=True
+== forward() leaves the PHYSICAL label on normalized flux ==
+ZScaleNormalize: state=physical flux00=0 flux01=0.1
+RobustNormalize: state=physical flux00=-1.21408 flux01=-0.944287
+PercentileClipNormalize: state=physical flux00=0 flux01=0.1
+MinMaxNormalize: state=physical flux00=0 flux01=0.1
+GlobalScalarNorm: state=physical flux00=0 flux01=0.1
+SigmaNormalize: state=physical flux00=0 flux01=0.269796
+InterquantileScale: state=physical flux00=-0.523256 flux01=-0.406977
+== inverse() rescales a payload that is still PHYSICAL ==
+forward of [[1,2],[4,8]] -> [[0.125, 0.25], [0.5, 1.0]] state=normalized cached_divisor=[8.0]
+inverse of PHYSICAL ones -> [[8.0, 8.0], [8.0, 8.0]] state=physical
+inverse of STORED ones -> [[8.0, 8.0], [8.0, 8.0]] state=stored
+== weighted InterquantileScale centers on the unweighted median ==
+output [[-1.0, -0.5, 0.0, 0.5, 1.0]]
+offset [20.0] scale [20.0]
+unweighted median [20.0]
+weighted q=0.5 [40.0]
+centered on weighted median [[-2.0, -1.5, -1.0, -0.5, 0.0]]
+== LogStretch float32 overflow and inverse clamp ==
+x=1.000000e+35 forward=12.664834022521973 inverse=7.943310101188795e+34 float64_forward=12.664834166159944
+x=3.500000e+35 forward=inf inverse=nan float64_forward=12.846163935694475
+10**38 in float32 9.999999680285692e+37 10**38.5 3.1622777393197084e+38
+== ArcsinhStretch float32 large negative ==
+a=10 float32 -inf float64 -30.182533879397734
+a=1 zero and small negative [-1.0, 0.0, 1.0]
+== lupton_rgb broadcasts a shorter band ==
+shapes (2, 2) (1, 2) (2, 2) -> (2, 2, 3)
+[[[0.0, 0.2091638147830963, 0.0], [0.0, 0.0, 0.0]], [[0.0, 0.2091638147830963, 0.0], [0.0, 0.0, 0.0]]]
+row0 == row1 True
+== percentile NaN stays NaN and does not move the limits ==
+[0.0, nan, 0.25, 1.0] limits 1.0 9.0

@@ -1,0 +1,7 @@
+sha256: 3774fed18df3e1bb65f9fca82771bc0843fca32ecf0b284d6b430278a6857800
+first: from __future__ import annotations
+last:         )
+
+found: t.inverse(t(Payload(flux=[[0, 1, 2, 10], [4, 5, 6, 7]], state=PHYSICAL))) restores the flux for ZScaleNormalize, RobustNormalize, PercentileClipNormalize, MinMaxNormalize, GlobalScalarNorm, SigmaNormalize, and InterquantileScale, but the state stays normalized, and GlobalScalarNorm(stat="max").inverse on a still-physical tensor of ones after fitting [[1, 2], [4, 8]] returns [[8, 8], [8, 8]] still labeled physical.
+found: forward() of that physical image returns normalized numbers (MinMaxNormalize turns 0 and 1 into 0 and 0.1) while the payload state stays physical.
+found: InterquantileScale(q_low=0.25, q_high=0.75, dim=(-1,), weighted=True, zero_preserving=False) on flux [0, 10, 20, 30, 40] with ivar [1, 1, 1, 1, 8] returns [-1, -0.5, 0, 0.5, 1] by subtracting the unweighted median 20; the weighted 0.5-quantile is 40, and centering on it returns [-2, -1.5, -1, -0.5, 0].
