@@ -1,0 +1,5 @@
+sha256: a121ad0a1feeeba39ff219cd2e91fc02feb271b2b2fdd101a8a488881722512b
+first: # torchfits: fix in drvrfile.c, not (yet) upstream (still present in upstream
+last:  /*--------------------------------------------------------------------------*/
+
+found: none

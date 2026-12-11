@@ -1,0 +1,5 @@
+sha256: 4d16ff807d2ff8af5ecbbcfe89882f2ccbf6dee4f7f2de421d574720fc9055bf
+first: # torchfits: fixes in the IRAF converter (iraffits.c), not (yet) upstream.
+last:  	    }
+
+found: none

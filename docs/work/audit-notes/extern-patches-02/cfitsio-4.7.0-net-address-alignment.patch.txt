@@ -1,0 +1,5 @@
+sha256: d03eb7750173dde4b24540644417c2bc883ac477d2241447cf4b9f6d8f1d30c0
+first: # torchfits: fix in drvrnet.c, not (yet) upstream; report draft in
+last:      /*
+
+found: none

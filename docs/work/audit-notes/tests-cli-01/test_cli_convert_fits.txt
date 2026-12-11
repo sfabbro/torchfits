@@ -1,0 +1,5 @@
+sha256: 688674f56dfd88f576a3f7c5c12b9e7facc7cee537d2032433af8dcc38e5bcfc
+first: """``torchfits convert --to fits``: a FITS table rewrite keeps its metadata.
+last:     assert torchfits.table.read(out).num_rows == 0
+
+found: none

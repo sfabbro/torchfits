@@ -1,0 +1,5 @@
+sha256: 38613b6db94315d014e4ef4be41e7ce46006cd35d7df01606d170c63ab90a5a5
+first: # torchfits: backport of upstream CFITSIO develop commit
+last:      /* test for the important special case where we are reading the whole image */
+
+found: none

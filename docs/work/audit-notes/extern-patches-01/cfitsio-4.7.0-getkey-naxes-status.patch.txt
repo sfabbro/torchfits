@@ -1,0 +1,5 @@
+sha256: 414afb5f4a95d8347abdac633a689738b02095b89960a14ec8f128ba97d6f7f5
+first: # torchfits: fix in getkey.c, not (yet) upstream (still present in upstream
+last:          return(*status = NO_PCOUNT);  /* keyword not PCOUNT */
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 1918b53cf934182442ddc42553732a4306d250512afebe0d7cfeef56ca3f278d
+first: """A nameless table column must look the same to schema and to the readers.
+last:     assert _columns(path) == {"x": [0, 1], "y": [10, 20]}
+
+found: none

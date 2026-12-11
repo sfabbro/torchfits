@@ -1,0 +1,5 @@
+sha256: e12452303cf23cbf91fb6147f967e1aa05a3b4dd6b38cbe9ea9e339c9d5b4e55
+first: # torchfits: fix in imcompress.c and quantize.c, not (yet) upstream.
+last:  	}
+
+found: none

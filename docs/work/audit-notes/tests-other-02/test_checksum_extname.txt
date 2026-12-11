@@ -1,0 +1,5 @@
+sha256: d8e3ed8cd39ea61307cc2d60b7a4518866b8a445ad1215d8dedfd48851bf1fd7
+first: """write_checksums / verify_checksums accept an EXTNAME like the other HDU APIs."""
+last:         torchfits.verify_checksums(mef, hdu=bad)
+
+found: none

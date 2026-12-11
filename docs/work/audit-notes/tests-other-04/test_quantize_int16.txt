@@ -1,0 +1,5 @@
+sha256: 45ecb6b000b9d5f72303beb22bb7815f6efb1c16517b8b67c46a5d7b630550cf
+first: """Robust int16 quantization: correctness + skewed-distribution fidelity."""
+last:     assert not bool(torch.isnan(got_v[:-1]).any())
+
+found: none

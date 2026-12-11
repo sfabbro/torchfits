@@ -1,0 +1,5 @@
+sha256: 108da7d940ed8611fa0553063de44ee4667f9ca9ebeebc544e15d284626de209
+first: """Many-HDU files: reaching HDU n must not cost a walk over the n-1 before it.
+last:     assert all(hdu == value for hdu, value in results)
+
+found: none

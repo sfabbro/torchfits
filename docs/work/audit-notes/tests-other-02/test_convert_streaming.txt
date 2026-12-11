@@ -1,0 +1,5 @@
+sha256: bf1b9ef2ed7b871d2e2fc45d59e7f2bc4b2dc067d2873fee556fe45d035aea24
+first: """``convert --columns/--where`` streams non-FITS output."""
+last:     assert main(["convert", str(catalog), str(out), "-e", "7", "-w", "RA > 1"]) == 2
+
+found: none

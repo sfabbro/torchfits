@@ -1,0 +1,5 @@
+sha256: 61d68289f5620ddf5637b6f73ea688b07ce749d2ee23815d941bda7151852bf5
+first: """A corrupt VLA table read through ``torchfits.read`` reports the corruption.
+last:     assert [len(v) for v in out["V"]] == [1, 2, 3]
+
+found: none

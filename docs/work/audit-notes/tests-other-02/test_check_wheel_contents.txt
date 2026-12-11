@@ -1,0 +1,5 @@
+sha256: 746f951a62cd852491a54e183669a10dab45674bb526757b37a6e8d69075a998
+first: """`scripts/check_wheel_contents.py` must accept a real Linux wheel.
+last:     assert "uncompressed size" in report
+
+found: none

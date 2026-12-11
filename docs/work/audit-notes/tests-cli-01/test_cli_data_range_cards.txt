@@ -1,0 +1,5 @@
+sha256: 0a82b0d4306c5da93602b909562f8dcd48084a7b827fcfa8d7fe25b90442a0ca
+first: """``arith`` and ``cutout`` drop stale DATAMIN/DATAMAX (as ``transform`` does)."""
+last:     _assert_range_dropped(out)
+
+found: none

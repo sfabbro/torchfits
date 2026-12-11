@@ -1,0 +1,5 @@
+sha256: a25a28358788383631cd8c37bcaf810821f43ce0db027a7d7800d1cb20328578
+first: """Writing through a closed native FITS handle raises instead of crashing.
+last:     f.close()
+
+found: none

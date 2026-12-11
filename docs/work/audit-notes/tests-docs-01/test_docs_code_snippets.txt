@@ -1,0 +1,5 @@
+sha256: a518d6d66df69a30124ae851097d8632441d0f1ccc3b32fb369664b4d604b773
+first: """Automated testing for code snippets embedded in documentation markdown files."""
+last:     assert torch.isfinite(out).all()
+
+found: none

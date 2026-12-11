@@ -1,0 +1,5 @@
+sha256: 51b2060b05dd4500796297d09d72fb63976d9183baab1aca773f4be87255ff50
+first: """``convert --to png`` row order: FITS row 0 is the bottom of the image.
+last:     assert sum(rows[0]) > sum(rows[-1])
+
+found: none

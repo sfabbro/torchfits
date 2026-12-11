@@ -1,0 +1,5 @@
+sha256: 6a08c97aaf23d04e7fc4eab3511cb87f5838e3db718bc2dc6d17880e385c6a2f
+first: # torchfits: fix in fits_hcompress.c, not (yet) upstream; report draft in
+last:  		bitcount += bits_to_go2;
+
+found: none

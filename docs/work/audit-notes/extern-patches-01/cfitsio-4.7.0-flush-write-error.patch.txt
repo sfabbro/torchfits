@@ -1,0 +1,5 @@
+sha256: 9c8f7bb66fb9935cb282b703d22c4328c830be37c5ef7c38ec2e2ac138ff2fdf
+first: # torchfits: fix in buffers.c, not (yet) upstream (still present in upstream
+last:  }
+
+found: none

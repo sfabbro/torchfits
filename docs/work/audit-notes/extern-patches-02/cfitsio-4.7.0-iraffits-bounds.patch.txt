@@ -1,0 +1,5 @@
+sha256: 7f6e57c6f59da3c1bd3b26734b6cfaf071491d93aff572763138c6630d7a38b6
+first: # torchfits: backport of upstream CFITSIO develop commits (iraffits.c)
+last:      return (newpixname);
+
+found: none

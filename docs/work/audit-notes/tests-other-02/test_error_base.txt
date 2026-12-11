@@ -1,0 +1,5 @@
+sha256: 02c1ac2bd4485c940e190217e4527f7bc96e669eba73ceea6bb786111b652914
+first: """Every torchfits exception shares ``torchfits.TorchFitsError`` as a base.
+last:         torchfits.read(str(bad))
+
+found: none

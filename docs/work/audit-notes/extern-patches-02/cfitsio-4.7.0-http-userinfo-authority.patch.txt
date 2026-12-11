@@ -1,0 +1,5 @@
+sha256: 1e93838287171d9850b5374b5d8c07acaaba4d279e420c84428b962f16df0f2e
+first: # torchfits: fix in drvrnet.c, not (yet) upstream; report draft in
+last:      thost = urlcopy;
+
+found: none

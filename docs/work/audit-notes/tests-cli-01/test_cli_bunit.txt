@@ -1,0 +1,5 @@
+sha256: b75fc42f521efa0b8e28ad8df40e097c2a9681bfc62b9836f4aef96f23918da4
+first: """Conservative BUNIT handling (no unit algebra) in ``arith`` and ``transform``."""
+last:     assert torchfits.read_header(str(out), 0)["OBJECT"] == "M31"
+
+found: none

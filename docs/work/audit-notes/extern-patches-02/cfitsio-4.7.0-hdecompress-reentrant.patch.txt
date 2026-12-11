@@ -1,0 +1,5 @@
+sha256: f099a444c8f16264942d6fa7689df20217dac0ea1574eaf3d0a5380d292cd7e6
+first: # torchfits: fix in fits_hdecompress.c, not (yet) upstream (still present in
+last:  }
+
+found: none

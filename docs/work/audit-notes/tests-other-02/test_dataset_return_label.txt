@@ -1,0 +1,5 @@
+sha256: 220c8bb1ab94813621b1b5493e014eaa7c85763b152b7a603d0eacd9af2cdf6e
+first: """return_label= on the map-style datasets that always pair a label.
+last:         FitsTableDataset(tab, labels=[1, 2, 3], return_label=False)
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 136ddc49414c5c06e34eee5778ab7dd2dd61784f3f74328fcf93d246aab9611c
+first: # torchfits: fix in imcompress.c, not (yet) upstream (still present in
+last:             ffpmsg("numerical overflow in imcomp_get_compressed_image_par");
+
+found: none

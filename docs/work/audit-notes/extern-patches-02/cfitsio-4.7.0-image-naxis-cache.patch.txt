@@ -1,0 +1,5 @@
+sha256: 0bb5e1ecad4a50f65188ae693c6fc28d00f3a6c5ed593a493018edcb8668d45f
+first: # torchfits: fix in fitscore.c, not (yet) upstream.
+last:         minus any trailing blank keywords just before the END keyword.
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 49c8e99cf8c6e3fae059f8a394a2c17a6713f63f1dc8ef3b9fc2d50c4cc093f4
+first: # torchfits: build change in fitsio.h and fitsio2.h, not (yet) upstream; report draft in
+last:  /*   it is useful to identify certain specific types of machines   */
+
+found: none

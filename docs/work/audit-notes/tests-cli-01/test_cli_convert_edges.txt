@@ -1,0 +1,5 @@
+sha256: 01cca169c19958b6b78ad1c67f31fb5a88f6be847bc120e5ab58494cbbf0b4ee
+first: """``convert`` edges: honest failures and no silently ignored recipe flags.
+last:         assert not out.exists()
+
+found: none

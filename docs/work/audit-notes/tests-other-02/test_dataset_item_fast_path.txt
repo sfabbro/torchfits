@@ -1,0 +1,5 @@
+sha256: 927954320dc0d3c7493a577f1945404cd61cfd12ccec59eb53e24fd4ffc2eace
+first: """Per-item overhead cuts in the image datasets return the same items.
+last:     assert [t[0, 0, 0].item() for t in warm] == [3.0, 0.0, 9.0, 3.0]
+
+found: none

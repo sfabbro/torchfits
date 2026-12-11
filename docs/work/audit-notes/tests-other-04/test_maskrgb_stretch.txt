@@ -1,0 +1,5 @@
+sha256: 2aaef398ad801fbcf2628aecdcca8570eae1bfaaf14bbe140a7d5d6942b2b509
+first: """Delta-method IVAR and dtype-contract pins for the nonlinear stretches.
+last:         assert torch.allclose(out["ivar"], 1.0 / slope.pow(2), rtol=1e-12)
+
+found: none

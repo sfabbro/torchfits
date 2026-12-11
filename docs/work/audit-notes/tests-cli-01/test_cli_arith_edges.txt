@@ -1,0 +1,5 @@
+sha256: c256f83e62e5541c0446e8fb3bba66b60ccaa99fd9ff0a5310578429091df4c5
+first: """``arith`` evaluation edges: integer saturation must not wrap, fractions warn.
+last:     assert not out.exists()
+
+found: none

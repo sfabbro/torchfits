@@ -306,8 +306,6 @@ After `VOSPACE_CERTFILE` changes from `old-cert` to `new-cert`, `_client()` must
 
 `root-01` was read and has no defect. The repo configs name paths and commands that exist.
 
-## What this list does not cover
-
 ## 31. Two dataset rows in the data API page
 
 `docs/api-data.md` says `FitsMultiBandDataset` `mmap` defaults to `"auto"`. The constructor default is `True`. Change the table to `True`.
@@ -338,4 +336,12 @@ The `-o` row calls that flag an alias of a positional OUTPUT on `setkey`. `setke
 
 `tests-vendor-01` and `tests-cfitsio-01` were read and have no defect. The vendor tests match `extern/vendor.sh`. Integer tiles, `ZDITHER0`, and quantization agree with the written values.
 
-`examples-01` was read and has no defect. The scripts that check a number exited 0. The remaining test slices, the other docs, `examples-02`, the scripts, and the patch files are not recorded yet. Do not treat this file as the whole tree.
+## 35. The patched status code
+
+`extern/patches/UPSTREAM.md` says a failed open returns `BAD_NAXES` (212). `fitsio.h` defines `BAD_NAXIS` as 212 and `BAD_NAXES` as 213. The patch returns `BAD_NAXES`. Change the parenthetical to 213.
+
+`tests-other-02`, `tests-other-04`, `tests-cli-01`, `tests-docs-01`, and `extern-patches-02` were read and have no defect. The CLI arith tests do not expect `9007199254740993 - 9007199254740992` to be 0. The second patch set applies.
+
+## What this list does not cover
+
+`examples-01` was read and has no defect. The scripts that check a number exited 0. The remaining test slices, the other docs, `examples-02`, and the scripts are not recorded yet. Do not treat this file as the whole tree.

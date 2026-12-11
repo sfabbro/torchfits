@@ -1,0 +1,5 @@
+sha256: f8aa7f49d1a540c9bb9d7e7cd2bf110dabcdbc8c9292d4f3cf4d460ec311406b
+first: """Unit tests for scripts/check_duplicate_cpp.py (no compiler needed).
+last:     assert text.count("{") == text.count("}")
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 12cc3fdf4a48f2360b034f65afa4df5491d395f24bcd8dc0b6411820c48d3d8a
+first: """The shared read cache's raw-descriptor memo is bounded by TORCHFITS_MAX_CACHED_FDS.
+last:     assert result.stdout.strip().splitlines()[-1] == "a,d"
+
+found: none

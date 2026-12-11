@@ -1,0 +1,5 @@
+sha256: 0bf2926e701aff944a0eac28e4e2afec7a2555bee7cc072d3fb0395770596ff2
+first: from __future__ import annotations
+last:     assert "no input paths" in empty.stderr
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 878238af04ad909775abd4970216ee215b9935c093e6bbda23ac7160e5ca87bf
+first: """The native -> torch/numpy boundary (DLPack capsules and buffer views).
+last:     assert rss_mb() - base < 256
+
+found: none

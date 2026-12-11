@@ -1,0 +1,5 @@
+sha256: 063eb9273b4c8336800718ed1b9b0768b50a8363bd30c6282562e29eb9afddf9
+first: # torchfits: fix in quantize.c, not (yet) upstream; report draft in
+last:              else
+
+found: none

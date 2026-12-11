@@ -1,0 +1,35 @@
+re-run: the vendored fitsio.h defines BAD_NAXIS as 212 and BAD_NAXES as 213. UPSTREAM.md line 1020 says BAD_NAXES (212). The patch assigns BAD_NAXES.
+
+command: python3 -c "from pathlib import Path; p=Path('/tmp/cfitsio-470-pristine/cfitsio-cfitsio-4.7.0/fitsio.h');
+[print(ln) for ln in p.read_text().splitlines() if ln.startswith(('#define BAD_NAXIS ', '#define BAD_NAXES '))]"
+
+output:
+#define BAD_NAXIS         212  /* illegal NAXIS keyword value */
+#define BAD_NAXES         213  /* illegal NAXISn keyword value */
+
+The tarball /tmp/cfitsio-4.7.0.tar.gz sha256 is f281ca292407d8682e83a37ea68fce6e1383d2449d923647ea62fa0570c59aee, the cfitsio_sha256 in extern/VERSIONS.txt. The header above is from that extract.
+
+extern/patches/UPSTREAM.md:1020:
+- patched: `fits_open_file` fails with `BAD_NAXES` (212).
+
+cfitsio-4.7.0-getkey-naxes-status.patch assigns BAD_NAXES, and ffbinit returns that status:
+     else if (*status == NOT_POS_INT)
+-        return(*status == BAD_NAXES); /* bad NAXIS1 value */
++        return(*status = BAD_NAXES); /* bad NAXIS1 value */
+ 
+     if (ffgtknjj(fptr, 5, "NAXIS2", nrows, status) == BAD_ORDER) /* 5th key */
+         return(*status = NO_NAXES);  /* keyword not NAXIS2 */
+     else if (*status == NOT_POS_INT)
+-        return(*status == BAD_NAXES); /* bad NAXIS2 value */
++        return(*status = BAD_NAXES); /* bad NAXIS2 value */
+
+fitscore.c:5018
+    /* get table parameters and test that the header is valid: */
+    if (ffgttb(fptr, &rowlen, &nrows, &pcount, &tfield, status) > 0)
+       return(*status);
+
+getkey.c:3380 the NAXIS keyword path already assigns BAD_NAXIS
+    if (fftkyn(fptr, 3, "NAXIS", "2", status) == BAD_ORDER) /* 3rd keyword */
+        return(*status = NO_NAXIS);  /* keyword not NAXIS */
+    else if (*status == NOT_POS_INT)
+        return(*status = BAD_NAXIS); /* value != 2 */

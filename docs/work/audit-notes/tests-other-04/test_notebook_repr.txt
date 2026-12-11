@@ -1,0 +1,5 @@
+sha256: 366e5a20817dd50e79ed0f69543e28c91cd06b3d69045e23038beddac69b998f
+first: """Concise reprs for HDUList, HDUs, tables and headers.
+last:     assert dict(header)["KEY99"] == 99
+
+found: none

@@ -1,0 +1,5 @@
+sha256: e82682fdced1d14f56c09e52b092ba52ed560ae408098a248b1b8abbe7a51507
+first: # torchfits: fix in drvrmem.c, not (yet) upstream (still present in upstream
+last:  }
+
+found: none

@@ -1,0 +1,5 @@
+sha256: dfd6f9ccaedefb6c50cfa3da73370d682d3ac6cd4a1488028f172764f193300c
+first: # torchfits: backport of upstream CFITSIO develop commit
+last:      fits_create_img(newptr, bitpix, naxis, naxes, status);
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 2b47381a910d788b2bf46d1493ebdbd2019ff7e0129e4de245c49d81d28d97a2
+first: """``torchfits convert --to fits`` streams fixed-width tables chunk by chunk.
+last:     assert torchfits.table.read(str(out)).to_pydict() == {"a": [0, 1, 2]}
+
+found: none

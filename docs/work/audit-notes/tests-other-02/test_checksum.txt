@@ -1,0 +1,5 @@
+sha256: 36f472cb048706897efe51c34cc7edcee00918b8efe26d0d76ad9199415954f1
+first: from __future__ import annotations
+last:     assert torchfits.verify_checksums(str(path), 0)["ok"]
+
+found: none
