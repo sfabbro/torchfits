@@ -43,7 +43,7 @@ torchfits.table.write(
 | Many cutouts of one file | `open_subset_reader()` | `read_subset()` in a loop | harness: "Repeated cutouts (50x 100x100)" |
 | A table that fits in memory | `table.read()` (Arrow) / `table.read_torch()` | `scan()` | harness: table `read_full` cases |
 | Some columns or rows | `columns=`, `row_slice=` / `rows=`, `where=` | reading all, then selecting | harness: `projection`, `row_slice`, `predicate_filter` cases |
-| A table larger than memory | `table.scan()` / `scan_torch()` | `read()` | [Scale limits](compatibility.md#scale-limits): 7.2 GB table at 0.2-0.3 GB RSS |
+| A table larger than memory | `table.scan()` / `scan_torch()` | `read()` | [Scale limits](compatibility.md#scale-limits) |
 | A catalog for shuffled training | `FitsTableDataset` (eager), `lazy=True` past RAM | a per-row `read()` | [Lazy mode](api-data.md#lazy-mode) table |
 | One cutout or header of a big remote file | the same calls on the URL (partial reads) | `stage()` / a download | harness: `http_cutout_rice_cold`, `http_header_cold`, `http_table_rows_cold` |
 | A remote working set read every epoch | `stage()` or `make_loader(..., stage=True)` | partial reads per item | harness: `http_loader_epoch_cold` / `_warm`, `http_small_files_cold` |
@@ -111,14 +111,14 @@ window = torchfits.table.read(
 bright = torchfits.table.read("catalog.fits", where="MAG < 15")
 ```
 
-**`where=` memory.** A filtered `read_torch` scans one ~64 MB row window at
-a time and keeps only the matching rows: `where=` over a 2.1 GB column
-peaks at 0.26 GB RSS ([Scale limits](compatibility.md#scale-limits)).
+**`where=` memory.** A filtered `read_torch` scans one row window at a time
+and keeps only the matching rows. The window is 64 MiB of rows, clamped to
+65,536-4,194,304 rows, so a 1-byte column of 2.1 billion rows is scanned
+4 MiB at a time ([Scale limits](compatibility.md#scale-limits)).
 
 **read or scan.** `table.read()` / `read_torch()` build the whole result;
 `table.scan()` / `scan_torch()` yield one batch at a time and hold one batch
-in memory, which is what a table larger than RAM needs: a full scan of a
-7.2 GB table runs at 0.2-0.3 GB RSS
+in memory, which is what a table larger than RAM needs
 ([Scale limits](compatibility.md#scale-limits)). `table.writer()` is the
 same on the write side.
 
@@ -139,8 +139,8 @@ copies.
 and serves rows from memory; `num_workers=0` is usually fastest for it,
 with `fits_collate_fn` to build batches
 ([`FitsTableDataset`](api-data.md#fitstabledataset)). `lazy=True` holds
-`cache_blocks x block_rows` rows per process: about 9 MB instead of
-89-162 MB on a 2M-row table, near eager speed for sequential or windowed
+`cache_blocks x block_rows` rows per process instead of the whole table,
+near eager speed for sequential or windowed
 access and slower for uniformly random access
 ([Lazy mode](api-data.md#lazy-mode)). Raise `block_rows` for windowed
 shuffles.
@@ -205,15 +205,13 @@ staged = torchfits.stage(urls, workers=16, pin=True)
 **Decode once.** For compressed inputs read for many epochs, keep a decoded
 copy in the cache: `stage(..., decode="blocks")` or
 `cache_layout="blocks"` on the image datasets. Warm epochs then skip tile
-decompression and read at about the speed of an in-memory list of tensors
-([Decoded cache layouts](api-remote.md#decoded-cache-layouts)).
+decompression ([Decoded cache layouts](api-remote.md#decoded-cache-layouts)).
 
 ## Writes
 
 - **Large outputs.** `torchfits.image.writer()` and `table.writer()` write
-  one section or batch at a time; memory stays at one batch (a streaming
-  table write across 2^31 rows peaks at 0.3 GB RSS,
-  [Scale limits](compatibility.md#scale-limits)).
+  one section or batch at a time; memory stays at one batch
+  ([Scale limits](compatibility.md#scale-limits)).
 - **Compression** encodes tiles on all cores, like reads.
 - **Threads.** Writes release the GIL for CFITSIO's work, so threads
   writing separate files run in parallel

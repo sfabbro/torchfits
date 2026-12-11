@@ -122,6 +122,9 @@ def mock_fits_workspace(tmp_path_factory: pytest.TempPathFactory) -> Path:
         )
 
     torchfits.table.write(str(ws / "huge_catalog.fits"), catalog, overwrite=True)
+    torchfits.table.write_parquet(
+        str(ws / "huge_catalog.parquet"), str(ws / "huge_catalog.fits")
+    )
 
     return ws
 

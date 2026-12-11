@@ -247,7 +247,6 @@ with torchfits.table.writer("bright.fits", extname="BRIGHT", overwrite=True) as 
         w.write(batch)
 
 # Parquet -> FITS without loading the Parquet file
-torchfits.table.write_parquet("huge_catalog.parquet", "huge_catalog.fits")
 batches = pq.ParquetFile("huge_catalog.parquet").iter_batches(batch_size=100_000)
 torchfits.table.write("from_parquet.fits", batches, overwrite=True)
 ```
