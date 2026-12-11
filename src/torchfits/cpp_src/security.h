@@ -14,11 +14,14 @@ namespace torchfits {
 // CFITSIO's own parser does read the first '[' anywhere as a filter, so names
 // this rejects must reach CFITSIO through the *_diskfile entry points (see
 // needs_literal_disk_name).
+// Trailing whitespace after the ']' is ignored, as CFITSIO ignores it
+// ("f.fits[1] " opens HDU 1 of f.fits).
 inline bool has_cfitsio_extended_filename_syntax(const std::string& filename) {
-    if (filename.empty() || filename.back() != ']') return false;
-    const size_t last_slash = filename.find_last_of('/');
+    const size_t end = filename.find_last_not_of(" \t\n\r\v\f");
+    if (end == std::string::npos || filename[end] != ']') return false;
+    const size_t last_slash = filename.find_last_of('/', end);
     const size_t search_start = (last_slash == std::string::npos) ? 0 : last_slash + 1;
-    return filename.find('[', search_start) != std::string::npos;
+    return filename.find('[', search_start) < end;
 }
 
 // True when `filename` starts with a URL scheme ("file://", "https://",

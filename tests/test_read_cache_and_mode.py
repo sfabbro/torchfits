@@ -143,3 +143,23 @@ def test_cli_http_box_cutout_falls_back_to_one_download(tmp_path, monkeypatch):
     assert main(["cutout", url, "-e", "1", "--box", "0,0,3,2", "-o", str(out)]) == 0
     assert downloads == [url]
     assert torch.equal(torchfits.read(str(out)), image[0:2, 0:3])
+
+
+def test_filter_with_trailing_space_opens_the_extension(tmp_path):
+    # A trailing space hid the "[1]" filter: path + "[1] " went to CFITSIO
+    # as a literal file name and failed to open, while path + "[1]" read
+    # PROBE = 'EXT'.
+    path = str(tmp_path / "mef.fits")
+    torchfits.write(
+        path,
+        torchfits.HDUList(
+            [
+                torchfits.TensorHDU(torch.zeros(2), header={"PROBE": "PRI"}),
+                torchfits.TensorHDU(torch.ones(3), header={"PROBE": "EXT"}),
+            ]
+        ),
+    )
+    assert C.read_keys(path + "[1]", 0, ["PROBE"]) == {"PROBE": "EXT"}
+    assert C.read_keys(path + "[1] ", 0, ["PROBE"]) == {"PROBE": "EXT"}
+    assert torchfits.read(path + "[1] ").tolist() == [1.0, 1.0, 1.0]
+    assert torchfits.read_header(path + "[1] ")["PROBE"] == "EXT"
