@@ -187,3 +187,20 @@ def test_to_astropy_path_takes_decode_errors(latin1):
         torchfits.to_astropy(latin1)
     tbl = torchfits.to_astropy(latin1, decode_errors="replace")
     assert tbl["S"][0] == "caf�XX"
+
+
+def test_nul_padded_cells_trim_their_blanks_on_every_encoding(tmp_path):
+    # 'ab ' + NUL read as 'ab ' (and two blanks + NULs as '  ') on the ascii /
+    # utf-8 path, so where S == 'ab' and S == '' matched nothing, while latin1
+    # read 'ab' and ''.
+    path = str(tmp_path / "nul.fits")
+    T.write(path, {"S": np.array(["AAAA", "BBBB", "CCCC", "wxyz"])})
+    raw = open(path, "rb").read()
+    for old, new in ((b"AAAA", b"ab \0"), (b"BBBB", b"c\0\0\0"), (b"CCCC", b"  \0\0")):
+        raw = raw.replace(old, new, 1)
+    open(path, "wb").write(raw)
+    want = ["ab", "c", "", "wxyz"]
+    for encoding in ("ascii", "utf-8", "latin1"):
+        assert T.read(path, encoding=encoding).column("S").to_pylist() == want
+    assert T.read(path, where="S == 'ab'").column("S").to_pylist() == ["ab"]
+    assert T.read(path, where="S == ''").column("S").to_pylist() == [""]

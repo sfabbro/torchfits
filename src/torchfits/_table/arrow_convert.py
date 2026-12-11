@@ -335,7 +335,9 @@ def _decode_uint8_matrix_to_arrow(
             import pyarrow.compute as pc
 
             out = pc.cast(_pa_array(pa, byte_view), pa.string())
-            if np.any(arr[:, -1] == 32):
+            # A NUL-padded cell can hide blanks before its NULs ('ab \0').
+            last = arr[:, -1]
+            if np.any((last == 32) | (last == 0)):
                 out = pc.utf8_rtrim(out, characters=" \x00")
             return out
         except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError):
