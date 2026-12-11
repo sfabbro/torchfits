@@ -382,6 +382,32 @@ def _strip_compression_cards(header: Header) -> Header:
     return preserved
 
 
+# Cards that describe how the original pixels were stored (scaling, null
+# code, value range, checksums), stale once the data is replaced.
+_STORAGE_CARDS = (
+    "BSCALE",
+    "BZERO",
+    "BLANK",
+    "DATAMIN",
+    "DATAMAX",
+    "DATASUM",
+    "CHECKSUM",
+)
+
+
+def without_storage_cards(header: Any) -> Header:
+    """Copy of *header* without its storage and CompImage cards.
+
+    For a header kept over new data: e.g. an unsigned-convention BZERO=32768
+    replayed over different pixels makes every reader misinterpret them.
+    """
+    preserved = Header(header)
+    for key in _STORAGE_CARDS:
+        if key in preserved:
+            del preserved[key]
+    return _strip_compression_cards(preserved)
+
+
 def _reject_64bit_integer_tile_compression(data: Any, algorithm: str, idx: int) -> None:
     """CFITSIO has no tile codec for BITPIX=64: it fails mid-write with a bare
     "error compressing image" (status 413). Say what is wrong up front."""
@@ -717,19 +743,7 @@ def replace_hdu(
         # payload's storage: replaying e.g. an unsigned-convention BZERO=32768
         # over different data makes every reader misinterpret the new bytes,
         # so they are dropped and the writer emits canonical keywords.
-        preserved = Header(headers[target])
-        for stale_key in (
-            "BSCALE",
-            "BZERO",
-            "BLANK",
-            "DATAMIN",
-            "DATAMAX",
-            "DATASUM",
-            "CHECKSUM",
-        ):
-            if stale_key in preserved:
-                del preserved[stale_key]
-        preserved = _strip_compression_cards(preserved)
+        preserved = without_storage_cards(headers[target])
         if isinstance(new_hdu, TensorHDU):
             new_hdu._header = preserved
         else:

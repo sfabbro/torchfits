@@ -217,6 +217,7 @@ def _cutout_one(
             "cutout needs a CFITSIO section "
             "(e.g. image.fits[10:100,20:200]) or --box x1,y1,x2,y2"
         )
+    from torchfits._io_engine._hdu_rewrite import without_storage_cards
     from torchfits._native_arrays import is_floating, numpy_export
 
     try:
@@ -238,10 +239,9 @@ def _cutout_one(
         drop_data_range_cards(header)
         if is_floating(pixels):
             # The pixels are physical values: the source scale would apply
-            # to them a second time when the cutout is read.
-            for key in ("BSCALE", "BZERO"):
-                if key in header:
-                    del header[key]
+            # to them a second time when the cutout is read, and BLANK and
+            # the checksums describe the source's stored bytes.
+            header = without_storage_cards(header)
         torchfits.io.write(output_path, pixels, header=header, overwrite=True)
     except UsageError:
         raise
