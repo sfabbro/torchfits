@@ -41,9 +41,14 @@ def _file_hdus(path: str, n_headers: int) -> List[Tuple[int, int, int, bytes]]:
 
 
 def _extname_matches(header: Any, name: str) -> bool:
-    """EXTNAME lookup as read() does it: trimmed and case-insensitive."""
-    extname = header.get("EXTNAME")
-    return extname is not None and str(extname).strip().upper() == name.strip().upper()
+    """Name lookup as read() does it (CFITSIO fits_movnam_hdu): EXTNAME or
+    HDUNAME, trimmed and case-insensitive."""
+    wanted = name.strip().upper()
+    for keyword in ("EXTNAME", "HDUNAME"):
+        value = header.get(keyword)
+        if value is not None and str(value).strip().upper() == wanted:
+            return True
+    return False
 
 
 def _resolve_target(path: str, headers: List[Header], hdu: Union[int, str]) -> int:

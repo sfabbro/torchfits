@@ -92,6 +92,28 @@ def test_round_trip_with_read_subset_and_extname(tmp_path):
     assert changed and max(changed) - min(changed) < 5 * 50 * 4
 
 
+def test_a_name_resolves_to_the_hdu_read_finds(tmp_path):
+    # read() matches EXTNAME or HDUNAME per HDU (CFITSIO's rule) and finds
+    # HDU 1; write_subset matched EXTNAME only and updated HDU 2.
+    path = tmp_path / "names.fits"
+    torchfits.write(
+        path,
+        HDUList(
+            [
+                TensorHDU(torch.zeros(2, 2)),
+                TensorHDU(torch.full((4, 4), 2.0), header={"HDUNAME": "SCI"}),
+                TensorHDU(torch.full((4, 4), 3.0), header={"EXTNAME": "SCI"}),
+            ]
+        ),
+    )
+    torchfits.write_subset(path, torch.full((2, 2), 9.0), (0, 0), hdu="SCI")
+    assert torchfits.read_subset(str(path), "SCI", 0, 0, 2, 2).tolist() == [
+        [9.0, 9.0],
+        [9.0, 9.0],
+    ]
+    assert torchfits.read(str(path), hdu=2)[0, 0] == 3.0
+
+
 def test_lower_rank_block_and_numpy_input(tmp_path):
     path = tmp_path / "cube.fits"
     torchfits.write(path, torch.zeros(4, 6, 6, dtype=torch.int32))
