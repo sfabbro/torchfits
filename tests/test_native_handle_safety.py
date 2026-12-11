@@ -158,3 +158,35 @@ def test_close_flushes_write_handle_with_live_table_reader(tmp_path):
     assert res.stdout.strip() == "4999"
     assert reader.read_rows(["A"])["A"][-1].item() == 4999
     del reader
+
+
+def test_subset_reader_on_a_truncated_file_raises_instead_of_sigbus(tmp_path):
+    """A SubsetReader on an 8x8 uint8 image died with SIGBUS (exit 135) on
+    read(0, 0, 2, 2) after the file was truncated to 0 bytes: its mapping
+    was sized when the reader opened."""
+    code = textwrap.dedent(
+        """
+        import os, sys, torch, torchfits._C as C
+        p = sys.argv[1]
+        pixels = torch.arange(64, dtype=torch.uint8).reshape(8, 8)
+        C.write_fits_file(p, [{"data": pixels}], True)
+        reader = C.SubsetReader(p, 0)
+        assert torch.equal(reader.read(0, 0, 2, 2), pixels[:2, :2])
+        os.truncate(p, 0)
+        try:
+            reader.read(0, 0, 2, 2)
+        except RuntimeError as exc:
+            print("raised", exc)
+        else:
+            print("returned")
+        """
+    )
+    res = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path / "img.fits")],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert res.returncode == 0, (res.returncode, res.stderr)
+    assert res.stdout.startswith("raised") and "truncated" in res.stdout

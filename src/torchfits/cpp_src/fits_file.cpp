@@ -1867,6 +1867,16 @@ bool SubsetReader::try_read_via_mmap(
     long x1, long y1, long x2, long y2, native::Tensor& out
 ) {
     if (!ensure_data_mmap()) return false;
+    // The mapping was sized to the file when it was made: a page past the
+    // end of a file truncated since then raises SIGBUS on first touch.
+    struct stat sb {};
+    if (fstat(raw_fd_holder_->fd, &sb) != 0 ||
+        static_cast<size_t>(sb.st_size) < static_cast<size_t>(map_page_offset_) + map_len_) {
+        release_data_mmap();
+        throw std::runtime_error(
+            "SubsetReader: " + filename_ + " is shorter than its image data "
+            "(the file was truncated after it was opened)");
+    }
     const size_t naxis1 = static_cast<size_t>(naxes_[0]);
     const size_t n = static_cast<size_t>(x2 - x1);
     const size_t row_bytes = n * elem_bytes_;
