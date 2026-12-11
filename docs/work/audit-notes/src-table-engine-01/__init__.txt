@@ -1,0 +1,5 @@
+sha256: af0cc9791678b57ccd345202266e972d1de36457c5289392f988b5f7dca38a1d
+first: """Private helpers for FITS table I/O policy and implementation."""
+last: ]
+
+found: none

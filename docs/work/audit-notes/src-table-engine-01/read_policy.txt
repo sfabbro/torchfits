@@ -1,0 +1,5 @@
+sha256: d73c3387b39c1b552415184bed72b6321d191dbb5755a3f3450ebde3c20b338a
+first: """Backend and where-clause read strategy for FITS table I/O."""
+last:     )
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 183530924de14b49192772ca23573f25f6c1ed82d56e37de90f92a2023673215
+first: """Backend selection policy for FITS table I/O."""
+last:     return backend
+
+found: none
