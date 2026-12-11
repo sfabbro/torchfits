@@ -346,6 +346,8 @@ def staged_output(path: str, *, gzip_gz: bool = True) -> Iterator[str]:
     failure at any point leaves an existing ``path`` byte-identical and no
     partial file behind. ``gzip_gz=False`` publishes the bytes verbatim even
     for a '.gz' name (byte copies); otherwise a '.gz' target is gzip-wrapped.
+    A leading '!' (CFITSIO clobber syntax) is refused, as ``torchfits.write``
+    refuses it, instead of naming a file that starts with '!'.
     """
     from torchfits._io_engine._file_ops import (
         _invalidate_path_caches,
@@ -353,6 +355,11 @@ def staged_output(path: str, *, gzip_gz: bool = True) -> Iterator[str]:
         atomic_write_target,
     )
 
+    if str(path).lstrip(" ").startswith("!"):
+        raise IoError(
+            f"Write path {path!r} starts with '!': CFITSIO clobber syntax is "
+            "not supported"
+        )
     temp_path: str | None = None
     try:
         with atomic_write_target(path, True, gzip_gz=gzip_gz) as temp_path:

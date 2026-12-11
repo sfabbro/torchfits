@@ -305,3 +305,12 @@ def test_url_inputs_compress_decompress_and_test(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize("command", ["compress", "decompress"])
+def test_bang_output_is_refused_like_arith(tmp_path, monkeypatch, capsys, command):
+    monkeypatch.chdir(tmp_path)
+    (src,) = _images(tmp_path, 1)
+    assert main([command, src.name, "!bang.fits"]) == 3
+    assert "starts with '!'" in capsys.readouterr().err
+    assert sorted(p.name for p in tmp_path.iterdir()) == [src.name]
