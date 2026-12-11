@@ -508,6 +508,21 @@ class FITSTransform:
         return torch.float64
 
     @classmethod
+    def _ivar_by_square(
+        cls,
+        ivar: torch.Tensor,
+        factor: Any,
+        op: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+    ) -> torch.Tensor:
+        """``op(ivar, factor**2)`` squared and applied in float64 (float32 on
+        MPS), then narrowed back: float16 256 * 256 overflows to inf."""
+        wide = cls._wide_dtype(ivar)
+        f = cls._as_factor(ivar, factor, dtype=wide)
+        if wide is None:
+            return op(ivar, f * f)
+        return op(ivar.to(wide), f * f).to(ivar.dtype)
+
+    @classmethod
     def scale_ivar(cls, ivar: torch.Tensor | None, factor: Any) -> torch.Tensor | None:
         """Propagate ``ivar`` when flux is multiplied by *factor*.
 
@@ -517,13 +532,7 @@ class FITSTransform:
         """
         if ivar is None:
             return None
-        wide = cls._wide_dtype(ivar)
-        if wide is not None:
-            # Square in float64: float16 256 * 256 overflows to inf.
-            f = cls._as_factor(ivar, factor, dtype=wide)
-            return (ivar.to(wide) / (f * f)).to(ivar.dtype)
-        f = cls._as_factor(ivar, factor)
-        return ivar / (f * f)
+        return cls._ivar_by_square(ivar, factor, torch.div)
 
     @classmethod
     def divide_ivar(
@@ -535,12 +544,7 @@ class FITSTransform:
         """
         if ivar is None:
             return None
-        wide = cls._wide_dtype(ivar)
-        if wide is not None:
-            d = cls._as_factor(ivar, divisor, dtype=wide)
-            return (ivar.to(wide) * (d * d)).to(ivar.dtype)
-        d = cls._as_factor(ivar, divisor)
-        return ivar * (d * d)
+        return cls._ivar_by_square(ivar, divisor, torch.mul)
 
     @classmethod
     def delta_ivar(cls, ivar: torch.Tensor | None, slope: Any) -> torch.Tensor | None:
@@ -558,10 +562,10 @@ class FITSTransform:
         """
         if ivar is None:
             return None
-        s = cls._as_factor(ivar, slope)
+        s = cls._as_factor(ivar, slope, dtype=cls._wide_dtype(ivar))
         good = torch.isfinite(s) & (s > 0)
         safe = torch.where(good, s, torch.ones_like(s))
-        out = ivar / (safe * safe)
+        out = cls._ivar_by_square(ivar, safe, torch.div)
         return torch.where(good, out, torch.zeros_like(out))
 
     def _warn_ivar_not_propagated(self) -> None:

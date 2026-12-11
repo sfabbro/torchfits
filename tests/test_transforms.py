@@ -2467,6 +2467,16 @@ def test_ivar_factor_is_squared_in_float64() -> None:
     assert divided.tolist() == [655.5]
 
 
+def test_delta_ivar_slope_is_squared_in_float64() -> None:
+    # A float16 slope of 256 squared to inf in float16, so the delta-method
+    # ivar came out 0 (no information) instead of 1 / 256**2.
+    half = torch.tensor([1.0, 1.0], dtype=torch.float16)
+    slope = torch.tensor([256.0, 0.0], dtype=torch.float16)
+    out = FITSTransform.delta_ivar(half, slope)
+    assert out.dtype == torch.float16
+    assert out.tolist() == [1.52587890625e-05, 0.0]
+
+
 @pytest.mark.parametrize(
     "cls",
     [ZScaleNormalize, RobustNormalize, MinMaxNormalize, GlobalScalarNorm],
