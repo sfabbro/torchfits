@@ -1989,7 +1989,7 @@ def _prepare_unsigned_table_data_for_write(
         _check_ascii_table_columns(table_dict, prepared_schema)
     changed = False
 
-    for name, value in table_dict.items():
+    for colnum, (name, value) in enumerate(table_dict.items(), 1):
         col_name = str(name)
         value = _native_byte_order(value)  # a big-endian (astropy) column
         width = _string_column_width(value)
@@ -2025,7 +2025,7 @@ def _prepare_unsigned_table_data_for_write(
 
         raw, code, bzero = converted
         meta = prepared_schema.setdefault(col_name, {})
-        zero = caller_zero(meta, header, len(out) + 1)
+        zero = caller_zero(meta, header, colnum)
         if zero is not None and zero != bzero and not ascii_table and vla_cells is None:
             out[col_name] = store_with_caller_offset(col_name, value, meta, zero)
             changed = True
