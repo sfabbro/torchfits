@@ -153,7 +153,7 @@ class FastHeaderParser:
                     first_char = value_str[0]
                     if first_char == "'":
                         value = _parse_string_value(value_str)
-                        if value_str.endswith("&'"):
+                        if value.endswith("&"):
                             # LONGSTRN marker: strip the '&'; a CONTINUE card
                             # must follow (restored if it does not).
                             value = value[:-1]
@@ -206,7 +206,7 @@ class FastHeaderParser:
                     else:
                         segment = segment_raw.strip()
                     if segment:
-                        has_marker = segment.startswith("'") and segment.endswith("&'")
+                        has_marker = _longstr_marker(segment)
                         seg_value = (
                             _parse_string_value(segment)
                             if segment[0] == "'"
@@ -261,7 +261,7 @@ class FastHeaderParser:
                         fc2 = vstr[0]
                         if fc2 == "'":
                             value2 = _parse_string_value(vstr)
-                            if vstr.endswith("&'") and isinstance(value2, str):
+                            if isinstance(value2, str) and value2.endswith("&"):
                                 # LONGSTRN marker, as for an 8-char keyword.
                                 value2 = value2[:-1]
                                 hier_marker = True
@@ -486,6 +486,17 @@ def _parse_fits_number(text: str) -> "float | int | None":
             return None
 
 
+def _longstr_marker(field: str) -> bool:
+    """Whether a value field is a quoted string whose last non-blank is ``&``.
+
+    That ``&`` is the LONGSTRN continuation marker (FITS 4.0 §4.2.1.2):
+    blanks may sit between it and the closing quote, ``'extending& '``.
+    """
+    return field.startswith("'") and FastHeaderParser._parse_string_value(
+        field
+    ).endswith("&")
+
+
 def fast_parse_header(header_string: str) -> Dict[str, Any]:
     """
     Convenience function for fast header parsing.
@@ -570,7 +581,7 @@ def fast_parse_header_cards(
                 raw_field = card[8:]
                 cpos = FastHeaderParser._find_comment_separator(raw_field)
                 seg_field = (raw_field[:cpos] if cpos != -1 else raw_field).strip()
-                has_marker = seg_field.startswith("'") and seg_field.endswith("&'")
+                has_marker = _longstr_marker(seg_field)
                 seg_val = val if isinstance(val, str) else str(val)
                 if has_marker and seg_val.endswith("&"):
                     # This segment continues the chain: its own marker is
@@ -600,7 +611,7 @@ def fast_parse_header_cards(
             last_value_index = len(cards) - 1
             # LONGSTRN marker detection on the VALUE field only: a comment
             # after the closing quote must not hide the ``&'`` marker.
-            if value_field.startswith("'") and value_field.endswith("&'"):
+            if _longstr_marker(value_field):
                 # Drop the '&' from the stored value; a CONTINUE card must
                 # follow (restored if it does not).
                 cards[last_value_index] = (

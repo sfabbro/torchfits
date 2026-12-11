@@ -66,7 +66,7 @@ def _reassemble_longstr_cards(
     ``list[Card]``, or the input unchanged when no CONTINUE card is present
     (the overwhelmingly common case).
     """
-    from ..header_parser import FastHeaderParser
+    from ..header_parser import FastHeaderParser, _longstr_marker
 
     seq = list(cards)
     if not any(str(card[0]) == "CONTINUE" for card in seq):
@@ -141,7 +141,7 @@ def _reassemble_longstr_cards(
             # Blank segment: contributes nothing and closes the marker chain.
             marker = None
             continue
-        has_marker = segment.startswith("'") and segment.endswith("&'")
+        has_marker = _longstr_marker(segment)
         seg_value = FastHeaderParser._parse_string_value(segment)
         if has_marker and isinstance(seg_value, str) and seg_value.endswith("&"):
             # This segment continues the chain: its own marker is notation,

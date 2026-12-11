@@ -93,3 +93,36 @@ def test_native_triple_reassembly(fits_path):
         assert values["ESO LONG VAL"] == "hierarch long tail"
         assert values["COMMENT"].strip() == "interleaved"
         assert sum(c.key == "CONTINUE" for c in rebuilt) == 2
+
+
+def test_ampersand_before_blanks_still_continues(tmp_path):
+    """The LONGSTRN '&' is the last non-blank of the string, not the last byte.
+
+    ``CONTINUE  'extending& '`` continues the chain like ``'extending&'``: the
+    '&' is notation and is dropped on every read path, as read_keys does.
+    """
+    cards = [
+        "SIMPLE  =                    T",
+        "BITPIX  =                    8",
+        "NAXIS   =                    0",
+        "SVALUE  = 'This is a long string value &'",
+        "CONTINUE  'extending& '",
+        "CONTINUE  ' over 3 lines.'",
+        "END",
+    ]
+    path = tmp_path / "amp.fits"
+    path.write_bytes("".join(c.ljust(80) for c in cards).ljust(2880).encode("ascii"))
+    want = "This is a long string value extending over 3 lines."
+    text = core.read_header_string(str(path), 0)
+    assert torchfits.read_header(str(path))["SVALUE"] == want
+    assert fast_parse_header(text)["SVALUE"] == want
+    assert dict((k, v) for k, v, _ in fast_parse_header_cards(text))["SVALUE"] == want
+    with torchfits.open(str(path)) as hdul:
+        assert hdul[0].header["SVALUE"] == want
+    raw = _C.FITSFile(str(path), 0).read_header(0)
+    for rebuilt in (
+        _reassemble_longstr_cards(raw),
+        hdu_api._reassemble_longstr_cards([Card(*t) for t in raw]),
+    ):
+        assert {c.key: c.value for c in rebuilt}["SVALUE"] == want
+    assert core.read_keys(str(path), 0, ["SVALUE"])["SVALUE"] == want
