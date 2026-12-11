@@ -59,6 +59,17 @@ def _read_resume_validators(meta_path: Path) -> dict[str, str]:
         return {}
 
 
+def _content_length(raw: str | None) -> int | None:
+    """A ``Content-Length`` of ASCII digits, else ``None`` (absent).
+
+    ``str.isdigit`` and ``int`` also take other scripts' digits ("²", "٣"),
+    signs, underscores and spaces, none of which frame an HTTP body.
+    """
+    if raw and raw.isascii() and raw.isdigit():
+        return int(raw)
+    return None
+
+
 def _version_from_headers(headers: Any, size: int | None) -> SourceVersion:
     etag = headers.get("ETag") if headers is not None else None
     last_modified = headers.get("Last-Modified") if headers is not None else None
@@ -80,8 +91,7 @@ class HttpSource(Source):
         except urllib.error.HTTPError as exc:
             raise _http_error(self.display, exc) from None
         status = getattr(response, "status", None) or response.getcode()
-        raw = response.headers.get("Content-Length")
-        expected = int(raw) if raw and raw.isdigit() else None
+        expected = _content_length(response.headers.get("Content-Length"))
         if status != 200 or expected is None or expected > limit:
             # Large, unframed or unusual: the regular download continues
             # this response under the entry lock.
@@ -116,8 +126,7 @@ class HttpSource(Source):
         try:
             request = http_request(self.uri, method="HEAD")
             with build_http_opener().open(request, timeout=http_timeout()) as resp:
-                length = resp.headers.get("Content-Length")
-                size = int(length) if length and length.isdigit() else None
+                size = _content_length(resp.headers.get("Content-Length"))
                 return _version_from_headers(resp.headers, size)
         except HttpBlockedError:
             raise
@@ -221,13 +230,9 @@ class HttpSource(Source):
         if not append:
             existing = 0
         mode = "ab" if append else "wb"
-        content_length = response.headers.get("Content-Length")
-        try:
-            expected = int(content_length) if content_length else None
-        except ValueError:
-            # Malformed/duplicated length: same trust level as an absent
-            # one (connection-close framing, checked by the cache layer).
-            expected = None
+        # A malformed/duplicated length has the same trust level as an
+        # absent one (connection-close framing, checked by the cache layer).
+        expected = _content_length(response.headers.get("Content-Length"))
         wrote = 0
         etag = response.headers.get("ETag")
         last_modified = response.headers.get("Last-Modified")

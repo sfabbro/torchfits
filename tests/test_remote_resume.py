@@ -180,6 +180,31 @@ def test_malformed_content_length_treated_as_unverifiable(tmp_path):
     assert not dest.exists()
 
 
+def test_a_content_length_of_non_ascii_digits_is_no_length():
+    """http.client decodes a header byte 0xB2 as "²", which ``str.isdigit``
+    accepts: fetch_small (GET) and stat (HEAD) raised ``ValueError: invalid
+    literal for int() with base 10: '²'``."""
+    from torchfits._sources.http import HttpSource
+
+    url = "https://example.test/uni.fits"
+    body = _fits_image_bytes()
+    for length in ("²", "٣", "+12", "1_0", " 12"):
+        resp = _FakeResp(200, {"Content-Length": length}, body)
+        resp.close = lambda: None  # type: ignore[attr-defined]
+        with mock.patch("torchfits._sources.http.http_open", return_value=resp):
+            # No usable length: left to the framed-or-not regular download.
+            assert HttpSource(url).fetch_small(1 << 20) is None
+        opener = mock.Mock()
+        opener.open.return_value = _FakeResp(200, {"Content-Length": length}, b"")
+        with (
+            mock.patch("torchfits._sources.http.http_request"),
+            mock.patch(
+                "torchfits._sources.http.build_http_opener", return_value=opener
+            ),
+        ):
+            assert HttpSource(url).stat().size is None
+
+
 def test_short_download_is_not_promoted(tmp_path):
     """A body shorter than Content-Length raises and never reaches the cache."""
     cache = tmp_path / "cache"
