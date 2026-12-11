@@ -863,7 +863,8 @@ the Arrow evaluator; both give the same rows and values.
     do `NOT (A > 1)` / `A <= 1` and `NOT (A IN (...))` / `A NOT IN (...)`.
     On float columns a NaN pixel is treated the same way: IEEE makes
     `NaN != v` true, but the comparison is unknown, so the row is excluded,
-    and `IS NULL` selects it. A scaled column's `TNULL` cells read as NaN.
+    and `IS NULL` selects it. A scaled column's `TNULL` cells read as nulls
+    from `table.read` and as NaN from `read_torch`.
     This holds identically on all three read backends (`auto`, `cpp`, `torch`)
     and matches the `torchfits.where` reference evaluator. Use `IS NULL` /
     `IS NOT NULL` to test for absence. `== NULL` / `!= NULL` on a numeric or
