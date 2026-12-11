@@ -156,29 +156,20 @@ def _print_keyword_table(records: list[dict[str, Any]], keywords: list[str]) -> 
 
 
 def _format_value(value: Any) -> tuple[str, bool]:
-    """Return ``(rendered, quote_like_string)`` for fitsheader-ish alignment."""
+    """Return ``(rendered, quote_like_string)`` for fitsheader-ish alignment.
+
+    A string is always quoted, with an embedded quote doubled as in the card
+    (``'123'`` and ``'T'`` are strings, not a number and a logical).
+    """
     if isinstance(value, bool):
         return ("T" if value else "F"), False
-    if isinstance(value, (int, float)):
-        return str(value), False
     if value is None:
         return "", False
-    text = str(value)
-    if text in {"T", "F"}:
-        return text, False
-    if text in {"True", "False"}:
-        return ("T" if text == "True" else "F"), False
-    try:
-        int(text)
-        return text, False
-    except ValueError:
-        pass
-    try:
-        float(text)
-        return text, False
-    except ValueError:
-        pass
-    return f"'{text}'", True
+    if isinstance(value, str):
+        return "'" + value.replace("'", "''") + "'", True
+    if isinstance(value, complex):
+        return f"({value.real!r}, {value.imag!r})", False
+    return str(value), False
 
 
 def _format_card_line(card: Any) -> str:
@@ -191,7 +182,10 @@ def _format_card_line(card: Any) -> str:
         text = f"{key:8} {value}" if value not in (None, "") else f"{key:8}"
         return text.rstrip()
     rendered, as_string = _format_value(value)
-    if rendered == "":
+    if len(key) > 8 or " " in key:
+        # A long or spaced name is a HIERARCH card (ESO convention).
+        body = f"HIERARCH {key} = {rendered}".rstrip()
+    elif rendered == "":
         body = f"{key:8}="
     elif as_string:
         body = f"{key:8}= {rendered}"

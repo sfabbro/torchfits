@@ -575,3 +575,32 @@ def test_stats_chunked_matches_numpy_with_nonfinite_pixels(monkeypatch):
     assert record["mean"] == pytest.approx(finite.mean(), rel=1e-12)
     assert record["std"] == pytest.approx(finite.std(), rel=1e-12)
     assert record["median"] == np.median(finite)
+
+
+def test_header_text_quotes_strings_and_keeps_hierarch(tmp_path, capsys):
+    cards = [
+        "OBJECT  = '123     '",
+        "EXTNAME = 'T       '",
+        "OBSERVER= 'O''Brien'",
+        "NOTE    = 'nan     '",
+        "HIERARCH ESO DET DIT = 2.5",
+    ]
+    path = tmp_path / "quoted.fits"
+    torchfits.write(
+        str(path), torch.zeros(2, 2), header={f"F{i}": 0 for i in range(len(cards))}
+    )
+    raw = bytearray(path.read_bytes())
+    at = raw.index(b"F0      =")
+    blob = b"".join(card.ljust(80).encode("ascii") for card in cards)
+    raw[at : at + len(blob)] = blob
+    path.write_bytes(bytes(raw))
+    assert main(["header", str(path)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    for expected in (
+        "OBJECT  = '123'",
+        "EXTNAME = 'T'",
+        "OBSERVER= 'O''Brien'",
+        "NOTE    = 'nan'",
+        "HIERARCH ESO DET DIT = 2.5",
+    ):
+        assert expected in lines, lines
