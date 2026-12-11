@@ -553,13 +553,27 @@ native::Tensor FITSFile::read_image_raw(int hdu_num, bool use_mmap) {
                 const size_t nbytes = static_cast<size_t>(nelements);
                 if (nbytes > 0) {
                     const size_t end_off = static_cast<size_t>(data_offset) + nbytes;
-                    if (ensure_raw_fd(end_off)) {
+                    // Read the file this handle opened (the one the geometry
+                    // above came from): its own descriptor, else the one
+                    // opened by name only while the name still names that
+                    // file -- after an out-of-band replace it is another.
+                    int fd = mode_ == 0 ? detail::handle_file_descriptor(fptr_) : -1;
+                    struct stat fd_sb {};
+                    if (fd < 0 && ensure_raw_fd(end_off) && fstat(raw_fd_, &fd_sb) == 0 &&
+                        names_open_file(fd_sb)) {
+                        fd = raw_fd_;
+                    }
+                    if (fd >= 0 && (fstat(fd, &fd_sb) != 0 ||
+                                    static_cast<size_t>(fd_sb.st_size) < end_off)) {
+                        fd = -1;
+                    }
+                    if (fd >= 0) {
                         uint8_t* dst = static_cast<uint8_t*>(tensor.data_ptr());
                         size_t remaining = nbytes;
                         off_t off = static_cast<off_t>(data_offset);
                         bool ok = true;
                         while (remaining > 0) {
-                            ssize_t got = ::pread(raw_fd_, dst, remaining, off);
+                            ssize_t got = ::pread(fd, dst, remaining, off);
                             if (got < 0) { if (errno == EINTR) continue; ok = false; break; }
                             if (got == 0) { ok = false; break; }
                             dst += static_cast<size_t>(got);
@@ -573,7 +587,7 @@ native::Tensor FITSFile::read_image_raw(int hdu_num, bool use_mmap) {
                         // Re-stat first: the file may have been truncated since the
                         // handle opened; mapping beyond EOF SIGBUSes on first touch.
                         struct stat fresh_sb {};
-                        if (fstat(raw_fd_, &fresh_sb) == 0 &&
+                        if (fstat(fd, &fresh_sb) == 0 &&
                             static_cast<size_t>(fresh_sb.st_size) >= end_off) {
                             static const long kPageSize = sysconf(_SC_PAGESIZE);
                             const off_t page_mask = kPageSize > 0 ? static_cast<off_t>(kPageSize - 1) : 0;
@@ -581,7 +595,7 @@ native::Tensor FITSFile::read_image_raw(int hdu_num, bool use_mmap) {
                             const size_t map_len = nbytes + static_cast<size_t>(
                                 static_cast<off_t>(data_offset) - map_page_offset);
                             void* map_ptr = mmap(nullptr, map_len, PROT_READ, MAP_SHARED,
-                                                 raw_fd_, map_page_offset);
+                                                 fd, map_page_offset);
                             if (map_ptr != MAP_FAILED) {
                                 const uint8_t* src = static_cast<const uint8_t*>(map_ptr) +
                                     (static_cast<off_t>(data_offset) - map_page_offset);

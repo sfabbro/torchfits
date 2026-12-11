@@ -70,3 +70,25 @@ def test_old_handle_does_not_take_replacement_scale(tmp_path):
         tmp_path,
     )
     assert out == "ok"
+
+
+def test_old_handle_raw_read_keeps_reading_the_file_it_opened(tmp_path):
+    """read_full_raw(handle, 0, True) on an 8x8 uint8 image of ones returned
+    the nines of the file that replaced it (its descriptor was opened by
+    name after the replace); read_full_raw(handle, 0, False) returned ones."""
+    out = _run(
+        """
+        import os, sys, torch, torchfits._C as C
+        d = sys.argv[1]
+        p, newp = os.path.join(d, "a.fits"), os.path.join(d, "b.fits")
+        ones = torch.ones(8, 8, dtype=torch.uint8)
+        C.write_fits_file(p, [{"data": ones}], True)
+        C.write_fits_file(newp, [{"data": ones * 9}], True)
+        h = C.open_fits_file(p, "r")
+        os.replace(newp, p)
+        got = {m: C.read_full_raw(h, 0, m) for m in (True, False)}
+        print(*(int(got[m].flatten()[0]) for m in (True, False)))
+        """,
+        tmp_path,
+    )
+    assert out == "1 1"
