@@ -382,6 +382,16 @@ void TableReader::analyze_table() {
                     }
                     break;
                 case TLONG:
+                    if (is_ascii_ && width_long >= 10) {
+                        // An ASCII 'Iw' field of 10 or more characters holds
+                        // values past int32 (I10: 2147483648): read int64,
+                        // and take the TZERO conventions of a 'K' column.
+                        col.type = FITSColumnType::LONG;
+                        col.torch_type = native::kInt64;
+                        col.width = 8;
+                        col.fits_typecode = TLONGLONG;
+                        break;
+                    }
                     // CFITSIO reports TLONG as FITS 32-bit integer (same code as TINT32BIT).
                     col.type = FITSColumnType::INT;
                     col.torch_type = native::kInt32;

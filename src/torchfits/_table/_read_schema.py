@@ -388,8 +388,41 @@ def _arrow_type_from_tform(
     return pa.list_(base, repeat)
 
 
+def _ascii_field_code(tform: str) -> str | None:
+    """The binary TFORM code whose dtype the readers give an ASCII-table field.
+
+    CFITSIO types an ASCII field by its width (``ffasfm``): ``Iw`` is 16-bit
+    up to ``I4`` and 32-bit up to ``I9`` (the reader takes ``I10`` and wider as
+    int64), ``Fw.d`` is double past 7 characters, ``Ew.d`` past 6 decimals.
+    """
+    import re
+
+    match = re.fullmatch(r"\s*([AIFED])\s*(\d+)(?:\.(\d+))?\s*", str(tform).upper())
+    if match is None:
+        return None
+    letter, width, decimals = (
+        match.group(1),
+        int(match.group(2)),
+        int(match.group(3) or 0),
+    )
+    if letter == "A":
+        return "A"
+    if letter == "I":
+        return "I" if width <= 4 else "J" if width < 10 else "K"
+    if letter == "F":
+        return "D" if width > 7 else "E"
+    if letter == "E":
+        return "D" if decimals > 6 else "E"
+    return "D"
+
+
 def _column_arrow_type(
-    col: Any, *, decode_bytes: bool, pa: Any, has_scale_cards: bool = False
+    col: Any,
+    *,
+    decode_bytes: bool,
+    pa: Any,
+    has_scale_cards: bool = False,
+    ascii_table: bool = False,
 ) -> Any | None:
     """Arrow type for one table column: TFORM shape plus TSCAL/TZERO conventions.
 
@@ -401,23 +434,26 @@ def _column_arrow_type(
     scaled like any other: it reads as float64 with the TNULL cells as NaN.
     """
     info = col.tform_info
-    arrow_type = _arrow_type_from_tform(
-        info.code or "", info.repeat, decode_bytes=decode_bytes, pa=pa
-    )
-    if arrow_type is None or info.code not in {"B", "I", "J", "K", "E", "D"}:
+    code, repeat = info.code or "", info.repeat
+    if ascii_table:
+        field_code = _ascii_field_code(col.tform)
+        if field_code is not None and field_code != "A":
+            code, repeat = field_code, 1
+    arrow_type = _arrow_type_from_tform(code, repeat, decode_bytes=decode_bytes, pa=pa)
+    if arrow_type is None or code not in {"B", "I", "J", "K", "E", "D"}:
         return arrow_type
     tscal = col.tscal if col.tscal is not None else 1.0
     tzero = col.tzero if col.tzero is not None else 0.0
     is_list = pa.types.is_fixed_size_list(arrow_type)
     if abs(tscal - 1.0) > 1e-5:
         new_elem = pa.float64()
-    elif info.code == "B" and tzero == -128.0:
+    elif code == "B" and tzero == -128.0:
         new_elem = pa.int8()
-    elif info.code == "I" and abs(tzero - 32768.0) < 1e-5:
+    elif code == "I" and abs(tzero - 32768.0) < 1e-5:
         new_elem = pa.uint16()
-    elif info.code == "J" and abs(tzero - 2147483648.0) < 1e-5:
+    elif code == "J" and abs(tzero - 2147483648.0) < 1e-5:
         new_elem = pa.uint32()
-    elif info.code == "K" and tzero == 9223372036854775808.0:
+    elif code == "K" and tzero == 9223372036854775808.0:
         new_elem = pa.uint64()
     elif tzero != 0.0 or (has_scale_cards and col.tnull is not None):
         new_elem = pa.float64()
@@ -561,6 +597,7 @@ def _schema_from_header(
             pa=pa,
             has_scale_cards=header.get(f"TSCAL{col.index}") is not None
             or header.get(f"TZERO{col.index}") is not None,
+            ascii_table=str(header.get("XTENSION", "")).strip().upper() == "TABLE",
         )
         if arrow_type is None:
             any_vla = True

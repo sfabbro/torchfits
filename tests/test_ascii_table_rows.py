@@ -219,3 +219,53 @@ def test_a_gzipped_ascii_table_matches(tmp_path):
     packed.write_bytes(gzip.compress(Path(plain).read_bytes()))
     new = _same(str(packed), tmp_path, start_row=11, num_rows=1500)
     assert new["N"].tolist() == list(range(10, 1510))
+
+
+def test_wide_ascii_integers_read_as_int64_on_both_paths(tmp_path):
+    # I10 holds 2147483648: it was typed int32, the row path raised "unknown
+    # error status" (CFITSIO's internal -11) and fits_read_col an overflow.
+    columns = [("N", "I10", 10), ("W", "I20", 20)]
+    rows = [["2147483648", "-999999999999"], ["-999999999", "7"]]
+    path = _ascii_file(tmp_path / "wide.fits", columns, rows)
+    new = _same(path, tmp_path)
+    assert new["N"].dtype == torch.int64
+    assert new["N"].tolist() == [2147483648, -999999999]
+    assert new["W"].tolist() == [-999999999999, 7]
+
+
+def test_an_ascii_integer_past_int64_names_the_overflow(tmp_path):
+    columns = [("N", "I20", 20)]
+    path = _ascii_file(tmp_path / "ovf.fits", columns, [["99999999999999999999"]])
+    assert _old_path(path, tmp_path) == {"__error__": "RuntimeError"}
+    with pytest.raises(RuntimeError, match="datatype conversion overflow"):
+        torchfits.table.read_torch(path, hdu=1)
+
+
+def test_ascii_schema_types_agree_with_the_read(tmp_path):
+    # I6 (40000) and E15.7 were described as int16 and float32 by schema and
+    # by an empty read, while read returned int32 and float64.
+    columns = [
+        ("I4", "I4", 4),
+        ("I6", "I6", 6),
+        ("I10", "I10", 10),
+        ("E10", "E10.3", 10),
+        ("E15", "E15.7", 15),
+        ("D25", "D25.17", 25),
+    ]
+    rows = [["1", "40000", "2147483648", "2.5", "1.5", "7.5"]]
+    path = _ascii_file(tmp_path / "types.fits", columns, rows)
+    want = {
+        "I4": "int16",
+        "I6": "int32",
+        "I10": "int64",
+        "E10": "float",
+        "E15": "double",
+        "D25": "double",
+    }
+    for schema in (
+        torchfits.table.schema(path, hdu=1),
+        torchfits.table.read(path, hdu=1, row_slice=(0, 0)).schema,
+        torchfits.table.read(path, hdu=1).schema,
+    ):
+        assert {f.name: str(f.type) for f in schema} == want
+    assert torchfits.table.read(path, hdu=1)["I6"].to_pylist() == [40000]

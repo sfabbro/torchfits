@@ -235,6 +235,12 @@ std::vector<int> TableReader::read_ascii_columns(
                 default:
                     break;
             }
+            if (status == OVERFLOW_ERR) {
+                // The converters' internal overflow code (-11), which
+                // fits_get_errstatus does not know; fits_read_col reports
+                // it as NUM_OVERFLOW.
+                status = NUM_OVERFLOW;
+            }
             if (status != 0) {
                 throw_status("Failed to read column " + col.name, status);
             }
