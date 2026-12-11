@@ -852,6 +852,15 @@ class _PooledResponse:
         self.close(reuse=exc_type is None)
 
 
+def _port_parses(parts: urllib.parse.SplitResult) -> bool:
+    """Whether the URL's port is a number in 0-65535 (or absent)."""
+    try:
+        _ = parts.port
+    except ValueError:
+        return False
+    return True
+
+
 def http_open_keepalive(
     url: str,
     *,
@@ -863,8 +872,8 @@ def http_open_keepalive(
     Many small files from one server cost one round trip each instead of a
     new TCP (and TLS) connection each. The same guard applies: the origin is
     resolved and validated once per process and every connection dials only
-    those addresses. A redirect, a proxy, URL credentials or a non-ASCII URL
-    take the urllib path (:func:`http_open`), which re-validates every hop.
+    those addresses. A redirect, a proxy, URL credentials, a non-ASCII URL or
+    a port outside 0-65535 take the urllib path (:func:`http_open`), which re-validates every hop.
     Error statuses raise :class:`urllib.error.HTTPError` like urllib does.
     """
     parts = urllib.parse.urlsplit(url)
@@ -872,6 +881,7 @@ def http_open_keepalive(
         parts.scheme.lower() not in ("http", "https")
         or "@" in parts.netloc
         or not url.isascii()
+        or not _port_parses(parts)
         or _uses_proxy(url)
     ):
         return http_open(url, headers=headers, timeout=timeout)
