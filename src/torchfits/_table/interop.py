@@ -160,7 +160,7 @@ def write_parquet(
     except ImportError as exc:
         raise ImportError("pyarrow.parquet is required for parquet export") from exc
 
-    pa = _require_pyarrow()
+    _require_pyarrow()
 
     path = _as_input_path(data)
     if path is not None:
@@ -172,18 +172,9 @@ def write_parquet(
         _reject_detached_kwargs("write_parquet", kwargs)
         data = _column_dict_to_arrow(data)
 
-    # Normalize to a concrete iterable after the str → reader/read path.
-    data_iter: Any = data
-
     if not stream:
-        if hasattr(data_iter, "read_next_batch"):
-            table = pa.Table.from_batches(
-                list(data_iter), schema=getattr(data_iter, "schema", None)
-            )
-        elif hasattr(data_iter, "to_batches"):
-            table = data_iter
-        else:
-            table = pa.Table.from_batches(list(data_iter))
+        # A RecordBatch iterates as columns; this wraps it as one batch.
+        table = _materialize_arrow_table(data)
         with _atomic_output(dest) as out:
             pq.write_table(
                 table, out, compression=compression, row_group_size=row_group_size

@@ -186,3 +186,11 @@ def test_to_duckdb_and_duckdb_query(fits_table):
         table.duckdb_query(fits_table, "DROP TABLE fits_table")
     with pytest.raises(ValueError, match="relation_name"):
         table.to_duckdb(fits_table, relation_name="")
+
+
+def test_write_parquet_of_a_record_batch_without_stream(tmp_path):
+    pq = pytest.importorskip("pyarrow.parquet")
+    batch = pa.record_batch({"n": [1, 2, 3], "s": ["a", "b", "c"]})
+    dest = str(tmp_path / "b.parquet")
+    table.write_parquet(dest, batch, stream=False)
+    assert pq.read_table(dest).to_pydict() == {"n": [1, 2, 3], "s": ["a", "b", "c"]}
