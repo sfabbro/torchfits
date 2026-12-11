@@ -45,6 +45,46 @@ def bitpix_to_dtype(bitpix: int) -> torch.dtype | None:
     return None if kind is None else _dtype(kind)
 
 
+def decoded_kind(bitpix: int, header: Any) -> str:
+    """Name of the dtype an image read decodes storage ``bitpix`` to.
+
+    ``bitpix`` is one of the six FITS values; ``header`` (``None``: the
+    storage dtype) supplies BSCALE / BZERO / BLANK.
+    """
+    base = _BITPIX_TO_KIND[bitpix]
+    # Respect the FITS integer conventions so metadata matches the
+    # tensors the readers actually produce (uint16/uint32/int8), not the
+    # raw storage BITPIX (L1).
+    if header is None or bitpix not in (8, 16, 32, 64):
+        return base
+    try:
+        bscale = float(header.get("BSCALE", 1.0))
+        bzero = float(header.get("BZERO", 0.0))
+    except (TypeError, ValueError):
+        return base
+    # Mirror read_tensor_canonical (fits_detail.h) exactly: scale is
+    # "BSCALE != 1 or BZERO != 0" with no tolerance, BSCALE must be
+    # exactly 1 for every integer convention, and only the uint16 /
+    # uint32 offsets get is_unsigned_*_offset's 1e-5 slack.
+    if bscale == 1.0:
+        if bitpix == 8 and bzero == -128.0:
+            return "int8"
+        if bitpix == 16 and abs(bzero - 32768.0) < 1e-5:
+            return "uint16"
+        if bitpix == 32 and abs(bzero - 2147483648.0) < 1e-5:
+            return "uint32"
+        # FITS 4.0 unsigned 64-bit convention; 2**63 is exact in float64.
+        if bitpix == 64 and bzero == 9223372036854775808.0:
+            return "uint64"
+    # Anything else with a scale or BLANK is the scaled-float read.
+    # BITPIX=8/16 stay float32 (those codes are exact). BITPIX=32/64
+    # are float64 so values above 2^24 do not round.
+    scaled = bscale != 1.0 or bzero != 0.0
+    if scaled or "BLANK" in header:
+        return "float32" if bitpix in (8, 16) else "float64"
+    return base
+
+
 class DataView:
     def __init__(
         self,
@@ -63,39 +103,9 @@ class DataView:
     @property
     def dtype(self) -> torch.dtype:
         bitpix = self._handle.get_dtype(self._index)
-        base = bitpix_to_dtype(bitpix)
-        if base is None:
+        if bitpix_to_dtype(bitpix) is None:
             return _dtype("float32")
-        # Respect the FITS integer conventions so metadata matches the
-        # tensors the readers actually produce (uint16/uint32/int8), not the
-        # raw storage BITPIX (L1).
-        if self._header is not None and bitpix in (8, 16, 32, 64):
-            try:
-                bscale = float(self._header.get("BSCALE", 1.0))
-                bzero = float(self._header.get("BZERO", 0.0))
-            except (TypeError, ValueError):
-                return base
-            # Mirror read_tensor_canonical (fits_detail.h) exactly: scale is
-            # "BSCALE != 1 or BZERO != 0" with no tolerance, BSCALE must be
-            # exactly 1 for every integer convention, and only the uint16 /
-            # uint32 offsets get is_unsigned_*_offset's 1e-5 slack.
-            if bscale == 1.0:
-                if bitpix == 8 and bzero == -128.0:
-                    return _dtype("int8")
-                if bitpix == 16 and abs(bzero - 32768.0) < 1e-5:
-                    return _dtype("uint16")
-                if bitpix == 32 and abs(bzero - 2147483648.0) < 1e-5:
-                    return _dtype("uint32")
-                # FITS 4.0 unsigned 64-bit convention; 2**63 is exact in float64.
-                if bitpix == 64 and bzero == 9223372036854775808.0:
-                    return _dtype("uint64")
-            # Anything else with a scale or BLANK is the scaled-float read.
-            # BITPIX=8/16 stay float32 (those codes are exact). BITPIX=32/64
-            # are float64 so values above 2^24 do not round.
-            scaled = bscale != 1.0 or bzero != 0.0
-            if scaled or "BLANK" in self._header:
-                return _dtype("float32" if bitpix in (8, 16) else "float64")
-        return base
+        return _dtype(decoded_kind(bitpix, self._header))
 
     def __getitem__(self, slice_spec: Any) -> Tensor:
         """Read a 2-D rectangular cutout.

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Iterator, Optional, Tuple
 from .._fits_structure import axis_count
 from .._io_engine.device import to_device
 from ._repr import render_html_table
-from .dataview import DataView, _BITPIX_TO_KIND
+from .dataview import DataView, _BITPIX_TO_KIND, decoded_kind
 from .header import Header
 
 if TYPE_CHECKING:
@@ -234,9 +234,9 @@ class TensorHDU:
                 bitpix = int(self.header.get(bitpix_key, 0))
             except (TypeError, ValueError):
                 return "unknown"
-            kind = _BITPIX_TO_KIND.get(bitpix)
-            if kind is not None:
-                return kind
+            if bitpix in _BITPIX_TO_KIND:
+                # The dtype to_tensor() returns, not the storage kind.
+                return decoded_kind(bitpix, self.header)
             return str(bitpix)
         return "unknown"
 
