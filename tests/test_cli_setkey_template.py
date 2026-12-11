@@ -99,9 +99,9 @@ def test_template_lines_apply_in_file_order(tmp_path, image):
         c.rstrip() for c in cards if c[:8] in ("COMMENT ", "HISTORY ", " " * 8)
     ]
     assert [c for c in commentary if c][-4:] == [
-        "COMMENT first",
-        "HISTORY second",
-        "COMMENT third",
+        "COMMENT  first",
+        "HISTORY  second",
+        "COMMENT  third",
         "        OBJECT NGC1",
     ]
     assert header["OBJECT"] == "M31"  # a blank-keyword card, not OBJECT='NGC1'

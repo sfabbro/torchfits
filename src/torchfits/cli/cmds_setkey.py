@@ -219,7 +219,9 @@ def _read_template(path: str) -> list[tuple[str, tuple[Any, ...]]]:
         elif (head := text[:8].strip().upper()) in ("HISTORY", "COMMENT") and text[
             :8
         ].upper().startswith(head):
-            op = ("history" if head == "HISTORY" else "comment", text[8:].strip())
+            # The text starts at column 9, as in CFITSIO ffgthd: a second
+            # space after the keyword is part of it.
+            op = ("history" if head == "HISTORY" else "comment", text[8:])
         else:
             equals, quote = text.find("="), text.find("'")
             if equals >= 0 and (quote < 0 or equals < quote):
