@@ -27,6 +27,10 @@ _DTYPE_BITPIX = {
     "float32": -32,
     "float64": -64,
 }
+# Integer dtypes stored with the image BZERO conventions (BSCALE = 1): the
+# reader decodes such a groups file to these dtypes, as it does an image.
+_CONVENTION_BZERO = {"int8": (8, -128), "uint16": (16, 32768)}
+_CONVENTION_BZERO.update({"uint32": (32, 2**31), "uint64": (64, 2**63)})
 _BITPIX_CODE = {8: "u1", 16: "i2", 32: "i4", 64: "i8", -32: "f4", -64: "f8"}
 # Cards this writer derives from the payload (or that describe a scaling the
 # decoded data no longer carries); they are dropped from the user header.
@@ -131,12 +135,23 @@ def write_random_groups(
 
     values = _numpy(groups.data)
     name = values.dtype.name
-    if name not in _DTYPE_BITPIX:
+    convention = _CONVENTION_BZERO.get(name)
+    if convention is not None:
+        # Flip the sign bit: the stored code plus BZERO is the value.
+        bitpix, bzero = convention
+        unsigned = np.dtype(f"u{values.dtype.itemsize}")
+        flipped = np.ascontiguousarray(values).view(unsigned) ^ unsigned.type(
+            1 << (8 * unsigned.itemsize - 1)
+        )
+        values = flipped.view(_BITPIX_CODE[bitpix])
+    elif name not in _DTYPE_BITPIX:
         raise TypeError(
             f"random groups data of dtype {name} cannot be written; use uint8, "
-            "int16, int32, int64, float32 or float64"
+            "int8, int16, uint16, int32, uint32, int64, uint64, float32 or "
+            "float64"
         )
-    bitpix = _DTYPE_BITPIX[name]
+    else:
+        bitpix, bzero = _DTYPE_BITPIX[name], None
     if values.ndim < 1:
         raise ValueError("random groups data must have a leading group axis")
     gcount = int(values.shape[0])
@@ -199,6 +214,8 @@ def write_random_groups(
             cards.append(_card(f"PSCAL{i}", scale))
         if zero != 0.0:
             cards.append(_card(f"PZERO{i}", zero))
+    if bzero is not None:
+        cards.append(_card("BZERO", bzero, "data offset (unsigned convention)"))
 
     user = Header([c for c in merged.cards if not _DERIVED.match(str(c.key).upper())])
     scratch = f"{path}.groups-scratch.fits"

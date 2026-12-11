@@ -27,6 +27,15 @@ if TYPE_CHECKING:
     from torch import Tensor
 
 _BITPIX_DTYPE = {8: "u1", 16: "i2", 32: "i4", 64: "i8", -32: "f4", -64: "f8"}
+# BZERO of the integer conventions an image read decodes to an integer
+# dtype (with BSCALE = 1), and that dtype: flipping the sign bit of the
+# stored code gives the value.
+_CONVENTION_BZERO = {
+    8: (-128.0, "u1", "i1"),
+    16: (32768.0, "u2", "u2"),
+    32: (2147483648.0, "u4", "u4"),
+    64: (9223372036854775808.0, "u8", "u8"),
+}
 _BITPIX_KIND = {
     8: "uint8",
     16: "int16",
@@ -260,10 +269,22 @@ def read_random_groups(
     data = raw[:, geo.pcount :]
     bscale = _float(header, "BSCALE", 1.0)
     bzero = _float(header, "BZERO", 0.0)
-    blank = header.get("BLANK") if geo.bitpix > 0 else None
-    if blank is not None and not isinstance(blank, int):
+    integer = geo.bitpix > 0
+    blank = header.get("BLANK") if integer else None
+    # A logical BLANK (T/F) is not a pixel code: bool is an int subclass,
+    # so BLANK = T used to turn every stored 1 into NaN.
+    if isinstance(blank, bool) or not isinstance(blank, int):
         blank = None
-    if (bscale, bzero) != (1.0, 0.0) or blank is not None:
+    # Same dtype rules as an image read (DataView.dtype): the integer
+    # conventions give int8/uint16/uint32/uint64, any other scale or a
+    # BLANK card gives float32 (8/16-bit) or float64 (32/64-bit).
+    convention = _CONVENTION_BZERO.get(geo.bitpix)
+    if bscale == 1.0 and convention is not None and abs(bzero - convention[0]) < 1e-5:
+        storage = np.dtype(convention[1])
+        sign = storage.type(1 << (8 * storage.itemsize - 1))
+        flipped = np.ascontiguousarray(data).view(storage) ^ sign
+        data = flipped.view(convention[2])
+    elif (bscale, bzero) != (1.0, 0.0) or (integer and "BLANK" in header):
         out_dtype = np.float32 if geo.bitpix in (8, 16, -32) else np.float64
         values: Any = data.astype(out_dtype)
         if (bscale, bzero) != (1.0, 0.0):

@@ -318,3 +318,59 @@ def test_write_refusals(uvfits, tmp_path):
             RandomGroups(torch.ones(2, 3), torch.zeros(2, 1), ("A", "B")),
         )
     assert not any(tmp_path.glob("[cbp].fits"))
+
+
+def _image_primary(data: np.ndarray, **keys: object) -> bytes:
+    bitpix = {"u1": 8, "i2": 16, "i8": 64}[data.dtype.str[1:]]
+    cards = [_card("SIMPLE", True), _card("BITPIX", bitpix)]
+    cards += [_card("NAXIS", data.ndim)]
+    cards += [_card(f"NAXIS{i + 1}", n) for i, n in enumerate(reversed(data.shape))]
+    cards += [_card(k, v) for k, v in keys.items()]
+    return _hdu(cards, data.astype(data.dtype.newbyteorder(">")).tobytes())
+
+
+@pytest.mark.parametrize(
+    ("stored", "bzero", "dtype"),
+    [
+        (np.array([[-1, 0, 1]], dtype=np.int64), 2**63, torch.uint64),
+        (np.array([[-32768, 0, 32767]], dtype=np.int16), 32768, torch.uint16),
+        (np.array([[0, 128, 255]], dtype=np.uint8), -128, torch.int8),
+    ],
+    ids=["uint64", "uint16", "int8"],
+)
+def test_integer_conventions_decode_like_an_image(tmp_path, stored, bzero, dtype):
+    params = np.zeros((1, 1), dtype=stored.dtype)
+    groups_path = tmp_path / "groups.fits"
+    groups_path.write_bytes(groups_file(params, stored, ["P"], BSCALE=1, BZERO=bzero))
+    image_path = tmp_path / "image.fits"
+    image_path.write_bytes(_image_primary(stored, BSCALE=1, BZERO=bzero))
+
+    want = [int(v) + bzero for v in stored.reshape(-1).tolist()]
+    image = torchfits.read(str(image_path), hdu=0)
+    assert image.dtype == dtype and image.reshape(-1).tolist() == want
+    got = torchfits.read(str(groups_path), hdu=0)
+    # BITPIX=64 groups used to come back float64, collapsing 2**63 - 1, 2**63
+    # and 2**63 + 1 onto one value; uint16 / int8 came back float32.
+    assert got.data.dtype == dtype
+    assert got.data.reshape(-1).tolist() == want
+
+    out = tmp_path / "round.fits"
+    torchfits.write(str(out), got, overwrite=True)
+    back = torchfits.read(str(out), hdu=0)
+    assert back.data.dtype == dtype and back.data.reshape(-1).tolist() == want
+
+
+def test_logical_blank_is_not_a_pixel_code(tmp_path):
+    stored = np.array([[0, 1, 2, -32768]], dtype=np.int16)
+    params = np.zeros((1, 1), dtype=np.int16)
+    groups_path = tmp_path / "groups.fits"
+    groups_path.write_bytes(groups_file(params, stored, ["P"], BLANK=True))
+    image_path = tmp_path / "image.fits"
+    image_path.write_bytes(_image_primary(stored, BLANK=True))
+
+    image = torchfits.read(str(image_path), hdu=0)
+    got = torchfits.read(str(groups_path), hdu=0).data
+    # BLANK = T made every stored 1 NaN: [0, nan, 2, -32768].
+    assert got.dtype == image.dtype
+    assert got.reshape(-1).tolist() == image.reshape(-1).tolist()
+    assert got.reshape(-1).tolist() == [0.0, 1.0, 2.0, -32768.0]
