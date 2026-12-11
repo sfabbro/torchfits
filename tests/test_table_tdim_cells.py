@@ -339,6 +339,15 @@ def test_none_string_element_is_written_blank(tmp_path):
         ["ab", ""],
         ["cd", "ef"],
     ]
+def test_zero_size_string_arrays(tmp_path):
+    # np.char.ljust raised "zero-size array to reduction operation maximum"
+    # for both shapes.
+    out = str(tmp_path / "z.fits")
+    T.write(out, {"s": np.zeros((0, 3), dtype="U4")}, overwrite=True)
+    hdr = torchfits.read_header(out, 1)
+    assert (hdr["TFORM1"], hdr["TDIM1"], hdr["NAXIS2"]) == ("12A", "(4,3)", 0)
+    with pytest.raises(ValueError, match="zero elements per row"):
+        T.write(out, {"s": np.zeros((2, 0), dtype="U4")}, overwrite=True)
 
 
 def test_string_array_dim_is_checked(tmp_path):

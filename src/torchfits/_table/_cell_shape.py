@@ -368,9 +368,18 @@ def flatten_string_cells(
         width = int(given[0])
     nrows = int(arr.shape[0])
     count = math.prod(shape)
+    if count == 0:
+        # No 0-width column to store, as for a numeric one.
+        raise ValueError(
+            f"Column '{name}' has zero elements per row (shape {arr.shape}); "
+            "zero-width vector columns are not supported: drop the column or "
+            "give it at least one element"
+        )
     kind = "S" if arr.dtype.kind == "S" else "U"
     padded = arr.reshape(nrows * count).astype(f"{kind}{width}")
-    padded = np.char.ljust(padded, width)
+    if nrows:
+        # np.char.ljust takes the max of the widths: none in a 0-size array.
+        padded = np.char.ljust(padded, width)
     joined = padded.view(f"{kind}{width * count}").reshape(nrows)
     tdim = "(" + ",".join(str(d) for d in (width, *reversed(shape))) + ")"
     return joined, tdim
