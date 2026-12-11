@@ -56,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the table and image HDU view checks
 - work: Record the uint64 test slice
 - work: Record the arith, cache, and compress checks
+- work: Record the table-engine policy slice
+- work: Record the convert, cutout, diff, and header checks
+- work: Record the read, stage, and file-URL checks
+- work: Record the schema, where-literal, and standard checks
 
 ## [1.4.0] — 2026-12-06
 
