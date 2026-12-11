@@ -19,6 +19,7 @@ __all__ = [
     "has_cfitsio_filter",
     "is_cfitsio_network_url",
     "is_file_url",
+    "refuse_clobber_prefix",
 ]
 
 # Every CFITSIO driver that dials a remote host (cfileio.c fits_init_cfitsio):
@@ -276,6 +277,20 @@ def guard_fits_path(path: str, *, cfitsio_opens: bool = True) -> str:
     return path
 
 
+def refuse_clobber_prefix(path: str, hint: str = "") -> None:
+    """Raise ``ValueError`` for a write path with a leading CFITSIO ``!``.
+
+    CFITSIO deletes an existing file named after a leading ``!``. Shared by
+    ``guard_write_path`` and the CLI's staged outputs; ``hint`` is appended to
+    the message.
+    """
+    if str(path).lstrip(" ").startswith("!"):
+        raise ValueError(
+            f"Write path {path!r} starts with '!': CFITSIO clobber syntax is not "
+            f"supported{hint}"
+        )
+
+
 def guard_write_path(path: str) -> str:
     """``guard_fits_path`` plus a refusal of CFITSIO write-path syntax.
 
@@ -285,11 +300,7 @@ def guard_write_path(path: str) -> str:
     atomic writer takes the name literally, so ``c.fits[compress]`` became a
     file of that name rather than a compressed ``c.fits``.
     """
-    if str(path).lstrip(" ").startswith("!"):
-        raise ValueError(
-            f"Write path {path!r} starts with '!': CFITSIO clobber syntax is not "
-            "supported; pass overwrite=True instead."
-        )
+    refuse_clobber_prefix(path, "; pass overwrite=True instead.")
     name = os.path.basename(str(path).rstrip(" "))
     for open_, close in (("[", "]"), ("(", ")")):
         if name.endswith(close) and open_ in name:

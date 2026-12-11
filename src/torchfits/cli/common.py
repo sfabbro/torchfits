@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, TextIO, TypeVar
 
 from torchfits._fits_structure import BINARY_TABLE_XTENSIONS
-from torchfits._io_engine.paths import cfitsio_base_path
+from torchfits._io_engine.paths import cfitsio_base_path, refuse_clobber_prefix
 
 EXIT_OK = 0
 EXIT_DIFF = 1
@@ -355,11 +355,10 @@ def staged_output(path: str, *, gzip_gz: bool = True) -> Iterator[str]:
         atomic_write_target,
     )
 
-    if str(path).lstrip(" ").startswith("!"):
-        raise IoError(
-            f"Write path {path!r} starts with '!': CFITSIO clobber syntax is "
-            "not supported"
-        )
+    try:
+        refuse_clobber_prefix(path)
+    except ValueError as exc:
+        raise IoError(str(exc)) from exc
     temp_path: str | None = None
     try:
         with atomic_write_target(path, True, gzip_gz=gzip_gz) as temp_path:
