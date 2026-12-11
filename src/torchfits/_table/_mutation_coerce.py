@@ -225,8 +225,9 @@ def _column_scaling_map(
     for col in iter_table_columns(header_map):
         if col.name in unsigned:
             continue
-        tscal = float(col.tscal or 1.0)
-        tzero = float(col.tzero or 0.0)
+        # TSCAL 0 is a scale (every cell reads as TZERO), not a missing card.
+        tscal = 1.0 if col.tscal is None else float(col.tscal)
+        tzero = 0.0 if col.tzero is None else float(col.tzero)
         if tscal != 1.0 or tzero != 0.0:
             out[col.name] = (tscal, tzero)
     return out
@@ -290,6 +291,10 @@ def _check_numeric_coercion(
             stored, lo, hi, truncates = finite, -0.49, 2.0**64, True
         elif truncates:
             stored = finite
+        elif scale == 0.0:
+            # Every stored code reads back as TZERO, and CFITSIO divides by
+            # the zero scale: no value can be written.
+            stored = _np.full(finite.shape, _np.inf)
         else:
             stored = (finite - zero) / scale
         too_high = stored >= hi if hi_exclusive or hi == 2.0**64 else stored > hi

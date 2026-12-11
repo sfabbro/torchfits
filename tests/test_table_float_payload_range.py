@@ -104,3 +104,23 @@ def test_int64_lower_bound_float_is_accepted(tmp_path):
     _make(path, np.zeros(3, dtype=np.int64))
     torchfits.table.update_rows(path, {"a": np.array([-(2.0**63)])}, (0, 1))
     assert torchfits.table.read(path).column("a").to_pylist()[0] == -(2**63)
+
+
+@pytest.mark.parametrize("op,mmap", OPS)
+@pytest.mark.parametrize("payload", [np.array([10], dtype=np.int32), np.array([10.0])])
+def test_zero_tscal_is_a_scale_not_a_missing_card(tmp_path, op, mmap, payload):
+    # TSCAL 0 is a scale of zero (every cell reads as TZERO), not TSCAL 1:
+    # checked as (1.0, 5.0), the value 10 passed as stored code 5 and CFITSIO
+    # then failed on the division by zero, after update_rows had changed the
+    # file.
+    from torchfits._table._mutation_coerce import _column_scaling_map
+
+    path = str(tmp_path / "z.fits")
+    schema = {"a": {"format": "1J", "bscale": 0.0, "bzero": 5.0}}
+    before = _make(path, np.array([1, 2, 3], dtype=np.int32), schema)
+    header = dict(torchfits.read_header(path, 1))
+    assert _column_scaling_map(header, {})["a"] == (0.0, 5.0)
+    assert torchfits.table.read(path).column("a").to_pylist() == [5.0, 5.0, 5.0]
+    with pytest.raises(ValueError, match="nothing was written"):
+        _write(op, path, payload, mmap)
+    assert open(path, "rb").read() == before
