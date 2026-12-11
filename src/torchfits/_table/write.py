@@ -143,7 +143,7 @@ def _write_single_table(
     """:func:`write` of one in-memory table (not a stream, not compressed)."""
     from .._io_engine._write_helpers import _normalize_table_input
 
-    if str(path).lower().endswith(".bz2"):
+    if str(path).rstrip().lower().endswith(".bz2"):
         # CFITSIO would create a plain, uncompressed FITS under this name.
         raise ValueError(
             "Writing bzip2-wrapped FITS files ('.bz2') is not supported; "

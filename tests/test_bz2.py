@@ -115,6 +115,24 @@ def test_table_write_rejects_bz2_output_name(tmp_path):
         torchfits.table.write(str(tmp_path / "y.fits.bz2"), {"A": [1, 2]})
 
 
+@pytest.mark.parametrize(
+    "open_writer",
+    [
+        lambda p: torchfits.write(p, torch.zeros(2, 2)),
+        lambda p: torchfits.table.write(p, {"A": [1, 2]}),
+        lambda p: torchfits.image.writer(p, (2, 2), torch.float32),
+        lambda p: torchfits.table.writer(p),
+    ],
+)
+def test_bz2_output_name_with_trailing_space_is_rejected(tmp_path, open_writer):
+    # 'w.fits.bz2 ' published a plain FITS file under that name, while
+    # 'w.fits.bz2' raises.
+    path = str(tmp_path / "w.fits.bz2 ")
+    with pytest.raises(ValueError, match="not supported"):
+        open_writer(path)
+    assert list(tmp_path.iterdir()) == []
+
+
 # ---------------------------------------------------------------------------
 # Incapable builds (simulated): actionable error on every guarded entry
 # ---------------------------------------------------------------------------

@@ -254,7 +254,7 @@ class ImageWriter:
         self._algorithm: Optional[str] = None
         path = os.fspath(path)
         guard_write_path(path)
-        if str(path).lower().endswith(".bz2"):
+        if str(path).rstrip().lower().endswith(".bz2"):
             raise ValueError(
                 "Writing bzip2-wrapped FITS files ('.bz2') is not supported; "
                 "use compress='BZIP2_1' for tile compression inside the file."
