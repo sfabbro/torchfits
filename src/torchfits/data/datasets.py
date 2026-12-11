@@ -596,7 +596,7 @@ def _pack_payload(
     return out
 
 
-def _label_hdu(hdus: list[HduRef]) -> int:
+def _label_hdu(hdus: list[HduRef]) -> HduRef:
     """The HDU a ``label_key`` should be read from: the dataset's own first HDU.
 
     ``FitsTensorDataset`` has always passed its ``hdu`` here; the spectrum
@@ -604,10 +604,10 @@ def _label_hdu(hdus: list[HduRef]) -> int:
     matter which extension held the spectrum. On a table spectrum at
     ``hdu=1`` whose label lives in the table's own header that produced a bare
     ``KeyError``, and when the primary happened to carry the key it produced
-    the primary's value with no complaint. Falls back to 0 for a named HDU,
-    where there is no index to hand ``read_keys``.
+    the primary's value with no complaint. A named HDU is read by its name,
+    as the spectrum itself is.
     """
-    return hdus[0] if hdus and isinstance(hdus[0], int) else 0
+    return hdus[0] if hdus else 0
 
 
 def _check_return_label(
@@ -636,7 +636,7 @@ def _resolve_file_labels(
     hdu: HduRef = 0,
     cache_dir: Path | None = None,
 ) -> list[int] | None:
-    """Per-file integer labels from an explicit list or a primary-header key.
+    """Per-file integer labels from an explicit list or a key of header ``hdu``.
 
     Remote paths are resolved through the download cache first, exactly like
     the data reads: CFITSIO cannot open vos paths at all, and an HTTP URL

@@ -18,7 +18,9 @@ def _spectra(tmp_path: Path) -> list[str]:
         HDUList(
             [
                 TensorHDU(torch.empty(0), Header({"CLS": i % 2})),
-                TensorHDU(torch.arange(10.0) + i, Header({"EXTNAME": "B"})),
+                TensorHDU(
+                    torch.arange(10.0) + i, Header({"EXTNAME": "B", "CLS": 10 + i})
+                ),
                 TensorHDU(torch.arange(12.0) + i, Header({"EXTNAME": "R"})),
             ]
         ).write(str(path), overwrite=True)
@@ -39,7 +41,8 @@ def test_multi_arm_spectra_collate_with_labels(tmp_path: Path) -> None:
     ds = FitsSpectrumDataset(_spectra(tmp_path), hdu=["B", "R"], label_key="CLS")
     arms, labels = next(iter(make_loader(ds, batch_size=4, shuffle=False)))
     assert arms["B"]["flux"].shape == (4, 10)
-    assert labels.tolist() == [0, 1, 0, 1]
+    # label_key reads the selected HDU (B), not the primary's [0, 1, 0, 1].
+    assert labels.tolist() == [10, 11, 12, 13]
 
 
 def test_nested_non_tensor_leaf_names_full_path() -> None:

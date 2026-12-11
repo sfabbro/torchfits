@@ -280,8 +280,11 @@ def _write_spectra(root: str, cfg: dict[str, Any]) -> list[str]:
         mask = (rng.random(n) > 0.02).astype(np.uint8)
         HDUList(
             [
-                TensorHDU(torch.empty(0), {"CLASS": int(i % 5)}),
-                TensorHDU(torch.from_numpy(flux), {"EXTNAME": "FLUX"}),
+                TensorHDU(torch.empty(0), {}),
+                # label_key is read from the selected HDU (hdu="FLUX").
+                TensorHDU(
+                    torch.from_numpy(flux), {"EXTNAME": "FLUX", "CLASS": int(i % 5)}
+                ),
                 TensorHDU(torch.from_numpy(ivar), {"EXTNAME": "IVAR"}),
                 TensorHDU(torch.from_numpy(mask), {"EXTNAME": "MASK"}),
             ]
