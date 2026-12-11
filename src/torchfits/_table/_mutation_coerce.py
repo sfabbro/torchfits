@@ -1093,8 +1093,8 @@ def _infer_column_format_for_insert(
     if isinstance(dtype, torch.dtype):
         dtype = torch.empty(0, dtype=dtype).numpy().dtype
     if dtype is not None and getattr(dtype, "str", "")[1:] in _OFFSET_CONVENTION_CODE:
-        # The TZERO convention is a binary-table one; table.write cannot
-        # write these dtypes to an ASCII table either.
+        # The TZERO convention is a binary-table one, and the column's
+        # ASCII TFORM is the caller's to give.
         raise ValueError(
             f"Column '{name}' has dtype {dtype}, which an ASCII table cannot hold "
             "without a TZERO offset. Pass format= with an ASCII TFORM (e.g. "

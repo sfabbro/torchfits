@@ -1677,6 +1677,33 @@ def _unsigned_table_storage_for_fits_write(value: Any) -> tuple[Any, str, float]
     return None
 
 
+_ASCII_SIGNED_WIDER = {"int8": "int16", "uint16": "int32", "uint32": "int64"}
+
+
+def _ascii_signed_integer_column(name: str, value: Any) -> Any | None:
+    """An int8/uint16/uint32/uint64 column in a signed dtype that holds its
+    values, for an ASCII table; None for any other column."""
+    import numpy as np
+
+    if is_tensor(value):
+        if value.dtype not in (torch.int8, torch.uint16, torch.uint32, torch.uint64):
+            return None
+        value = value.detach().cpu().numpy()
+    elif not isinstance(value, np.ndarray):
+        return None
+    dtype = value.dtype
+    if dtype.name == "uint64":
+        if value.size and int(value.max()) > np.iinfo(np.int64).max:
+            raise ValueError(
+                f"column {name!r}: an ASCII table holds integers up to "
+                f"{np.iinfo(np.int64).max}; write a binary table "
+                "(table_type='binary') for larger uint64 values"
+            )
+        return value.astype(np.int64)
+    wider = _ASCII_SIGNED_WIDER.get(dtype.name)
+    return None if wider is None else value.astype(wider)
+
+
 def _unsigned_table_tform(value: Any, code: str) -> str:
     """Infer a TFORM repeat for an unsigned column that was converted to signed storage."""
     import numpy as np
@@ -1959,6 +1986,15 @@ def _prepare_unsigned_table_data_for_write(
                 meta["format"] = f"A{width}" if ascii_table else f"{width}A"
             changed = True
             continue
+        if ascii_table:
+            # An ASCII field is text: it takes the values themselves in an
+            # 'Iw' wide enough, not the binary TZERO convention ('I', 'B').
+            widened = _ascii_signed_integer_column(col_name, value)
+            if widened is not None:
+                out[col_name] = widened
+                prepared_schema.setdefault(col_name, {})
+                changed = True
+                continue
         converted = _unsigned_table_storage_for_fits_write(value)
         if converted is None:
             out[col_name] = value

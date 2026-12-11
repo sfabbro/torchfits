@@ -419,6 +419,26 @@ def test_ascii_table_is_valid(tmp_path):
     check(path)
 
 
+def test_ascii_table_of_offset_dtypes_is_valid(tmp_path):
+    # uint16 and int8 were given the binary TFORMs I and B (with TZERO) and
+    # the write raised "Failed to create table".
+    path = tmp_path / "u.fits"
+    torchfits.table.write(
+        str(path),
+        {
+            "U": np.array([0, 1, 40000], dtype=np.uint16),
+            "S": np.array([-128, 0, 127], dtype=np.int8),
+        },
+        table_type="ascii",
+    )
+    hdr = torchfits.read_header(str(path), 1)
+    assert (hdr["TFORM1"], hdr["TFORM2"]) == ("I11", "I6")
+    assert "TZERO1" not in hdr and "TZERO2" not in hdr
+    got = torchfits.table.read(str(path)).to_pydict()
+    assert got == {"U": [0, 1, 40000], "S": [-128, 0, 127]}
+    check(path)
+
+
 @pytest.mark.parametrize(
     "compress",
     [True, "GZIP_1", "GZIP_2", {"I": "RICE_1", "J": "RICE_1", "D": "GZIP_2"}],
