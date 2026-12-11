@@ -1,0 +1,61 @@
+re-run: the continued string kept the ampersand, CPLXD stayed a string, a leading-space BSCALE won in read_header, a short range returned 10 bytes, and vla_policy drop returned no columns.
+
+command: cd /agent/repos/torchfits && PYTHONUNBUFFERED=1 LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -u /tmp/proof_facade04.py
+
+output:
+fast_parse_header SVALUE 'This is a long string value extending& over 3 lines.'
+fast_parse_header_cards SVALUE 'This is a long string value extending& over 3 lines.'
+--- continue
+read_header {'SVALUE': ('This is a long string value extending& over 3 lines.', 'str')}
+read(return_header) {'SVALUE': 'This is a long string value extending& over 3 lines.'}
+read_keys 'SVALUE' 'This is a long string value extending over 3 lines.' str
+expected This is a long string value extending over 3 lines.
+--- typed
+read_header {'CPLXE': ((1-0.25j), 'complex'), 'CPLXD': ('(1.0D0, -2.5D-1)', 'str'), 'TELESCOP X': ('1.5', 'str'), 'ESO TEL TEMP': (12.5, 'float'), 'FOO': ((1+2j), 'complex'), 'BSCALE': (inf, 'float')}
+read(return_header) {'CPLXE': (1-0.25j), 'CPLXD': '(1.0D0, -2.5D-1)', 'TELESCOP X': 1.5, 'ESO TEL TEMP': 12.5, 'FOO': '(1.0, 2.0)', 'BSCALE': inf}
+read_keys 'CPLXE' '(1.0E0, -2.5E-1)' str
+read_keys 'CPLXD' '(1.0D0, -2.5D-1)' str
+read_keys 'TELESCOP X' 1.5 float
+read_keys 'ESO TEL TEMP' 12.5 float
+read_keys 'FOO' '(1.0, 2.0)' str
+read_keys 'BSCALE' '+inf' str
+--- duplicate BSCALE
+read_header {'BSCALE': (2.0, 'float')}
+read(return_header) {'BSCALE': 99.0}
+read_keys 'BSCALE' 2.0 float
+raw [3, 4]
+scaled [297.0, 396.0]
+leading card bytes b' BSCALE =       '
+--- leading-space BSCALE
+read_header {'BSCALE': (99.0, 'float')}
+read(return_header) {'BSCALE': 2.0}
+read_keys 'BSCALE' 2.0 float
+raw [3, 4]
+scaled [6.0, 8.0]
+--- interop vla_policy
+drop [] 0 {}
+list ['name'] {'name': ['a', 'b']}
+--- keepalive bad port
+http_open HttpBlockedError http://127.0.0.1:99999/x.fits: access to internal or private networks is blocked for security reasons
+http_open_keepalive ValueError Port out of range 0-65535
+Traceback (most recent call last):
+  File "/tmp/proof_facade04.py", line 144, in <module>
+    fn(url)
+  File "/agent/repos/torchfits/src/torchfits/http_util.py", line 880, in http_open_keepalive
+    pool = _pool_for(url)
+           ^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/http_util.py", line 752, in _pool_for
+    scheme, host, port = _origin(url)
+                         ^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/http_util.py", line 645, in _origin
+    port = parts.port or (443 if scheme == "https" else 80)
+           ^^^^^^^^^^
+  File "/usr/lib/python3.12/urllib/parse.py", line 184, in port
+    raise ValueError("Port out of range 0-65535")
+ValueError: Port out of range 0-65535
+--- http_read_range short body
+/agent/repos/torchfits/src/torchfits/http_util.py:607: RuntimeWarning: TORCHFITS_ALLOW_PRIVATE_HOSTS is set: the SSRF guard lets loopback and private addresses through. Use it only for tests and benchmarks against local servers.
+  addrs = _resolve_public_addrs(url)
+TORCHFITS_ALLOW_PRIVATE_HOSTS is set: private hosts are allowed
+full 100
+short 10 b'0123456789'

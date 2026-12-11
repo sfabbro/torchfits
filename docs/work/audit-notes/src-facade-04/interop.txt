@@ -1,0 +1,5 @@
+sha256: 4771274a9f8acfeb28ef9209118afd95a580de33ff0eadf710852bb890375f9a
+first: import os
+last:     return table
+
+found: to_arrow({'name': ['a', 'b']}, vla_policy='drop') returns a table with no columns and 0 rows instead of column name ['a', 'b'].
