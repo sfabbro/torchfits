@@ -54,10 +54,10 @@ Shared flags (availability varies by subcommand):
 
 | Flag | Name | Purpose | Default | Available on |
 |---|---|---|---|---|
-| `-e` | `--hdu` | Target HDU index (e.g. `-e 0`, `-e 1,2`, or `-e all` for `setkey`); a repeated index (`-e 0,0`) is a usage error | All HDUs or 0/1 depending on command | every subcommand except `diff`; table-only on `convert`, local-only on `probe` and `copy`, and requires `--split hdu` on compression commands |
+| `-e` | `--hdu` | Target HDU: an index or a comma list (`-e 0`, `-e 1,2`; `-e all` on `setkey`); a repeated index (`-e 0,0`) is a usage error | All HDUs or 0/1 depending on command | a comma list on `info`, `header`, `verify`, `stats`, `table`, `arith`, `setkey`, `probe` and `copy` (local files only), and `compress`/`decompress` (with `--split hdu`); one integer only on `convert` (table HDU), `cutout` and `transform`, where `-e 0,1` is a usage error; not on `diff` or `cache` |
 | `-f` | `--format` | Output format: `text`, `json`, or `jsonl` (aliases `--json`, `--jsonl`) | `text` | `info`, `header`, `verify`, `stats`, `table`, `probe`, `compress` (with `-T`) |
-| `-o` | `--out` | Output path (alias of the positional `OUTPUT`) | positional `OUTPUT` | `convert`, `copy`, `arith`, `cutout`, `compress`, `decompress`, `transform`, `setkey` |
-| `--out-dir` | `--out-dir` | Output directory for batch file processing | unset (required for multi-input batches) | `copy`, `arith`, `cutout`, `compress`, `decompress`, `transform`, `setkey` |
+| `-o` | `--out` | Output path (alias of the positional `OUTPUT`); on `setkey`, where an edited copy of the single INPUT is written | positional `OUTPUT`; on `setkey`, unset (edit in place) | `convert`, `copy`, `arith`, `cutout`, `compress`, `decompress`, `transform`, `setkey` |
+| `--out-dir` | `--out-dir` | Output directory for batch file processing; on `setkey`, where edited copies are written | unset (required for multi-input batches; `setkey` without it edits every INPUT in place) | `copy`, `arith`, `cutout`, `compress`, `decompress`, `transform`, `setkey` |
 | `--stdin` | `--stdin` | Read input file paths from standard input (stdin is also read implicitly when no paths are given and stdin is not a terminal) | `False` | `info`, `header`, `verify`, `stats`, `table`, `probe`, `setkey` |
 | `-j` | `--jobs` | CPU threads for PyTorch ops (`torch.set_num_threads`) and for torchfits' tile compression/decompression | `0` (all CPU cores) | `stats`, `arith`, `compress`, `decompress`, `transform` |
 | `-J` | `--file-jobs` | Parallel worker thread pool across multiple files | `0` (all CPU cores if $\ge 2$ files, else 1) | `verify`, `stats`, `copy`, `arith`, `cutout`, `compress`, `decompress`, `transform`, `setkey` |
