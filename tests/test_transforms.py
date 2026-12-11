@@ -19,6 +19,7 @@ from torchfits.transforms import (
     AsymmetricSigmaClip,
     BackgroundSubtract,
     Compose,
+    DataState,
     FITSHeaderNormalize,
     FITSHeaderScale,
     FITSScaleColumns,
@@ -2462,3 +2463,33 @@ def test_ivar_factor_is_squared_in_float64() -> None:
     divided = FITSTransform.divide_ivar(torch.tensor([0.01], dtype=torch.float16), 256)
     assert divided.dtype == torch.float16
     assert divided.tolist() == [655.5]
+@pytest.mark.parametrize(
+    "cls",
+    [ZScaleNormalize, RobustNormalize, MinMaxNormalize, GlobalScalarNorm],
+)
+def test_forward_and_inverse_label_the_domain_they_return(cls) -> None:
+    # forward() returned normalized numbers labelled physical, and inverse()
+    # restored the flux but left the label normalized.
+    flux = torch.arange(100.0).reshape(10, 10)
+    t = cls()
+    out = t.forward(Payload(flux=flux, state=DataState.PHYSICAL))
+    assert out.state is DataState.NORMALIZED
+    back = t.inverse(out)
+    assert back.state is DataState.PHYSICAL
+    assert torch.allclose(back.flux, flux)
+
+
+def test_minmax_forward_and_inverse_state_on_a_dict() -> None:
+    t = MinMaxNormalize()
+    flux = torch.arange(11.0).reshape(1, 11)
+    out = t.forward({"flux": flux, "state": DataState.PHYSICAL})
+    assert out["flux"][0, :2].tolist() == pytest.approx([0.0, 0.1])
+    assert out["state"] is DataState.NORMALIZED
+    assert t.inverse(out)["state"] is DataState.PHYSICAL
+
+
+def test_inverse_of_a_still_physical_payload_is_a_no_op() -> None:
+    t = GlobalScalarNorm(stat="max")
+    t.forward(Payload(flux=torch.tensor([[1.0, 2.0], [4.0, 8.0]])))
+    ones = Payload(flux=torch.ones(2, 2), state=DataState.PHYSICAL)
+    assert t.inverse(ones).flux.tolist() == [[1.0, 1.0], [1.0, 1.0]]  # was 8s

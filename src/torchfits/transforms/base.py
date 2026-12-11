@@ -9,7 +9,7 @@ from typing import Any, Callable, Iterator, Sequence
 
 import torch
 
-from .helpers import _finite
+from .helpers import _finite, _ThreadedAttr
 from .state import (
     DataState,
     check_state,
@@ -289,7 +289,16 @@ def _pop_inverse_stats(x: Any, transform: Any) -> tuple[dict[str, Any] | None, A
 def _wrap_forward(fn: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(fn)
     def forward(self: Any, x: Any, *args: Any, **kwargs: Any) -> Any:
+        declared = get_state(x)
+        if declared is not None and self.produces is not None:
+            # The numbers returned are in the produced domain: say so (as
+            # __call__ does), and keep the state an inverse() goes back to
+            # when the class accepts more than one.
+            if self.inverse_state() is None:
+                self._last_input_state = declared
         out = fn(self, x, *args, **kwargs)
+        if declared is not None and self.produces is not None:
+            out = stamp_state(out, self.produces)
         names = _threaded_attr_names(type(self))
         return _push_inverse_stats(out, self, names) if names else out
 
@@ -297,15 +306,27 @@ def _wrap_forward(fn: Callable[..., Any]) -> Callable[..., Any]:
     return forward
 
 
+def _restore_state(self: Any, out: Any, declared: DataState | None) -> Any:
+    """``inverse()`` output labelled with the state ``forward()`` started from."""
+    if declared is None or self.produces is None:
+        return out
+    state = self.inverse_state() or self._last_input_state
+    return out if state is None else stamp_state(out, state)
+
+
 def _wrap_inverse(fn: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(fn)
     def inverse(self: Any, x: Any, *args: Any, **kwargs: Any) -> Any:
+        declared = get_state(x)
+        if declared is not None and self.produces is not None:
+            if declared != self.produces:
+                # Not in the domain forward() produces (e.g. still physical
+                # after a normalizer): there is nothing to undo.
+                return x
         names = _threaded_attr_names(type(self))
-        if not names:
-            return fn(self, x, *args, **kwargs)
-        snapshot, x = _pop_inverse_stats(x, self)
+        snapshot, x = _pop_inverse_stats(x, self) if names else (None, x)
         if snapshot is None:
-            return fn(self, x, *args, **kwargs)
+            return _restore_state(self, fn(self, x, *args, **kwargs), declared)
         # The caches are per-(instance, thread), so swapping the payload's
         # statistics in for the duration of this call is invisible to other
         # threads; the previous values (the instance's last forward) return
@@ -314,7 +335,7 @@ def _wrap_inverse(fn: Callable[..., Any]) -> Callable[..., Any]:
         try:
             for name in names:
                 setattr(self, name, snapshot.get(name))
-            return fn(self, x, *args, **kwargs)
+            return _restore_state(self, fn(self, x, *args, **kwargs), declared)
         finally:
             for name, value in previous.items():
                 setattr(self, name, value)
@@ -370,6 +391,9 @@ class FITSTransform:
     produces: DataState | None = None
     propagates_ivar: bool = False
     _inverse_cache_names: tuple[str, ...] = ()
+    # The declared state forward() started from, for an inverse() of a
+    # transform that accepts several (travels with a Payload like the stats).
+    _last_input_state = _ThreadedAttr()
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         # Data-dependent transforms keep their inverse statistics in
