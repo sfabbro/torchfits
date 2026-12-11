@@ -443,7 +443,12 @@ def _clean_leftovers(root: Path, dry_run: bool) -> int:
 def run_prune(args: argparse.Namespace) -> int:
     from torchfits import _cache_store as store
 
-    max_bytes = store.parse_size(args.max_bytes) if args.max_bytes else None
+    try:
+        max_bytes = store.parse_size(args.max_bytes) if args.max_bytes else None
+    except ValueError:
+        raise UsageError(
+            f"--max-bytes: cannot parse {args.max_bytes!r} (e.g. 500G, 2T, 1048576)"
+        ) from None
     older = _parse_duration(args.older_than) if args.older_than else None
     explicit = (
         bool(args.patterns)

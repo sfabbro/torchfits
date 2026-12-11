@@ -565,6 +565,14 @@ def test_cli_prune_by_pattern_age_and_budget(shared, capsys):
     assert not paths[0].exists()
 
 
+def test_cli_prune_bad_size_is_a_usage_error(shared, capsys):
+    _populate(shared, 1)
+    assert _cli("cache", "prune", "--max-bytes", "nope", "-n") == 2
+    err = capsys.readouterr().err
+    assert "--max-bytes: cannot parse 'nope'" in err
+    assert "Traceback" not in err
+
+
 def test_cli_prune_cleans_stale_partials_and_orphan_sidecars(shared):
     paths = _populate(shared, 1)
     partial = paths[0].with_name(paths[0].name + ".partial")
