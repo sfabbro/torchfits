@@ -43,6 +43,7 @@ from .base import (
     durable,
     write_resume_state,
     env_snapshot,
+    redact_uri,
     scrub_secrets,
 )
 
@@ -143,10 +144,13 @@ def _credential_fingerprint() -> str:
 def _split_url(uri: str) -> tuple[str, str, str]:
     parts = urllib.parse.urlsplit(uri)
     scheme = parts.scheme.lower()
-    bucket = parts.netloc
+    # "user:secret@bucket": the bucket is after the userinfo, which names
+    # no part of the object (credentials come from the store's chain) and
+    # must not reach a store name, a cache key or a message.
+    bucket = parts.netloc.rpartition("@")[2]
     key = urllib.parse.unquote(parts.path.lstrip("/"))
     if not bucket or not key:
-        raise ValueError(f"{uri}: expected {scheme}://<bucket>/<key>")
+        raise ValueError(f"{redact_uri(uri)}: expected {scheme}://<bucket>/<key>")
     return scheme, bucket, key
 
 

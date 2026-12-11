@@ -481,6 +481,37 @@ def test_object_store_without_obstore_names_the_extra(monkeypatch):
         ObjectStoreSource("s3://bucket/a.fits").stat()
 
 
+def test_object_store_url_userinfo_is_not_the_bucket(monkeypatch):
+    """``s3://AKIAKEY:wJalrXUtnFEMI@mybucket/data.fits`` used the whole
+    ``AKIAKEY:wJalrXUtnFEMI@mybucket`` as its bucket, in the cache key and in
+    the OSError stat() raised."""
+    import sys
+    import types
+
+    from torchfits._sources import objstore
+
+    def head(store, key):
+        raise RuntimeError("boom")
+
+    fake = types.ModuleType("obstore")
+    fake.head = head  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "obstore", fake)
+    buckets: list[str] = []
+    monkeypatch.setattr(
+        objstore, "_store_for", lambda scheme, bucket: buckets.append(bucket)
+    )
+    source = ObjectStoreSource("s3://AKIAKEY:wJalrXUtnFEMI@mybucket/data.fits")
+    assert (source.bucket, source.key) == ("mybucket", "data.fits")
+    assert source.cache_key == source.display == "s3://mybucket/data.fits"
+    with pytest.raises(OSError) as info:
+        source.stat()
+    assert "wJalrXUtnFEMI" not in str(info.value)
+    assert buckets == ["mybucket"]
+    with pytest.raises(ValueError) as bad:
+        ObjectStoreSource("s3://AKIAKEY:wJalrXUtnFEMI@/")
+    assert "wJalrXUtnFEMI" not in str(bad.value)
+
+
 def test_object_store_url_needs_bucket_and_key():
     with pytest.raises(ValueError, match="bucket"):
         ObjectStoreSource("s3://bucket-only")
