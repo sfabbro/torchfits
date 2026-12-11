@@ -1,0 +1,9 @@
+sha256: f6c1b4bfb2dee434ae731c5690afbded330ef47ea8b5d5a6357ddf7df9aa84fb
+first: """Map/iterable Datasets for IMAGE tensors, images, cubes, and spectra."""
+last:         )
+
+found: FitsImageDataset.from_bands on SCI EXTVER 1 filled with 1 and SCI EXTVER 2 filled with 2 returns channels [1.0, 1.0].
+found: FitsImageDataset.from_bands on an unnamed 3 by 4 image stores hdu ['HDU0'] and __getitem__ raises HDUNotFoundError for HDU 'HDU0'.
+found: FitsImageDataset.from_bands on an extension with FILTER g and no EXTNAME stores hdu ['g'] and __getitem__ raises HDUNotFoundError for HDU 'g'.
+found: FitsSpectrumDataset(path, hdu="B", label_key="CLS") returns label 1 when the primary header has CLS 1 and extension B has CLS 7.
+found: FitsImageDataset(path, hdu=0, mask_hdu=1) for a (3, 4) image and mask [1, 0, 0, 1] of shape (4,) returns that length-4 mask, and masked_fill writes -1 in columns 1 and 2 of every row.

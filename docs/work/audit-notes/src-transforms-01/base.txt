@@ -1,0 +1,7 @@
+sha256: 27e160fbe4c16cea8574e9ba7fbe281552e8a0dc95f6ec1342428cef4bf2e4db
+first: from __future__ import annotations
+last:     return AsModule(transform)
+
+found: MeshBackgroundSubtract(mesh=(1, 1)) on dict flux [[1.0, nan, 3.0]] and ivar [[4.0, 9.0, 4.0]] returns that same ivar, including 9.0 on the NaN pixel, while Payload returns [[4.0, 0.0, 4.0]].
+found: scale_ivar(float16 [1.0], 256) returns [0.0] instead of [1.52587890625e-05].
+found: divide_ivar(float16 [0.01], 256) returns [inf] instead of [655.5].

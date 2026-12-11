@@ -1,0 +1,6 @@
+path	evidence
+src/torchfits/transforms/__init__.py	docs/work/audit-notes/src-transforms-01/__init__.txt
+src/torchfits/transforms/augment.py	docs/work/audit-notes/src-transforms-01/augment.txt
+src/torchfits/transforms/background.py	docs/work/audit-notes/src-transforms-01/background.txt
+src/torchfits/transforms/base.py	docs/work/audit-notes/src-transforms-01/base.txt
+src/torchfits/transforms/clip.py	docs/work/audit-notes/src-transforms-01/clip.txt

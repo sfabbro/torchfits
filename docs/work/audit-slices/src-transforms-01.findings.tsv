@@ -1,0 +1,4 @@
+path	line	class	evidence
+src/torchfits/transforms/base.py	184	PROVEN	docs/work/audit-notes/src-transforms-01/proof.txt
+src/torchfits/transforms/base.py	479	PROVEN	docs/work/audit-notes/src-transforms-01/proof.txt
+src/torchfits/transforms/base.py	492	PROVEN	docs/work/audit-notes/src-transforms-01/proof.txt
