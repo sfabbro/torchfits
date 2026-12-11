@@ -526,24 +526,40 @@ def _stored_limit(src: str) -> Optional[int]:
 
 
 def _check_plausible(
-    packed: Sequence[str], geom: _TableGeometry, src: Optional[str] = None
+    packed: Sequence[str],
+    geom: _TableGeometry,
+    src: Optional[str] = None,
+    tiles: Optional[Sequence[int]] = None,
 ) -> None:
     """Refuse a decoded size no compression ratio could explain.
 
     zlib's ratio is at most about 1032:1 and RICE_1 about 200:1; a header
     claiming more is corrupt (and would otherwise reserve a huge file).
-    The compressed size is the header's, capped by what the file can hold
-    (a header may claim a heap the file does not have).
+    The header's sizes must explain the whole table; what the file can hold
+    (a header may claim a heap the file does not have) must explain the
+    rows of the tiles read (``tiles``; None: every tile), since a file cut
+    after them still serves them.
     """
     stored = _int_value(packed, "NAXIS1", 0) * _int_value(packed, "NAXIS2", 0)
     stored += _int_value(packed, "PCOUNT", 0)
+    what, decoded = "ZNAXIS1 x ZNAXIS2 + ZPCOUNT", geom.data_size
     limit = _stored_limit(src) if src is not None else None
-    if limit is not None:
-        stored = min(stored, limit)
-    if geom.data_size > 4096 * stored + (1 << 20):
+    if limit is not None and limit < stored:
+        _refuse_implausible(what, decoded, stored)
+        stored = limit
+        if tiles is not None:
+            what = "the rows of the tiles read"
+            decoded = geom.naxis1 * sum(
+                min(geom.tile_rows, geom.naxis2 - t * geom.tile_rows) for t in tiles
+            )
+    _refuse_implausible(what, decoded, stored)
+
+
+def _refuse_implausible(what: str, decoded: int, stored: int) -> None:
+    if decoded > 4096 * stored + (1 << 20):
         raise ValueError(
-            f"corrupt tile-compressed table: ZNAXIS1 x ZNAXIS2 + ZPCOUNT = "
-            f"{geom.data_size} bytes cannot come from {stored} compressed bytes"
+            f"corrupt tile-compressed table: {what} = {decoded} bytes cannot "
+            f"come from {stored} compressed bytes"
         )
 
 
@@ -570,7 +586,7 @@ def _write_decoded(
     """
     plain = uncompressed_cards(packed)
     geom = _geometry(packed, plain)
-    _check_plausible(packed, geom, src)
+    _check_plausible(packed, geom, src, tiles)
     mode = "wb" if placeholders else "r+b"
     with open(out_path, mode) as f:
         if placeholders:

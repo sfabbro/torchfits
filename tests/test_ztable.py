@@ -809,6 +809,31 @@ def test_header_sizes_the_file_cannot_hold_are_refused(tmp_path):
         torchfits.table.read_torch(bad, 1)
 
 
+def test_a_cut_file_serves_the_tiles_it_holds(tmp_path):
+    # 49152 rows of 2048 zeros (ZTILELEN 1024) cut to 17280 bytes, inside
+    # the second tile: the whole table's 100663296 bytes "cannot come from"
+    # 17280 bytes, but the first tile's 9180-byte block is in the file and
+    # inflates to its 2097152 bytes.
+    packed = str(tmp_path / "zeros.fits")
+    torchfits.table.write(
+        packed,
+        {"z": np.zeros((49152, 2048), np.uint8)},
+        compress="GZIP_1",
+        tile_rows=1024,
+    )
+    cut = str(tmp_path / "cut.fits")
+    with open(packed, "rb") as f:
+        blob = f.read(17280)
+    with open(cut, "wb") as f:
+        f.write(blob)
+    torchfits.table.clear_cache()
+    got = torchfits.table.read_torch(cut, 1, start_row=1, num_rows=1024)["z"]
+    assert got.shape == (1024, 2048) and int(got.sum()) == 0
+    with pytest.raises(ValueError, match="cannot come from 17280"):
+        torchfits.table.read_torch(cut, 1)
+    torchfits.table.clear_cache()
+
+
 def test_p_descriptors_past_2_gib_are_unsigned(tmp_path, monkeypatch):
     # A 'P' heap between 2 and 4 GiB is valid (CFITSIO writes the 32-bit
     # descriptors unsigned and the table readers read them so); the codec
