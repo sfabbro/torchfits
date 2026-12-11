@@ -80,7 +80,14 @@ def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
     if isinstance(column, pa.ChunkedArray):
         column = column.combine_chunks()
 
-    if column.null_count:
+    # A null cell element counts too: a fixed-size int32 cell [1, None] went
+    # through float64 NaN and was stored as -2147483648 with no TNULL.
+    nested = (
+        pa.types.is_fixed_size_list(column.type)
+        or pa.types.is_list(column.type)
+        or pa.types.is_large_list(column.type)
+    )
+    if column.null_count or (nested and column.flatten().null_count):
         raise ValueError(
             f"Arrow column '{name}' contains nulls (not supported for FITS updates)"
         )
