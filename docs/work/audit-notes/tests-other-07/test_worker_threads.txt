@@ -1,0 +1,5 @@
+sha256: e5e5cf83d1a0c5db703bac4ba46b79218087222e1994e9fc38e0070e0b456820
+first: """DataLoader workers share the CPUs: torchfits' native threads per worker.
+last:     assert _core.thread_limit() == before
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 1ea94ea2b1e2c103c5cd8cb58c613e0f9f6c3a7a021c044ec85041e4fc2be185
+first: import pytest
+last:             pytest.fail(f"pyarrow error escaped for {condition!r}: {exc}")
+
+found: none

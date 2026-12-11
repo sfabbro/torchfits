@@ -1,0 +1,5 @@
+sha256: 1d841770f8670ddd6f8104f014243e6364e1c00007f21fbe6bb671a3b008cdd8
+first: """A zero-width vector column is refused with a clear ValueError.
+last:     assert not os.path.exists(path)
+
+found: none

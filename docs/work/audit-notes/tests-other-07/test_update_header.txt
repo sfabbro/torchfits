@@ -1,0 +1,5 @@
+sha256: 4c26446646529de7edda865153078b06f04a504591f3dadd3d88a8b3d2229340
+first: """torchfits.update_header: in-place keyword edits (shared with `torchfits setkey`)."""
+last:         torchfits.update_header("https://example.org/img.fits", {"OBJECT": "x"})
+
+found: none
