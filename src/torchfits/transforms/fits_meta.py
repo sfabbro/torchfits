@@ -143,6 +143,7 @@ class FITSHeaderScale(FITSTransform):
 
     expects = frozenset({DataState.STORED})
     produces = DataState.PHYSICAL
+    strict_inverse_state = True
     propagates_ivar = True
 
     def __init__(
@@ -264,6 +265,7 @@ class FITSScaleColumns(FITSTransform):
 
     expects = frozenset({DataState.STORED})
     produces = DataState.PHYSICAL
+    strict_inverse_state = True
     propagates_ivar = True
 
     def __init__(
@@ -485,6 +487,7 @@ class FITSHeaderNormalize(FITSTransform):
 
     expects = SCALABLE
     produces: DataState | None = DataState.NORMALIZED
+    strict_inverse_state = True
 
     # BITPIX → (dtype, signed, bits)
     _BITPIX_MAP: dict[int, tuple[torch.dtype, bool, int]] = {

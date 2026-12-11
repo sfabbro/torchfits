@@ -323,10 +323,14 @@ def _wrap_inverse(fn: Callable[..., Any]) -> Callable[..., Any]:
         declared = get_state(x)
         if declared is not None and self.produces is not None:
             if declared != self.produces:
-                # Not in the domain forward() produces (e.g. still physical
-                # after a normalizer): there is nothing to undo. This is the
-                # one place an inverse() of a state-producing transform checks
-                # its input state; subclasses do not check it again.
+                # Not in the domain forward() produces. This is the one place
+                # an inverse() of a state-producing transform checks its input
+                # state; subclasses do not check it again. A storage transform
+                # (strict_inverse_state) refuses it, since undoing a scale that
+                # was never applied corrupts the data; any other transform has
+                # nothing to undo (e.g. still physical after a normalizer).
+                if self.strict_inverse_state:
+                    check_state(x, self.inverse_expects(), type(self).__name__)
                 return x
         names = _threaded_attr_names(type(self))
         snapshot, x = _pop_inverse_stats(x, self) if names else (None, x)
@@ -394,6 +398,9 @@ class FITSTransform:
 
     expects: frozenset[DataState] | None = None
     produces: DataState | None = None
+    # inverse() of a payload declaring a state other than ``produces``:
+    # raise DataStateError when True, else return the payload unchanged.
+    strict_inverse_state: bool = False
     propagates_ivar: bool = False
     _inverse_cache_names: tuple[str, ...] = ()
     # The declared state forward() started from, for an inverse() of a
@@ -436,7 +443,9 @@ class FITSTransform:
         Undoing a transform must accept the state that transform produced, not
         the state it consumed, or ``t.inverse(t(payload))`` would reject its own
         output for every state-carrying payload. When ``produces`` is set, any
-        other declared state makes ``inverse()`` return its input unchanged.
+        other declared state makes ``inverse()`` return its input unchanged,
+        or raise :class:`DataStateError` when ``strict_inverse_state`` is set
+        (the FITS storage transforms).
         """
         if self.produces is None:
             return self.expects

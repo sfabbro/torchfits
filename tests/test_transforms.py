@@ -2608,11 +2608,20 @@ class TestTNullToNanStoredCodes:
         assert out["C"].tolist() == [float(v) for v in values]
 
 
-def test_fits_scale_inverse_of_a_still_stored_payload_is_a_no_op() -> None:
-    # The inverse wrapper is the one place the state is checked: a payload
-    # that never reached the produced (physical) state is handed back as is.
+def test_storage_transform_inverse_refuses_a_payload_it_did_not_produce() -> None:
+    # Undoing a BSCALE/TSCAL scale on a payload that is still stored (or on a
+    # normalized one) would corrupt it: the storage transforms raise, as they
+    # did before the inverse wrapper took over the state check.
+    from torchfits.transforms import DataStateError
+
     stored = {"flux": torch.tensor([1.0, 2.0]), "state": DataState.STORED}
-    assert FITSHeaderScale(bscale=2.0, bzero=10.0).inverse(stored) is stored
-    assert FITSHeaderScale(bscale=1.0, bzero=0.0).inverse(stored) is stored
+    with pytest.raises(DataStateError):
+        FITSHeaderScale(bscale=2.0, bzero=10.0).inverse(stored)
+    with pytest.raises(DataStateError):
+        FITSHeaderScale(bscale=1.0, bzero=0.0).inverse(stored)
     columns = {"a": torch.tensor([1.0, 2.0]), "state": DataState.STORED}
-    assert FITSScaleColumns({"a": (2.0, 10.0)}).inverse(columns) is columns
+    with pytest.raises(DataStateError):
+        FITSScaleColumns({"a": (2.0, 10.0)}).inverse(columns)
+    physical = {"flux": torch.ones(2, 4, 4), "state": DataState.PHYSICAL}
+    with pytest.raises(DataStateError):
+        FITSHeaderNormalize({"BITPIX": 8}).inverse(physical)
