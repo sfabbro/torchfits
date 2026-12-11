@@ -10,6 +10,7 @@ import torchfits
 from torchfits._io_engine.quantize import (
     _SHRT_MAX_EFF,
     _SHRT_MIN_EFF,
+    BLANK_CODE,
     dequantize_int16,
     parse_quantize_options,
     parse_table_quantize_spec,
@@ -259,3 +260,18 @@ def test_quantize_honored_on_compressed_dict_writes(tmp_path):
     got_v = torchfits.table.read_torch(p_tab, hdu=1)["V"]
     assert bool(torch.isnan(got_v[-1]))
     assert not bool(torch.isnan(got_v[:-1]).any())
+
+
+@pytest.mark.parametrize("values", [[1.0, float("nan"), 5.0], [2.0, float("inf"), 2.0]])
+def test_minmax_marks_non_finite_as_blank(values):
+    # The NaN was packed as the code of the minimum, with blank_code unset,
+    # so [1.0, nan, 5.0] dequantized to [1.0, 1.0, 5.0].
+    packed = quantize_int16_minmax(torch.tensor(values))
+    assert packed.blank_code == BLANK_CODE
+    assert int(packed.codes[1]) == BLANK_CODE
+    out = dequantize_int16(
+        packed.codes, packed.scale, packed.zero, blank=packed.blank_code
+    )
+    assert torch.isnan(out[1])
+    assert out[0].item() == pytest.approx(values[0], abs=1e-4)
+    assert out[2].item() == pytest.approx(values[2], abs=1e-4)

@@ -387,6 +387,13 @@ def quantize_int16_minmax(values: Tensor | Any) -> QuantizeInt16Result:
             clipped = clipped.clone()
             clipped[~finite_mask] = lo
         codes = _pack_codes(clipped, scale, zero)
+    # A non-finite sample is the BLANK code, as in the other packers: packed
+    # as lo, [1.0, nan, 5.0] dequantized to [1.0, 1.0, 5.0].
+    blank_code = None
+    if not bool(finite_mask.all()):
+        codes = codes.reshape(-1).clone()
+        codes[~finite_mask] = BLANK_CODE
+        blank_code = BLANK_CODE
     codes = codes.reshape(shape)
     if device.type != "cpu":
         codes = codes.to(device)
@@ -397,6 +404,7 @@ def quantize_int16_minmax(values: Tensor | Any) -> QuantizeInt16Result:
         lo=lo,
         hi=hi,
         n_clipped=0,
+        blank_code=blank_code,
     )
 
 
