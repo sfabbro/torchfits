@@ -711,7 +711,7 @@ namespace {
 // against, and an extended-syntax name may open a filtered or virtual file.
 bool hdu_offsets_cacheable(const std::string& path) {
     return kHduOffsetCacheMaxBytes != 0 && !has_cfitsio_extended_filename_syntax(path) &&
-           path.find("://") == std::string::npos;
+           !has_url_scheme(path);
 }
 
 // What a handle saw when it was opened; see the protocol above. With the
@@ -1027,7 +1027,7 @@ int open_fits_readonly(fitsfile** fptr, const std::string& path) {
     int status = 0;
     // Drop stale messages so open_failure_message() reports this open only.
     fits_clear_errmsg();
-    if (has_cfitsio_extended_filename_syntax(path) || path.find("://") != std::string::npos) {
+    if (has_cfitsio_extended_filename_syntax(path) || has_url_scheme(path)) {
         fits_open_file(fptr, path.c_str(), 0 /* READONLY */, &status);
         return status;
     }

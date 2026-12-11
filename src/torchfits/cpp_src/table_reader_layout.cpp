@@ -667,7 +667,7 @@ std::vector<std::string> TableReader::get_column_names() const {
 // Only a plain disk handle has the on-disk layout used by fd/pread/mmap.
 // CFITSIO detects gzip by magic even when the name has no ".gz" suffix.
 bool TableReader::direct_io_ok() const {
-    if (filename_.empty() || !fptr_ || filename_.find("://") != std::string::npos ||
+    if (filename_.empty() || !fptr_ || has_url_scheme(filename_) ||
         has_cfitsio_extended_filename_syntax(filename_)) return false;
     char driver[FLEN_FILENAME];
     int status = 0;

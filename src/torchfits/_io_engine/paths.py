@@ -122,6 +122,13 @@ _KNOWN_URL_SCHEMES = frozenset(
 )
 
 
+def has_url_scheme(path: str) -> bool:
+    """True when *path* starts with ``scheme://`` (after CFITSIO's leading
+    ``!`` and spaces). A ``://`` elsewhere, as in ``/data/http://x.fits``
+    (a directory named ``http:``), is part of a local path."""
+    return _URL_SCHEME.match(_strip_leading_cfitsio_bang(path)) is not None
+
+
 def reject_unknown_url_scheme(
     path: Any,
     known: frozenset[str] = _KNOWN_URL_SCHEMES,

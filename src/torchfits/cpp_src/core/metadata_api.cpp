@@ -419,7 +419,7 @@ int checked_num_hdus(fitsfile* fptr, int start_hdu) {
     }
     const std::string path(name);
     if (has_cfitsio_extended_filename_syntax(path) ||
-        path.find("://") != std::string::npos) {
+        has_url_scheme(path)) {
         return num_hdus;  // no reliable on-disk extent to compare
     }
     struct stat st {};

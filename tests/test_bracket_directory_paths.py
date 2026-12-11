@@ -82,3 +82,19 @@ def test_write_in_bracket_and_paren_directory_still_works(tmp_path):
     path = str(d / "ok.fits")
     torchfits.write(path, torch.ones(2), compress=False)
     assert os.listdir(d) == ["ok.fits"]
+
+
+def test_colon_slash_slash_inside_a_local_path_is_not_a_url(tmp_path):
+    # A directory named "http:" makes ".../http://x.fits" a local path the
+    # kernel resolves; it was handed to CFITSIO as a URL and failed with
+    # "Name of urltype is too long".
+    root = tmp_path / "http:"
+    root.mkdir()
+    data = torch.tensor([[0, 1], [2, 3]], dtype=torch.int16)
+    torchfits.write(str(root / "x.fits"), data)
+    aliased = str(tmp_path) + "/http://x.fits"
+    assert os.path.realpath(aliased) == str(root / "x.fits")
+    assert torchfits.read(aliased).tolist() == [[0, 1], [2, 3]]
+    assert torchfits.read_header(aliased)["NAXIS1"] == 2
+    torchfits.update_header(aliased, {"PROBE": 1})
+    assert torchfits.read_header(str(root / "x.fits"))["PROBE"] == 1

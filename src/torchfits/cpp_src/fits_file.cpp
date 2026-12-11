@@ -1620,7 +1620,7 @@ void SubsetReader::init_from_hdu() {
     const bool compressed = file_.is_compressed_image_cached(hdu_num_);
     if (!compressed && naxis_ == 2 && elem_bytes_ > 0 &&
         !has_cfitsio_extended_filename_syntax(filename_) &&
-        filename_.find("://") == std::string::npos &&
+        !has_url_scheme(filename_) &&
         detail::handle_reads_disk_file(file_.get_fptr())) {
         LONGLONG headstart = 0, data_offset = 0, dataend = 0;
         status = 0;

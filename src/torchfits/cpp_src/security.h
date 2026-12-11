@@ -21,14 +21,35 @@ inline bool has_cfitsio_extended_filename_syntax(const std::string& filename) {
     return filename.find('[', search_start) != std::string::npos;
 }
 
+// True when `filename` starts with a URL scheme ("file://", "https://",
+// "compress://"...), after CFITSIO's leading spaces and '!' clobber marks.
+// A "://" anywhere else -- "/data/http://x.fits", which the kernel reads
+// through a directory named "http:" -- is part of a local path.
+inline bool has_url_scheme(const std::string& filename) {
+    size_t i = 0;
+    while (i < filename.size() && (filename[i] == ' ' || filename[i] == '!')) ++i;
+    const size_t start = i;
+    auto alpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    if (i >= filename.size() || !alpha(filename[i])) return false;
+    ++i;
+    while (i < filename.size() &&
+           (alpha(filename[i]) || (filename[i] >= '0' && filename[i] <= '9') ||
+            filename[i] == '+' || filename[i] == '.' || filename[i] == '-')) {
+        ++i;
+    }
+    return i - start >= 2 && filename.compare(i, 3, "://") == 0;
+}
+
 // A local path with a '[' that is not a trailing filter section, e.g.
 // "/data/[br]/a.fits". fits_open_file/fits_create_file would parse it as a
 // filter and fail, so such names are opened/created with the *_diskfile entry
 // points, which take the name literally.
+// So is a local path with a "://" that is not a leading URL scheme, which
+// CFITSIO's parser would take as one ("Name of urltype is too long").
 inline bool needs_literal_disk_name(const std::string& filename) {
-    return filename.find('[') != std::string::npos &&
-           filename.find("://") == std::string::npos &&
-           !has_cfitsio_extended_filename_syntax(filename);
+    return !has_url_scheme(filename) && !has_cfitsio_extended_filename_syntax(filename) &&
+           (filename.find('[') != std::string::npos ||
+            filename.find("://") != std::string::npos);
 }
 
 // The local file whose stat identity stands for `filename`, or "" when there
@@ -37,7 +58,7 @@ inline bool needs_literal_disk_name(const std::string& filename) {
 // name, "f.fits(out.fits)[1]" -- reads the base file before the first bracket
 // section that has_cfitsio_extended_filename_syntax() detects.
 inline std::string cfitsio_stat_path(const std::string& filename) {
-    if (filename.find("://") != std::string::npos) return std::string();
+    if (has_url_scheme(filename)) return std::string();
     if (!has_cfitsio_extended_filename_syntax(filename)) return filename;
     const size_t last_slash = filename.find_last_of('/');
     const size_t search_start = (last_slash == std::string::npos) ? 0 : last_slash + 1;
