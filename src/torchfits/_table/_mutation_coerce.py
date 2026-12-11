@@ -243,6 +243,22 @@ _STORED_DOUBLE_WINDOW: dict[str, tuple[float, float, bool]] = {
 }
 
 
+def _ascii_integer_field_bounds(tform: Any) -> tuple[int, int] | None:
+    """``(low, high)`` of an ASCII-table ``Iw`` field: the integers whose text
+    fits in ``w`` characters (within int64), or None for any other TFORM.
+
+    The code-first ``Iw`` form is the ASCII one; a binary TFORM puts its
+    repeat first (``1I``), so ``I8`` is not a 16-bit integer.
+    """
+    import re
+
+    match = re.fullmatch(r"\s*I\s*(\d+)\s*", str(tform), re.IGNORECASE)
+    if match is None or int(match.group(1)) < 1:
+        return None
+    width = int(match.group(1))
+    return max(1 - 10 ** (width - 1), -(2**63)), min(10**width - 1, 2**63 - 1)
+
+
 def _check_numeric_coercion(
     col_name: str,
     arr: Any,
@@ -272,6 +288,7 @@ def _check_numeric_coercion(
         return
     import numpy as _np
 
+    ascii_bounds = _ascii_integer_field_bounds(tform)
     if arr.dtype.kind == "f" or scaling is not None:
         if scaling is not None:
             scale, zero = scaling
@@ -296,6 +313,8 @@ def _check_numeric_coercion(
         finite = values[_np.isfinite(values)]
         n_nonfinite = int(values.size - finite.size)
         lo, hi, hi_exclusive = _STORED_DOUBLE_WINDOW[code]
+        if ascii_bounds is not None:
+            lo, hi, hi_exclusive = ascii_bounds[0] - 0.49, ascii_bounds[1] + 0.49, False
         truncates = scale == 1.0 and zero == 0.0
         if code == "K" and scale == 1.0 and zero == 2.0**63:
             # uint64: CFITSIO truncates the value and flips the sign bit.
@@ -322,6 +341,8 @@ def _check_numeric_coercion(
                     f"the stored range of '{tform}' once scaled as "
                     f"(value - {zero!r}) / {scale!r}"
                 )
+            elif ascii_bounds is not None:
+                where = f"[{ascii_bounds[0]}, {ascii_bounds[1]}]"
             else:
                 bits = {"B": 8, "I": 16, "J": 32, "K": 64}[code]
                 low, high = (
@@ -355,7 +376,9 @@ def _check_numeric_coercion(
         return
 
     bits = {"B": 8, "I": 16, "J": 32, "K": 64}[code]
-    if unsigned_dtype == "int8":
+    if ascii_bounds is not None:
+        low, high = ascii_bounds
+    elif unsigned_dtype == "int8":
         # Signed-byte convention: 'B' with TZERO = -128.
         low, high = -128, 127
     elif code == "B" or unsigned_dtype is not None:

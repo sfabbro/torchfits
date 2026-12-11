@@ -94,7 +94,10 @@ def test_failed_column_write_stops_and_names_the_column(tmp_path):
     assert not path.exists()
 
 
-def test_failed_row_update_reports_the_cfitsio_reason(tmp_path):
+def test_failed_row_update_names_the_ascii_field_range(tmp_path):
+    # An ASCII 'I2' field holds -9..99. A value past it used to reach CFITSIO
+    # and fail there with "overflow"; it is now refused before anything is
+    # written, naming the range, and the stored row is unchanged.
     import numpy as np
 
     path = str(tmp_path / "u.fits")
@@ -105,7 +108,8 @@ def test_failed_row_update_reports_the_cfitsio_reason(tmp_path):
         overwrite=True,
         table_type="ascii",
     )
-    with pytest.raises(RuntimeError, match="overflow"):
+    with pytest.raises(ValueError, match=r"outside \[-9, 99\]; nothing was written"):
         torchfits.table.update_rows(
             path, {"a": np.array([1000], dtype=np.int16)}, row_slice=(0, 1)
         )
+    assert torchfits.table.read(path)["a"].to_pylist() == [0, 1, 2]

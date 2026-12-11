@@ -327,3 +327,26 @@ def test_mutation_after_read_through_another_path_spelling(
         str(path), {"a": np.array([9], dtype=np.int32)}, slice(0, 1), mmap=False
     )
     assert torchfits.table.read_torch(alias, hdu=1)["a"].tolist() == [9, 1, 2, 3, 5]
+
+
+def test_ascii_integer_fields_take_values_that_fit_their_width(tmp_path):
+    # An ASCII 'I8' field was range-checked as a binary 16-bit 'I': 100000
+    # fell outside [-32768, 32767] although the field holds it.
+    path = str(tmp_path / "ascii.fits")
+    torchfits.table.write(
+        path,
+        {"n": np.array([1, 2, 3], dtype=np.int32)},
+        table_type="ascii",
+        schema={"n": {"format": "I8"}},
+        overwrite=True,
+    )
+    torchfits.table.append_rows(path, {"n": np.array([100000], dtype=np.int32)})
+    torchfits.table.update_rows(
+        path, {"n": np.array([-9999999], dtype=np.int64)}, slice(0, 1)
+    )
+    assert torchfits.table.read(path)["n"].to_pylist() == [-9999999, 2, 3, 100000]
+    before = open(path, "rb").read()
+    for value in (100_000_000, -10_000_000):
+        with pytest.raises(ValueError, match=r"outside \[-9999999, 99999999\]"):
+            torchfits.table.append_rows(path, {"n": np.array([value])})
+    assert open(path, "rb").read() == before
