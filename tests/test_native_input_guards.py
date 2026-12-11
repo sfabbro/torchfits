@@ -240,3 +240,18 @@ def test_shared_meta_generation_applies_the_filename_policy():
         C.read_num_hdus("|not-a-file")
     with pytest.raises(RuntimeError, match="Security Error"):
         C.shared_meta_generation("|not-a-file")
+
+
+@pytest.mark.parametrize(
+    "entry", ["write_fits_file", "write_fits_file_compressed_images"]
+)
+def test_image_writers_apply_the_filename_policy_before_the_clobber_check(
+    entry, tmp_path, monkeypatch
+):
+    # A '!'-prefixed command-injection name was refused by the clobber check
+    # (ValueError) before the filename policy ran, so the hostile name was
+    # never reported as one.
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(RuntimeError, match="Security Error"):
+        getattr(C, entry)("!| echo pwned", [], False)
+    assert list(tmp_path.iterdir()) == []

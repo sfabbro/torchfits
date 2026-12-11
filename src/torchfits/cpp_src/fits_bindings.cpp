@@ -2368,6 +2368,7 @@ void bind_fits(nb::module_& m) {
 
     m.def("write_fits_file", [](const std::string& path, nb::list hdus, bool overwrite,
                                 bool checksum) {
+        check_fits_filename_security(path);
         const std::string final_path = clobber_write_name(path, overwrite);
         validate_hdu_list_headers(hdus);
         invalidate_shared_meta(path);
@@ -2386,6 +2387,7 @@ void bind_fits(nb::module_& m) {
 
     m.def("write_fits_file_compressed_images",
           [](const std::string& path, nb::list hdus, bool overwrite, const std::string& algorithm) {
+              check_fits_filename_security(path);
               const std::string final_path = clobber_write_name(path, overwrite);
 
               int comptype = RICE_1;
