@@ -590,10 +590,19 @@ class FITSHeaderNormalize(FITSTransform):
         vmin, vmax = limits
         span = vmax - vmin
         out = view.flux * span + vmin
+        # A zero span (BSCALE 0, or a constant frame) sent every pixel to one
+        # value and left ivar as it was: give back the zero point, and the
+        # ivar unscaled, as forward() did (no division by zero).
+        ivar_span: Any
+        if torch.is_tensor(span):
+            usable = torch.isfinite(span) & (span != 0)
+            ivar_span = torch.where(usable, span, torch.ones_like(span))
+        else:
+            ivar_span = span if span != 0 else 1.0
         # Undoing a normalization cannot claim any particular state; drop the
         # declared one rather than leaving a stale "normalized" label behind.
         return set_state(
-            view.replace(out, ivar=self.divide_ivar(view.ivar, 1.0 / span)), None
+            view.replace(out, ivar=self.scale_ivar(view.ivar, ivar_span)), None
         )
 
     def __repr__(self) -> str:

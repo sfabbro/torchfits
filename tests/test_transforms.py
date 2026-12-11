@@ -1128,6 +1128,26 @@ class TestFITSHeaderNormalize:
         assert out.max() <= 1.0
         assert out[1].item() == pytest.approx(0.5, abs=0.01)
 
+    def test_bscale_zero_inverse_returns_the_zero_point(self) -> None:
+        # BSCALE 0 maps every pixel to one physical value (BZERO): forward
+        # gives 0, inverse gives BZERO back instead of ZeroDivisionError.
+        t = FITSHeaderNormalize({"BITPIX": 16, "BSCALE": 0.0, "BZERO": 5.0})
+        fwd = t.forward(torch.tensor([1.0, 2.0, 9.0]))
+        assert fwd.tolist() == [0.0, 0.0, 0.0]
+        assert t.inverse(fwd).tolist() == [5.0, 5.0, 5.0]
+        payload = {"flux": fwd, "ivar": torch.full((3,), 2.0)}
+        assert t.inverse(payload)["ivar"].tolist() == [2.0, 2.0, 2.0]
+
+    def test_constant_float_frame_inverse_keeps_ivar(self) -> None:
+        t = FITSHeaderNormalize({"BITPIX": -32}, scale_floats=True)
+        payload = {"flux": torch.full((2, 2), 5.0), "ivar": torch.full((2, 2), 2.0)}
+        out = t.forward(payload)
+        assert out["flux"][0, 0].item() == 0.0
+        assert out["ivar"][0, 0].item() == 2.0
+        back = t.inverse(out)
+        assert back["flux"][0, 0].item() == 5.0
+        assert back["ivar"][0, 0].item() == 2.0  # was inf
+
 
 # ---------------------------------------------------------------------------
 # GlobalScalarNorm (linear, invertible)
