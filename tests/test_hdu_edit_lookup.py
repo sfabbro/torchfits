@@ -131,3 +131,54 @@ def test_table_hdu_ref_num_rows_refuses_what_read_refuses(tmp_path, window):
     empty = TableHDURef(row_slice=window)
     with pytest.raises(ValueError):
         empty.num_rows
+
+
+def _sci_err_mef(tmp_path):
+    path = str(tmp_path / "mef.fits")
+    torchfits.write(
+        path,
+        torchfits.HDUList(
+            [
+                torchfits.TensorHDU(torch.ones(2, 2)),
+                torchfits.TensorHDU(torch.full((2, 2), 2.0), header={"EXTNAME": "SCI"}),
+                torchfits.TensorHDU(torch.full((2, 2), 3.0), header={"EXTNAME": "ERR"}),
+            ]
+        ),
+    )
+    return path
+
+
+def test_name_lookup_on_a_filtered_open_uses_the_filtered_numbering(tmp_path):
+    # Opening mef.fits[1] numbers HDUs from SCI (index 0 reads the twos), but
+    # resolve_hdu_name("SCI") answered 1, which read the ERR threes.
+    import torchfits._C as cpp
+
+    filtered = _sci_err_mef(tmp_path) + "[1]"
+    assert torchfits.read(filtered, hdu=0).flatten()[0] == 2.0
+    assert cpp.resolve_hdu_name_cached(filtered, "SCI") == 0
+    assert cpp.resolve_hdu_name_cached(filtered, "ERR") == 1
+    handle = cpp.FITSFile(filtered, 0)
+    try:
+        assert cpp.resolve_hdu_name_on_handle(handle, "SCI") == 0
+    finally:
+        handle.close()
+    assert torchfits.read(filtered, hdu="SCI").flatten()[0] == 2.0
+    assert torchfits.read(filtered, hdu="ERR").flatten()[0] == 3.0
+
+
+def test_hdu_zero_of_a_filtered_name_is_the_hdu_it_opened(tmp_path):
+    # Header, checksum, datasum, verify and delete calls on mef.fits[1] with
+    # hdu 0 acted on the primary HDU (PROBE and DATASUM landed there).
+    import torchfits._C as cpp
+
+    path = _sci_err_mef(tmp_path)
+    filtered = path + "[1]"
+    cpp.write_hdu_header_cards(filtered, 0, [("PROBE", "from-filter", "")])
+    cpp.write_hdu_checksums(filtered, 0)
+    assert cpp.verify_hdu_checksums(filtered, 0) == (1, 1)
+    cpp.update_hdu_datasum(filtered, 0, "1")
+    primary, sci = torchfits.read_header(path, 0), torchfits.read_header(path, 1)
+    assert "PROBE" not in primary and "CHECKSUM" not in primary
+    assert sci["PROBE"] == "from-filter" and sci["DATASUM"] == "1"
+    cpp.delete_hdu_header_key(filtered, 0, "PROBE")
+    assert "PROBE" not in torchfits.read_header(path, 1)

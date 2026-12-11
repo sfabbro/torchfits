@@ -67,6 +67,15 @@ thread_local uint64_t tl_last_read_generation = 0;
 }  // namespace
 
 
+// Moves to HDU `hdu_num` counted from the HDU the open landed on: the
+// primary for "f.fits", the selected HDU for "f.fits[1]" -- the numbering
+// read_full_nocache and FITSFile use, so hdu 0 of "f.fits[1]" is that HDU.
+static void move_to_hdu_from_opened(fitsfile* fptr, int hdu_num, int* status) {
+    int opened = 1;
+    fits_get_hdu_num(fptr, &opened);
+    fits_movabs_hdu(fptr, hdu_num + opened, nullptr, status);
+}
+
 // ffvcks, with the data unit summed in chunks so a verification of a huge
 // HDU reports progress (ffcsum accumulates: chunked sums are identical).
 static int verify_checksums_chunked(fitsfile* fptr, int* datastatus, int* hdustatus,
@@ -433,9 +442,11 @@ int resolve_hdu_name_cached(const std::string& path, const std::string& hdu_name
                 "Could not resolve HDU name '" + hdu_name + "': " + std::string(err_text)
             );
         }
+        // Counted from the HDU the filter selected, as reads of this name
+        // count (read_full_nocache, FITSFile::ensure_hdu).
         int current_hdu = 0;
         fits_get_hdu_num(fptr, &current_hdu);
-        return std::max(0, current_hdu - 1);
+        return current_hdu - file.get_start_hdu();
     }
 
     auto meta = d::get_shared_meta_for_path(path);
@@ -2462,7 +2473,7 @@ void bind_fits(nb::module_& m) {
         }
         FitsHandleGuard guard;
         guard.fptr = fptr;
-        fits_movabs_hdu(fptr, hdu_num + 1, nullptr, &status);
+        move_to_hdu_from_opened(fptr, hdu_num, &status);
         if (status != 0) {
             throw std::runtime_error("Could not move to HDU");
         }
@@ -2491,7 +2502,7 @@ void bind_fits(nb::module_& m) {
         }
         FitsHandleGuard guard;
         guard.fptr = fptr;
-        fits_movabs_hdu(fptr, hdu_num + 1, nullptr, &status);
+        move_to_hdu_from_opened(fptr, hdu_num, &status);
         if (status != 0) {
             throw std::runtime_error("Could not move to HDU");
         }
@@ -2526,7 +2537,7 @@ void bind_fits(nb::module_& m) {
             FitsHandleGuard guard;
             guard.fptr = fptr;
             guard.remember_path = path;
-            fits_movabs_hdu(fptr, hdu_num + 1, nullptr, &status);
+            move_to_hdu_from_opened(fptr, hdu_num, &status);
             if (status != 0) {
                 throw std::runtime_error("Could not move to HDU");
             }
@@ -2574,7 +2585,7 @@ void bind_fits(nb::module_& m) {
         guard.fptr = fptr;
         auto move_to_hdu = [](fitsfile* fptr, int hdu_num) {
             int status = 0;
-            fits_movabs_hdu(fptr, hdu_num + 1, nullptr, &status);
+            move_to_hdu_from_opened(fptr, hdu_num, &status);
             if (status != 0) {
                 throw std::runtime_error("Could not move to HDU");
             }
@@ -2597,7 +2608,7 @@ void bind_fits(nb::module_& m) {
         }
         FitsHandleGuard guard;
         guard.fptr = fptr;
-        fits_movabs_hdu(fptr, hdu_num + 1, nullptr, &status);
+        move_to_hdu_from_opened(fptr, hdu_num, &status);
         if (status != 0) {
             throw std::runtime_error("Could not move to HDU for header-key deletion");
         }

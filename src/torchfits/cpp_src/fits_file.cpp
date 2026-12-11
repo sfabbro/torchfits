@@ -486,7 +486,9 @@ int FITSFile::resolve_hdu_name(const std::string& name) {
     int current = 0;
     fits_get_hdu_num(fptr_, &current);
     current_hdu_ = current;
-    const int resolved = std::max(0, current - 1);
+    // Counted from the HDU the open landed on (the filter's for "f.fits[1]"),
+    // as ensure_hdu counts.
+    const int resolved = current - start_hdu_;
     if (generation != 0) {
         std::unique_lock<std::shared_mutex> meta_lock(shared_meta_->mutex);
         if (owns_current_generation_locked() &&
