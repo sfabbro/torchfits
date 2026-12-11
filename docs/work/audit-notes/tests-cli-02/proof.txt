@@ -1,0 +1,27 @@
+re-run: the same command printed the same cards. 'COMMENT  first' is stored as 'COMMENT first'. The test requires the stripped card. ffgthd keeps the second space. '        OBJECT NGC1' matches both.
+
+command:
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src PYTHONNOUSERSITE=1 /tmp/tf-venv/bin/python docs/work/audit-notes/tests-cli-02/proof.py
+
+template lines:
+  'COMMENT  first'
+  'HISTORY  second'
+  'COMMENT  third'
+  '        OBJECT NGC1'
+test requires:
+  'COMMENT first'
+  'HISTORY second'
+  'COMMENT third'
+  '        OBJECT NGC1'
+torchfits stored:
+  'COMMENT first'
+  'HISTORY second'
+  'COMMENT third'
+  '        OBJECT NGC1'
+cfitsio ffgthd:
+  'COMMENT  first'
+  'HISTORY  second'
+  'COMMENT  third'
+  '        OBJECT NGC1'
+test matches torchfits: True
+test matches cfitsio: False

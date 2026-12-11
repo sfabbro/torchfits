@@ -1,0 +1,5 @@
+sha256: 641c8f11b70c4d9c95ee9d6fee9499c508a0002a2373b40d5de48dddc0ef500c
+first: """Bad arguments raise the argument error, not a RuntimeError wrapper.
+last:         torchfits.read(table_path, hdu=hdu)
+
+found: none

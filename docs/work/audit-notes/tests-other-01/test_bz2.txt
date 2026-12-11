@@ -1,0 +1,5 @@
+sha256: 3a4e4c80db9161e20b520d1515753a4da4fa04a8865608b0c40cf48f29aa7332
+first: """bzip2-wrapped FITS input behavior.
+last:     assert bool(getattr(_C, "HAS_BZIP2", False)) == HAS_BZ2
+
+found: none

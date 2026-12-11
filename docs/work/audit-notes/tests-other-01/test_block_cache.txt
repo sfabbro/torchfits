@@ -1,0 +1,5 @@
+sha256: 8f59f64c248abc20e6d8e49e5db760f32f06a5612d5e1ec035db11601960276d
+first: """Reuse of large tensor storage (TORCHFITS_BLOCK_CACHE_BYTES)."""
+last:     subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 525ad779af1a021a782b0b0adeb003c45a72f14c2ce3f41bcc8c5773d065c6c8
+first: """OUTPUT == INPUT refusal across the rewrite commands.
+last:     assert img.read_bytes() == before
+
+found: none

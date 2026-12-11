@@ -1,0 +1,5 @@
+sha256: 6e7bb7337bf031303e2097623e02e30e06f847211c803566f90d2cdbce4e9790
+first: """A '[' in a directory name is part of the path, not a CFITSIO filter.
+last:     assert os.listdir(d) == ["ok.fits"]
+
+found: none

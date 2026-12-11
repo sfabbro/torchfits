@@ -1,0 +1,2 @@
+path	line	class	evidence
+tests/test_cli_setkey_template.py	102	PROVEN	docs/work/audit-notes/tests-cli-02/proof.txt

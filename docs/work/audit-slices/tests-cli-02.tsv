@@ -1,0 +1,8 @@
+path	evidence
+tests/test_cli_same_path_refusal.py	docs/work/audit-notes/tests-cli-02/test_cli_same_path_refusal.txt
+tests/test_cli_setkey_integrity.py	docs/work/audit-notes/tests-cli-02/test_cli_setkey_integrity.txt
+tests/test_cli_setkey_template.py	docs/work/audit-notes/tests-cli-02/test_cli_setkey_template.txt
+tests/test_cli_startup.py	docs/work/audit-notes/tests-cli-02/test_cli_startup.txt
+tests/test_cli_stats_verify.py	docs/work/audit-notes/tests-cli-02/test_cli_stats_verify.txt
+tests/test_cli_transform_parallel.py	docs/work/audit-notes/tests-cli-02/test_cli_transform_parallel.txt
+tests/test_cli_verify_strict.py	docs/work/audit-notes/tests-cli-02/test_cli_verify_strict.txt

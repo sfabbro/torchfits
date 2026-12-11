@@ -1,0 +1,5 @@
+sha256: 169dceae5b5816396ddba19deaa707f6ec0923eba4e6a6705fc8f3368bc22db7
+first: """CLI commands that only move bytes start without importing PyTorch.
+last:     assert result.returncode == 0, result.stderr
+
+found: none

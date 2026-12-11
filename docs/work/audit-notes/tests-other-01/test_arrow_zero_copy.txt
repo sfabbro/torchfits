@@ -1,0 +1,5 @@
+sha256: a72a41e2756087683d1d54f2945bee72e51727ef4e67ac4c0018ff3766c109fa
+first: """Zero-copy path from native table buffers to PyArrow arrays.
+last:     assert arrow_array.type == pa.list_(pa.float32(), 1)
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 0b45cd0e48145f606490b4a0235a3589f988b30a8334e0ab711e4d222e611e4f
+first: """Fault-injecting HTTP server for the remote-cache tests, run out of process.
+last:     main()
+
+found: none
