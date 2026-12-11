@@ -1,4 +1,5 @@
 """read_header_dict cards are 3-tuples; the stub test accepts a 2-tuple declaration."""
+
 # The built extension is loaded before torchfits is imported.
 # ruff: noqa: E402
 import importlib.util
@@ -28,15 +29,21 @@ import torchfits._C as C
 
 root = Path(tempfile.mkdtemp())
 image = root / "img.fits"
-torchfits.write(image, torch.arange(12, dtype=torch.float32).reshape(3, 4), overwrite=True)
+torchfits.write(
+    image, torch.arange(12, dtype=torch.float32).reshape(3, 4), overwrite=True
+)
 cards = C.read_header_dict(str(image), 0)
+
 
 # The predicate in tests/test_native_stub.py for declared list[tuple[str, Any]].
 def test_predicate(v):
     return isinstance(v, list) and all(isinstance(x, tuple) for x in v)
+
+
 # What list[tuple[str, Any]] requires: each item is a pair whose first element is str.
 declared_holds = isinstance(cards, list) and all(
-    isinstance(item, tuple) and len(item) == 2 and isinstance(item[0], str) for item in cards
+    isinstance(item, tuple) and len(item) == 2 and isinstance(item[0], str)
+    for item in cards
 )
 accurate_holds = isinstance(cards, list) and all(
     isinstance(item, tuple)
@@ -47,7 +54,9 @@ accurate_holds = isinstance(cards, list) and all(
 declared = list[tuple[str, Any]]
 pair = get_args(get_args(declared)[0])
 
-stub = Path("/agent/repos/torchfits/tests/test_native_stub.py").read_text(encoding="utf-8")
+stub = Path("/agent/repos/torchfits/tests/test_native_stub.py").read_text(
+    encoding="utf-8"
+)
 predicates_start = stub.index("    predicates: dict[str, object] = {")
 predicates_end = stub.index("\n    }\n", predicates_start)
 predicate_block = stub[predicates_start:predicates_end]

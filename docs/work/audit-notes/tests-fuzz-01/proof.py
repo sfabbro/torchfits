@@ -6,6 +6,7 @@ LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src \
 PYTHONPATH=/agent/repos/torchfits/src \
 /tmp/tf-venv/bin/python docs/work/audit-notes/tests-fuzz-01/proof.py
 """
+
 # The built extension is loaded before torchfits is imported.
 # ruff: noqa: E402
 from __future__ import annotations
@@ -35,7 +36,9 @@ _load("torchfits._C", "_C.cpython-312-x86_64-linux-gnu.so")
 import torchfits
 
 
-def integer_oracle(raw: np.ndarray, full: np.ndarray, bscale: float, bzero: float) -> bool:
+def integer_oracle(
+    raw: np.ndarray, full: np.ndarray, bscale: float, bzero: float
+) -> bool:
     """The branch in tests/test_fuzz_images.py lines 133-140."""
     if full.dtype.kind not in "iu":
         return False
@@ -62,7 +65,9 @@ def read_pair(raw: np.ndarray, header: dict) -> None:
     )
     print(f"  torchfits {full.dtype} {full.reshape(-1).tolist()}")
     print(f"  astropy   {astropy.dtype} {astropy.reshape(-1).tolist()}")
-    print(f"  integer oracle accepts torchfits: {integer_oracle(raw, full, float(header['BSCALE']), float(header['BZERO']))}")
+    print(
+        f"  integer oracle accepts torchfits: {integer_oracle(raw, full, float(header['BSCALE']), float(header['BZERO']))}"
+    )
     if blank is not None:
         at = np.flatnonzero(stored.reshape(-1) == blank)
         print(f"  stored pixels equal to BLANK: {at.tolist()}")
@@ -72,8 +77,14 @@ def main() -> None:
     raw16 = np.array([0, 1, 5, 100, -1, -5, 7, 32767], dtype=np.int16)
     read_pair(raw16, {"BSCALE": 1.0, "BZERO": 32768.0, "BLANK": 5})
     read_pair(raw16, {"BSCALE": 1.0, "BZERO": 0.0, "BLANK": 5})
-    read_pair(np.array([0, 1, 5, -2], dtype=np.int32), {"BSCALE": 1.0, "BZERO": 2.0**31, "BLANK": 5})
-    read_pair(np.array([0, 1, 5, -1], dtype=np.int64), {"BSCALE": 1.0, "BZERO": 2.0**63, "BLANK": 5})
+    read_pair(
+        np.array([0, 1, 5, -2], dtype=np.int32),
+        {"BSCALE": 1.0, "BZERO": 2.0**31, "BLANK": 5},
+    )
+    read_pair(
+        np.array([0, 1, 5, -1], dtype=np.int64),
+        {"BSCALE": 1.0, "BZERO": 2.0**63, "BLANK": 5},
+    )
     # Same blank, but not an unsigned convention: the float oracle requires NaN.
     read_pair(raw16, {"BSCALE": 2.0, "BZERO": 32768.0, "BLANK": 5})
 

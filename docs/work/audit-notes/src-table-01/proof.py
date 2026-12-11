@@ -1,4 +1,5 @@
 """Local proofs for src-table-01. No network."""
+
 # The built extension is loaded before torchfits is imported.
 # ruff: noqa: E402
 import importlib.util
@@ -53,7 +54,10 @@ hdr = torchfits.read_header(path, 1)
 print("XTENSION", hdr.get("XTENSION"), "TFORM1", hdr.get("TFORM1"))
 try:
     torchfits.table.append_rows(path, {"n": np.array([100000], dtype=np.int32)})
-    print("append unexpectedly succeeded", torchfits.table.read(path).column("n").to_pylist())
+    print(
+        "append unexpectedly succeeded",
+        torchfits.table.read(path).column("n").to_pylist(),
+    )
 except Exception as exc:
     print(type(exc).__name__, exc)
 try:
@@ -107,7 +111,11 @@ case("uint64 Python list [2**63+1, 2] loses the low bit")
 val = 2**63 + 1
 print("value", val)
 print("np.asarray", np.asarray([val, 2]).dtype, np.asarray([val, 2]).tolist())
-print("exact_int_list", _exact_int_list([val, 2]).dtype, [int(x) for x in _exact_int_list([val, 2])])
+print(
+    "exact_int_list",
+    _exact_int_list([val, 2]).dtype,
+    [int(x) for x in _exact_int_list([val, 2])],
+)
 coerced = _coerce_table_column_array("U", [val, 2])
 print("coerced", coerced.dtype, [int(x) for x in coerced.tolist()])
 path = os.path.join(OUT, "u64_update.fits")
@@ -139,11 +147,21 @@ torchfits.table.write(
     overwrite=True,
 )
 hdr = torchfits.read_header(path, 1)
-print("file TSCAL", hdr.get("TSCAL1"), "TZERO", hdr.get("TZERO1"), "read", torchfits.table.read(path).column("a").to_pylist())
+print(
+    "file TSCAL",
+    hdr.get("TSCAL1"),
+    "TZERO",
+    hdr.get("TZERO1"),
+    "read",
+    torchfits.table.read(path).column("a").to_pylist(),
+)
 before = open(path, "rb").read()
 try:
     torchfits.table.append_rows(path, {"a": np.array([10], dtype=np.int32)})
-    print("append unexpectedly succeeded", torchfits.table.read(path).column("a").to_pylist())
+    print(
+        "append unexpectedly succeeded",
+        torchfits.table.read(path).column("a").to_pylist(),
+    )
 except Exception as exc:
     print(type(exc).__name__, exc)
 print("file changed", open(path, "rb").read() != before)
@@ -188,7 +206,14 @@ inner = pa.array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], type=pa.int32())
 mid = pa.FixedSizeListArray.from_arrays(inner, 2)
 mid_sl = mid.slice(1, 4)
 outer = pa.FixedSizeListArray.from_arrays(mid_sl, 2)
-print("logical", outer.to_pylist(), "outer.offset", outer.offset, "child.offset", outer.values.offset)
+print(
+    "logical",
+    outer.to_pylist(),
+    "outer.offset",
+    outer.offset,
+    "child.offset",
+    outer.values.offset,
+)
 print("unnest", arrow_unnest(pa, outer).to_pylist())
 print("expected", [[3, 4, 5, 6], [7, 8, 9, 10]])
 

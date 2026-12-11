@@ -1,10 +1,12 @@
 """Local proofs for src-transforms-02. Run with the built extension preloaded."""
+
 # The built extension is loaded before torchfits is imported.
 # ruff: noqa: E402
 from __future__ import annotations
 
 import importlib.util
 import sys
+
 
 def _load(name: str, filename: str) -> None:
     path = f"/tmp/torchfits-build/src/torchfits/cpp_src/{filename}"

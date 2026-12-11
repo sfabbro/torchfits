@@ -1,4 +1,5 @@
 """Proofs for src-sources-01 defects."""
+
 # The built extension is loaded before torchfits is imported.
 # ruff: noqa: E402
 import importlib.util
@@ -25,11 +26,21 @@ load("torchfits._core", "_core.cpython-312-x86_64-linux-gnu.so")
 load("torchfits._C", "_C.cpython-312-x86_64-linux-gnu.so")
 
 from torchfits import _cache_store as store
-from torchfits._sources import FileSource, HttpSource, ObjectStoreSource, VosSource, open_source
+from torchfits._sources import (
+    FileSource,
+    HttpSource,
+    ObjectStoreSource,
+    VosSource,
+    open_source,
+)
 from torchfits._sources import fs as fs_mod
 from torchfits._sources import objstore
 from torchfits._sources import vos as vos_mod
-from torchfits._sources.base import SourceAuthError, TransientFetchError, canonical_cache_key
+from torchfits._sources.base import (
+    SourceAuthError,
+    TransientFetchError,
+    canonical_cache_key,
+)
 
 root = Path(tempfile.mkdtemp(prefix="src-sources-01-"))
 os.chdir(root)
@@ -74,7 +85,10 @@ local = FileSource(local_uri)
 print("LOCAL_URI", local_uri)
 print("LOCAL_PATH", local.path)
 print("LOCAL_EXISTS", os.path.exists(local.path))
-print("LOCAL_IS_PLAIN", os.path.samefile(local.path, plain) if os.path.exists(local.path) else False)
+print(
+    "LOCAL_IS_PLAIN",
+    os.path.samefile(local.path, plain) if os.path.exists(local.path) else False,
+)
 
 foreign_uri = "file://not-a-host" + str(plain)
 foreign = FileSource(foreign_uri)
@@ -186,7 +200,14 @@ except Exception as exc:
 accepted = f"{base}/accepted"
 acc_tmp = root / "accepted.partial"
 acc = HttpSource(accepted).download(acc_tmp)
-print("HTTP202_BYTES", acc_tmp.read_bytes()[:9], "len", acc_tmp.stat().st_size, "framed", acc.framed)
+print(
+    "HTTP202_BYTES",
+    acc_tmp.read_bytes()[:9],
+    "len",
+    acc_tmp.stat().st_size,
+    "framed",
+    acc.framed,
+)
 cached, fetched = store.ensure(HttpSource(accepted), cache_dir=root / "cache")
 print("HTTP202_CACHED", fetched, cached.read_bytes()[:9], cached.stat().st_size)
 
@@ -212,20 +233,30 @@ httpd.shutdown()
 # --- object store ---
 print(
     "MAP4012",
-    type(objstore._map_error(RuntimeError("read failed at offset 4012"), "s3://b/k")).__name__,
+    type(
+        objstore._map_error(RuntimeError("read failed at offset 4012"), "s3://b/k")
+    ).__name__,
 )
 print(
     "MAP1500",
-    type(objstore._map_error(RuntimeError("short body, got 1500 bytes"), "s3://b/k")).__name__,
+    type(
+        objstore._map_error(RuntimeError("short body, got 1500 bytes"), "s3://b/k")
+    ).__name__,
 )
-print("MAP4012_IS_AUTH", isinstance(
-    objstore._map_error(RuntimeError("read failed at offset 4012"), "s3://b/k"),
-    SourceAuthError,
-))
-print("MAP1500_IS_TRANSIENT", isinstance(
-    objstore._map_error(RuntimeError("short body, got 1500 bytes"), "s3://b/k"),
-    TransientFetchError,
-))
+print(
+    "MAP4012_IS_AUTH",
+    isinstance(
+        objstore._map_error(RuntimeError("read failed at offset 4012"), "s3://b/k"),
+        SourceAuthError,
+    ),
+)
+print(
+    "MAP1500_IS_TRANSIENT",
+    isinstance(
+        objstore._map_error(RuntimeError("short body, got 1500 bytes"), "s3://b/k"),
+        TransientFetchError,
+    ),
+)
 
 
 class Meta(dict):

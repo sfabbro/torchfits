@@ -1,4 +1,5 @@
 """Stale filesystem cache entry after a same-second source rewrite."""
+
 # The built extension is loaded before torchfits is imported.
 # ruff: noqa: E402
 import importlib.util
