@@ -667,7 +667,7 @@ ImageWriteType image_write_type(const nb::dlpack::dtype& dt) {
     auto is = [&](C code, int bits) { return dt.code == (uint8_t)code && dt.bits == bits; };
     if (is(C::UInt, 8)) return {BYTE_IMG, TBYTE, 1, true, false, nullptr};
     // int8 keeps CFITSIO's SBYTE_IMG conversion (it writes BZERO = -128).
-    if (is(C::Int, 8)) return {SBYTE_IMG, TSBYTE, 1, false, false, nullptr};
+    if (is(C::Int, 8)) return {SBYTE_IMG, TSBYTE, 1, false, false, "-128"};
     if (is(C::Int, 16)) return {SHORT_IMG, TSHORT, 2, true, false, nullptr};
     if (is(C::UInt, 16)) return {SHORT_IMG, TSHORT, 2, true, true, "32768"};
     if (is(C::Int, 32)) return {LONG_IMG, TINT, 4, true, false, nullptr};
@@ -679,16 +679,13 @@ ImageWriteType image_write_type(const nb::dlpack::dtype& dt) {
     throw std::runtime_error("Unsupported tensor dtype");
 }
 
-// An unsigned payload is stored offset by BZERO (FITS 4.0 §5.3); a caller
-// that did not put BSCALE/BZERO in the header gets them here, after its own
-// cards, so a header that has them keeps their place and spelling.
+// An unsigned (or int8) payload is stored offset by BZERO (FITS 4.0 §5.3).
+// The cards name the offset the pixels were stored with, after the caller's
+// own cards (a card already there keeps its place): a caller BZERO = 0 on a
+// uint16 image left the codes shifted under BZERO = 0, so [0, 1, 32768,
+// 65535] read back as [-32768, -32767, 0, 32767].
 void ensure_unsigned_offset_cards(fitsfile* fptr, const ImageWriteType& t, int* status) {
-    if (!t.flip_sign || *status > 0) return;
-    char value[FLEN_VALUE];
-    char comment[FLEN_COMMENT];
-    int probe = 0;
-    fits_read_keyword(fptr, "BZERO", value, comment, &probe);
-    if (probe == 0) return;
+    if (t.bzero == nullptr || *status > 0) return;
     double one = 1.0;
     fits_update_key(fptr, TDOUBLE, "BSCALE", &one, nullptr, status);
     // The exact integer spelling, as the Python writer and FITS 4.0 give it.

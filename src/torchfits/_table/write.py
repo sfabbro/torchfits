@@ -193,7 +193,7 @@ def _write_single_table(
 
     data = _encode_text_vla_cells(data, schema)
     data, schema, unsigned_converted = _prepare_unsigned_table_data_for_write(
-        data, schema, ascii_table=table_kind == "ascii"
+        data, schema, ascii_table=table_kind == "ascii", header=hdr
     )
     data, schema, quantized = _prepare_quantized_table_data_for_write(
         data, quantize, schema

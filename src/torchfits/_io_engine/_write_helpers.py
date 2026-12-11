@@ -24,6 +24,7 @@ from ._file_ops import (
     _invalidate_path_caches,
 )
 from .._errors import QuantizeError as QuantizeError
+from ._caller_offset import caller_zero, store_with_caller_offset
 from .._errors import TorchFitsError
 from .quantize import (
     parse_image_quantize_spec,
@@ -1906,9 +1907,12 @@ def _prepare_unsigned_table_data_for_write(
     schema: Optional[Dict[str, Dict[str, Any]]] = None,
     *,
     ascii_table: bool = False,
+    header: Any = None,
 ) -> tuple[Dict[str, Any], Optional[Dict[str, Dict[str, Any]]], bool]:
     """Convert uint16/uint32 table columns to FITS pseudo-unsigned storage.
 
+    A ``TZERO`` the caller set (schema ``bzero`` or a ``TZEROn`` card in
+    ``header``) replaces the convention offset (see ``_caller_offset``).
     Also types 0-row numpy string columns, which carry no cell to infer from.
     """
     out: Dict[str, Any] = {}
@@ -1944,8 +1948,13 @@ def _prepare_unsigned_table_data_for_write(
             continue
 
         raw, code, bzero = converted
-        out[col_name] = raw
         meta = prepared_schema.setdefault(col_name, {})
+        zero = caller_zero(meta, header, len(out) + 1)
+        if zero is not None and zero != bzero and not ascii_table:
+            out[col_name] = store_with_caller_offset(col_name, value, meta, zero)
+            changed = True
+            continue
+        out[col_name] = raw
         if "format" not in meta and "tform" not in meta:
             meta["format"] = _unsigned_table_tform(value, code)
         meta.setdefault("bscale", 1.0)
