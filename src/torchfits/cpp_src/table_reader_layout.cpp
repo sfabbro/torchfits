@@ -388,15 +388,11 @@ void TableReader::analyze_table() {
                     col.width = 4;
                     break;
                 case TULONG:
-                    if (sizeof(long) == 8) {
-                        col.type = FITSColumnType::LONG;
-                        col.torch_type = native::kInt64;
-                        col.width = 8;
-                    } else {
-                        col.type = FITSColumnType::INT;
-                        col.torch_type = native::kInt32;
-                        col.width = 4;
-                    }
+                    // TFORM 'V' (CFITSIO's unsigned 32-bit code): a 4-byte
+                    // field whatever sizeof(long) is, read as uint32.
+                    col.type = FITSColumnType::INT;
+                    col.torch_type = native::kUInt32;
+                    col.width = 4;
                     break;
                 case TLONGLONG:
                     col.type = FITSColumnType::LONG;

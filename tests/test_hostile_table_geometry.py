@@ -269,3 +269,42 @@ def test_physical_table_extent_fails_before_allocation(
         _replace_card(path, "NAXIS2", 16_777_216)
 
     _assert_geometry_rejected_under_memory_limit(path, mmap, "Invalid table geometry")
+
+
+def test_tform_v_is_a_four_byte_unsigned_field(tmp_path: Path) -> None:
+    # 'V' (CFITSIO's unsigned 32-bit code) was given sizeof(long) bytes: 1V
+    # plus 1I (NAXIS1 6) was refused as aggregate column storage 10.
+    path = tmp_path / "v.fits"
+    primary = _fits_header(
+        [_fits_card("SIMPLE", True), _fits_card("BITPIX", 8), _fits_card("NAXIS", 0)]
+    )
+    extension = _fits_header(
+        [
+            _fits_card("XTENSION", "BINTABLE"),
+            _fits_card("BITPIX", 8),
+            _fits_card("NAXIS", 2),
+            _fits_card("NAXIS1", 6),
+            _fits_card("NAXIS2", 3),
+            _fits_card("PCOUNT", 0),
+            _fits_card("GCOUNT", 1),
+            _fits_card("TFIELDS", 2),
+            _fits_card("TTYPE1", "V"),
+            _fits_card("TFORM1", "1V"),
+            _fits_card("TTYPE2", "I"),
+            _fits_card("TFORM2", "1I"),
+        ]
+    )
+    rows = np.zeros(3, dtype=[("V", ">u4"), ("I", ">i2")])
+    rows["V"] = [1, 3_000_000_000, 7]
+    rows["I"] = [2, -3, 4]
+    data = rows.tobytes()
+    path.write_bytes(primary + extension + data.ljust(2880, b"\0"))
+    want = {"V": [1, 3_000_000_000, 7], "I": [2, -3, 4]}
+    got = torchfits.table.read(str(path), hdu=1)
+    assert got.to_pydict() == want
+    assert str(got.schema.field("V").type) == "uint32"
+    assert str(torchfits.table.schema(str(path), hdu=1).field("V").type) == "uint32"
+    tensors = torchfits.read(str(path), hdu=1)
+    assert {k: v.tolist() for k, v in tensors.items()} == want
+    where = torchfits.table.read(str(path), hdu=1, where="V > 5").to_pydict()
+    assert where == {"V": [3_000_000_000, 7], "I": [-3, 4]}

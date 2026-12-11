@@ -219,7 +219,7 @@ std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mm
         switch (col.type) {
             case FITSColumnType::FLOAT: return native::kFloat32;
             case FITSColumnType::DOUBLE: return native::kFloat64;
-            case FITSColumnType::INT: return native::kInt32;
+            case FITSColumnType::INT: return col.torch_type;  // kInt32, or kUInt32 for 'V'
             case FITSColumnType::SHORT: return native::kInt16;
             case FITSColumnType::LONG: return native::kInt64;
             case FITSColumnType::BYTE: return col.torch_type;  // kUInt8, or kInt8 for TSBYTE
