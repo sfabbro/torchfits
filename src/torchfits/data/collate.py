@@ -383,6 +383,12 @@ def fits_collate_fn(
             return collated
     first = batch[0]
     if isinstance(first, tuple) and len(first) == 2:
+        if not all(isinstance(s, tuple) and len(s) == 2 for s in batch):
+            # A bare tensor is the image, not a pair to split by rows.
+            raise ValueError(
+                "batch mixes (sample, label) pairs and samples without a "
+                "label; give every sample a label or none"
+            )
         payloads = _collate_samples([s[0] for s in batch], pad=pad, pad_value=pad_value)
         labels = _stack_tensors([s[1] for s in batch], "label")
         return payloads, labels
