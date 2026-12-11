@@ -211,6 +211,12 @@ class HttpSource(Source):
         leftover: bool = True,
     ) -> FetchResult:
         status = getattr(response, "status", None) or response.getcode()
+        if status not in (200, 206):
+            # 202 Accepted, 204 No Content, ...: whatever body comes with
+            # them is not the object's bytes, never a cache payload.
+            err = OSError(f"{shown}: HTTP {status} is not the requested object")
+            err.http_status = status  # type: ignore[attr-defined]
+            raise err
         content_range = _parse_http_content_range(response.headers.get("Content-Range"))
         # Server ignored Range → restart from scratch.
         append = (

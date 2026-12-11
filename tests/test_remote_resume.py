@@ -203,6 +203,27 @@ def test_a_content_length_of_non_ascii_digits_is_no_length():
             ),
         ):
             assert HttpSource(url).stat().size is None
+def test_an_http_202_body_is_not_cached(tmp_path):
+    """A 202 Accepted carrying a 5760-byte FITS body was downloaded with
+    framed True and cached by ensure() (fetched True)."""
+    from torchfits._sources.http import HttpSource
+
+    body = _fits_image_bytes()
+    assert len(body) == 5760
+    url = "https://example.test/accepted.fits"
+    tmp = tmp_path / "accepted.partial"
+
+    def accepted(*args, **kwargs):
+        return _FakeResp(202, {"Content-Length": str(len(body))}, body)
+
+    with mock.patch("torchfits._sources.http.http_open", side_effect=accepted):
+        with pytest.raises(OSError, match="HTTP 202"):
+            HttpSource(url).download(tmp)
+        assert not tmp.exists()
+        with pytest.raises(OSError, match="HTTP 202"):
+            _cache_store.ensure(HttpSource(url), cache_dir=tmp_path / "cache")
+    dest = remote.cache_path_for_url(url, cache_dir=tmp_path / "cache")
+    assert not dest.exists()
 
 
 def test_short_download_is_not_promoted(tmp_path):
