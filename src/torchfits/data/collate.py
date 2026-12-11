@@ -97,9 +97,14 @@ def _pad_stack(
         )
     max_shape = [max(v.shape[d] for v in values) for d in range(first.ndim)]
     batch_shape = (len(values), *max_shape)
-    out = _batch_empty(batch_shape, first.dtype, first.device)
+    # The dtype torch.stack would give: the first sample's would wrap an
+    # int64 sample after an int32 one.
+    dtype = first.dtype
+    for v in values[1:]:
+        dtype = torch.promote_types(dtype, v.dtype)
+    out = _batch_empty(batch_shape, dtype, first.device)
     if out is None:
-        out = first.new_full(batch_shape, fill)
+        out = first.new_full(batch_shape, fill, dtype=dtype)
     else:
         out.fill_(fill)
     for i, v in enumerate(values):

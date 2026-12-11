@@ -65,6 +65,21 @@ def test_ragged_without_pad_names_the_fix():
         fits_collate_fn([torch.zeros(3), torch.zeros(4)])
 
 
+def test_pad_allocates_the_promoted_dtype():
+    # The pad was allocated in the first sample's int32: 3000000001 wrapped
+    # to -1294967295 and the mask called it valid.
+    out = fits_collate_fn(
+        [
+            torch.tensor([1, 2], dtype=torch.int32),
+            torch.tensor([3000000001], dtype=torch.int64),
+        ],
+        pad=True,
+    )
+    assert out["flux"].dtype == torch.int64
+    assert out["flux"].tolist() == [[1, 2], [3000000001, 0]]
+    assert out["mask"].tolist() == [[True, True], [True, False]]
+
+
 def test_pad_tensor_samples_become_masked_payloads():
     out = fits_collate_fn([torch.ones(2, 3), torch.ones(4, 2)], pad=True, pad_value=-1)
     assert out["flux"].shape == (2, 4, 3)
