@@ -147,3 +147,52 @@ def test_validate_source_tree_rejects_non_version_metadata_change(
     monkeypatch.setattr(gate.subprocess, "run", run)
     with pytest.raises(ValueError, match="non-version content changed"):
         gate.validate_source_tree("v1.2.0rc1")
+
+
+def _fake_show(rc_text: str, stable_text: str):
+    class Result:
+        def __init__(self, returncode: int = 0, stdout: str = "") -> None:
+            self.returncode = returncode
+            self.stdout = stdout
+
+    def run(command, **kwargs):
+        if command[1] == "diff":
+            return Result(stdout="pyproject.toml\n")
+        if command[1] == "show":
+            if command[2].startswith("v1.2.0rc1:"):
+                return Result(stdout=rc_text)
+            return Result(stdout=stable_text)
+        return Result()
+
+    return run
+
+
+def test_validate_source_tree_masks_stable_version_on_both_sides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`1.2.0` in an unchanged comment is not a content change.
+
+    `str.replace` masked only the rc token in the rc file and only the stable
+    token in the stable file, so `# series 1.2.0 notes` became
+    `# series <VERSION> notes` on one side and raised
+    `non-version content changed after v1.2.0rc1: pyproject.toml`.
+    """
+    run = _fake_show(
+        'version = "1.2.0rc1"\n# series 1.2.0 notes\n',
+        'version = "1.2.0"\n# series 1.2.0 notes\n',
+    )
+    monkeypatch.setattr(gate.subprocess, "run", run)
+    assert gate.validate_source_tree("v1.2.0rc1") == ["pyproject.toml"]
+
+
+def test_validate_source_tree_masks_whole_tokens_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dependency pin that moves is a change, even next to version tokens."""
+    run = _fake_show(
+        'version = "1.2.0rc1"\n# series 1.2.0 notes\ndeps = ["foo>=11.2.0"]\n',
+        'version = "1.2.0"\n# series 1.2.0 notes\ndeps = ["foo>=1.2.0"]\n',
+    )
+    monkeypatch.setattr(gate.subprocess, "run", run)
+    with pytest.raises(ValueError, match="non-version content changed"):
+        gate.validate_source_tree("v1.2.0rc1")

@@ -100,9 +100,18 @@ def validate_source_tree(rc_tag: str, target: str = "HEAD") -> list[str]:
         raise ValueError(f"not an rc tag: {rc_tag}")
     rc_version = rc_tag.removeprefix("v")
     stable_version = match.group("base")
+    # Mask both versions on both sides, the rc first so `1.2.0` never matches
+    # inside `1.2.0rc1`, and only as a whole token (not inside `11.2.0`).
+    version_re = re.compile(
+        r"(?<![\d.])(?:"
+        + re.escape(rc_version)
+        + "|"
+        + re.escape(stable_version)
+        + r")(?![\w]|\.\d)"
+    )
     for path in sorted(set(changed) & VERSION_FILES):
-        before = _git_text(rc_tag, path).replace(rc_version, "<VERSION>")
-        after = _git_text(target, path).replace(stable_version, "<VERSION>")
+        before = version_re.sub("<VERSION>", _git_text(rc_tag, path))
+        after = version_re.sub("<VERSION>", _git_text(target, path))
         if before != after:
             raise ValueError(f"non-version content changed after {rc_tag}: {path}")
     return changed
