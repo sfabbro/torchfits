@@ -95,3 +95,26 @@ def test_bad_tolerance_is_usage_error(pair, flag, value, capsys):
     a, b = pair
     assert main(["diff", str(a), str(b), flag, value]) == 2
     assert flag in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "card_a,card_b",
+    [
+        ("FLAG    =                    T", "FLAG    =                    1"),
+        ("EXPTIME =                   30", "EXPTIME =                  30."),
+    ],
+)
+def test_card_value_type_differs(tmp_path, capsys, card_a, card_b):
+    paths = []
+    for name, card in (("a.fits", card_a), ("b.fits", card_b)):
+        path = tmp_path / name
+        torchfits.write(str(path), torch.zeros(2, 2), header={"FLAG": 0})
+        raw = bytearray(path.read_bytes())
+        at = raw.index(b"FLAG    =")
+        raw[at : at + 80] = card.ljust(80).encode("ascii")
+        path.write_bytes(bytes(raw))
+        paths.append(str(path))
+    assert main(["diff", *paths]) == 1
+    err = capsys.readouterr().err
+    key = card_a.split()[0]
+    assert err.count(key) == 2, err

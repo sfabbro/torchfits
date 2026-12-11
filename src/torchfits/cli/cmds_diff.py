@@ -288,7 +288,13 @@ def _table_diffs(
 
 
 def _values_equal(a: Any, b: Any, options: _Options = _Options()) -> bool:
-    """NaN-aware equality: identical files containing NaN must not diff."""
+    """NaN-aware equality: identical files containing NaN must not diff.
+
+    Values of different types differ: ``T`` is not the integer ``1``, and
+    ``30`` is not the same card as ``30.``.
+    """
+    if type(a) is not type(b):
+        return False
     try:
         if isinstance(a, float) and isinstance(b, float):
             return options.close(a, b)
