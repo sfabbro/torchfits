@@ -410,3 +410,31 @@ def test_remote_files_are_walked(http_root, capsys):
     assert main(["verify", f"{base}/fill.fits"]) == 0
     assert main(["verify", "--strict", f"{base}/fill.fits"]) == 4
     assert main(["verify", f"{base}/missing.fits"]) == 3
+
+
+def _image_extension(gcount: int) -> bytes:
+    cards = [card("XTENSION", "'IMAGE   '"), card("BITPIX", "16")]
+    cards += [card("NAXIS", "1"), card("NAXIS1", "6")]
+    cards += [card("PCOUNT", "0"), card("GCOUNT", str(gcount))]
+    return header(cards) + pad(b"\x00\x01" * 6)
+
+
+def test_negative_gcount_is_reported_and_the_walk_goes_on(tmp_path):
+    primary = header([card("SIMPLE", "T"), card("BITPIX", "8"), card("NAXIS", "0")])
+    path = tmp_path / "g.fits"
+    path.write_bytes(primary + _image_extension(1) + _image_extension(1))
+    assert check_standard(path) == []
+    path.write_bytes(primary + _image_extension(-1) + _image_extension(1))
+    found = [(i.hdu, i.message) for i in check_standard(path)]
+    # A size of -12 bytes read the pixels and the next HDU as 8628
+    # extraneous bytes and non-zero data fill.
+    assert found == [(1, "GCOUNT = -1 must be 1 in an IMAGE extension")]
+
+
+def test_negative_gcount_in_a_primary_is_reported(tmp_path):
+    cards = [card("SIMPLE", "T"), card("BITPIX", "16"), card("NAXIS", "1")]
+    cards += [card("NAXIS1", "6"), card("GCOUNT", "-1")]
+    path = tmp_path / "p.fits"
+    path.write_bytes(header(cards) + pad(b"\x00\x01" * 6) + _image_extension(1))
+    found = [(i.hdu, i.message) for i in check_standard(path)]
+    assert found == [(0, "GCOUNT = -1 is negative")]

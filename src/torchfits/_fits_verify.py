@@ -36,6 +36,7 @@ from ._fits_structure import (
     ByteStream,
     FitsStructureError,
     hdu_data_size,
+    header_int,
     skip_bytes,
     walk_fits_hdus,
 )
@@ -167,7 +168,12 @@ def _walk_raw(stream: ByteStream, size: int | None) -> tuple[list[_RawHdu], int]
             block = stream.read(FITS_BLOCK)
         if len(block) < FITS_BLOCK:
             raise FitsStructureError(f"HDU {index}: header record truncated")
-        data_size = hdu_data_size(first, index == 0)
+        size_cards = first
+        if header_int(first, "GCOUNT", 1) < 0:
+            # Reported by _check_mandatory. Walked as one group, so the HDUs
+            # after it are still found instead of a negative data size.
+            size_cards = {**first, "GCOUNT": b"1"}
+        data_size = hdu_data_size(size_cards, index == 0)
         got = skip_bytes(stream, data_size, size)
         if got < data_size:
             raise FitsStructureError(
@@ -436,6 +442,8 @@ def _check_mandatory(hdu: _Hdu) -> str:
         if match and naxis is not None and int(match.group(1)) > naxis:
             hdu.error(f"{key} is not allowed with NAXIS = {naxis}")
     pcount, gcount = hdu.int_value("PCOUNT"), hdu.int_value("GCOUNT")
+    if primary and gcount is not None and gcount < 0:
+        hdu.error(f"GCOUNT = {gcount} is negative")
     if not primary:
         if pcount is not None and pcount < 0:
             hdu.error(f"PCOUNT = {pcount} is negative")
