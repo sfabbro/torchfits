@@ -218,16 +218,21 @@ def _rewrite_outside_quotes(where: str, rewrite: Callable[[str], str]) -> str:
 
 def _normalize_between(where: str) -> str:
     # Quoted bounds are swapped for placeholder words first so the rewrite
-    # sees the whole BETWEEN clause; splitting on the quotes hid them.
+    # sees the whole BETWEEN clause; splitting on the quotes hid them. The
+    # placeholder prefix is one the expression does not contain, so a bare
+    # word spelled like a placeholder stays that word.
     literals: list[str] = []
+    prefix = "__tf_where_lit"
+    while prefix in where:
+        prefix += "_"
 
     def _stash(match: "re.Match[str]") -> str:
         literals.append(match.group(0))
-        return f"__tf_where_lit{len(literals) - 1}__"
+        return f"{prefix}{len(literals) - 1}__"
 
     def _restore(text: str) -> str:
         return re.sub(
-            r"__tf_where_lit(\d+)__", lambda m: literals[int(m.group(1))], text
+            re.escape(prefix) + r"(\d+)__", lambda m: literals[int(m.group(1))], text
         )
 
     def _rewrite(text: str) -> str:

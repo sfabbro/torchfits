@@ -188,6 +188,34 @@ def test_parse_where_expression_quoted_literals():
     )
 
 
+def test_parse_where_expression_placeholder_spelled_word(tmp_path):
+    # A bare word spelled like the internal literal placeholder used to be
+    # bound to the first quoted literal ('hi'), or raise IndexError.
+    expr = "CODE == __tf_where_lit0__ AND NAME == 'hi'"
+    assert parse_where_expression(expr) == (
+        "and",
+        ("cmp", "CODE", "==", "__tf_where_lit0__"),
+        ("cmp", "NAME", "==", "hi"),
+    )
+    assert parse_where_expression("A == __tf_where_lit0__") == (
+        "cmp",
+        "A",
+        "==",
+        "__tf_where_lit0__",
+    )
+    path = str(tmp_path / "s.fits")
+    torchfits.table.write(
+        path,
+        {
+            "CODE": np.array(["__tf_where_lit0__", "hi", "zz"]),
+            "NAME": np.array(["hi", "hi", "b"]),
+        },
+        overwrite=True,
+    )
+    got = torchfits.table.read(path, where=expr).to_pydict()
+    assert got == {"CODE": ["__tf_where_lit0__"], "NAME": ["hi"]}
+
+
 def test_parse_where_expression():
     # Simple comparisons
     assert _parse_where_expression("A > 5") == ("cmp", "A", ">", 5)
