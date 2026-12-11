@@ -1,0 +1,5 @@
+sha256: 9cb6e86a500afe3e2b662a346daefe8cdc0d8ad3bd97f0d35358ca45fa387d1a
+first: """HTTP ``torchfits probe`` path — SSRF policy for loopback fixtures.
+last:     assert "access to internal or private networks is blocked" in result.stderr
+
+found: none
