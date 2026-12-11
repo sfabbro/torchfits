@@ -1,0 +1,5 @@
+sha256: 30cb2bfdc69b8400c66745bb486ba53c376435ac49e786f5f4414fda395538e6
+first: #!/usr/bin/env bash
+last: fi
+
+found: none

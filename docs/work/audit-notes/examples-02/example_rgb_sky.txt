@@ -1,0 +1,5 @@
+sha256: ec18c3cb27654b76230c40a8ddf0d0fe83afb6e6aa3760c337120cfc6955eaee
+first: """Auto RGB collage: Virgo dwarf, merger, JWST SMACS 0723, HST Jupiter.
+last:     raise SystemExit(main())
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 47fd0358918a771d945f7eb41f26440d08594e4c2ae48a1b9c89fa2a9af383b8
+first: #!/usr/bin/env bash
+last:   > "${DEST}/README.md"
+
+found: none

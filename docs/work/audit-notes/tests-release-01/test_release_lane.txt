@@ -1,0 +1,5 @@
+sha256: 9903bf3f41ab556c49d89d4042eb6743e647ff9fedf670e43f2636906b6b9f6c
+first: """Unit tests for scripts/release_lane.py (no network, no disk writes)."""
+last:     assert 'TORCH_SPEC="${TORCH_SPEC},>=2.15"' in script
+
+found: none

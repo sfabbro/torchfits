@@ -1,0 +1,5 @@
+sha256: b5126134bc609978b214db6fb30633346420b07e4656d3ca0c261abccec01b08
+first: """Byte-range cache for partial remote reads.
+last:     assert entry.read(0, len(blob)) == blob
+
+found: none

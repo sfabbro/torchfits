@@ -1,0 +1,5 @@
+sha256: 2101170579fd06f55a8fbc00c66ba3f661ed1efe1cf28239ff718483616b5db5
+first: #!/usr/bin/env bash
+last: echo "ready: samples under ${CACHE_DIR}"
+
+found: none

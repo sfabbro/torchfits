@@ -1,0 +1,5 @@
+sha256: 334b0839d0a4b2e9b0585e7c3ed791d87742bc3d61cf50c92504ba4530d71c87
+first: #!/usr/bin/env bash
+last: echo "=== ci_local: OK ==="
+
+found: none

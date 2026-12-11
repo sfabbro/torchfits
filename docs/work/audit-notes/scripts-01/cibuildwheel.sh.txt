@@ -1,0 +1,5 @@
+sha256: ec2a32eff13cfc5615994d45feabaadbc8ae2d4739105084ec4d75e9d384efb1
+first: #!/usr/bin/env bash
+last: cibuildwheel "$@"
+
+found: none

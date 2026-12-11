@@ -1,0 +1,5 @@
+sha256: b34ce565de207120fcb03163aa26275df3e801f42bffcd66e189af066adadb5d
+first: #!/usr/bin/env bash
+last: echo "NOTE: multi-Python wheels are built by .github/workflows/build_wheels.yml on tag."
+
+found: none

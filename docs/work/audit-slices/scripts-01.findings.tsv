@@ -1,0 +1,3 @@
+path	line	class	evidence
+scripts/release_notes.py	47	PROVEN	docs/work/audit-notes/scripts-01/proof.txt
+scripts/check_release_rc.py	105	PROVEN	docs/work/audit-notes/scripts-01/proof.txt

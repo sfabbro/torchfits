@@ -1,0 +1,5 @@
+sha256: 8e846e2c2e5084ab189b2a267556236e3bd92f906c6b1bfa77fb5e8df7742e91
+first: """Partial remote reads: parity with full reads, bytes fetched.
+last:     assert calls["read_fits_table_rows_raw_from_handle"] > 3
+
+found: none

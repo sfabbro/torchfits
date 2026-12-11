@@ -1,0 +1,6 @@
+sha256: 95900f63b664da4f02688144911ad53ac58dfc478de9b5ac4e84a52372dc4cce
+first: """Extract the release-notes body for one version from docs/changelog.md.
+last:     raise SystemExit(main())
+
+found: extract(docs/changelog.md, "0.9.1") raises SystemExit 'final release 0.9.1 has no ## [0.9.1] section' for the heading '## [0.9.1] - 2026-07-14', whose section starts with '### Fixed'.
+found: extract(docs/changelog.md, "0.5.0b4") returns label Unreleased and a body starting with '### Performance' for the heading '## [0.5.0b4] - 2026-06-30', whose section starts with '### Changed'.

@@ -1,0 +1,5 @@
+sha256: c3bd2236ae2e24dacf71ae8bcbe8ae9930b74f91cb47e2bf83153373f5982812
+first: """Fault injection against real servers and processes.
+last:     return bool(torch.equal(a, b))
+
+found: none

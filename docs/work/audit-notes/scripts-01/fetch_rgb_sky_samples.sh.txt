@@ -1,0 +1,5 @@
+sha256: 17816e64be7ea7be61435a6d15db43432f76acd9ef88987341f7b622a0594bd4
+first: #!/usr/bin/env bash
+last: echo "ready: cutouts under ${CACHE_DIR}"
+
+found: none

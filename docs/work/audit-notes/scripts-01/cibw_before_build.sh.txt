@@ -1,0 +1,5 @@
+sha256: b45636448fb0ba6f9d93d428a9893301c084be98e9a6ac394ba7e62eab9db948
+first: #!/usr/bin/env bash
+last:   "ninja>=1.10"
+
+found: none

@@ -1,0 +1,5 @@
+sha256: f86bb382afff2234932d7510ede584153e593258ee29a762a8feb90628cc1957
+first: """Decoded cache layouts ``fits`` and ``blocks`` (``torchfits._decoded``).
+last:     assert entry.exists()  # not dropped
+
+found: none

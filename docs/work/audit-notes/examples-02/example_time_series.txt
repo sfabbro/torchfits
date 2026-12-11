@@ -1,0 +1,5 @@
+sha256: da19d868fa21c1a092c692bb06d50578f94452860332db6a3e080eb77584680a
+first: """Example: Time-domain workflows (e.g., exoplanet light curves).
+last:     main()
+
+found: AsymmetricSigmaClip(n_low=3, n_high=3) on the synthetic transit (depth 0.02, noise 0.001, 10 spikes) clips all 96 in-transit samples and the example reports 108 outlier spikes; the cleaned minimum is 0.9969 and every in-transit sample is replaced, so the transit is gone.

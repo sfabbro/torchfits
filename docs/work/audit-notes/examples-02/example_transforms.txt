@@ -1,0 +1,5 @@
+sha256: ac380c5a1a91ff8e62fb42dd52fc9205e038c7d393f8e2bca69c179632fc9905
+first: """Example: Compose a reversible FITS image transform pipeline.
+last:     main()
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 8ba9daa72bbf8fed934706f6b1fd286aad368d1e6df72112d48c46631e05e5e7
+first: """Example: Constant-Memory Streaming of 3D Datacubes and 1D Spectra.
+last:     main()
+
+found: none

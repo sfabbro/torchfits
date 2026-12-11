@@ -1,0 +1,5 @@
+sha256: cced4be7fbff05c6e076e13d13809d5df3ab635cd6ede91c9efd46042c976074
+first: #!/usr/bin/env python
+last:         raise SystemExit(0) from exc
+
+found: none

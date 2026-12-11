@@ -1,0 +1,5 @@
+sha256: cbd16840d8db5d68718b3a895294e0ab84315b0ffdfe8fcc5a33081363076ccd
+first: """Example: RGB cutout collage from the CFHTLS-Deep D1 MegaPipe g/r/i mosaics.
+last:     raise SystemExit(main())
+
+found: int(X_IMAGE - 1) centers the cutout on the wrong pixel when the fractional part is at least 0.5: X_IMAGE=51.6, Y_IMAGE=80.7 lies in 0-based pixel (51, 80), but the 64-pixel stamp is centered on (50, 79) and read_subset places the source at offset (33, 33) with the center pixel at 0.

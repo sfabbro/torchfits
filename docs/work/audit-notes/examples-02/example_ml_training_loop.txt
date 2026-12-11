@@ -1,0 +1,5 @@
+sha256: 4a5943afb7fcbb26004d09b3d573b6bf3f5d57b807fc92b147470518d608056b
+first: """Example: a real ML pipeline end to end, from FITS to a training step.
+last:     main()
+
+found: none

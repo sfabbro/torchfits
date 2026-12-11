@@ -1,0 +1,5 @@
+sha256: 2b8917ecc655f00a0d96ba1564d8129d89fb17a96f158440604742310baf6f85
+first: #!/usr/bin/env python3
+last:     sys.exit(main())
+
+found: none

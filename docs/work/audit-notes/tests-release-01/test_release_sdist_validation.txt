@@ -1,0 +1,5 @@
+sha256: 24d270eb8e0053e08d1a698f27f4c299497488116301ee4bac7513f830611618
+first: from __future__ import annotations
+last:     assert release_run.has_successful_run(runs, "v1.3.1rc2", "same")
+
+found: none
