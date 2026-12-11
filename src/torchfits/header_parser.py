@@ -276,6 +276,9 @@ class FastHeaderParser:
                                 value2 = True
                             elif vstr == "F":
                                 value2 = False
+                            elif fc2 == "(":
+                                # A complex pair, typed as for _parse_card.
+                                value2 = cls._parse_card("HIERARCH= " + vstr)[1]
                             else:
                                 value2 = vstr
                     if hier_key:
@@ -394,7 +397,9 @@ class FastHeaderParser:
         long_key = rest[:eq].strip() or "HIERARCH"
         value_comment = rest[eq + 1 :]
         # Reuse the standard value parser through a synthetic normal card.
-        probe = (long_key[:8].ljust(8) + "=" + value_comment).ljust(80)
+        # Its keyword is HIERARCH, not the long key's first 8 characters:
+        # ``TELESCOP X = 1.5`` is a number, not the string-typed TELESCOP.
+        probe = ("HIERARCH=" + value_comment).ljust(80)
         _kw, value, comment = cls._parse_card(probe)
         return long_key, value, comment
 
