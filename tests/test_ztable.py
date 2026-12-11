@@ -628,6 +628,34 @@ def test_row_window_reads_only_its_tiles_variable_length_arrays(tmp_path):
         torchfits.table.read_torch(cut, 1)
 
 
+def test_theap_at_the_compressed_rows_end_reads(tmp_path):
+    # THEAP equal to the compressed NAXIS1 * NAXIS2 (no gap, standard) was
+    # compared with the uncompressed rows and refused as invalid ZNAXISn.
+    rng = np.random.default_rng(5)
+    data = {
+        "a": rng.integers(-100, 100, (85, 40)).astype(np.int32),
+        "v": [np.arange(i % 9, dtype=np.int32) for i in range(85)],
+    }
+    plain = str(tmp_path / "plain.fits")
+    torchfits.table.write(plain, data)
+    packed = str(tmp_path / "packed.fits")
+    torchfits.table.write(packed, data, compress="GZIP_1", tile_rows=40)
+    hstart, dstart, _end, raw = ztable._walk(packed)[1]
+    cards = ztable._cards(raw)
+    theap = ztable._int_value(cards, "NAXIS1") * ztable._int_value(cards, "NAXIS2")
+    block = ztable.header_block([*cards, ztable._int_card("THEAP", theap)])
+    assert len(block) == dstart - hstart
+    blob = bytearray(open(packed, "rb").read())
+    blob[hstart:dstart] = block
+    out = str(tmp_path / "theap.fits")
+    with open(out, "wb") as f:
+        f.write(blob)
+    torchfits.table.clear_cache()
+    _same_torch(
+        torchfits.table.read_torch(plain, 1), torchfits.table.read_torch(out, 1)
+    )
+
+
 def test_fpack_theap_gap_layout_reads(tmp_path):
     # Not counting the gap in PCOUNT is not standard, but it is what CFITSIO
     # writes and funpack reads; the heap is bounded by the file instead.

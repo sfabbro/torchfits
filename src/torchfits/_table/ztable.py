@@ -218,6 +218,17 @@ def uncompressed_cards(cards: Sequence[str]) -> list[str]:
     drop = set(_DROPPED) | {"CHECKSUM", "DATASUM"}
     drop |= {f"ZFORM{n}" for n in range(1, ncols + 1)}
     drop |= {f"ZCTYP{n}" for n in range(1, ncols + 1)}
+    if _find(out, "THEAP") >= 0:
+        try:
+            theap = _int_value(out, "THEAP")
+        except ValueError:
+            theap = None  # the reads report it
+        if theap is not None and theap < _int_value(out, "NAXIS1") * _int_value(
+            out, "NAXIS2"
+        ):
+            # A THEAP inside the stored rows places the compressed table's
+            # heap, not the restored one's (which then follows its rows).
+            drop.add("THEAP")
     out = [c for c in out if _key(c) not in drop]
     for i, card in enumerate(out):
         if _key(card) == "ZHECKSUM":
@@ -476,7 +487,15 @@ def _geometry(packed: Sequence[str], plain: Sequence[str]) -> _TableGeometry:
     pcount = _int_value(plain, "PCOUNT", 0)
     theap = _int_value(plain, "THEAP", naxis1 * naxis2)
     tile = _int_value(packed, "ZTILELEN")
-    if min(naxis1, naxis2, pcount) < 0 or theap < naxis1 * naxis2:
+    # The packed THEAP places the compressed heap: it is checked against the
+    # compressed rows (uncompressed_cards keeps it only when it also fits
+    # the restored rows, as fpack's THEAP gap does).
+    stored = _int_value(packed, "NAXIS1", 0) * _int_value(packed, "NAXIS2", 0)
+    if (
+        min(naxis1, naxis2, pcount) < 0
+        or theap < naxis1 * naxis2
+        or _int_value(packed, "THEAP", stored) < stored
+    ):
         raise ValueError("corrupt tile-compressed table: invalid ZNAXISn/ZPCOUNT")
     if theap - naxis1 * naxis2 > pcount:
         raise ValueError("corrupt tile-compressed table: THEAP past ZPCOUNT")
