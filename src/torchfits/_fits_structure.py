@@ -122,6 +122,18 @@ class HduExtent:
         return self.data_start + self.data_size + (-self.data_size % FITS_BLOCK)
 
 
+# What follows the last complete HDU: two trailing-byte rules, on purpose.
+#
+# * By default -- this walker, and the C++ HDU count ``core::checked_num_hdus``
+#   (cpp_src/core/metadata_api.cpp) -- another HDU starts only at a whole
+#   ``XTENSION=`` (C++ also ``SIMPLE  =``). Anything shorter, such as one
+#   trailing ``X``, is junk after the last HDU, as CFITSIO reads it.
+# * A downloaded body walked with ``cut_header_prefix=True``
+#   (``_cache_store._walk_fits_hdus``) may have stopped mid-transfer with no
+#   expected length to check it against, so a tail that is any prefix of
+#   ``XTENSION=`` is a header cut short and the body is refused as truncated.
+#
+# Changing one rule means revisiting the other.
 def iter_fits_hdus(
     handle: ByteStream,
     size: int | None,
@@ -141,9 +153,9 @@ def iter_fits_hdus(
     header are ignored as trailing junk. *size* is the byte length for
     seekable files, ``None`` for streams. ``start=(index, offset)`` resumes
     a walk at HDU *index*, whose header the caller has positioned *handle*
-    at (*offset*). With ``cut_header_prefix``, a tail shorter than a card
-    that is the start of ``XTENSION=`` is a header cut short, not junk (a
-    download with no length to check it against).
+    at (*offset*). With ``cut_header_prefix``, a tail that is the start of
+    ``XTENSION=`` is a header cut short, not junk (see the trailing-byte
+    rules above).
     """
     index, offset = start
     while True:
@@ -156,8 +168,8 @@ def iter_fits_hdus(
         elif not block.startswith(b"XTENSION="):
             if cut_header_prefix and block and b"XTENSION=".startswith(block):
                 raise FitsStructureError(f"HDU {index}: header ends before END card")
-            # Not an extension header (one trailing 'X' is junk, not a
-            # header cut short): the walk ends at the last complete HDU.
+            # Not an extension header (trailing-byte rules above): the walk
+            # ends at the last complete HDU.
             return
         cards: dict[str, bytes] = {}
         found_end = False
