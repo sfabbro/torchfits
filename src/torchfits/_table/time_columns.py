@@ -12,7 +12,8 @@ Metadata interpretation only: a numeric column is mapped to an Arrow
   (``fits_timesys``). ``UT1``, ``LOCAL`` and anything else are refused.
 - The reference time: ``MJDREFI`` + ``MJDREFF``, else ``MJDREF``, else
   ``JDREFI`` + ``JDREFF``, else ``JDREF``, else ``DATEREF``, else MJD 0 (the
-  standard's default).
+  standard's default). Half of a split pair counts only without the
+  single-value keyword (``MJDREFI`` alone does not replace ``MJDREF``).
 - The unit: the column's ``TUNITn``, else ``TIMEUNIT``, else seconds
   (``s``, ``min``, ``h``, ``d``, ``a`` = 365.25 d, ``cy`` = 36525 d).
 - ``TIMEZERO`` and ``TIMEOFFS`` are added to relative times, in that unit.
@@ -177,18 +178,22 @@ def _split_days(value: float) -> tuple[int, float]:
 
 def _reference_mjd(header: Mapping[str, Any]) -> tuple[int, float, str]:
     """``(integer MJD, fraction of a day, the keyword used)``."""
+    # A complete split pair wins; half of one (MJDREFI alone) does not
+    # replace the single-value keyword it would truncate.
     refi, reff = _number(header, "MJDREFI"), _number(header, "MJDREFF")
-    if refi is not None or reff is not None:
+    mjdref = _number(header, "MJDREF")
+    split = refi is not None and reff is not None
+    if split or ((refi is not None or reff is not None) and mjdref is None):
         whole, frac = _split_days(refi or 0.0)
         extra, frac2 = _split_days(frac + (reff or 0.0))
         return whole + extra, frac2, "MJDREFI/MJDREFF"
-    mjdref = _number(header, "MJDREF")
     if mjdref is not None:
         return (*_split_days(mjdref), "MJDREF")
     jdi, jdf = _number(header, "JDREFI"), _number(header, "JDREFF")
     jdref = _number(header, "JDREF")
     if jdi is not None or jdf is not None or jdref is not None:
-        used = "JDREF" if jdi is None and jdf is None else "JDREFI/JDREFF"
+        split = jdi is not None and jdf is not None
+        used = "JDREFI/JDREFF" if split or jdref is None else "JDREF"
         whole, frac = _split_days((jdref if used == "JDREF" else jdi) or 0.0)
         if used != "JDREF":
             extra, frac = _split_days(frac + (jdf or 0.0))
