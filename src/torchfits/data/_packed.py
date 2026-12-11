@@ -29,6 +29,14 @@ import torch
 # shared memory.
 _SMALL_BYTES = 256 * 1024
 _ALIGN = 64
+# Sub-byte integer dtypes (uint1..uint7, int1..int7) have no copy kernel:
+# their bytes are copied as the pickler copies them, through the storage.
+_RAW_COPY = frozenset(
+    getattr(torch, f"{sign}int{bits}")
+    for sign in ("u", "")
+    for bits in range(1, 8)
+    if hasattr(torch, f"{sign}int{bits}")
+)
 
 
 class _Slot:
@@ -154,6 +162,15 @@ def pack_batch(batch: Any) -> Any:
     # pickling a storage that is already shared copies nothing.
     buffer = shared_empty((total,), torch.uint8)
     for tensor, offset in found:
+        if tensor.dtype in _RAW_COPY:
+            raw = torch.empty(0, dtype=torch.uint8).set_(
+                tensor.untyped_storage(),
+                tensor.storage_offset() * tensor.element_size(),
+                (tensor.nbytes,),
+                (1,),
+            )
+            buffer[offset : offset + tensor.nbytes].copy_(raw)
+            continue
         dest = buffer[offset : offset + tensor.nbytes].view(tensor.dtype)
         dest.view(tensor.shape).copy_(tensor)
     return PackedBatch(buffer, skeleton)

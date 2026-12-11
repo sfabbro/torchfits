@@ -86,6 +86,18 @@ def test_a_packed_batch_survives_the_worker_pickler():
     _same(batch, pickle.loads(bytes(data)).unpack())
 
 
+@pytest.mark.skipif(not hasattr(torch, "uint4"), reason="torch without uint4")
+def test_a_uint4_tensor_packs_by_its_bytes():
+    # uint4 has no copy kernel: pack_batch raised "copy_kernel not
+    # implemented for UInt4" on a batch the pickler round-trips.
+    u = torch.tensor([1, 2, 3, 15], dtype=torch.uint8).view(torch.uint4)
+    batch = {"u": u, "v": torch.arange(4, dtype=torch.int32)}
+    out = pack_batch(batch).unpack()
+    assert out["u"].dtype == torch.uint4
+    assert out["u"].view(torch.uint8).tolist() == [1, 2, 3, 15]
+    assert out["v"].tolist() == [0, 1, 2, 3]
+
+
 def test_batches_with_fewer_than_two_small_tensors_stay_as_they_are():
     one = (torch.randn(512, 1024), torch.arange(8))
     assert pack_batch(one) is one
