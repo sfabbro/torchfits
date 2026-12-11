@@ -495,10 +495,12 @@ struct PlannedColumn {
     std::vector<std::string> strings;
     bool is_string = false;
     bool is_null = false;  // fill with the column's undefined value
+    bool stored = false;   // payload holds stored codes: no TSCAL/TZERO on write
 };
 
 std::vector<PlannedColumn> plan_rows(fitsfile* fptr, nb::dict tensor_dict, long start_row,
-                                     long num_rows, const std::string& op) {
+                                     long num_rows, const std::string& op,
+                                     const std::vector<std::string>& stored_columns = {}) {
     // Plan pass of populate_rows: resolve, convert and validate every column
     // of tensor_dict for rows [start_row, start_row+num_rows) of the open
     // table HDU, writing nothing. Needs the GIL (it reads the Python payload);
@@ -512,6 +514,8 @@ std::vector<PlannedColumn> plan_rows(fitsfile* fptr, nb::dict tensor_dict, long 
     for (auto item : tensor_dict) {
         PlannedColumn col;
         std::string col_name = nb::cast<std::string>(item.first);
+        col.stored = std::find(stored_columns.begin(), stored_columns.end(), col_name) !=
+                     stored_columns.end();
         int colnum = 0;
         // CASEINSEN: see the name-resolution policy note above. Note that the
         // mmap writer this function falls back FROM (update_rows_mmap) is
@@ -1038,7 +1042,8 @@ bool commit_planned_rows_packed(fitsfile* fptr, const std::vector<PlannedColumn>
                 default: break;
             }
             if (esize == 0 || w.data == nullptr) return false;
-            if (!stored && !pc.logical && (tc.tscale != 1.0 || tc.tzero != 0.0)) return false;
+            if (!stored && !col.stored && !pc.logical &&
+                (tc.tscale != 1.0 || tc.tzero != 0.0)) return false;
             if (w.nelements % tc.trepeat != 0) return false;
             rows = w.nelements / tc.trepeat;
             pc.src = static_cast<const uint8_t*>(w.data);
@@ -1080,7 +1085,7 @@ void commit_planned_rows(fitsfile* fptr, const std::vector<PlannedColumn>& plan,
             // silently.
             break;
         }
-        if (stored && !col.is_string && !col.writes.empty()) {
+        if ((stored || col.stored) && !col.is_string && !col.writes.empty()) {
             fits_set_tscale(fptr, col.writes[0].colnum, 1.0, 0.0, &commit_status);
         }
         if (col.is_string) {
@@ -1144,7 +1149,7 @@ bool refuse_in_place_widening(fitsfile* fptr, const std::vector<PlannedColumn>& 
 }  // namespace
 
 bool append_rows(const char* filename, int hdu_num, nb::dict tensor_dict,
-                 bool widen_in_place) {
+                 bool widen_in_place, const std::vector<std::string>& stored_columns) {
     // Python -> native conversion (the plan) runs with the GIL; the file IO
     // (open, row insert, column writes, close) runs without it. The plan
     // resolves and validates every column before a row is inserted, so a
@@ -1168,7 +1173,8 @@ bool append_rows(const char* filename, int hdu_num, nb::dict tensor_dict,
     std::vector<PlannedColumn> plan;
     try {
         num_rows = infer_num_rows_from_payload(tensor_dict);
-        plan = plan_rows(fptr, tensor_dict, start_row, num_rows, "append_rows");
+        plan = plan_rows(fptr, tensor_dict, start_row, num_rows, "append_rows",
+                         stored_columns);
     } catch (...) {
         close_file_ignore_status(fptr);
         throw;
@@ -1196,7 +1202,7 @@ bool append_rows(const char* filename, int hdu_num, nb::dict tensor_dict,
 }
 
 bool insert_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long start_row,
-                 bool widen_in_place) {
+                 bool widen_in_place, const std::vector<std::string>& stored_columns) {
     long num_rows = infer_num_rows_from_payload(tensor_dict);
     if (num_rows <= 0) {
         return true;
@@ -1224,7 +1230,8 @@ bool insert_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long s
     // never shifts a row.
     std::vector<PlannedColumn> plan;
     try {
-        plan = plan_rows(fptr, tensor_dict, start_row, num_rows, "insert_rows");
+        plan = plan_rows(fptr, tensor_dict, start_row, num_rows, "insert_rows",
+                         stored_columns);
     } catch (...) {
         close_file_ignore_status(fptr);
         throw;
@@ -1320,7 +1327,8 @@ void populate_rows(fitsfile* fptr, nb::dict tensor_dict, long start_row, long nu
 }
 
 bool update_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long start_row,
-                 long num_rows, bool widen_in_place) {
+                 long num_rows, bool widen_in_place,
+                 const std::vector<std::string>& stored_columns) {
     if (num_rows <= 0) {
         return true;
     }
@@ -1334,7 +1342,8 @@ bool update_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long s
 
     std::vector<PlannedColumn> plan;
     try {
-        plan = plan_rows(fptr, tensor_dict, start_row, num_rows, "update_rows");
+        plan = plan_rows(fptr, tensor_dict, start_row, num_rows, "update_rows",
+                         stored_columns);
     } catch (...) {
         close_file_ignore_status(fptr);
         throw;

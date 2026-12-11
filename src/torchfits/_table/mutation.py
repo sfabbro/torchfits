@@ -40,6 +40,7 @@ from ._mutation_coerce import (
     _replacement_column_layout,
     _update_column_codes,
 )
+from ._scaled_int import exact_scaled_columns
 
 
 def _resolve_mutable_table(
@@ -341,6 +342,7 @@ def append_rows(
     _reject_unknown_columns(rows, columns, path, target_hdu, "append_rows")
     tnull_map = _column_tnull_map(header_map)
     unsigned = unsigned_column_dtype_names_from_header(header_map)
+    scaling = _column_scaling_map(header_map, unsigned)
     normalized, expected_rows = _normalize_mutation_rows(
         rows,
         columns,
@@ -348,18 +350,19 @@ def append_rows(
         tnull_map,
         allow_partial=True,
         unsigned_dtypes=unsigned,
-        scaling=_column_scaling_map(header_map, unsigned),
+        scaling=scaling,
         binary_table=_is_binary_table(header_map),
     )
     if expected_rows <= 0:
         return
+    stored = exact_scaled_columns(normalized, tform_map, scaling)
 
     data, nulls = split_logical_nulls(normalized)
     _mutation_cache_barrier(path)
     _commit_rows(
         path,
         lambda target, widen: cpp.append_fits_table_rows(
-            target, target_hdu, data, widen, nulls
+            target, target_hdu, data, widen, nulls, stored
         ),
     )
     _mutation_cache_barrier(path)
@@ -392,6 +395,7 @@ def insert_rows(
     _reject_unknown_columns(rows, columns, path, target_hdu, "insert_rows")
     tnull_map = _column_tnull_map(header_map)
     unsigned = unsigned_column_dtype_names_from_header(header_map)
+    scaling = _column_scaling_map(header_map, unsigned)
     normalized, expected_rows = _normalize_mutation_rows(
         rows,
         columns,
@@ -399,11 +403,12 @@ def insert_rows(
         tnull_map,
         allow_partial=True,
         unsigned_dtypes=unsigned,
-        scaling=_column_scaling_map(header_map, unsigned),
+        scaling=scaling,
         binary_table=_is_binary_table(header_map),
     )
     if expected_rows <= 0:
         return
+    stored = exact_scaled_columns(normalized, tform_map, scaling)
 
     start_row = row + 1
     data, nulls = split_logical_nulls(normalized)
@@ -411,7 +416,7 @@ def insert_rows(
     _commit_rows(
         path,
         lambda target, widen: cpp.insert_fits_table_rows(
-            target, target_hdu, data, start_row, widen, nulls
+            target, target_hdu, data, start_row, widen, nulls, stored
         ),
     )
     _mutation_cache_barrier(path)
@@ -532,6 +537,7 @@ def update_rows(
             "use append_rows to add rows"
         )
 
+    stored = exact_scaled_columns(normalized, tform_map, scaling)
     _write_row_update(
         path,
         target_hdu,
@@ -541,6 +547,7 @@ def update_rows(
         num_rows,
         mmap=mmap,
         vla_names=set(codes.vla),
+        stored=stored,
     )
 
 
@@ -554,8 +561,13 @@ def _write_row_update(
     *,
     mmap: bool | str,
     vla_names: set[str],
+    stored: list[str] | None = None,
 ) -> None:
-    """Write a validated, normalized update window (mmap writer, then CFITSIO)."""
+    """Write a validated, normalized update window (mmap writer, then CFITSIO).
+
+    ``stored`` names columns that already hold stored codes (see
+    ``exact_scaled_columns``).
+    """
     import torchfits._C as cpp
 
     _mutation_cache_barrier(path)
@@ -599,7 +611,14 @@ def _write_row_update(
     _commit_rows(
         path,
         lambda target, widen: cpp.update_fits_table_rows(
-            target, target_hdu, normalized, start_row, num_rows, widen, nulls
+            target,
+            target_hdu,
+            normalized,
+            start_row,
+            num_rows,
+            widen,
+            nulls,
+            stored or [],
         ),
     )
     _mutation_cache_barrier(path)

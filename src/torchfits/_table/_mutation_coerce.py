@@ -18,6 +18,7 @@ from .._table.utils import (
     _arrow_column_to_python,
     _parse_tform,
 )
+from ._scaled_int import count_outside_int64, exact_stored_codes
 
 # -- module-level dtype maps (populated once on first use) -----------------------
 
@@ -274,6 +275,19 @@ def _check_numeric_coercion(
     if arr.dtype.kind == "f" or scaling is not None:
         if scaling is not None:
             scale, zero = scaling
+            exact = exact_stored_codes(arr, scale, zero) if code == "K" else None
+            if exact is not None:
+                # Integers past 2**53: judged on the exact codes, which the
+                # writers then store as given (see exact_scaled_columns).
+                out_of_range = count_outside_int64(exact)
+                if out_of_range:
+                    raise ValueError(
+                        f"Column '{col_name}' has integer FITS format '{tform}': "
+                        f"{out_of_range} value(s) fall outside the stored range "
+                        f"of '{tform}' once scaled as (value - {zero!r}) / "
+                        f"{scale!r}; nothing was written"
+                    )
+                return
         elif unsigned_dtype is not None:
             scale, zero = 1.0, float(_UNSIGNED_TZERO[code])
         else:
@@ -1284,6 +1298,16 @@ def _physical_to_stored_column(
 
     stored_dtype = np.dtype(_STORED_INT_DTYPE[code])
     info = np.iinfo(stored_dtype)
+    exact = exact_stored_codes(arr, bscale, bzero) if code == "K" else None
+    if exact is not None:
+        if count_outside_int64(exact):
+            hi = float(info.max) * bscale + bzero
+            lo = float(info.min) * bscale + bzero
+            raise ValueError(
+                f"{where} can hold values in [{min(lo, hi):g}, {max(lo, hi):g}]; "
+                "nothing was written"
+            )
+        return np.array(exact, dtype=np.int64).reshape(arr.shape)
     stored = (arr.astype(np.float64) - bzero) / bscale
     finite = np.isfinite(stored)
     tnull = meta.get("tnull")
@@ -1293,7 +1317,9 @@ def _physical_to_stored_column(
             "nothing was written"
         )
     stored = np.where(stored >= 0, np.floor(stored + 0.5), np.ceil(stored - 0.5))
-    if np.any(finite & ((stored < info.min) | (stored > info.max))):
+    # stored is integral here; float(2**63 - 1) is 2**63, so the int64 bound
+    # is checked as >= max + 1 (2**63 used to pass and wrap to -2**63).
+    if np.any(finite & ((stored < info.min) | (stored >= float(info.max) + 1.0))):
         lo = float(info.min) * bscale + bzero
         hi = float(info.max) * bscale + bzero
         raise ValueError(

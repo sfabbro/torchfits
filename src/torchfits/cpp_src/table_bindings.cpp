@@ -927,14 +927,16 @@ void bind_table(nb::module_& m) {
     // table's 'P' descriptors widened to 'Q' and widen_in_place is False; the
     // Python mutators then redo the call on a temp copy and publish it.
     m.def("append_fits_table_rows", [](const std::string& filename, int hdu_num, nb::dict tensor_dict,
-                                       bool widen_in_place, nb::object logical_nulls) {
+                                       bool widen_in_place, nb::object logical_nulls,
+                                       const std::vector<std::string>& stored_columns) {
         // The payload is converted with the GIL; the IO runs without it.
         InvalidateAround invalidate_around(filename);
         return append_rows(filename.c_str(), hdu_num,
                            torchfits::fold_logical_nulls(tensor_dict, logical_nulls),
-                           widen_in_place);
+                           widen_in_place, stored_columns);
     }, nb::arg("filename"), nb::arg("hdu_num"), nb::arg("tensor_dict"),
-       nb::arg("widen_in_place") = true, nb::arg("logical_nulls") = nb::none());
+       nb::arg("widen_in_place") = true, nb::arg("logical_nulls") = nb::none(),
+       nb::arg("stored_columns") = std::vector<std::string>());
 
     // Incremental writer behind torchfits.table.writer(): one open handle per
     // stream, so a batch costs its column writes rather than an open/close.
@@ -1001,23 +1003,27 @@ void bind_table(nb::module_& m) {
         .def_prop_ro("closed", &TableStreamWriter::closed);
 
     m.def("insert_fits_table_rows", [](const std::string& filename, int hdu_num, nb::dict tensor_dict,
-                                       long start_row, bool widen_in_place, nb::object logical_nulls) {
+                                       long start_row, bool widen_in_place, nb::object logical_nulls,
+                                       const std::vector<std::string>& stored_columns) {
         InvalidateAround invalidate_around(filename);
         return insert_rows(filename.c_str(), hdu_num,
                            torchfits::fold_logical_nulls(tensor_dict, logical_nulls), start_row,
-                           widen_in_place);
+                           widen_in_place, stored_columns);
     }, nb::arg("filename"), nb::arg("hdu_num"), nb::arg("tensor_dict"), nb::arg("start_row"),
-       nb::arg("widen_in_place") = true, nb::arg("logical_nulls") = nb::none());
+       nb::arg("widen_in_place") = true, nb::arg("logical_nulls") = nb::none(),
+       nb::arg("stored_columns") = std::vector<std::string>());
 
     m.def("update_fits_table_rows", [](const std::string& filename, int hdu_num, nb::dict tensor_dict,
                                        long start_row, long num_rows, bool widen_in_place,
-                                       nb::object logical_nulls) {
+                                       nb::object logical_nulls,
+                                       const std::vector<std::string>& stored_columns) {
         InvalidateAround invalidate_around(filename);
         return update_rows(filename.c_str(), hdu_num,
                            torchfits::fold_logical_nulls(tensor_dict, logical_nulls), start_row,
-                           num_rows, widen_in_place);
+                           num_rows, widen_in_place, stored_columns);
     }, nb::arg("filename"), nb::arg("hdu_num"), nb::arg("tensor_dict"), nb::arg("start_row"),
-       nb::arg("num_rows"), nb::arg("widen_in_place") = true, nb::arg("logical_nulls") = nb::none());
+       nb::arg("num_rows"), nb::arg("widen_in_place") = true, nb::arg("logical_nulls") = nb::none(),
+       nb::arg("stored_columns") = std::vector<std::string>());
 
     m.def("update_fits_table_rows_mmap", [](const std::string& filename, int hdu_num, nb::dict tensor_dict,
                                             long start_row, long num_rows, nb::object logical_nulls) {

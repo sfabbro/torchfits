@@ -18,13 +18,18 @@ long infer_num_rows_from_payload(nb::dict tensor_dict);
 // append/insert/update return false, leaving the file untouched, when the
 // payload needs the table's 'P' descriptors widened to 'Q' and
 // `widen_in_place` is false (see table_ops.cpp); true once written.
+// `stored_columns` names payload columns that already hold stored codes:
+// they are written with the column's TSCAL/TZERO switched off.
 bool append_rows(const char* filename, int hdu_num, nb::dict tensor_dict,
-                 bool widen_in_place = true);
+                 bool widen_in_place = true,
+                 const std::vector<std::string>& stored_columns = {});
 bool insert_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long start_row,
-                 bool widen_in_place = true);
+                 bool widen_in_place = true,
+                 const std::vector<std::string>& stored_columns = {});
 void delete_rows(const char* filename, int hdu_num, long start_row, long num_rows);
 bool update_rows(const char* filename, int hdu_num, nb::dict tensor_dict,
-                 long start_row, long num_rows, bool widen_in_place = true);
+                 long start_row, long num_rows, bool widen_in_place = true,
+                 const std::vector<std::string>& stored_columns = {});
 void update_rows_mmap(const char* filename, int hdu_num, nb::dict tensor_dict,
                       long start_row, long num_rows);
 // The mutation writers below run their file IO without the GIL: append/insert/
