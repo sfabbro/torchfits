@@ -1,0 +1,5 @@
+sha256: af166e485a7a4ee71694011ce9bdc4c9d6b4fc7457051c0ca5be5eced5d69094
+first: # Remote sources and caching
+last:   environment, not by the URL, so the SSRF guard does not apply to them.
+
+found: none

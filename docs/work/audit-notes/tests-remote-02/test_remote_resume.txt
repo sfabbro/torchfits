@@ -1,0 +1,5 @@
+sha256: 2faf5e725d82ae9b2037b8ff515d3f8c0dfe0ae21f6c2df9a00742629398caa0
+first: """Download state-machine tests for ``torchfits.data.remote``.
+last:         server.server_close()
+
+found: none

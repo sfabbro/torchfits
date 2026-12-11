@@ -1,0 +1,3 @@
+path	evidence
+tests/test_remote_resume.py	docs/work/audit-notes/tests-remote-02/test_remote_resume.txt
+tests/test_remote_security.py	docs/work/audit-notes/tests-remote-02/test_remote_security.txt

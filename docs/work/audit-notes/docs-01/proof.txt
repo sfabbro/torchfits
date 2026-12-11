@@ -1,0 +1,11 @@
+re-run: mmap default printed True, the docs table printed 'auto', shared ivar_hdu raised ValueError, and shared mask_hdu constructed.
+
+FitsMultiBandDataset.__init__ mmap default is True. docs/api-data.md lists that default as "auto". FitsSpectrumDataset(hdu=["B", "R"], ivar_hdu="IVAR") raises ValueError; the same call with mask_hdu="MASK" constructs. The parameter table says both accept one shared HDU.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python docs/work/audit-notes/docs-01/proof.py
+
+output:
+FitsMultiBandDataset mmap default: True
+docs/api-data.md table default: 'auto'
+shared ivar_hdu: ValueError ivar_hdu must match hdu arity
+shared mask_hdu: constructed

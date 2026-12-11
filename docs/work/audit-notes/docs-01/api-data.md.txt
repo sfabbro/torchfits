@@ -1,0 +1,5 @@
+sha256: 09af89774c64d07d12574cf9a9d4cd06041da5f865850b712a5e9f146248481a
+first: # Data Module
+last: towards the dataset size when you need a stronger mix, at $O(N)$ memory.
+
+found: FitsMultiBandDataset defaults mmap to True, not "auto", and FitsSpectrumDataset raises ValueError for one shared ivar_hdu while a shared mask_hdu constructs.

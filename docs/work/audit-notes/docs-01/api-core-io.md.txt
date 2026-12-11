@@ -1,0 +1,5 @@
+sha256: ecb4c2c047d38e14458be4e61718cfa7006d40aee4a5cd54e58ac6d67324a56b
+first: # Core I/O Reference
+last: [Data module](api-data.md#cache-how-and-when).
+
+found: none

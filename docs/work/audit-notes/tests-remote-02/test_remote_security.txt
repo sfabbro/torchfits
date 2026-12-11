@@ -1,0 +1,5 @@
+sha256: 09a55000ec255157b534ef0e34d5ef23b7363f72f8cb2bac2979876586cd42fd
+first: """No secrets in URLs' cache paths, sidecars, manifests, logs or errors.
+last:         http_util.close_connection_pools()
+
+found: none

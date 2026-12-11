@@ -308,4 +308,12 @@ After `VOSPACE_CERTFILE` changes from `old-cert` to `new-cert`, `_client()` must
 
 ## What this list does not cover
 
-`examples-01` was read and has no defect. The scripts that check a number exited 0. The remaining test slices, the docs, `examples-02`, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.
+## 31. Two dataset rows in the data API page
+
+`docs/api-data.md` says `FitsMultiBandDataset` `mmap` defaults to `"auto"`. The constructor default is `True`. Change the table to `True`.
+
+The same page says `ivar_hdu` and `mask_hdu` accept one shared HDU. `FitsSpectrumDataset(hdu=["B", "R"], ivar_hdu="IVAR")` raises `ValueError: ivar_hdu must match hdu arity`. The same call with `mask_hdu="MASK"` constructs. Either accept one shared `ivar_hdu` the way `mask_hdu` does, or say `ivar_hdu` needs one entry per arm.
+
+`tests-cache-01` and `tests-remote-02` were read and have no defect. A same-second rewrite is not the expected cache result. A 2880-byte partial resumes with `Range: bytes=2880-`.
+
+`examples-01` was read and has no defect. The scripts that check a number exited 0. The remaining test slices, the other docs, `examples-02`, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.
