@@ -27,7 +27,7 @@ namespace table_gather {
 struct ColumnGather {
     enum class Kind {
         Logical,  // 'T'/'F' (or '1'/'0') bytes -> bool
-        Bytes,    // raw bytes: B, A, signed bytes (sign bit flipped after)
+        Bytes,    // raw bytes: B, S, A
         Swap2,    // big-endian 2/4/8-byte elements
         Swap4,
         Swap8,
@@ -37,7 +37,6 @@ struct ColumnGather {
     size_t row_stride = 0;  // bytes per row of the source
     size_t repeat = 0;      // elements per cell
     size_t cell_bytes = 0;  // bytes per cell (source and destination)
-    bool flip_sign_bit = false;
 };
 
 inline ColumnGather plan_column_gather(const ColumnInfo& col, long row_width_bytes) {
@@ -60,8 +59,8 @@ inline ColumnGather plan_column_gather(const ColumnInfo& col, long row_width_byt
     if (col.type == FITSColumnType::LOGICAL) {
         g.kind = ColumnGather::Kind::Logical;
     } else if (col.type == FITSColumnType::STRING || col.type == FITSColumnType::BYTE) {
+        // TFORM S cells are already two's-complement int8: copied as is.
         g.kind = ColumnGather::Kind::Bytes;
-        g.flip_sign_bit = col.type == FITSColumnType::BYTE && col.fits_typecode == TSBYTE;
     } else if (!host_is_little_endian()) {
         // FITS is big-endian: a big-endian host copies the cells as they are.
         g.kind = ColumnGather::Kind::Bytes;
@@ -190,11 +189,6 @@ inline void run_column_gather(const ColumnGather& g, const uint8_t* rows, long b
             // cell_bytes, not repeat: a big-endian host copies wider cells
             // verbatim through this branch too.
             gather_elements<1>(src, g.row_stride, g.cell_bytes, dest, begin, end);
-            if (g.flip_sign_bit) {
-                detail::xor_sign_bit_u8(
-                    dest + static_cast<size_t>(begin) * g.cell_bytes,
-                    static_cast<size_t>(end - begin) * g.cell_bytes);
-            }
             return;
         case ColumnGather::Kind::Swap2:
             gather_elements<2>(src, g.row_stride, g.repeat, dest, begin, end);

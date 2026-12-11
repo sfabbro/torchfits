@@ -393,3 +393,59 @@ print("torch" in sys.modules)
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "False"
+
+
+def _signed_byte_table(path: Path) -> str:
+    """ID (1I) 10..13 and S (literal TFORM 1S) bytes -128, 0, 127, -1."""
+
+    def block(cards: list[str]) -> bytes:
+        text = "".join(card.ljust(80) for card in [*cards, "END"]).encode("ascii")
+        return text + b" " * (-len(text) % 2880)
+
+    primary = block(
+        [
+            "SIMPLE  =                    T",
+            "BITPIX  =                    8",
+            "NAXIS   =                    0",
+            "EXTEND  =                    T",
+        ]
+    )
+    rows = b"".join(
+        np.array([ident], ">i2").tobytes() + bytes([value & 0xFF])
+        for ident, value in zip(range(10, 14), (-128, 0, 127, -1))
+    )
+    head = block(
+        [
+            "XTENSION= 'BINTABLE'",
+            "BITPIX  =                    8",
+            "NAXIS   =                    2",
+            "NAXIS1  =                    3",
+            "NAXIS2  =                    4",
+            "PCOUNT  =                    0",
+            "GCOUNT  =                    1",
+            "TFIELDS =                    2",
+            "TTYPE1  = 'ID      '",
+            "TFORM1  = '1I      '",
+            "TTYPE2  = 'S       '",
+            "TFORM2  = '1S      '",
+        ]
+    )
+    path.write_bytes(primary + head + rows + b"\0" * (-len(rows) % 2880))
+    return str(path)
+
+
+def test_signed_byte_column_is_not_sign_flipped(tmp_path: Path) -> None:
+    # TFORM 1S bytes -128, 0, 127, -1 read back as 0, -128, -1, 127, and the
+    # filters S == -1, S == -128 and S < 0 returned no rows.
+    path = _signed_byte_table(tmp_path / "s.fits")
+    assert C.read_fits_table(path, 1, ["S"])["S"].tolist() == [-128, 0, 127, -1]
+    for op, value, ids in (
+        ("==", -1, [13]),
+        ("==", -128, [10]),
+        ("<", 0, [10, 13]),
+        ("==", 0, [11]),
+    ):
+        out = C.read_fits_table_filtered(path, 1, ["ID", "S"], [("S", op, value)])
+        assert out["ID"].tolist() == ids, (op, value)
+    both = C.read_fits_table_filtered(path, 1, ["ID"], [("ID", ">", 0), ("S", "<", 0)])
+    assert both["ID"].tolist() == [10, 13]

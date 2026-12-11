@@ -93,6 +93,8 @@ std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mm
         bool is_long = false;
         bool is_short = false;
         bool is_byte = false;
+        // TFORM S: two's-complement bytes, compared as int8 (B is uint8).
+        bool is_sbyte = false;
         // Effective integer comparison target: the raw literal, offset by
         // TZERO for the uint16/uint32 FITS convention. Comparing against
         // this (in int64) yields the same predicate as the decoded-physical
@@ -123,7 +125,10 @@ std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mm
                 else if (c.type == FITSColumnType::INT) ctx.is_int = true;
                 else if (c.type == FITSColumnType::LONG) ctx.is_long = true;
                 else if (c.type == FITSColumnType::SHORT) ctx.is_short = true;
-                else if (c.type == FITSColumnType::BYTE) ctx.is_byte = true;
+                else if (c.type == FITSColumnType::BYTE) {
+                    ctx.is_byte = true;
+                    ctx.is_sbyte = c.fits_typecode == TSBYTE;
+                }
 
                 // Resolve TSCAL/TZERO so the scaled/unsigned state is
                 // accurate, then reject what the raw-byte scan cannot do.
@@ -368,7 +373,7 @@ std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mm
                case FilterOp::LE: match = (val <= target); break;
            }
         } else if (ctx.is_byte) {
-           uint8_t val = *val_ptr;
+           const int64_t val = ctx.is_sbyte ? static_cast<int8_t>(*val_ptr) : *val_ptr;
            int64_t target = ctx.target_i;
            switch (ctx.op) {
                case FilterOp::EQ: match = (val == target); break;
@@ -582,7 +587,8 @@ std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mm
                     uint8_t* val_ptr = row_ptr + ctx.offset;
                     bool match = false;
                     if (ctx.is_byte) {
-                        uint8_t val = *val_ptr;
+                        const int64_t val =
+                            ctx.is_sbyte ? static_cast<int8_t>(*val_ptr) : *val_ptr;
                         int64_t target = ctx.target_i;
                         switch (op) {
                             case FilterOp::EQ: match = (val == target); break;
