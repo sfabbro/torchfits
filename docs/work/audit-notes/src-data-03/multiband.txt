@@ -1,0 +1,8 @@
+sha256: fc6e83297f117b950f45a9a073993e1fcfb7c1729dfb3ea4f437e64239d3bce9
+first: """Multi-band, multi-HDU samples.
+last:     return result
+
+found: A float32 band beside an int32 band [[16777217, 16777219], [3001, -16777217]] yields float32 [[16777216.0, 16777220.0], [3001.0, -16777216.0]]; that int32 image alone stays the exact float64 values.
+found: FitsMultiBandDataset([path, {"only": path}], [Band("a", sci=0)]) builds with files=[] and index 0 raises IndexError, while index 1 and either sample alone return pixel 4.
+found: After SCI EXTVER 2 is rewritten from HDU 2 onto HDU 1 (pixel 9) and EXTVER 1 onto HDU 2 (pixel 8), the same dataset's sci=("SCI", 2) returns 8.
+

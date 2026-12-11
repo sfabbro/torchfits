@@ -1,0 +1,4 @@
+path	line	class	evidence
+src/torchfits/data/multiband.py	151	PROVEN	docs/work/audit-notes/src-data-03/proof.txt
+src/torchfits/data/multiband.py	325	PROVEN	docs/work/audit-notes/src-data-03/proof.txt
+src/torchfits/data/multiband.py	345	PROVEN	docs/work/audit-notes/src-data-03/proof.txt
