@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the multiband dtype and EXTVER checks
 - work: List each proven defect and the change that fixes it
 - work: Record the table and image HDU view checks
+- work: Record the uint64 test slice
+- work: Record the arith, cache, and compress checks
 
 ## [1.4.0] — 2026-12-06
 
