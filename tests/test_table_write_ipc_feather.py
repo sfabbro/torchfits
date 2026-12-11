@@ -56,3 +56,17 @@ def test_write_ipc_rejects_unknown_codec_and_keeps_destination(tmp_path, data):
     with pytest.raises(ValueError, match="not supported"):
         torchfits.table.write_ipc(str(out), data, compression="snappy")
     assert out.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("compression", ["zstd", "lz4", "uncompressed", None])
+def test_write_ipc_stream_uses_the_file_codec_map(tmp_path, data, compression):
+    # stream=True wrote compression=None uncompressed (the size of
+    # 'uncompressed' without stream) and rejected 'uncompressed'.
+    sizes = []
+    for stream in (False, True):
+        out = str(tmp_path / f"{stream}.arrow")
+        torchfits.table.write_ipc(out, data, stream=stream, compression=compression)
+        with ipc.open_file(out) as reader:
+            assert reader.read_all().equals(data)
+        sizes.append(os.path.getsize(out))
+    assert abs(sizes[0] - sizes[1]) < 1024

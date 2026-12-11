@@ -425,7 +425,8 @@ def write_ipc(
                 writer.write_table(table, max_chunksize=_FEATHER_CHUNK_ROWS)
         return
 
-    write_options = ipc.IpcWriteOptions(compression=compression)
+    # The same codec map as the file path: None is LZ4, "uncompressed" none.
+    write_options = ipc.IpcWriteOptions(compression=_feather_compression(compression))
     with _atomic_output(dest) as out:
         _stream_ipc(out, data, ipc, write_options)
 
