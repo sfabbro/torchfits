@@ -1,0 +1,5 @@
+sha256: 7ba0e9a412e2bbce9857f5e554f3fd6029910fe37b3c83aaed0ff87ce2dd1243
+first: """Tiered, budgeted disk cache for fetched FITS files (internal).
+last:     return out
+
+found: A filesystem copy stamped on a whole-second mtime is served after the source is rewritten later in that same second: stage() is a hit and the cached image still sums to 0 while the source sums to 64.

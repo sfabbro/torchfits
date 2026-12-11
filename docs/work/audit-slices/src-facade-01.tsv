@@ -1,0 +1,4 @@
+path	evidence
+src/torchfits/__init__.py	docs/work/audit-notes/src-facade-01/__init__.txt
+src/torchfits/_cache_store.py	docs/work/audit-notes/src-facade-01/_cache_store.txt
+src/torchfits/_core_api.py	docs/work/audit-notes/src-facade-01/_core_api.txt

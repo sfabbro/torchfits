@@ -1,0 +1,12 @@
+re-run: the same script printed file_entry_is_current True, second_fetched [], cached_sum 0.0, source_sum 64.0, and next_second_current False.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python docs/work/audit-notes/src-facade-01/proof.py
+
+output:
+sizes 5760 5760
+mtime_ns 1700000000500000000 1700000000000000000
+file_entry_is_current True
+second_fetched []
+cached_sum 0.0
+source_sum 64.0
+next_second_current False
