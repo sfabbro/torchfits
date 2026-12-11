@@ -308,3 +308,22 @@ def test_uncached_read_is_planned_through_the_uncached_entry(tmp_path, monkeypat
     monkeypatch.undo()
     torchfits.read(path)
     assert (path, 0, "auto", "auto") in caches.small_read_plans
+
+
+def test_vos_uri_read_is_not_replayed_from_a_same_named_local_file(
+    tmp_path, monkeypatch
+):
+    # read("vault:img.fits") returned the localized image (sum 144) once,
+    # then the local file named "vault:img.fits" (sum 16): the plan recorded
+    # for the URI replayed a native read of that local name.
+    from torchfits._io_engine import remote_partial
+
+    monkeypatch.chdir(tmp_path)
+    _write(tmp_path / "vault:img.fits", torch.ones(4, 4))
+    localized = str(tmp_path / "remote.fits")
+    _write(localized, torch.full((4, 4), 9.0))
+    monkeypatch.setattr(
+        remote_partial, "localize_read", lambda path, hdu, **_kw: (localized, hdu)
+    )
+    sums = [float(torchfits.read("vault:img.fits").sum()) for _ in range(3)]
+    assert sums == [144.0, 144.0, 144.0]
