@@ -59,6 +59,7 @@ public:
     long num_rows() const { return num_rows_; }
     long row_bytes() const { return row_bytes_; }
     bool closed() const { return fptr_ == nullptr; }
+    const std::string& filename() const { return filename_; }
     bool busy() const { return busy_; }
     void set_busy(bool value) { busy_ = value; }
 

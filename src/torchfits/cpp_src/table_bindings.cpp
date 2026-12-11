@@ -992,6 +992,10 @@ void bind_table(nb::module_& m) {
             if (self.closed()) {
                 return;
             }
+            // The close writes NAXIS2 (and flushes the rows): a read during
+            // the stream cached the old row count, which the stat validation
+            // window would keep serving after close returned.
+            InvalidateAround invalidate_around(self.filename());
             {
                 StreamWriterBusy busy(self);
                 nb::gil_scoped_release release;

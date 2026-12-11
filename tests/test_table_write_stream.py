@@ -520,3 +520,18 @@ def test_writer_attributes_survive_close(tmp_path):
         assert w.num_rows == 7
     assert (w.closed, w.num_rows, w.hdu) == (True, 7, 1)
     assert torchfits.read_nrows(path, w.hdu) == 7
+
+
+def test_native_stream_writer_close_publishes_the_row_count(tmp_path):
+    import torchfits._C as C
+
+    path = str(tmp_path / "s.fits")
+    torchfits.table.write(path, {"A": torch.tensor([1, 2], dtype=torch.int32)})
+    writer = C.TableStreamWriter(path, 1)
+    writer.write_rows({"A": torch.tensor([3, 4], dtype=torch.int32)})
+    # A read during the stream sees the rows committed so far ...
+    assert torchfits.read_nrows(path, 1) == 2
+    writer.close()
+    # ... and its cached count was still served after close: 2, not 4.
+    assert torchfits.read_nrows(path, 1) == 4
+    assert torchfits.table.read(path)["A"].to_pylist() == [1, 2, 3, 4]
