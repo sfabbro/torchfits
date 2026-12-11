@@ -480,6 +480,10 @@ class _TableGeometry:
             return 0
         return (self.naxis2 - 1) // self.tile_rows + 1
 
+    def rows_in_tiles(self, tiles: Sequence[int]) -> int:
+        """Rows the tiles numbered ``tiles`` hold (the last one may be short)."""
+        return sum(min(self.tile_rows, self.naxis2 - t * self.tile_rows) for t in tiles)
+
 
 def _geometry(packed: Sequence[str], plain: Sequence[str]) -> _TableGeometry:
     naxis1 = _int_value(plain, "NAXIS1")
@@ -542,17 +546,19 @@ def _check_plausible(
     """
     stored = _int_value(packed, "NAXIS1", 0) * _int_value(packed, "NAXIS2", 0)
     stored += _int_value(packed, "PCOUNT", 0)
-    what, decoded = "ZNAXIS1 x ZNAXIS2 + ZPCOUNT", geom.data_size
+    _refuse_implausible("ZNAXIS1 x ZNAXIS2 + ZPCOUNT", geom.data_size, stored)
     limit = _stored_limit(src) if src is not None else None
-    if limit is not None and limit < stored:
-        _refuse_implausible(what, decoded, stored)
-        stored = limit
-        if tiles is not None:
-            what = "the rows of the tiles read"
-            decoded = geom.naxis1 * sum(
-                min(geom.tile_rows, geom.naxis2 - t * geom.tile_rows) for t in tiles
-            )
-    _refuse_implausible(what, decoded, stored)
+    if limit is None or limit >= stored:
+        return
+    # The file holds less than the header claims: what it holds must explain
+    # what this read decodes. The rows of requested tiles leave out the VLA
+    # heap they point into, so for ``tiles`` this is a lower bound; a header
+    # that lies about its heap is bounded only by its own claim above.
+    if tiles is None:
+        _refuse_implausible("ZNAXIS1 x ZNAXIS2 + ZPCOUNT", geom.data_size, limit)
+    else:
+        rows = geom.naxis1 * geom.rows_in_tiles(tiles)
+        _refuse_implausible("the rows of the tiles read", rows, limit)
 
 
 def _refuse_implausible(what: str, decoded: int, stored: int) -> None:
