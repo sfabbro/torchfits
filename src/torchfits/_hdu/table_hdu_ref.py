@@ -257,7 +257,9 @@ class TableHDURef:
         data = self.read(mmap=mmap, device=device)
         return TableHDU(
             data,
-            header=self.header,
+            # A copy: editing the materialized table's header (NAXIS2 = 0)
+            # changed this ref's num_rows too.
+            header=Header(self.header),
             source_path=self._source_path,
             source_hdu=self._source_hdu,
         )

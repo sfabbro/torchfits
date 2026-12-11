@@ -280,3 +280,11 @@ def test_select_and_drop_schema_list_the_columns_kept(tmp_path):
         materialized = hdul[1].select(["ID"]).materialize()
         assert materialized.columns == names(materialized) == ["ID"]
     assert names(hdu) == ["ID", "NAME"] and hdu.string_columns == ["NAME"]
+def test_materialize_copies_the_ref_header(path):
+    with torchfits.open(path) as hdul:
+        ref = hdul[1]
+        table_hdu = ref.materialize()
+        table_hdu.header["NAXIS2"] = 0
+        # The shared header made the ref report 0 rows.
+        assert ref.num_rows == 5
+        assert ref.header["NAXIS2"] == 5
