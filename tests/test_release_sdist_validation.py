@@ -150,7 +150,16 @@ def test_sdist_rejects_missing_required_file(tmp_path: Path, name: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["build/output.o", ".github/workflows/publish.yml", "src/torchfits/_C.so"]
+    "name",
+    [
+        "build/output.o",
+        ".github/workflows/publish.yml",
+        "src/torchfits/_C.so",
+        # A soname's last suffix is `.10`, not `.so`.
+        "extern/cfitsio/libcfitsio.so.10",
+        # `.git` below the first directory is still repository metadata.
+        "extern/cfitsio/.git/HEAD",
+    ],
 )
 def test_sdist_rejects_forbidden_leakage(tmp_path: Path, name: str) -> None:
     entries = _entries()
@@ -245,3 +254,19 @@ def test_successful_rc_run_requires_tag_and_sha_identity() -> None:
         }
     )
     assert release_run.has_successful_run(runs, "v1.3.1rc2", "same")
+
+
+def test_sdist_accepts_vendored_upstream_github_directory(tmp_path: Path) -> None:
+    """The CFITSIO release tarball ships `.github/`; the 1.4.0 sdist carries it."""
+    entries = _entries()
+    entries["extern/cfitsio/.github/workflows/ci.yml"] = b"on: push\n"
+    assert sdist_validator.validate(_sdist(tmp_path, entries=entries), "1.3.1rc2") == []
+
+
+@pytest.mark.parametrize("linkname", ["../README.md", "torchfits/__init__.py"])
+def test_sdist_accepts_inside_link_to_a_member(tmp_path: Path, linkname: str) -> None:
+    """`src/link -> ../README.md` names a regular member; `..` must resolve first."""
+    info = tarfile.TarInfo("torchfits-1.3.1rc2/src/link")
+    info.type = tarfile.SYMTYPE
+    info.linkname = linkname
+    assert sdist_validator.validate(_sdist(tmp_path, extras=[info]), "1.3.1rc2") == []
