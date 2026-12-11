@@ -395,3 +395,13 @@ def test_validate_notices_a_deleted_groups_source(tmp_path):
         assert hdul.validate() is False
     finally:
         hdul.close()
+def test_write_zero_groups_writes_an_empty_data_unit(tmp_path):
+    groups = RandomGroups(torch.zeros(0, 2, 2), torch.zeros(0, 1), ("U",))
+    out = tmp_path / "empty.fits"
+    torchfits.write(str(out), groups)
+    assert out.stat().st_size == 2880  # the header block, no data
+    header = torchfits.read_header(str(out), 0)
+    assert (header["PCOUNT"], header["GCOUNT"]) == (1, 0)
+    back = torchfits.read(str(out))
+    assert tuple(back.data.shape) == (0, 2, 2)
+    assert tuple(back.par_array.shape) == (0, 1)

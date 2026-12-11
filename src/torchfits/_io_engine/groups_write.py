@@ -247,7 +247,11 @@ def write_random_groups(
     text = "".join(cards) + "END".ljust(80)
     head = text.encode("ascii")
     head += b" " * (-len(head) % _BLOCK)
-    rows = np.concatenate([stored, values.reshape(gcount, -1).astype(storage)], axis=1)
+    # An explicit group size: reshape(0, -1) cannot infer it for zero groups.
+    group_size = int(np.prod(axes, dtype=np.int64))
+    rows = np.concatenate(
+        [stored, values.reshape(gcount, group_size).astype(storage)], axis=1
+    )
     body = rows.astype(storage.newbyteorder(">")).tobytes()
     body += b"\0" * (-len(body) % _BLOCK)
     with open(path, "wb") as out:
