@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 
@@ -14,6 +15,7 @@ from .caches import (
     UNSET_SIGNATURE,
 )
 from ..hdu import Header
+from ..header_parser import _parse_fits_number
 
 
 ImageMeta = tuple[int, int, tuple[int, ...], float, float, bool]
@@ -34,19 +36,43 @@ def _sig_set(
     signature_cached_set(cache, key, value, max_size, signature)
 
 
+def _scale_pair(bscale_raw: Any, bzero_raw: Any) -> tuple[float, float]:
+    """BSCALE and BZERO as FITS numbers (``2.5D0`` included).
+
+    A value that is not a number (``BSCALE = F``) is not a scale: the reader
+    leaves the pixels unscaled, so both are reported as the identity, with a
+    warning that says so.
+    """
+    values = []
+    for name, raw, default in (
+        ("BSCALE", bscale_raw, 1.0),
+        ("BZERO", bzero_raw, 0.0),
+    ):
+        if raw is None:
+            values.append(default)
+            continue
+        number: Any = None
+        if isinstance(raw, str):
+            number = _parse_fits_number(raw)
+        elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            number = raw
+        if number is None:
+            shown = ("T" if raw else "F") if isinstance(raw, bool) else repr(raw)
+            warnings.warn(
+                f"{name} = {shown} is not a number; the pixels are read unscaled",
+                stacklevel=3,
+            )
+            return 1.0, 0.0
+        values.append(float(number))
+    return values[0], values[1]
+
+
 def _parse_image_meta(header_data: Mapping[str, Any]) -> ImageMeta:
     bitpix_raw = header_data.get("BITPIX", 0)
     naxis_raw = header_data.get("NAXIS", 0)
     bitpix = int(bitpix_raw) if bitpix_raw is not None else 0
     naxis = int(naxis_raw) if naxis_raw is not None else 0
-    try:
-        bscale = float(header_data.get("BSCALE", 1.0))
-    except (TypeError, ValueError):
-        bscale = 1.0
-    try:
-        bzero = float(header_data.get("BZERO", 0.0))
-    except (TypeError, ValueError):
-        bzero = 0.0
+    bscale, bzero = _scale_pair(header_data.get("BSCALE"), header_data.get("BZERO"))
     dims = []
     for i in range(1, naxis + 1):
         key = f"NAXIS{i}"
@@ -103,14 +129,7 @@ def _skinny_image_meta(path: str, hdu: int, cpp_module: Any) -> ImageMeta | None
         except (KeyError, RuntimeError, TypeError, ValueError):
             return default
 
-    try:
-        bscale = float(_key("BSCALE", 1.0))
-    except (TypeError, ValueError):
-        bscale = 1.0
-    try:
-        bzero = float(_key("BZERO", 0.0))
-    except (TypeError, ValueError):
-        bzero = 0.0
+    bscale, bzero = _scale_pair(_key("BSCALE", None), _key("BZERO", None))
 
     zimage = _key("ZIMAGE", False)
     if isinstance(zimage, str):
