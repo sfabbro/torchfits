@@ -73,7 +73,6 @@ class FastHeaderParser:
 
         header: Dict[str, Any] = {}
         _find_comment_separator = cls._find_comment_separator
-        _parse_string_value = cls._parse_string_value
         string_keywords = cls._STRING_KEYWORDS
         complex_pattern = cls._COMPLEX_PATTERN
         startswith = str.startswith
@@ -153,12 +152,9 @@ class FastHeaderParser:
                 if value_str:
                     first_char = value_str[0]
                     if first_char == "'":
-                        value = _parse_string_value(value_str)
-                        if value.endswith("&"):
-                            # LONGSTRN marker: strip the '&'; a CONTINUE card
-                            # must follow (restored if it does not).
-                            value = value[:-1]
-                            value_ends_ampersand = True
+                        # LONGSTRN marker: the '&' is stripped; a CONTINUE
+                        # card must follow (restored if it does not).
+                        value, value_ends_ampersand = _split_longstr(value_str)
                     elif keyword in string_keywords:
                         value = value_str
                     elif first_char in "+-0123456789.":
@@ -209,22 +205,10 @@ class FastHeaderParser:
                     else:
                         segment = segment_raw.strip()
                     if segment:
-                        has_marker = _longstr_marker(segment)
-                        seg_value = (
-                            _parse_string_value(segment)
-                            if segment[0] == "'"
-                            else segment
-                        )
-                        if (
-                            has_marker
-                            and isinstance(seg_value, str)
-                            and seg_value.endswith("&")
-                        ):
-                            # The marker means "more coming": it is notation,
-                            # not content (a comment after the quote must not
-                            # hide it — detection above uses the stripped
-                            # value field).
-                            seg_value = seg_value[:-1]
+                        # The marker means "more coming": it is notation, not
+                        # content (a comment after the quote must not hide it
+                        # — detection uses the stripped value field).
+                        seg_value, has_marker = _split_longstr(segment)
                         prev = header.get(last_string_keyword)
                         if isinstance(prev, str):
                             header[last_string_keyword] = prev + seg_value
@@ -263,11 +247,8 @@ class FastHeaderParser:
                     if vstr:
                         fc2 = vstr[0]
                         if fc2 == "'":
-                            value2 = _parse_string_value(vstr)
-                            if isinstance(value2, str) and value2.endswith("&"):
-                                # LONGSTRN marker, as for an 8-char keyword.
-                                value2 = value2[:-1]
-                                hier_marker = True
+                            # LONGSTRN marker, as for an 8-char keyword.
+                            value2, hier_marker = _split_longstr(vstr)
                         elif fc2 == '"':
                             value2 = vstr.strip('"')
                         elif fc2 in "+-0123456789.":
@@ -497,15 +478,20 @@ def _parse_fits_number(text: str) -> "float | int | None":
             return None
 
 
-def _longstr_marker(field: str) -> bool:
-    """Whether a value field is a quoted string whose last non-blank is ``&``.
+def _split_longstr(field: str) -> tuple[str, bool]:
+    """Split a value field into ``(value, marker)``.
 
-    That ``&`` is the LONGSTRN continuation marker (FITS 4.0 §4.2.1.2):
-    blanks may sit between it and the closing quote, ``'extending& '``.
+    ``marker`` is whether the field is a quoted string whose last non-blank
+    is ``&``: the LONGSTRN continuation marker (FITS 4.0 §4.2.1.2), dropped
+    from ``value``. Blanks may sit between it and the closing quote,
+    ``'extending& '``. An unquoted field is returned as is, with no marker.
     """
-    return field.startswith("'") and FastHeaderParser._parse_string_value(
-        field
-    ).endswith("&")
+    if not field.startswith("'"):
+        return field, False
+    value = FastHeaderParser._parse_string_value(field)
+    if value.endswith("&"):
+        return value[:-1], True
+    return value, False
 
 
 def _complex_part(text: str) -> float:
@@ -597,12 +583,9 @@ def fast_parse_header_cards(
                 raw_field = card[8:]
                 cpos = FastHeaderParser._find_comment_separator(raw_field)
                 seg_field = (raw_field[:cpos] if cpos != -1 else raw_field).strip()
-                has_marker = _longstr_marker(seg_field)
-                seg_val = val if isinstance(val, str) else str(val)
-                if has_marker and seg_val.endswith("&"):
-                    # This segment continues the chain: its own marker is
-                    # notation, not content.
-                    seg_val = seg_val[:-1]
+                # A segment that continues the chain: its own marker is
+                # notation, not content.
+                seg_val, has_marker = _split_longstr(seg_field)
                 # A comment on a CONTINUE card belongs to the keyword (writers
                 # put a long value's comment on the last segment).
                 if comment:
@@ -627,12 +610,13 @@ def fast_parse_header_cards(
             last_value_index = len(cards) - 1
             # LONGSTRN marker detection on the VALUE field only: a comment
             # after the closing quote must not hide the ``&'`` marker.
-            if _longstr_marker(value_field):
+            stripped, has_marker = _split_longstr(value_field)
+            if has_marker:
                 # Drop the '&' from the stored value; a CONTINUE card must
                 # follow (restored if it does not).
                 cards[last_value_index] = (
                     kw,
-                    val[:-1],
+                    stripped,
                     "" if comment is None else str(comment),
                 )
                 pending_ampersand = last_value_index

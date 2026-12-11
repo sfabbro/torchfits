@@ -215,7 +215,7 @@ def _reassemble_longstr_cards(cards: Any) -> list[Any] | None:
     if not any(card[0] == "CONTINUE" for card in cards):
         return None
 
-    from ..header_parser import FastHeaderParser, _longstr_marker
+    from ..header_parser import FastHeaderParser, _split_longstr
 
     from .._hdu.card import _COMMENTARY_KEYS, _is_string_typed
 
@@ -268,14 +268,7 @@ def _reassemble_longstr_cards(cards: Any) -> list[Any] | None:
         changed = True  # the CONTINUE card itself is consumed
         if not segment:
             continue
-        has_marker = _longstr_marker(segment)
-        seg_value = (
-            FastHeaderParser._parse_string_value(segment)
-            if segment.startswith("'")
-            else segment
-        )
-        if has_marker and isinstance(seg_value, str) and seg_value.endswith("&"):
-            seg_value = seg_value[:-1]
+        seg_value, has_marker = _split_longstr(segment)
         head = out[target]
         out[target] = head._replace(value=head.value + seg_value)
         if seg_comment:

@@ -66,7 +66,7 @@ def _reassemble_longstr_cards(
     ``list[Card]``, or the input unchanged when no CONTINUE card is present
     (the overwhelmingly common case).
     """
-    from ..header_parser import FastHeaderParser, _longstr_marker
+    from ..header_parser import FastHeaderParser, _split_longstr
 
     seq = list(cards)
     if not any(str(card[0]) == "CONTINUE" for card in seq):
@@ -141,12 +141,9 @@ def _reassemble_longstr_cards(
             # Blank segment: contributes nothing and closes the marker chain.
             marker = None
             continue
-        has_marker = _longstr_marker(segment)
-        seg_value = FastHeaderParser._parse_string_value(segment)
-        if has_marker and isinstance(seg_value, str) and seg_value.endswith("&"):
-            # This segment continues the chain: its own marker is notation,
-            # not content.
-            seg_value = seg_value[:-1]
+        # A segment that continues the chain: its own marker is notation,
+        # not content.
+        seg_value, has_marker = _split_longstr(segment)
         head = out[target]
         joined = f"{head.comment} {seg_comment}" if head.comment else seg_comment
         out[target] = Card(
