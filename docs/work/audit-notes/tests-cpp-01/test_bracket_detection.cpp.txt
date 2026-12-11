@@ -1,0 +1,5 @@
+sha256: 76e8a7951eac07b2c67ae85b26deca94d03d52cbd2d247b7e57c11593ce4a5bf
+first: // Standalone self-check for has_cfitsio_extended_filename_syntax.
+last: }
+
+found: none

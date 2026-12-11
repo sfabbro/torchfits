@@ -1,0 +1,5 @@
+sha256: 8c3f120bd642824565845cb697db1287b976e72471183c33c4f1dbfc91faf942
+first: // Standalone self-check: the big-endian -> host byte-swap helpers in
+last: }
+
+found: none

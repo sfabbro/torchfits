@@ -1,0 +1,5 @@
+sha256: 994a869ae988b67e49897dcac42aaf3cc1e8a153c6496c5709de40cfa1b50bb6
+first: import inspect
+last:     assert callable(transforms.as_module)
+
+found: none

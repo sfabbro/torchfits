@@ -1,0 +1,5 @@
+sha256: eac953471caf9b854f9192f1a3a4e1f6b19607cd5bdfd3229f1ca4e7b396f38d
+first: name: Torch canary
+last:         run: pytest tests/ -q -m "not performance"
+
+found: none

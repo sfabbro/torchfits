@@ -1,0 +1,5 @@
+sha256: 6ebef80082c6b2662f5db3a5c4c8407a0b1228c4704bc4701a838782889832b5
+first: name: Windows (exploratory)
+last:         run: pytest tests/ -q -m "not performance" --maxfail=50
+
+found: none

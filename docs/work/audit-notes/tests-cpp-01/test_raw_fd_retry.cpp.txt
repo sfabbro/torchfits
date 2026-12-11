@@ -1,0 +1,5 @@
+sha256: 7cd8df1d9985efb2786fbdcabc30ce4c0a9de789fe894e43b81f8e0c8c0361b4
+first: // Standalone self-check: a failed raw-fd open must not be latched in the cache.
+last: }
+
+found: none

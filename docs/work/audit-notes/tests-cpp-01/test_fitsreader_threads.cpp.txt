@@ -1,0 +1,5 @@
+sha256: 18ed01ede62030934f7c8402b3e19cc9e6835c7a9ee295d4b831d3b286b1e25b
+first: // Standalone self-check: one FitsReader shared by several threads.
+last: }
+
+found: none

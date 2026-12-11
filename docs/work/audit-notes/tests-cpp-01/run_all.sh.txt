@@ -1,0 +1,5 @@
+sha256: faa22de6c0212f15cc7d89515aa99b521189fdc6cff4077a097c4f5f47a79885
+first: #!/usr/bin/env bash
+last: exit $status
+
+found: none

@@ -1,0 +1,10 @@
+path	evidence
+.github/dependabot.yml	docs/work/audit-notes/github-01/dependabot.yml.txt
+.github/workflows/build_wheels.yml	docs/work/audit-notes/github-01/build_wheels.yml.txt
+.github/workflows/ci.yml	docs/work/audit-notes/github-01/ci.yml.txt
+.github/workflows/docs-drift.yml	docs/work/audit-notes/github-01/docs-drift.yml.txt
+.github/workflows/docs.yml	docs/work/audit-notes/github-01/docs.yml.txt
+.github/workflows/fuzz-nightly.yml	docs/work/audit-notes/github-01/fuzz-nightly.yml.txt
+.github/workflows/sanitizer.yml	docs/work/audit-notes/github-01/sanitizer.yml.txt
+.github/workflows/torch-canary.yml	docs/work/audit-notes/github-01/torch-canary.yml.txt
+.github/workflows/windows.yml	docs/work/audit-notes/github-01/windows.yml.txt

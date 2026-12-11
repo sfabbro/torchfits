@@ -1,0 +1,5 @@
+sha256: 7a855d1bdc31fd088ed062679ee736f335f7682f72d31b12ead5f59a11439fea
+first: // Standalone self-check: core::parallel_for must survive fork().
+last: }
+
+found: none

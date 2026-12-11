@@ -1,0 +1,5 @@
+sha256: 0dced7fa5e8ef8be9c60c0e1d48c4cc773a2dd90de51e1eae56dbe5c0b2a680e
+first: # UndefinedBehaviorSanitizer suppressions for the sanitizer workflow
+last: signed-integer-overflow:ricecomp.c
+
+found: none

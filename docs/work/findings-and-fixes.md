@@ -266,7 +266,7 @@ A card with a column-1 space, `' BSCALE = 99.0'`, before a real `BSCALE=2.0`, ma
 
 `tests/test_data_collate_nested.py` expects labels `[0, 1, 0, 1]` from `FitsSpectrumDataset(hdu=["B", "R"], label_key="CLS")` when those `CLS` values are only on the primary header. HDU B has no `CLS`, and `FitsSpectrumDataset(hdu=1)` raises `KeywordNotFoundError`. With B `CLS` values `[10, 11, 12, 13]`, the named dataset still returns `[0, 1, 0, 1]` and `hdu=1` returns `[10, 11, 12, 13]`. Change the expected labels to the selected HDU's `CLS` when that read is fixed. Do not keep asserting the primary values.
 
-These test slices were read and have no locked-in wrong number: `tests-table-01`, `tests-table-02`, `tests-table-03`, `tests-read-01`, `tests-hdu-01`, `tests-header-01`, `tests-image-01`, `tests-write-01`, `tests-compress-01`, `tests-transforms-01`, `tests-other-03`, `tests-other-06`, `tests-tile-01`, `tests-http-01`, and `tests-where-01`. The transform tests do not expect the float32 stretch overflow. `tests-table-02` matches the extension on the Fermi and UTC timestamps, `TDIM`, uint16 `TNULL` 32767, signed-byte `TZERO` -128, and the scale `10 + 0.5 * raw`.
+These test slices were read and have no locked-in wrong number: `tests-table-01`, `tests-table-02`, `tests-table-03`, `tests-read-01`, `tests-hdu-01`, `tests-header-01`, `tests-image-01`, `tests-write-01`, `tests-compress-01`, `tests-transforms-01`, `tests-other-03`, `tests-other-06`, `tests-tile-01`, `tests-http-01`, `tests-where-01`, `tests-public-01`, and `tests-cpp-01`. The transform tests do not expect the float32 stretch overflow. `tests-table-02` matches the extension on the Fermi and UTC timestamps, `TDIM`, uint16 `TNULL` 32767, signed-byte `TZERO` -128, and the scale `10 + 0.5 * raw`.
 
 ## 27. The integer image oracle drops BLANK
 
@@ -344,4 +344,4 @@ The `-o` row calls that flag an alias of a positional OUTPUT on `setkey`. `setke
 
 ## What this list does not cover
 
-`examples-01` was read and has no defect. The scripts that check a number exited 0. The remaining test slices, the other docs, `examples-02`, and the scripts are not recorded yet. Do not treat this file as the whole tree.
+`examples-01` was read and has no defect. The scripts that check a number exited 0. `github-01` was read and has no defect. The workflows call commands that exist. The remaining test slices, the other docs, `examples-02`, and the scripts are not recorded yet. Do not treat this file as the whole tree.
