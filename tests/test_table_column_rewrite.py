@@ -159,6 +159,29 @@ def test_ascii_table_column_rewrite(tmp_path):
     assert got == {"z": [4, 5, 6], "a": [7, 8, 9], "s": ["ab", "cd", "ef"]}
 
 
+def test_ascii_text_tnull_survives_a_column_insert(tmp_path):
+    # insert_column passed TNULL1 = 'NULL' to float() and raised
+    # "could not convert string to float: 'NULL'", leaving the file unchanged.
+    path = str(tmp_path / "ascii.fits")
+    torchfits.table.write(
+        path,
+        {"s": np.array([1, 2, 3], dtype=np.int32), "x": np.arange(3)},
+        schema={"s": {"format": "I6", "bscale": 2.0, "bzero": 1.0, "tnull": -1}},
+        table_type="ascii",
+        overwrite=True,
+    )
+    torchfits.update_header(path, {"TNULL1": "NULL"}, hdu=1)
+    torchfits.table.insert_column(
+        path, "N", np.array([4, 5, 6], dtype=np.int32), format="I5", index=0
+    )
+    hdr = torchfits.read_header(path, 1)
+    assert (hdr["TTYPE2"], hdr["TFORM2"], hdr["TNULL2"]) == ("s", "I6", "NULL")
+    assert (hdr["TSCAL2"], hdr["TZERO2"]) == (2.0, 1)
+    assert "TNULL1" not in hdr
+    got = torchfits.table.read(path, hdu=1).to_pydict()
+    assert got == {"N": [4, 5, 6], "s": [3.0, 5.0, 7.0], "x": [0, 1, 2]}
+
+
 def test_tablehdu_to_fits_renumbers_column_cards(tmp_path):
     from torchfits.hdu import TableHDU
 

@@ -614,7 +614,11 @@ def _extract_table_schema_from_header(
         if tdim is not None:
             meta["dim"] = str(tdim)
         tnull = header_map.get(f"TNULL{idx}")
-        if tnull is not None:
+        if tnull is not None and _text_tnull(header_map, tnull):
+            # An ASCII null string ('NULL') is not a schema null, which is a
+            # stored integer: _rewrite_table_header carries its card instead.
+            pass
+        elif tnull is not None:
             # Unsigned columns are read back as values (raw + TZERO); the
             # writer moves their TNULL by the same offset, so hand it over in
             # that domain too (decoded_tnull also reads a 1.3.1 value-domain
@@ -676,13 +680,18 @@ def _rewrite_table_header(
         card
         for card in source.cards
         if str(card.key).upper() not in _TABLE_STRUCTURAL_SKIP_KEYS
+        # A text TNULL is kept (it is no schema null); any other is rederived.
+        and not (
+            str(card.key).upper().startswith("TNULL")
+            and not _text_tnull(header_map, card.value)
+        )
     ]
     return torchfits.Header(
         remap_table_column_cards(
             cards,
             _column_name_index_map(header_map),
             new_columns,
-            drop=_TABLE_COLUMN_REDERIVED,
+            drop=_TABLE_COLUMN_REDERIVED - {"TNULL"},
         )
     )
 
@@ -769,6 +778,20 @@ def _vla_cells_as_stored(path: str, hdu: int, col: Any) -> list[Any]:
             stored = np.rint(stored).astype(np.int64)
         out.append(stored)
     return out
+def _text_tnull(header_map: dict[str, Any], tnull: Any) -> bool:
+    """Whether ``tnull`` is an ASCII-table null string that is not a number."""
+    ascii_table = str(header_map.get("XTENSION", "")).strip().upper() == "TABLE"
+    return ascii_table and _numeric_ascii_tnull(tnull) is None
+
+
+def _numeric_ascii_tnull(tnull: Any) -> float | None:
+    """An ASCII-table ``TNULL`` as a number, or None when it is other text."""
+    if tnull is None:
+        return None
+    try:
+        return float(str(tnull).strip())
+    except ValueError:
+        return None
 
 
 def _scaled_columns_as_stored(
@@ -818,9 +841,13 @@ def _scaled_columns_as_stored(
             )
             stored = (phys - (col.tzero or 0.0)) / (col.tscal or 1.0)
             if col.tform_info.code == "I":
-                if col.tnull is not None:
-                    stored = np.where(np.isnan(stored), float(col.tnull), stored)
-                stored = np.rint(stored).astype(np.int64)
+                # An ASCII TNULL is the text of an undefined field ('NULL',
+                # '*'); only a numeric one can stand in for NaN here.
+                tnull = _numeric_ascii_tnull(col.tnull)
+                if tnull is not None:
+                    stored = np.where(np.isnan(stored), tnull, stored)
+                if not np.isnan(stored).any():
+                    stored = np.rint(stored).astype(np.int64)
             out[col.name] = stored
         return out
 
