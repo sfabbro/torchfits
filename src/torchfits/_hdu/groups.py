@@ -276,15 +276,20 @@ def read_random_groups(
     if isinstance(blank, bool) or not isinstance(blank, int):
         blank = None
     # Same dtype rules as an image read (DataView.dtype): the integer
-    # conventions give int8/uint16/uint32/uint64, any other scale or a
-    # BLANK card gives float32 (8/16-bit) or float64 (32/64-bit).
+    # conventions give int8/uint16/uint32/uint64, any other scale or an
+    # integer BLANK card gives float32 (8/16-bit) or float64 (32/64-bit).
     convention = _CONVENTION_BZERO.get(geo.bitpix)
-    if bscale == 1.0 and convention is not None and abs(bzero - convention[0]) < 1e-5:
+    if (
+        bscale == 1.0
+        and blank is None
+        and convention is not None
+        and abs(bzero - convention[0]) < 1e-5
+    ):
         storage = np.dtype(convention[1])
         sign = storage.type(1 << (8 * storage.itemsize - 1))
         flipped = np.ascontiguousarray(data).view(storage) ^ sign
         data = flipped.view(convention[2])
-    elif (bscale, bzero) != (1.0, 0.0) or (integer and "BLANK" in header):
+    elif (bscale, bzero) != (1.0, 0.0) or blank is not None:
         out_dtype = np.float32 if geo.bitpix in (8, 16, -32) else np.float64
         values: Any = data.astype(out_dtype)
         if (bscale, bzero) != (1.0, 0.0):
