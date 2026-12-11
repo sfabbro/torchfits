@@ -88,6 +88,33 @@ def test_half_a_split_reference_does_not_replace_the_single_value(tmp_path, ref)
     )
     table = torchfits.table.read(path, time_columns=True)
     assert _ints(table, "TIME") == [_ns("2000-01-01T12:00:00")]
+def test_dateref_takes_a_leap_second_and_a_signed_year(tmp_path):
+    # Second 60 raised "second must be in 0..59"; '+02000' was not ISO-8601.
+    cols = {"TIME": torch.tensor([0.0, 1.0, 2.0], dtype=torch.float64)}
+    leap = torchfits.table.read(
+        _write(
+            tmp_path / "leap.fits",
+            cols,
+            {"TIMESYS": "UTC", "DATEREF": "2016-12-31T23:59:60", "TIMEUNIT": "s"},
+        ),
+        time_columns=True,
+    )
+    # The leap second itself reads as the next second (POSIX); one second
+    # after it is 2017-01-01T00:00:00, two seconds after it 00:00:01.
+    assert _ints(leap, "TIME") == [
+        _ns("2017-01-01T00:00:00"),
+        _ns("2017-01-01T00:00:00"),
+        _ns("2017-01-01T00:00:01"),
+    ]
+    signed = torchfits.table.read(
+        _write(
+            tmp_path / "signed.fits",
+            cols,
+            {"TIMESYS": "TT", "DATEREF": "+02000-01-01T12:00:00", "TIMEUNIT": "s"},
+        ),
+        time_columns=True,
+    )
+    assert _ints(signed, "TIME")[0] == _ns("2000-01-01T12:00:00")
 
 
 def test_mjd_and_jd_columns_are_absolute_days(tmp_path):

@@ -203,7 +203,7 @@ def _reference_mjd(header: Mapping[str, Any]) -> tuple[int, float, str]:
         return whole - 2_400_001 + extra, frac, used
     dateref = _text(header.get("DATEREF"))
     if dateref is not None:
-        when = _parse_iso(dateref)
+        when, _leap = _parse_iso(dateref)
         days = (when - _dt.datetime(1858, 11, 17)).days
         midnight = when.replace(hour=0, minute=0, second=0, microsecond=0)
         frac = (when - midnight).total_seconds() / 86400.0
@@ -211,18 +211,34 @@ def _reference_mjd(header: Mapping[str, Any]) -> tuple[int, float, str]:
     return 0, 0.0, "default (MJD 0)"
 
 
-_ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?)?$")
+# FITS datetime (4.0 section 9.1.1): a year of four digits, or a sign and
+# five or more.
+_ISO = re.compile(
+    r"^(\d{4}|[+-]\d{5,})-(\d{2})-(\d{2})"
+    r"(?:T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?)?$"
+)
 
 
-def _parse_iso(text: str) -> _dt.datetime:
+def _parse_iso(text: str) -> tuple[_dt.datetime, int]:
+    """``(time, leap)``: a UTC leap second ``23:59:60`` is returned as
+    ``23:59:59`` and ``leap`` 1, the second still to elapse."""
     match = _ISO.match(text)
     if match is None:
         raise ValueError(f"DATEREF = {text!r} is not an ISO-8601 date")
     y, mo, d, h, mi, s, frac = match.groups()
+    year = int(y)
+    if not 1 <= year <= 9999:
+        raise ValueError(
+            f"DATEREF = {text!r} is outside the nanosecond timestamp range "
+            "(years 1677-2262)"
+        )
+    second = int(s or 0)
+    leap = 1 if second == 60 and (h, mi) == ("23", "59") else 0
     micro = int((frac or "0")[:6].ljust(6, "0"))
-    return _dt.datetime(
-        int(y), int(mo), int(d), int(h or 0), int(mi or 0), int(s or 0), micro
+    when = _dt.datetime(
+        year, int(mo), int(d), int(h or 0), int(mi or 0), second - leap, micro
     )
+    return when, leap
 
 
 def _unit_ns(raw: str | None, column: str) -> int:
@@ -333,8 +349,16 @@ def _convert_column(
     else:
         unit_ns = _unit_ns(tunit or _text(header.get("TIMEUNIT")), name)
         ref_days, ref_frac, ref_key = _reference_mjd(header)
+        # A leap-second DATEREF is 23:59:59 plus one elapsed second.
+        leap = (
+            _parse_iso(_text(header.get("DATEREF")) or "")[1]
+            if ref_key == "DATEREF"
+            else 0
+        )
         shifted = clean + (
-            (_number(header, "TIMEZERO") or 0.0) + (_number(header, "TIMEOFFS") or 0.0)
+            (_number(header, "TIMEZERO") or 0.0)
+            + (_number(header, "TIMEOFFS") or 0.0)
+            + leap * (_NS_PER_S / unit_ns)
         )
         days = np.floor(shifted)  # whole units, not days, in this branch
         frac = shifted - days
