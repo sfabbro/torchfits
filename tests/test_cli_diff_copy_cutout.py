@@ -211,3 +211,40 @@ def test_diff_ignore_fields_skips_table_columns(tmp_path, capsys):
     assert main(["diff", str(a), str(b), "--ignore-fields", "flux"]) == 0
     assert main(["diff", str(a), str(b), "--ignore-fields", "*"]) == 0
     assert main(["diff", str(a), str(b), "--ignore-fields", "ID"]) == 1
+
+
+def _scaled_float_image(path) -> None:
+    """float32 codes [[1, 2], [3, 4]] with BSCALE=2, BZERO=10: [[12, 14], [16, 18]]."""
+    cards = [
+        "SIMPLE  =                    T",
+        "BITPIX  =                  -32",
+        "NAXIS   =                    2",
+        "NAXIS1  =                    2",
+        "NAXIS2  =                    2",
+        "BSCALE  =                  2.0",
+        "BZERO   =                 10.0",
+        "END",
+    ]
+    header = "".join(card.ljust(80) for card in cards).encode("ascii")
+    header += b" " * (-len(header) % 2880)
+    data = np.array([[1, 2], [3, 4]], dtype=">f4").tobytes()
+    path.write_bytes(header + data + b"\0" * (-len(data) % 2880))
+
+
+def test_cutout_of_a_scaled_float_image_keeps_the_physical_values(tmp_path):
+    src = tmp_path / "scaled.fits"
+    _scaled_float_image(src)
+    assert torchfits.read(str(src)).tolist() == [[12, 14], [16, 18]]
+
+    # The physical pixels were written under the source BSCALE/BZERO and read
+    # back scaled twice: [[34, 38], [42, 46]], [[38]] and [[46]].
+    cases = [
+        (["--box", "0,0,2,2"], str(src), [[12, 14], [16, 18]]),
+        (["--box", "1,0,2,1"], str(src), [[14]]),
+        ([], f"{src}[2:2,2:2]", [[18]]),
+    ]
+    for i, (extra, source, want) in enumerate(cases):
+        out = tmp_path / f"cut{i}.fits"
+        result = _run_cli("cutout", source, "-o", str(out), *extra)
+        assert result.returncode == 0, result.stderr
+        assert torchfits.read(str(out)).tolist() == want
