@@ -5,6 +5,7 @@ the overwrite/edit published it under the '.gz' name.
 """
 
 import gzip
+import os
 
 import torch
 
@@ -43,3 +44,31 @@ def test_header_and_checksum_on_gzip_target(tmp_path):
     torchfits.write(path, torch.ones(4, 4), header={"OBJECT": "M31"}, checksum=True)
     assert _magic(path) == GZIP_MAGIC
     assert torchfits.read_header(path)["OBJECT"] == "M31"
+
+
+def _gzip_two_hdus(path):
+    plain = str(path) + ".plain"
+    torchfits.write(plain, torch.arange(16, dtype=torch.int16).reshape(4, 4))
+    torchfits.insert_hdu(plain, {"a": torch.arange(3)}, index=1)
+    with open(plain, "rb") as src, gzip.open(path, "wb") as dst:
+        dst.write(src.read())
+    os.unlink(plain)
+
+
+def test_delete_hdu_keeps_gzip_body_under_any_name(tmp_path):
+    # A gzip body named x.fits, and a .gz symlink to a gzip body whose real
+    # name has no .gz, were rewritten as plain FITS starting with SIMPLE.
+    named = tmp_path / "gzipped.fits"
+    _gzip_two_hdus(named)
+    real = tmp_path / "real_body.fits"
+    _gzip_two_hdus(real)
+    link = tmp_path / "link.fits.gz"
+    link.symlink_to(real)
+    for path in (str(named), str(link)):
+        assert _magic(path) == GZIP_MAGIC
+        torchfits.delete_hdu(path, 1)
+        assert _magic(path) == GZIP_MAGIC
+        assert gzip.decompress(open(path, "rb").read())[:6] == b"SIMPLE"
+        assert len(torchfits.open(path)) == 1
+        assert torchfits.read(path).flatten().tolist() == list(range(16))
+    assert link.is_symlink()

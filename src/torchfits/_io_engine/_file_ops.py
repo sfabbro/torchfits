@@ -31,7 +31,11 @@ def _invalidate_path_caches(path: str) -> None:
 
 @contextlib.contextmanager
 def _atomic_replace_target(
-    path: str, *, gzip_gz: bool = True, target: Optional[str] = None
+    path: str,
+    *,
+    gzip_gz: bool = True,
+    target: Optional[str] = None,
+    keep_gzip_body: bool = True,
 ) -> Iterator[str]:
     """Yield a temp path that is ``os.replace``d over ``path`` on clean exit.
 
@@ -49,7 +53,10 @@ def _atomic_replace_target(
     realpath, so a symlinked target keeps its symlink and only the file it
     points to is replaced; the target's mode is carried over. A '.gz' target
     gets the temp gzip-compressed (FITS writers); ``gzip_gz=False`` publishes
-    the bytes as written, for writers of other formats.
+    the bytes as written, for writers of other formats. An edit of a
+    gzip-compressed file under any name (``x.fits``, a ``.gz`` symlink to such
+    a file) stays gzip; ``keep_gzip_body=False`` is for a whole-file overwrite,
+    whose new contents do not inherit the old file's wrapping.
 
     This is the single copy of the recipe:
     ``atomic_write_target`` (below), ``_hdu_rewrite._write_hdus_uncompressed``
@@ -65,11 +72,14 @@ def _atomic_replace_target(
     target_stat = os.stat(target)
     _require_regular_target(target_stat.st_mode, path)
     original_mode = stat.S_IMODE(target_stat.st_mode)
+    gzip_body = gzip_gz and keep_gzip_body and _is_gzip_file(target)
     temp_path = _sibling_temp_path(target)
     publish = temp_path
     try:
         yield temp_path
-        publish = _publishable_temp(temp_path, target) if gzip_gz else temp_path
+        publish = (
+            _publishable_temp(temp_path, target, gzip_body) if gzip_gz else temp_path
+        )
         os.chmod(publish, original_mode)
         durable = _sync_before_publish(publish)
         _publish_over(publish, target)
@@ -231,11 +241,21 @@ def _sibling_temp_path(target: str) -> str:
             return temp_path
 
 
-def _publishable_temp(temp_path: str, target: str) -> str:
+def _is_gzip_file(path: str) -> bool:
+    """True when the file at *path* starts with the gzip magic bytes."""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(2) == b"\x1f\x8b"
+    except OSError:
+        return False
+
+
+def _publishable_temp(temp_path: str, target: str, gzip_body: bool = False) -> str:
     """The finished temp file to publish at ``target``: gzip-compressed when
-    the target is named '.gz', so an overwritten or edited x.fits.gz stays
-    gzip instead of becoming plain FITS under a '.gz' name."""
-    if not target.lower().endswith(".gz"):
+    the target is named '.gz' (or *gzip_body*: the file it replaces is gzip),
+    so an overwritten or edited x.fits.gz stays gzip instead of becoming
+    plain FITS under a '.gz' name."""
+    if not (gzip_body or target.lower().endswith(".gz")):
         return temp_path
     import gzip
     import shutil
@@ -321,7 +341,9 @@ def atomic_write_target(
     """
     _require_writable_parent(path, target)
     if overwrite and os.path.exists(path):
-        with _atomic_replace_target(path, gzip_gz=gzip_gz, target=target) as temp_path:
+        with _atomic_replace_target(
+            path, gzip_gz=gzip_gz, target=target, keep_gzip_body=False
+        ) as temp_path:
             yield temp_path
         return
 
