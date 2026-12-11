@@ -519,10 +519,14 @@ def arrow_unnest(pa: Any, column: Any) -> Any:
     arr = column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
     size = 1
     values = arr
+    # ``.values`` ignores the list's own offset, and a sliced child carries
+    # one too: each level adds its offset before scaling to the level below.
+    start = 0
     while pa.types.is_fixed_size_list(values.type):
-        size *= int(values.type.list_size)
+        list_size = int(values.type.list_size)
+        size *= list_size
+        start = (start + values.offset) * list_size
         values = values.values
-    start = arr.offset * size
     return pa.FixedSizeListArray.from_arrays(
         values.slice(start, len(arr) * size),
         size,

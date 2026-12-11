@@ -63,6 +63,22 @@ def test_nd_cells_with_nulls_keep_tform_and_tdim(tmp_path):
     assert T.read(out, shape_cells=True)["c"].to_pylist() == table["c"].to_pylist()
 
 
+def test_nd_cells_of_a_sliced_child_keep_their_values(tmp_path):
+    from torchfits._table._cell_shape import arrow_unnest
+
+    leaf = pa.array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], type=pa.int32())
+    child = pa.FixedSizeListArray.from_arrays(leaf, 2).slice(1, 4)
+    column = pa.FixedSizeListArray.from_arrays(child, 2)
+    assert column.to_pylist() == [[[3, 4], [5, 6]], [[7, 8], [9, 10]]]
+    # The child's offset was dropped: [[1, 2, 3, 4], [5, 6, 7, 8]].
+    assert arrow_unnest(pa, column).to_pylist() == [[3, 4, 5, 6], [7, 8, 9, 10]]
+    # A null cell sends the write through arrow_unnest.
+    nulls = pa.FixedSizeListArray.from_arrays(child, 2, mask=pa.array([False, True]))
+    path, hdr = _write(tmp_path, nulls)
+    assert (hdr["TFORM1"], hdr["TDIM1"]) == ("4J", "(2,2)")
+    assert T.read(path, shape_cells=True)["c"].to_pylist()[0] == [[3, 4], [5, 6]]
+
+
 def test_schema_tnull_is_used_and_checked(tmp_path):
     column = pa.array([[1, None], [3, 4]], type=pa.list_(pa.int32(), 2))
     path, hdr = _write(tmp_path, column, schema={"c": {"tnull": -1}})
