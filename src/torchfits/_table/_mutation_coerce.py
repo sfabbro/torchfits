@@ -870,7 +870,8 @@ def _coerce_table_column_array(
             tensor = tensor.contiguous()
         arr = tensor.numpy()
     else:
-        arr = np.asarray(value)
+        # Python ints past int64 stay exact uint64, not float64.
+        arr = np.asarray(_exact_int_list(value))
         if arr.ndim == 0:
             arr = arr.reshape(1)
 

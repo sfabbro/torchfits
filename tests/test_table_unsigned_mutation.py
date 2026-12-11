@@ -90,3 +90,22 @@ def test_out_of_range_update_raises_before_writing(tmp_path, mmap):
             mmap=mmap,
         )
     assert open(path, "rb").read() == before
+
+
+@pytest.mark.parametrize("op", ["update", "append", "insert"])
+def test_uint64_python_int_list_is_exact(tmp_path, op):
+    # np.asarray([2**63 + 1, 2]) is float64, which stored 2**63.
+    path = str(tmp_path / "u.fits")
+    torchfits.write(path, {"U": np.zeros(2, dtype=np.uint64)}, overwrite=True)
+    value = 2**63 + 1
+    if op == "update":
+        update_rows(path, {"U": [value, 2]}, slice(0, 2))
+        expected = [value, 2]
+    elif op == "append":
+        append_rows(path, {"U": [value, 2]})
+        expected = [0, 0, value, 2]
+    else:
+        torchfits.table.insert_rows(path, {"U": [value, 2]}, row=0)
+        expected = [value, 2, 0, 0]
+    got = torchfits.read(path, hdu=1)["U"]
+    assert [int(x) for x in got.tolist()] == expected
