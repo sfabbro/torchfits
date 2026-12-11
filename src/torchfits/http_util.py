@@ -945,6 +945,13 @@ def http_read_range(
                         f"{_shown(url)}: invalid Content-Range {content_range!r} "
                         f"for requested start={start}"
                     )
+                # The body must hold the span Content-Range announces (up to
+                # the bytes asked for); fewer bytes is a cut-off transfer.
+                if len(data) < min(want, parsed[1] - parsed[0] + 1):
+                    raise HttpRangeNotSatisfied(
+                        f"{_shown(url)}: short range body ({len(data)} bytes for "
+                        f"Content-Range {content_range!r})"
+                    )
                 return data
             if status == 200 and start == 0:
                 return data
