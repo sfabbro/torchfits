@@ -77,6 +77,9 @@ def hdu_data_size(cards: dict[str, bytes], primary: bool) -> int:
         count *= n
     pcount = header_int(cards, "PCOUNT", 0)
     gcount = header_int(cards, "GCOUNT", 1)
+    if pcount < 0 or gcount < 0:
+        # A negative count would give a negative size and shift the walk.
+        raise FitsStructureError(f"negative PCOUNT={pcount} / GCOUNT={gcount}")
     return abs(bitpix) // 8 * gcount * (pcount + count)
 
 
