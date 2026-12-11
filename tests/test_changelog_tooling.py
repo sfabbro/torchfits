@@ -296,6 +296,24 @@ def test_release_notes_extracts_stamped_then_unreleased(tmp_path) -> None:
         rn.extract("# Changelog\n", "9.9.9")
 
 
+def test_release_notes_accepts_hyphen_and_en_dash_headings() -> None:
+    """Pre-1.0 headings read `## [0.9.1] - 2026-07-14` (hyphen, not em dash).
+
+    `extract(..., "0.9.1")` raised SystemExit and `extract(..., "0.5.0b4")`
+    fell through to `## Unreleased` instead of its own `### Changed` section.
+    """
+    import release_notes as rn  # noqa: PLC0415
+
+    text = (ROOT / "docs" / "changelog.md").read_text(encoding="utf-8")
+    label, body = rn.extract(text, "0.9.1")
+    assert label == "[0.9.1]" and body.startswith("### Fixed")
+    label, body = rn.extract(text, "0.5.0b4")
+    assert label == "[0.5.0b4]" and body.startswith("### Changed")
+
+    en_dash = "## [2.0.0] \u2013 2026-01-01\n\nEn dash notes.\n"
+    assert rn.extract(en_dash, "2.0.0") == ("[2.0.0]", "En dash notes.")
+
+
 def test_changelog_only_commit_is_not_collected(tmp_path, monkeypatch) -> None:
     """Regenerating the changelog must not make the next check stale."""
 

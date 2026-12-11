@@ -44,7 +44,7 @@ def _section(text: str, heading_re: str) -> str | None:
 def extract(text: str, version: str) -> tuple[str, str]:
     """Return (source_label, body) for *version* ('Unreleased' fallback)."""
     escaped = re.escape(version)
-    stamped = _section(text, rf"## \[{escaped}\](\s*—.*)?")
+    stamped = _section(text, rf"## \[{escaped}\](\s*[-–—].*)?")
     if stamped:
         return f"[{version}]", stamped
     if not re.search(r"(a|b|rc)\d*$", version):
