@@ -373,7 +373,7 @@ $$\text{output} = \frac{x - z_1}{z_2 - z_1}$$
 |---|---|---|
 | `contrast` | `0.25` | Controls how aggressively to trim outliers — smaller = tighter range |
 | `dim` | `(-2, -1)` | Dimensions for statistics |
-| `algorithm` | `"proxy"` | `"proxy"` = `median ± MAD/contrast` (fast). `"iraf"` = the iterative line-fit IRAF algorithm, matching `astropy.visualization.ZScaleInterval` |
+| `algorithm` | `"proxy"` | `"proxy"` = `median ± (1.4826 × MAD) / contrast` (fast). `"iraf"` = the iterative line-fit IRAF algorithm, matching `astropy.visualization.ZScaleInterval` |
 | `weighted` | `False` | Use inverse-variance weighted limits when the payload carries `ivar` |
 | `exact` | `False` | `"proxy"`: `True` takes the median and MAD from every pixel of groups larger than 131,072 (see [Accuracy](#accuracy-of-the-robust-statistics)); `"iraf"` samples like astropy either way |
 

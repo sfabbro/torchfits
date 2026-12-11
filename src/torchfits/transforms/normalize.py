@@ -83,7 +83,7 @@ class ZScaleNormalize(FITSTransform):
     dim : tuple
         Dimensions the limits are computed over.
     algorithm : str
-        ``"proxy"`` (default) — ``median ± MAD/contrast``, fast.
+        ``"proxy"`` (default) — ``median ± (1.4826 × MAD) / contrast``, fast.
         ``"iraf"`` — the iterative line-fit IRAF algorithm (astropy parity).
     weighted : bool
         Use inverse-variance weighted limits when the payload carries ``ivar``.

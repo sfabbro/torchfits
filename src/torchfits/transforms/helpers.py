@@ -919,7 +919,8 @@ def zscale_limits(
         Opt-in inverse-variance weighting. Non-positive / non-finite weights
         are treated as invalid samples.
     algorithm :
-        ``"proxy"`` (default) — median ± MAD/contrast, fast and differentiable.
+        ``"proxy"`` (default) — median ± (1.4826 × MAD) / contrast, fast and
+        differentiable.
         ``"iraf"`` — the iterative line-fit IRAF zscale algorithm, matching
         ``astropy.visualization.ZScaleInterval``.
     exact :
