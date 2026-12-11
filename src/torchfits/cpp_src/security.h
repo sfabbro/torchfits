@@ -24,13 +24,24 @@ inline bool has_cfitsio_extended_filename_syntax(const std::string& filename) {
     return filename.find('[', search_start) < end;
 }
 
+// Length of CFITSIO's clobber prefix of `filename`: leading whitespace and
+// '!' marks, with whitespace between them ("! !f.fits" -> 3). CFITSIO skips
+// it, so it is not part of the file's name.
+inline size_t clobber_prefix_length(const std::string& filename) {
+    static constexpr const char* kSpace = " \t\n\r\v\f";
+    size_t i = filename.find_first_not_of(kSpace);
+    while (i != std::string::npos && filename[i] == '!') {
+        i = filename.find_first_not_of(kSpace, i + 1);
+    }
+    return i == std::string::npos ? filename.size() : i;
+}
+
 // True when `filename` starts with a URL scheme ("file://", "https://",
-// "compress://"...), after CFITSIO's leading spaces and '!' clobber marks.
+// "compress://"...), after the clobber prefix.
 // A "://" anywhere else -- "/data/http://x.fits", which the kernel reads
 // through a directory named "http:" -- is part of a local path.
 inline bool has_url_scheme(const std::string& filename) {
-    size_t i = 0;
-    while (i < filename.size() && (filename[i] == ' ' || filename[i] == '!')) ++i;
+    size_t i = clobber_prefix_length(filename);
     const size_t start = i;
     auto alpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
     if (i >= filename.size() || !alpha(filename[i])) return false;
@@ -53,18 +64,6 @@ inline bool needs_literal_disk_name(const std::string& filename) {
     return !has_url_scheme(filename) && !has_cfitsio_extended_filename_syntax(filename) &&
            (filename.find('[') != std::string::npos ||
             filename.find("://") != std::string::npos);
-}
-
-// Length of CFITSIO's clobber prefix of `filename`: leading whitespace and
-// '!' marks, with whitespace between them ("! !f.fits" -> 3). CFITSIO skips
-// it, so it is not part of the file's name.
-inline size_t clobber_prefix_length(const std::string& filename) {
-    static constexpr const char* kSpace = " \t\n\r\v\f";
-    size_t i = filename.find_first_not_of(kSpace);
-    while (i != std::string::npos && filename[i] == '!') {
-        i = filename.find_first_not_of(kSpace, i + 1);
-    }
-    return i == std::string::npos ? filename.size() : i;
 }
 
 // The name a writer hands CFITSIO's create: with `overwrite`, one '!' and

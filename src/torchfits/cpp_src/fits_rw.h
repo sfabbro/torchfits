@@ -177,18 +177,14 @@ void evict_all_cached_readers();
 // file) is honoured for those names too: the existing file is moved aside,
 // and removed only once the create has succeeded (put back otherwise), so a
 // name CFITSIO refuses (longer than FLEN_FILENAME - 1) deletes nothing. The
-// literal name follows the '!' directly: "! name" is refused.
+// literal name follows the clobber prefix (clobber_prefix_length).
 inline int create_fits_file(fitsfile** fptr, const std::string& path) {
     int status = 0;
     *fptr = nullptr;
-    size_t i = path.find_first_not_of(' ');
-    const bool clobber = i != std::string::npos && path[i] == '!';
-    const std::string name = clobber ? path.substr(i + 1) : path;
+    const size_t name_at = clobber_prefix_length(path);
+    const bool clobber = path.find('!') < name_at;
+    const std::string name = path.substr(name_at);
     if (needs_literal_disk_name(name)) {
-        if (clobber && !name.empty() && name.front() == ' ') {
-            ffpmsg("space between '!' and the file name (create_fits_file)");
-            return FILE_NOT_CREATED;
-        }
         std::string aside;
         struct stat st {};
         if (clobber && ::lstat(name.c_str(), &st) == 0 && !S_ISDIR(st.st_mode)) {

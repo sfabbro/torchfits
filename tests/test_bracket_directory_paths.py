@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
 import pytest
 import torch
 
@@ -120,11 +121,21 @@ def test_clobber_of_a_literal_name_deletes_nothing_when_the_create_fails(tmp_pat
         cpp.FITSFile("!" + long_path, 1)
     assert open(long_path, "rb").read() == b"ORIGINAL"
     assert os.listdir(deep) == ["exists.fits"]
-    # A space between '!' and the literal name is refused, file untouched.
-    short = _planted(str(tmp_path / "[br]" / "short.fits"))
-    with pytest.raises(RuntimeError):
-        cpp.FITSFile("! " + short, 1)
-    assert open(short, "rb").read() == b"ORIGINAL"
+
+
+@pytest.mark.parametrize("prefix", ["! ", " ! !", "!!"])
+def test_clobber_prefix_of_a_literal_name_is_the_shared_prefix(bracket_dir, prefix):
+    # create_fits_file read one '!' after leading spaces, so "! name" was
+    # refused and "!!name" created a file named "!name"; it now strips the
+    # prefix clobber_prefix_length() defines, like every other native caller.
+    import torchfits._C as cpp
+
+    path = _planted(str(bracket_dir / "f.fits"))
+    f = cpp.FITSFile(prefix + path, 1)
+    f.write_image(np.ones((2, 2), np.float32))
+    f.close()
+    assert torchfits.read(path).tolist() == [[1.0, 1.0], [1.0, 1.0]]
+    assert os.listdir(bracket_dir) == ["f.fits"]
 
 
 def test_clobber_of_a_literal_name_replaces_the_file(bracket_dir):
