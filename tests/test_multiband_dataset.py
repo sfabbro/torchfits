@@ -308,3 +308,20 @@ def test_blocks_entry_without_extver_falls_back_to_the_source(
     monkeypatch.setattr(_decoded, "blocks_directory", lambda path: None)
     got = FitsMultiBandDataset([mef], _chips(), cache_layout="blocks")[0]
     assert torch.equal(want["flux"], got["flux"])
+
+
+def test_int32_band_beside_a_float32_band_is_not_truncated(tmp_path: Path) -> None:
+    # A float32 band must not force an int32 band through float32: 16777217
+    # became 16777216.0. Any integer wider than 2 bytes promotes to float64.
+    ints = torch.tensor([[16777217, 16777219], [3001, -16777217]], dtype=torch.int32)
+    path = tmp_path / "mixed.fits"
+    HDUList(
+        [
+            TensorHDU(torch.empty(0)),
+            TensorHDU(ints, {"EXTNAME": "I"}),
+            TensorHDU(torch.ones((2, 2), dtype=torch.float32), {"EXTNAME": "F"}),
+        ]
+    ).write(str(path), overwrite=True)
+    item = FitsMultiBandDataset(str(path), [Band("i", sci="I"), Band("f", sci="F")])[0]
+    assert item["flux"].dtype == torch.float64
+    assert item["flux"][0].tolist() == [[16777217.0, 16777219.0], [3001.0, -16777217.0]]

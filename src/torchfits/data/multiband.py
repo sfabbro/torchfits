@@ -145,16 +145,14 @@ class Band:
 
 
 def _float_dtype(dtypes: Sequence[torch.dtype]) -> torch.dtype:
+    # An integer wider than 2 bytes does not fit float32 exactly, whatever
+    # float the other bands are: promoting it with them would truncate it.
+    if any(d.itemsize > 2 for d in dtypes if not d.is_floating_point):
+        return torch.float64
     result = dtypes[0]
     for dtype in dtypes[1:]:
         result = torch.promote_types(result, dtype)
-    if result.is_floating_point:
-        return result
-    return (
-        torch.float32
-        if all(d.itemsize <= 2 for d in dtypes if not d.is_floating_point)
-        else torch.float64
-    )
+    return result if result.is_floating_point else torch.float32
 
 
 class FitsMultiBandDataset(Dataset[Any]):
