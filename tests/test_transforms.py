@@ -2451,3 +2451,14 @@ def test_float16_saturates_instead_of_overflowing() -> None:
     assert out.dtype == torch.float16 and torch.isfinite(out).all()
     big = AffineTransform(scale=10.0)(torch.full((2,), 60000.0, dtype=torch.float16))
     assert big.dtype == torch.float16 and torch.isfinite(big).all()
+
+
+def test_ivar_factor_is_squared_in_float64() -> None:
+    # float16 256 * 256 overflowed to inf: scale_ivar gave 0, divide_ivar inf.
+    half = torch.tensor([1.0], dtype=torch.float16)
+    scaled = FITSTransform.scale_ivar(half, 256)
+    assert scaled.dtype == torch.float16
+    assert scaled.tolist() == [1.52587890625e-05]
+    divided = FITSTransform.divide_ivar(torch.tensor([0.01], dtype=torch.float16), 256)
+    assert divided.dtype == torch.float16
+    assert divided.tolist() == [655.5]

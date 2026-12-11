@@ -461,13 +461,25 @@ class FITSTransform:
         )
 
     @staticmethod
-    def _as_factor(ivar: torch.Tensor, factor: Any) -> torch.Tensor:
+    def _as_factor(
+        ivar: torch.Tensor, factor: Any, *, dtype: torch.dtype | None = None
+    ) -> torch.Tensor:
+        dtype = ivar.dtype if dtype is None else dtype
         f = (
             factor
             if torch.is_tensor(factor)
-            else torch.full((), float(factor), dtype=ivar.dtype, device=ivar.device)
+            else torch.full((), float(factor), dtype=dtype, device=ivar.device)
         )
-        return f.to(device=ivar.device, dtype=ivar.dtype)
+        return f.to(device=ivar.device, dtype=dtype)
+
+    @staticmethod
+    def _wide_dtype(ivar: torch.Tensor) -> torch.dtype | None:
+        """float64 (float32 on MPS) for a narrower floating ivar, else None."""
+        if not ivar.dtype.is_floating_point or ivar.dtype == torch.float64:
+            return None
+        if ivar.device.type == "mps":
+            return None if ivar.dtype == torch.float32 else torch.float32
+        return torch.float64
 
     @classmethod
     def scale_ivar(cls, ivar: torch.Tensor | None, factor: Any) -> torch.Tensor | None:
@@ -479,6 +491,11 @@ class FITSTransform:
         """
         if ivar is None:
             return None
+        wide = cls._wide_dtype(ivar)
+        if wide is not None:
+            # Square in float64: float16 256 * 256 overflows to inf.
+            f = cls._as_factor(ivar, factor, dtype=wide)
+            return (ivar.to(wide) / (f * f)).to(ivar.dtype)
         f = cls._as_factor(ivar, factor)
         return ivar / (f * f)
 
@@ -492,6 +509,10 @@ class FITSTransform:
         """
         if ivar is None:
             return None
+        wide = cls._wide_dtype(ivar)
+        if wide is not None:
+            d = cls._as_factor(ivar, divisor, dtype=wide)
+            return (ivar.to(wide) * (d * d)).to(ivar.dtype)
         d = cls._as_factor(ivar, divisor)
         return ivar * (d * d)
 
