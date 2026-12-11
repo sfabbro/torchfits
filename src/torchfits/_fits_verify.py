@@ -539,6 +539,13 @@ def _binary_width(hdu: _Hdu, n: int, tform: str) -> tuple[int, str, int] | None:
         return None
     repeat = int(match.group(1)) if match.group(1) else 1
     code = match.group(2)[0]
+    # Only a character column takes text after the code: the 'rAw'
+    # substring width (or a ':' convention such as 'rA:SSTRw').
+    if match.group(3) and not (
+        code == "A" and re.fullmatch(r"[0-9]+|:.*", match.group(3))
+    ):
+        hdu.error(f"TFORM{n} = '{tform}' is not a valid binary table format")
+        return None
     if code == "X":
         return (repeat + 7) // 8, code, repeat
     if code == "A" and match.group(3):
