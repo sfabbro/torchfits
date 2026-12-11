@@ -324,7 +324,9 @@ def _wrap_inverse(fn: Callable[..., Any]) -> Callable[..., Any]:
         if declared is not None and self.produces is not None:
             if declared != self.produces:
                 # Not in the domain forward() produces (e.g. still physical
-                # after a normalizer): there is nothing to undo.
+                # after a normalizer): there is nothing to undo. This is the
+                # one place an inverse() of a state-producing transform checks
+                # its input state; subclasses do not check it again.
                 return x
         names = _threaded_attr_names(type(self))
         snapshot, x = _pop_inverse_stats(x, self) if names else (None, x)
@@ -433,7 +435,8 @@ class FITSTransform:
 
         Undoing a transform must accept the state that transform produced, not
         the state it consumed, or ``t.inverse(t(payload))`` would reject its own
-        output for every state-carrying payload.
+        output for every state-carrying payload. When ``produces`` is set, any
+        other declared state makes ``inverse()`` return its input unchanged.
         """
         if self.produces is None:
             return self.expects
@@ -451,9 +454,9 @@ class FITSTransform:
     ) -> PayloadView:
         """Validate the declared state and return a :class:`PayloadView`.
 
-        ``expects`` overrides the class-level whitelist — ``inverse()`` passes
-        :meth:`inverse_expects` so undoing a transform accepts what the forward
-        pass produced.
+        ``expects`` overrides the class-level whitelist — the ``inverse()`` of
+        a state-producing transform passes ``None``: its wrapper has already
+        handled a state outside :meth:`inverse_expects`.
 
         ``mask`` is the caller's validity mask.  It is recorded on the view so
         :meth:`PayloadView.replace` can honour it on the way out; a payload's

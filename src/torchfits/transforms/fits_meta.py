@@ -218,9 +218,8 @@ class FITSHeaderScale(FITSTransform):
         # forward prior would reject the transform's own output.
         identity = self.bscale == 1.0 and self.bzero == 0.0
         if identity:
-            check_state(x, self.inverse_expects(), type(self).__name__)
             return stamp_state(x, DataState.STORED)
-        view = self.view(x, mask=mask, expects=self.inverse_expects())
+        view = self.view(x, mask=mask, expects=None)
         return stamp_state(
             view.replace(
                 _linear_remove(view.flux, self.bscale, self.bzero),
@@ -323,10 +322,9 @@ class FITSScaleColumns(FITSTransform):
     def inverse(
         self, x: dict[str, torch.Tensor], mask: torch.Tensor | None = None
     ) -> dict[str, torch.Tensor]:
-        # No state= prior here: it describes forward() inputs, while an
-        # inverse() input carries whatever forward() produced.
+        # The inverse wrapper has already returned a payload declaring any
+        # state but the produced one (FITSTransform._wrap_inverse).
         x = _require_columns(x, type(self).__name__)
-        check_state(x, self.inverse_expects(), type(self).__name__)
         if not self.scales:
             return cast("dict[str, torch.Tensor]", stamp_state(x, DataState.STORED))
         out = dict(x)
@@ -611,7 +609,7 @@ class FITSHeaderNormalize(FITSTransform):
                 "FITSHeaderNormalize.inverse() requires a prior forward() pass "
                 "on this thread when scale_floats=True."
             )
-        view = self.view(x, mask=mask, expects=self.inverse_expects())
+        view = self.view(x, mask=mask, expects=None)
         vmin, vmax = limits
         span = vmax - vmin
         out = view.flux * span + vmin

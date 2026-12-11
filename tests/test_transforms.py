@@ -841,7 +841,8 @@ class TestFITSHeaderScale:
         assert len(calls) == 1
         calls.clear()
         t.inverse(out)
-        assert len(calls) == 1
+        # The inverse wrapper owns the state rule; at most the view() checks.
+        assert len(calls) <= 1
         calls.clear()
         t.forward(torch.tensor([1.0]))
         assert len(calls) == 1
@@ -2594,3 +2595,13 @@ class TestTNullToNanStoredCodes:
     ) -> None:
         out = TNullToNan({"C": sentinel})({"C": torch.tensor(values, dtype=dtype)})
         assert out["C"].tolist() == [float(v) for v in values]
+
+
+def test_fits_scale_inverse_of_a_still_stored_payload_is_a_no_op() -> None:
+    # The inverse wrapper is the one place the state is checked: a payload
+    # that never reached the produced (physical) state is handed back as is.
+    stored = {"flux": torch.tensor([1.0, 2.0]), "state": DataState.STORED}
+    assert FITSHeaderScale(bscale=2.0, bzero=10.0).inverse(stored) is stored
+    assert FITSHeaderScale(bscale=1.0, bzero=0.0).inverse(stored) is stored
+    columns = {"a": torch.tensor([1.0, 2.0]), "state": DataState.STORED}
+    assert FITSScaleColumns({"a": (2.0, 10.0)}).inverse(columns) is columns
