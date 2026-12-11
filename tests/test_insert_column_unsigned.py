@@ -68,3 +68,15 @@ def test_ascii_table_still_refuses_offset_dtypes(tmp_path, dt):
     table.write(path, {"X": np.arange(3)}, table_type="ascii")
     with pytest.raises(ValueError, match="ASCII table"):
         table.insert_column(path, "U", _values(dt))
+
+
+def test_insert_column_infers_a_uint8_matrix_as_bytes(tmp_path):
+    # A (3, 4) uint8 array was inferred as TFORM 4A and refused with
+    # "Column 'pix' string dtype is not supported"; table.write gives 4B.
+    path = str(tmp_path / "u8.fits")
+    table.write(path, {"id": np.arange(3, dtype=np.int32)}, overwrite=True)
+    pix = np.zeros((3, 4), np.uint8)
+    pix[0] = [1, 2, 3, 4]
+    table.insert_column(path, "pix", pix)
+    assert torchfits.read_header(path, 1)["TFORM2"] == "4B"
+    assert table.read(path).column("pix").to_pylist() == pix.tolist()

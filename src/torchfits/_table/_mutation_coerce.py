@@ -116,9 +116,6 @@ def _infer_fits_format(arr: "np.ndarray") -> str:
             width = max(1, int(arr.dtype.itemsize))
         return f"{width}A"
 
-    if arr.ndim == 2 and arr.dtype == np.uint8:
-        return f"{int(arr.shape[1])}A"
-
     if arr.dtype == np.object_:
         raise TypeError("Object/VLA columns require explicit schema['format']")
 
