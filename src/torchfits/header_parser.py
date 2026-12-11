@@ -262,7 +262,7 @@ class FastHeaderParser:
                                 value2 = False
                             elif fc2 == "(":
                                 # A complex pair, typed as for _parse_card.
-                                value2 = cls._parse_card("HIERARCH= " + vstr)[1]
+                                value2 = cls._parse_hierarch_value(vstr)[0]
                             else:
                                 value2 = vstr
                     if hier_key and hier_key not in header:
@@ -381,13 +381,19 @@ class FastHeaderParser:
         if eq <= 0:
             return "HIERARCH", rest.strip(), None
         long_key = rest[:eq].strip() or "HIERARCH"
-        value_comment = rest[eq + 1 :]
-        # Reuse the standard value parser through a synthetic normal card.
-        # Its keyword is HIERARCH, not the long key's first 8 characters:
-        # ``TELESCOP X = 1.5`` is a number, not the string-typed TELESCOP.
-        probe = ("HIERARCH=" + value_comment).ljust(80)
-        _kw, value, comment = cls._parse_card(probe)
+        value, comment = cls._parse_hierarch_value(rest[eq + 1 :])
         return long_key, value, comment
+
+    @classmethod
+    def _parse_hierarch_value(cls, value_comment: str) -> tuple[Any, Optional[str]]:
+        """Type the text after a HIERARCH card's ``=`` as ``(value, comment)``.
+
+        Reuses the standard value parser through a synthetic normal card. Its
+        keyword is HIERARCH, not the long key's first 8 characters:
+        ``TELESCOP X = 1.5`` is a number, not the string-typed TELESCOP.
+        """
+        _kw, value, comment = cls._parse_card(("HIERARCH=" + value_comment).ljust(80))
+        return value, comment
 
     @classmethod
     def _find_comment_separator(cls, value_comment: str) -> int:
