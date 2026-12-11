@@ -214,9 +214,9 @@ Timings for these cases are in
 | Image HDU larger than 4 GiB | 4.46 GB int16 primary + extension past the 4 GiB offset | extension read, cutout at the last pixel, `write_checksums` and `verify_checksums` work |
 | Image with more than 2^31 pixels | 2.15 GB uint8, `mmap=True` and `False` | full read at peak RSS ≈ image size |
 | Tile compression of a > 2 GiB image | `torchfits compress --algorithm RICE_1` / `decompress` | peak RSS ≈ image size + 0.2 GB |
-| Table with more than 2^31 rows | 2^31 + 1000 one-byte rows | `row_slice` / `rows=` / `start_row` at the end, `where=` over every row; `scan(where=)` at 0.3 GB RSS |
-| Table larger than 4 GiB | 600 M rows × 12 bytes (7.2 GB) | last-row reads; full `scan` / `scan_torch` at 0.2–0.3 GB RSS |
-| Streaming write across 2^31 rows | `table.writer()` in 16 Mi-row batches, then `append_rows`, checksums | peak RSS 0.3 GB |
+| Table with more than 2^31 rows | 2^31 + 1000 one-byte rows | `row_slice` / `rows=` / `start_row` at the end, `where=` and `scan(where=)` over every row |
+| Table larger than 4 GiB | 600 M rows × 12 bytes (7.2 GB) | last-row reads, `scan` of the last rows, `where=` on a trailing slice |
+| Streaming write across 2^31 rows | `table.writer()` in 16 Mi-row batches, then `append_rows`, checksums | rows past 2^31 and the appended rows read back; checksums verify |
 | Variable-length heap past 2 GiB | 17 × 128 MiB `PJ` cells: `table.write`; `table.writer()` and `append_rows` crossing 2 GiB | written with `Q` descriptors; widening a 2 GiB `P` table to `Q` mid-stream or on append rewrites its heap once |
 | Streaming image write past 4 GiB | `image.writer()`: 33,000 × 32,768 `float32` (4.3 GB) in 512-row bands; the same mosaic with `compress="RICE_1"` | peak RSS 0.14 GB above the interpreter's (one 64 MB band in flight) |
 | Tile-compressed table past 2^31 rows | `table.writer(compress=True)`: 2^31 + 5 one-byte rows in 16 Mi-row batches | 9.4 MB `ZTABLE` at 0.6 GB peak RSS; rows past 2^31 decode only their tiles |
@@ -238,11 +238,10 @@ materialized:
   cache (`TORCHFITS_RANGE_CACHE_BYTES`, 256 MiB by default), never the
   whole file.
 - `table.read(where=)` and `table.read_torch(where=)` keep the matching rows
-  only. `read_torch` scans one row window (about 64 MB) at a time, natively
-  where it can (only the matching rows are gathered), else reading and
-  masking the window:
-  `where=` over a 2.1 GB one-byte column peaks at 0.26 GB RSS, and a 10%
-  match on a 1.2 GB table at 0.5 GB.
+  only. `read_torch` scans one row window at a time, natively where it can
+  (only the matching rows are gathered), else reading and masking the
+  window. The window is 64 MiB of rows, clamped to 65,536-4,194,304 rows,
+  so a 1-byte column of 2.1 billion rows is scanned 4 MiB at a time.
 - `FitsTableDataset` loads the table at construction; `lazy=True` keeps
   `cache_blocks × block_rows` rows per process (per `DataLoader` worker). With
   4 workers over a 5 M-row table: ~100 MB PSS per worker eager (copy-on-write
@@ -291,7 +290,7 @@ variables are listed with their effect under
 | `cache_capacity=` (read cache) | `10` results | Repeated reads of the same small HDU are served from memory; entries are dropped when the file changes, and `0` turns the cache off. |
 | `TORCHFITS_MAX_CACHED_FDS` | `32` descriptors | Raw descriptors kept open across reads. Unbounded retention starved every other library in the process (measured: 90 reads at `RLIMIT_NOFILE=64` held all 64 descriptors). Up to 8 table readers per thread are cached on top. |
 | `TORCHFITS_HDU_OFFSET_CACHE_MAX_BYTES` | 64 MiB | Header offsets of visited HDUs (8 bytes each), so reaching HDU *n* of a 10,000-HDU file does not walk *n* - 1 headers again. |
-| `where=` window (`read_torch`) | ~64 MB of rows | Bounds peak memory of a filtered read to the matching rows plus one window (a 2.1 GB column peaks at 0.26 GB RSS). |
+| `where=` window (`read_torch`) | 64 MiB of rows, clamped to 65,536-4,194,304 rows | Bounds peak memory of a filtered read to the matching rows plus one window (4 MiB for a 1-byte column). |
 
 ### Threads
 

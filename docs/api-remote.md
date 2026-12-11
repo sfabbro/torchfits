@@ -187,12 +187,7 @@ the source; a source that cannot be decoded into the layout (a
 `make_loader(..., device="cuda", num_workers=0)` each batch is stacked from
 the mapped pages straight into pinned memory and copied to the GPU with
 `non_blocking=True` (one host copy); a dataset with `device="cuda"` reads each
-array into pinned memory directly. Measured on CPU (4 shared cores, page
-cache warm, `make_loader(batch_size=32)`): 48 RICE-compressed 1024 × 1024
-`float32` images per epoch took 303 ms decoding each time, 155 ms from
-`"fits"` and 55 ms from `"blocks"` (3.4 GiB/s, the same as an in-memory
-list of tensors); 512 RICE `int16` 128 × 128 cutouts scaled to `float32`
-took 91 ms, 34 ms and 25 ms.
+array into pinned memory directly.
 
 **The `blocks` format** (version 1), for tools that read it directly:
 
