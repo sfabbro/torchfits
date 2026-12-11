@@ -335,3 +335,33 @@ def test_string_sample_among_mapping_samples_reads_its_path(tmp_path: Path) -> N
     ds = FitsMultiBandDataset([path, {"only": path}], [Band("a", sci=0)])
     assert ds[0]["flux"][0, 0, 0] == 4.0
     assert ds[1]["flux"][0, 0, 0] == 4.0
+def test_from_bands_keeps_extver_apart(tmp_path: Path) -> None:
+    # Both SCI bands read EXTVER 1: channels [1, 1] instead of [1, 2].
+    path = tmp_path / "extver.fits"
+    HDUList(
+        [
+            TensorHDU(torch.empty(0)),
+            TensorHDU(torch.full((2, 2), 1.0), {"EXTNAME": "SCI", "EXTVER": 1}),
+            TensorHDU(torch.full((2, 2), 2.0), {"EXTNAME": "SCI", "EXTVER": 2}),
+        ]
+    ).write(str(path), overwrite=True)
+    flux, _label = FitsImageDataset.from_bands(str(path))[0]
+    assert flux[:, 0, 0].tolist() == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("header", [{}, {"FILTER": "g"}])
+def test_from_bands_reads_an_hdu_without_extname_by_index(
+    tmp_path: Path, header: dict
+) -> None:
+    # The band was stored as HDU 'HDU0' (or 'g') and __getitem__ raised
+    # HDUNotFoundError.
+    path = tmp_path / "unnamed.fits"
+    image = torch.arange(12.0).reshape(3, 4)
+    if header:
+        HDUList([TensorHDU(torch.empty(0)), TensorHDU(image, header)]).write(
+            str(path), overwrite=True
+        )
+    else:
+        HDUList([TensorHDU(image)]).write(str(path), overwrite=True)
+    flux, _label = FitsImageDataset.from_bands(str(path))[0]
+    assert torch.equal(flux, image.unsqueeze(0))

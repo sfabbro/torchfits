@@ -1209,7 +1209,9 @@ class FitsImageDataset(FitsTensorDataset):
         IVAR / mask extensions are attached only when *every* selected band has
         one, matched by suffix (``"G"`` → ``"G_IVAR"``, ``"G_MASK"/"G_DQ"``).
         Band names come from ``EXTNAME``, falling back to
-        ``FILTER``/``BAND``/``HDU<n>``.
+        ``FILTER``/``BAND``/``HDU<n>``. A band is read by its ``EXTNAME``
+        when that names it alone, else by its HDU index (no ``EXTNAME``, or
+        several ``EXTVER`` sharing it).
 
         A ``*_DQ`` companion is decoded as a FITS bitfield through
         :func:`~torchfits.transforms.mask_from_dq` (suffix-derived, so it needs
@@ -1229,34 +1231,57 @@ class FitsImageDataset(FitsTensorDataset):
         infos = discover_bands(files[0])
         available = [info.name for info in infos]
         if bands is None:
-            selected = [info.name for info in infos if info.role == "flux"]
-            if not selected:
-                selected = available
+            chosen = [info for info in infos if info.role == "flux"]
+            if not chosen:
+                chosen = list(infos)
         else:
-            selected = list(bands)
-            missing = [b for b in selected if b not in set(available)]
+            missing = [b for b in bands if b not in set(available)]
             if missing:
                 raise ValueError(
                     f"bands not found in {files[0]!r}: {missing}; "
                     f"available: {available}"
                 )
-        if not selected:
+            chosen = [next(i for i in infos if i.name == b) for b in bands]
+        if not chosen:
             raise ValueError(f"no image bands found in {files[0]!r}")
 
-        known = set(available)
+        # The HDU selector of each band: its EXTNAME when that names it
+        # alone, else its index (no EXTNAME, the name is a FILTER/BAND
+        # label or ``HDU<n>``; or several EXTVERs share the EXTNAME).
+        import torchfits
 
-        def _companion(band: str, suffixes: Sequence[str]) -> tuple[str, str] | None:
+        first = resolve_local_path(str(files[0]))
+        headers = {i.index: torchfits.read_header(first, i.index) for i in infos}
+        extnames = [
+            str(headers[i.index].get("EXTNAME") or "").strip().upper() for i in infos
+        ]
+
+        def _selector(info: BandInfo) -> HduRef:
+            extname = str(headers[info.index].get("EXTNAME") or "").strip()
+            if extname and extnames.count(extname.upper()) == 1:
+                return info.name
+            return info.index
+
+        def _extver(info: BandInfo) -> Any:
+            return headers[info.index].get("EXTVER", 1)
+
+        def _companion(
+            band: BandInfo, suffixes: Sequence[str]
+        ) -> tuple[HduRef, str] | None:
             for suffix in suffixes:
-                if f"{band}{suffix}" in known:
-                    return f"{band}{suffix}", suffix
+                hits = [i for i in infos if i.name == f"{band.name}{suffix}"]
+                if hits:
+                    same = [i for i in hits if _extver(i) == _extver(band)]
+                    return _selector((same or hits)[0]), suffix
             return None
 
         ivar_hits = [
-            hit for hit in (_companion(b, ivar_suffixes) for b in selected) if hit
+            hit for hit in (_companion(b, ivar_suffixes) for b in chosen) if hit
         ]
         mask_hits = [
-            hit for hit in (_companion(b, mask_suffixes) for b in selected) if hit
+            hit for hit in (_companion(b, mask_suffixes) for b in chosen) if hit
         ]
+        selected = [_selector(b) for b in chosen]
         attach_ivar = len(ivar_hits) == len(selected)
         attach_mask = len(mask_hits) == len(selected)
 
