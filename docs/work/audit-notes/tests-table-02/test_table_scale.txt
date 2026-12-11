@@ -1,0 +1,5 @@
+sha256: b4fe2ec8b6c6de15095c14b9993ba65c1978a754d3e9f3295eb0d5468ec1a40d
+first: """Table reads whose memory must follow the result, not the table size.
+last:     assert result["arrow"] == [1, 2, 3, 4]
+
+found: none

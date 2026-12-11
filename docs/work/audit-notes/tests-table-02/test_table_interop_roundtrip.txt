@@ -1,0 +1,5 @@
+sha256: f2d05dafd78d3d640259224770ee0160d42e22870230c8abe0801ebc94b54c27
+first: """Round-trip a small FITS table through every torchfits.table interop exporter.
+last:         table.to_duckdb(fits_table, relation_name="")
+
+found: none

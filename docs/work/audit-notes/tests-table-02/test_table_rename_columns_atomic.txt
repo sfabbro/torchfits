@@ -1,0 +1,5 @@
+sha256: 5b5b9669de42cd31e12e43c5f92d542e3c32863c5619b69de0ea419becf4568c
+first: """rename_columns must validate the whole mapping before writing any TTYPEn.
+last:     assert _columns(table_path) == ["A", "B"]
+
+found: none

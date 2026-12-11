@@ -1,0 +1,5 @@
+sha256: 0b530cf553977fc60b8430cf922271879c0306f8166fb967db5c2f76aeb83598
+first: """update_rows/append_rows on unsigned (TZERO-convention) columns.
+last:     assert open(path, "rb").read() == before
+
+found: none

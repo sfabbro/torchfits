@@ -1,0 +1,5 @@
+sha256: 21dba9693ea2b1dd5c9bad9b83f9da0a0e6e54741ec56995ed09b169a67c9da6
+first: """The native table writers run their CFITSIO IO without holding the GIL.
+last:     assert head.tolist() == [0, 1]
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 91567f5efdd2e76ce96cb0604974706c56e1fb5bfaf367e3a6fcf2d0e582f809
+first: """Rewrites keep a source TFORMn only for the same column with the same cells.
+last:     assert cards["TUNIT1"] == "m" and cards["TDIM1"] == "(3,2)"
+
+found: none

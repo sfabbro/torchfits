@@ -1,0 +1,5 @@
+sha256: 4ba93d18a153eadeaf19dee7fbd2bd638b220aec86b1ec264465d83d5a6b04e3
+first: """Row and column mutations keep a stamped HDU's CHECKSUM/DATASUM valid."""
+last:     assert not torchfits.verify_checksums(path, hdu=1)["present"]
+
+found: none

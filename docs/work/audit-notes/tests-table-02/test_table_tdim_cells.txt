@@ -1,0 +1,5 @@
+sha256: a5abecb636bf7f8a5181dc3915337245b5c7c4ac7654168672053468ac5bcf31
+first: """N-D table cells: TDIM on read (``shape_cells=True``) and on write.
+last:         )
+
+found: none

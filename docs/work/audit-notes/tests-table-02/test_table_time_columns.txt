@@ -1,0 +1,5 @@
+sha256: b67da68e8e33ffe5c24bbadf5ff3f85ac9133080a83605bc64fcff6e2e05c21b
+first: """``time_columns=``: FITS time columns as Arrow timestamps.
+last:     assert np.abs(got - expected).max() <= 1
+
+found: none

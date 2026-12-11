@@ -1,0 +1,5 @@
+sha256: 9c5774d163c0fab654c5ce37c9c179fd7b0569204d45e9f5535e0e86a05926ca
+first: """P -> Q descriptor widening by the row mutators is crash-safe (review M5).
+last:     assert _tform(path).startswith("1PJ")
+
+found: none
