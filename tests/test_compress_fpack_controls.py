@@ -721,3 +721,13 @@ def test_out_dir_renamed_collision_is_usage_error(tmp_path):
     out = tmp_path / "out"
     # Both would expand to out/x.fits.
     assert main(["decompress", str(one), str(two), "--out-dir", str(out)]) == 2
+
+
+@pytest.mark.parametrize("compress", ["NONE", "none"])
+def test_compress_none_is_the_plain_write(tmp_path, compress) -> None:
+    # compress="NONE" wrote an empty primary HDU (shape (0,)) with the pixels
+    # in HDU 1; it is the same plain write as compress=False.
+    data = torch.arange(4, dtype=torch.float32).reshape(2, 2)
+    path = tmp_path / "none.fits"
+    torchfits.write(str(path), data, compress=compress)
+    assert torchfits.read(str(path), hdu=0).flatten().tolist() == [0, 1, 2, 3]

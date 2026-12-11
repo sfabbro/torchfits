@@ -9,7 +9,11 @@ from typing import Any, Dict, Optional, Sequence, Union
 from ..hdu import HDUList, Header
 from .paths import guard_write_path
 from .checksum_api import write_checksums as _write_checksums_impl
-from ._tile_compression import CompressionOptions, compression_options
+from ._tile_compression import (
+    CompressionOptions,
+    canonical_algorithm,
+    compression_options,
+)
 from ._hdu_rewrite import (
     _write_hdus_uncompressed,
     _write_hdus_with_optional_compression,
@@ -140,6 +144,10 @@ def write(
         dither_seed=dither_seed,
         int_to_float=int_to_float,
     )
+    if isinstance(compress, str) and canonical_algorithm(compress) == "NONE":
+        # No tile compression: the plain write of compress=False. The
+        # compressed writer would put an empty primary HDU before the pixels.
+        compress = False
 
     # Always write a fresh temp file and publish it afterwards: a failed write
     # then never creates or deletes anything at ``path`` (the old error path
