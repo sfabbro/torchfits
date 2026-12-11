@@ -66,6 +66,23 @@ def test_open_source_dispatch(uri, kind):
     assert isinstance(open_source(uri), kind)
 
 
+@pytest.mark.parametrize(
+    ("uri", "kind"),
+    [
+        (" https://example.com/a.fits", HttpSource),
+        ("\thttp://example.com/a.fits\n", HttpSource),
+        (" s3://bucket/a.fits", ObjectStoreSource),
+        (" vos:alice/a.fits", VosSource),
+    ],
+)
+def test_open_source_strips_whitespace_around_a_url(uri, kind):
+    """``" https://example.com/a.fits"`` raised UnsupportedURLSchemeError for
+    scheme 'https': the whitespace is not part of the URL."""
+    source = open_source(uri)
+    assert isinstance(source, kind)
+    assert source.uri == uri.strip()
+
+
 def test_s3a_and_s3_share_one_cache_key():
     assert open_source("s3a://b/k.fits").cache_key == "s3://b/k.fits"
     assert open_source("s3://b/k.fits").cache_key == "s3://b/k.fits"

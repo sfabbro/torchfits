@@ -48,6 +48,13 @@ def is_fetchable_url(path: str) -> bool:
 def open_source(uri: str) -> Source:
     """The :class:`Source` for *uri* (a URL, VOSpace URI or filesystem path)."""
     uri = str(uri)
+    stripped = uri.strip()
+    if stripped != uri and (
+        is_fetchable_url(stripped) or stripped[:5].lower() == "file:"
+    ):
+        # Whitespace around a URL is not part of it (a pasted " https://..."
+        # is that URL, not a path or an unknown scheme).
+        uri = stripped
     if is_http_url(uri):
         return HttpSource(uri)
     if is_vos_path(uri):
