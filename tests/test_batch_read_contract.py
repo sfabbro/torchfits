@@ -464,3 +464,21 @@ def test_fallback_image_cache_keeps_host_tensor(monkeypatch):
     )
     assert out.device.type == "meta"
     assert stored["v"][0] is host
+
+
+@pytest.mark.parametrize("hdu", [None, "auto"])
+@pytest.mark.parametrize("mmap", ["auto", True, False])
+def test_list_read_autodetects_the_hdu_of_each_file(tmp_path, hdu, mmap):
+    # The HDU autodetected for the first file was used for every file: a
+    # second file with an empty primary read as shape (0,) instead of its
+    # 2x2 image of nines.
+    first = str(tmp_path / "first.fits")
+    torchfits.write(first, torch.ones(2, 2))
+    second = str(tmp_path / "second.fits")
+    torchfits.write(second, [torch.empty(0), torch.full((2, 2), 9.0)])
+    assert torchfits.read(second, hdu=hdu).tolist() == [[9.0, 9.0], [9.0, 9.0]]
+    out = torchfits.read([first, second], hdu=hdu, mmap=mmap)
+    assert [t.tolist() for t in out] == [
+        [[1.0, 1.0], [1.0, 1.0]],
+        [[9.0, 9.0], [9.0, 9.0]],
+    ]

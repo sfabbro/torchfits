@@ -516,10 +516,16 @@ def _read_batch_paths(
     ):
         if not path:
             raise ValueError("Batch read requires a non-empty path list")
-        hdu_batch = autodetect_hdu(path[0])
-    if not isinstance(hdu_batch, int):
+        # Each file has its own payload HDU: the per-file loop below
+        # autodetects it, and the one-call batch read is taken only when
+        # every local file picks the same HDU.
+        hdu_batch = None
+        if not any(is_remote_read_url(item) for item in path):
+            picks = {autodetect_hdu(item) for item in path}
+            if len(picks) == 1:
+                hdu_batch = picks.pop()
+    elif not isinstance(hdu_batch, int):
         raise ValueError("Batch read requires a single integer HDU")
-    hdu = hdu_batch
 
     # The batch C++ fast path has no fp16/bf16/raw_scale support; route
     # around it so list inputs honor the same conversion contract as single
@@ -544,12 +550,13 @@ def _read_batch_paths(
     if (
         plain_image_read
         and mmap is True
+        and hdu_batch is not None
         and not any(is_remote_read_url(item) for item in path)
     ):
         for item_path in path:
             require_bz2_support(item_path)
         try:
-            data_list = cpp_module.read_images_batch(list(path), hdu, True)
+            data_list = cpp_module.read_images_batch(list(path), hdu_batch, True)
             if len(data_list) != len(path):
                 # Contract enforcement: never surface a silently shrunken or
                 # misaligned batch; per-file reads below attribute
