@@ -60,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the convert, cutout, diff, and header checks
 - work: Record the read, stage, and file-URL checks
 - work: Record the schema, where-literal, and standard checks
+- work: Record the spectrum-label test and eight clean slices
+- work: Record the fast header parser and short-range checks
+- work: Record the random-groups and header-insert checks
 
 ## [1.4.0] — 2026-12-06
 
