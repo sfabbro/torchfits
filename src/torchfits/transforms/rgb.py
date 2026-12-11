@@ -88,6 +88,12 @@ def lupton_rgb(
     red = torch.as_tensor(r, dtype=work_dtype) - float(minimum)
     green = torch.as_tensor(g, dtype=work_dtype) - float(minimum)
     blue = torch.as_tensor(b, dtype=work_dtype) - float(minimum)
+    if not red.shape == green.shape == blue.shape:
+        # Broadcasting would copy a shorter band into every row.
+        raise ValueError(
+            "lupton_rgb bands must have the same shape, got "
+            f"{tuple(red.shape)}, {tuple(green.shape)}, {tuple(blue.shape)}"
+        )
     out = _lupton_map(red, green, blue, q, float(stretch))
     return out if dtype is None else out.to(dtype)
 

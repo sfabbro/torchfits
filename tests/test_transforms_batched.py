@@ -410,3 +410,11 @@ def _check(
         if err.numel() and float(err.max()) > 1e-3 * max(float(scale), 1.0):
             if name != "MinMaxNormalize" or bool(torch.isfinite(xf[~invalid]).all()):
                 failures.append(f"{tag}: inverse error {float(err.max()):.3g}")
+
+
+def test_lupton_rgb_rejects_bands_of_different_shapes() -> None:
+    # A 1x2 green band was broadcast, copying green 0.209 into both rows.
+    r = torch.zeros(2, 2)
+    g = torch.tensor([[1.0, 0.0]])
+    with pytest.raises(ValueError, match="same shape"):
+        lupton_rgb(r, g, torch.zeros(2, 2))
