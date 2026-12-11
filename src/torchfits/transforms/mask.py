@@ -177,7 +177,7 @@ def apply_mask(
     """
     if mask is None:
         return x
-    if not x.dtype.is_floating_point:
+    if not (x.dtype.is_floating_point or x.dtype.is_complex):
         x = x.to(
             torch.float32
             if x.dtype.itemsize <= 2 or x.device.type == "mps"

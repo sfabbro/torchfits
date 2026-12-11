@@ -174,3 +174,11 @@ class TestApplyMaskPreservesValues:
         out = apply_mask(x, torch.tensor([True, False]))
         assert out.dtype == torch.float64
         assert out[0] == 1.5 and torch.isnan(out[1])
+
+
+def test_apply_mask_keeps_a_complex_dtype() -> None:
+    # Complex input was cast to float64, dropping the imaginary part: [1.0, nan].
+    out = apply_mask(torch.tensor([1 + 2j, 3 + 4j]), torch.tensor([True, False]))
+    assert out.dtype == torch.complex64
+    assert out[0].item() == 1 + 2j
+    assert torch.isnan(out[1])
