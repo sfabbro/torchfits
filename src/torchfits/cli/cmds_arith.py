@@ -243,7 +243,9 @@ def _exact_float_operand_op(
         )
 
     abs_est = np.abs(est)
-    trusted = (np.abs(af) <= 2.0**53) & (abs_est < 2.0**52)
+    # Strictly below 2**53: every pixel past it (2**53 + 1 included) rounds
+    # to a float64 >= 2**53, so this keeps only pixels float64 holds exactly.
+    trusted = (np.abs(af) < 2.0**53) & (abs_est < 2.0**52)
     huge = abs_est >= 2.0**65  # includes +-inf: saturates whatever the rounding
     out = np.empty(shape, dtype=np_out)
     n_clipped = 0

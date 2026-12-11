@@ -323,6 +323,21 @@ def test_arith_float_image_operand_on_int64_is_exact(tmp_path):
     assert saturated == 1
 
 
+def test_arith_int64_minus_float_image_is_exact_past_2_53(tmp_path):
+    # 2**53 + 1 converts to the float64 2**53, which passed the "exact in
+    # float64" check, so 2**53 + 1 - 2**53 wrote 0 (and the negative pair 0).
+    got, saturated, frac = _frac_warned(
+        tmp_path,
+        [2**53 - 1, 2**53, 2**53 + 1, 2**53 + 2, -(2**53) - 1],
+        torch.int64,
+        "--op",
+        "sub",
+        operand=([2.0**53] * 4 + [-(2.0**53)], torch.float64),
+    )
+    assert got == [-1, 0, 1, 2, -1]
+    assert saturated == 0 and frac == 0
+
+
 def test_arith_infinite_operand_saturates(tmp_path):
     got, saturated, _ = _frac_warned(
         tmp_path, [1, -1], torch.int16, "--op", "add", "--value", "inf"
