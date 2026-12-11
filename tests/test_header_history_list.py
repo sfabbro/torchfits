@@ -108,3 +108,15 @@ def test_low_level_writer_reports_type_instead_of_bad_cast(tmp_path):
     torchfits.table.write(path, {"A": [1]})
     with pytest.raises(RuntimeError, match="HISTORY text must be a str, got list"):
         cpp.write_hdu_header_cards(path, 1, [("HISTORY", ["line 1"])])
+
+
+def test_insert_list_at_negative_index_keeps_line_order():
+    header = Header([("A", 1), ("B", 2), ("C", 3)])
+    header.insert(-1, ("HISTORY", ["x", "y"]))
+    assert [(c.key, c.value) for c in header.cards] == [
+        ("A", 1),
+        ("B", 2),
+        ("HISTORY", "x"),
+        ("HISTORY", "y"),
+        ("C", 3),
+    ]

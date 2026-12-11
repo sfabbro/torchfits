@@ -304,8 +304,13 @@ class Header(dict[str, Any]):
         parsed = self._coerce_card(card)
         if parsed.key in _COMMENTARY_KEYS:
             at = int(index)
-            for offset, line in enumerate(_commentary_lines(parsed.value)):
-                self._cards.insert(at + offset, Card(parsed.key, line, parsed.comment))
+            # One slice insert keeps the lines in order at a negative index
+            # too: inserting at ``at + offset`` one by one put the second
+            # line of ``insert(-1, ...)`` at index 0.
+            self._cards[at:at] = [
+                Card(parsed.key, line, parsed.comment)
+                for line in _commentary_lines(parsed.value)
+            ]
             self._rebuild_mapping_for_key(parsed.key)
             self._version += 1
             return
