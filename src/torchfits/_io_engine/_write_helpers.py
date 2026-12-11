@@ -1704,6 +1704,23 @@ def _ascii_signed_integer_column(name: str, value: Any) -> Any | None:
     return None if wider is None else value.astype(wider)
 
 
+def _signed_byte_vla_storage(value: Any) -> list[Any] | None:
+    """Variable-length int8 cells in the signed-byte convention of a fixed
+    int8 column: unsigned bytes, value XOR 0x80, stored under TZERO = -128."""
+    import numpy as np
+
+    if not isinstance(value, (list, tuple)) or not value:
+        return None
+    cells = []
+    for cell in value:
+        if is_tensor(cell) and cell.dtype == torch.int8:
+            cell = cell.detach().cpu().numpy()
+        if not isinstance(cell, np.ndarray) or cell.dtype != np.int8:
+            return None
+        cells.append(np.ascontiguousarray(cell).view(np.uint8) ^ np.uint8(0x80))
+    return cells
+
+
 def _unsigned_table_tform(value: Any, code: str) -> str:
     """Infer a TFORM repeat for an unsigned column that was converted to signed storage."""
     import numpy as np
@@ -1996,6 +2013,9 @@ def _prepare_unsigned_table_data_for_write(
                 changed = True
                 continue
         converted = _unsigned_table_storage_for_fits_write(value)
+        vla_cells = _signed_byte_vla_storage(value) if converted is None else None
+        if vla_cells is not None:
+            converted = (vla_cells, "B", -128.0)
         if converted is None:
             out[col_name] = value
             # Register every column in the synthesized schema: the C++ writer
@@ -2006,12 +2026,17 @@ def _prepare_unsigned_table_data_for_write(
         raw, code, bzero = converted
         meta = prepared_schema.setdefault(col_name, {})
         zero = caller_zero(meta, header, len(out) + 1)
-        if zero is not None and zero != bzero and not ascii_table:
+        if (
+            zero is not None
+            and zero != bzero
+            and not ascii_table
+            and vla_cells is None
+        ):
             out[col_name] = store_with_caller_offset(col_name, value, meta, zero)
             changed = True
             continue
         out[col_name] = raw
-        if "format" not in meta and "tform" not in meta:
+        if "format" not in meta and "tform" not in meta and vla_cells is None:
             meta["format"] = _unsigned_table_tform(value, code)
         meta.setdefault("bscale", 1.0)
         # 2**63 does not fit the native int64 card path; it is exact as a float.

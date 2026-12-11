@@ -82,3 +82,22 @@ def test_int8_column_survives_rewrite_and_mutation(tmp_path):
     got = torchfits.read(path, hdu=1)["S"]
     assert got.dtype == torch.int8
     assert got.tolist() == [-100, 0, 127, -128, -1, 1]
+
+
+@pytest.mark.parametrize("writer", [table.write, torchfits.write])
+@pytest.mark.parametrize("kind", ["torch", "numpy"])
+def test_variable_length_int8_cells_use_the_signed_byte_convention(
+    tmp_path, writer, kind
+):
+    # Written as plain 1PB with no TZERO: [[-1, 0, 127], [5]] read back as
+    # [[255, 0, 127], [5]].
+    path = str(tmp_path / "v.fits")
+    cells = [np.array([-1, 0, 127], np.int8), np.array([5], np.int8)]
+    if kind == "torch":
+        cells = [torch.from_numpy(c) for c in cells]
+    writer(path, {"V": cells})
+    cards = _raw_cards(path, 1)
+    assert cards["TFORM1"].startswith("1PB") and float(cards["TZERO1"]) == -128.0
+    assert table.read(path, hdu=1)["V"].to_pylist() == [[-1, 0, 127], [5]]
+    got = torchfits.read(path, hdu=1)["V"]
+    assert [c.tolist() for c in got] == [[-1, 0, 127], [5]]
