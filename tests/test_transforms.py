@@ -1,5 +1,6 @@
 """Tests for torchfits.transforms — ML-friendly FITS image preprocessing."""
 
+import math
 import pickle
 import sys
 import threading
@@ -2522,3 +2523,64 @@ def test_weighted_background_keeps_an_ivar_float32_cannot_hold() -> None:
     med, std = estimate_background(flux, dim=(-1,), ivar=ivar, weighted=True)
     assert med.tolist() == [10.0]
     assert med.dtype == std.dtype == torch.float32
+class TestTNullToNanStoredCodes:
+    """``from_header`` compares the header's TNULL with the stored codes."""
+
+    def test_unsigned_convention_uses_stored_tnull(self) -> None:
+        header = {
+            "TFIELDS": 1,
+            "TTYPE1": "FLUX",
+            "TFORM1": "I",
+            "TZERO1": 32768,
+            "TSCAL1": 1,
+            "TNULL1": -32768,
+        }
+        t = TNullToNan.from_header(header)
+        assert t.nulls == {"FLUX": -32768}
+        stored = torch.tensor([-32768, 0, 1, 100], dtype=torch.int16)
+        out = t({"FLUX": stored})["FLUX"].tolist()
+        assert math.isnan(out[0]) and out[1:] == [0.0, 1.0, 100.0]
+
+    def test_signed_byte_uses_stored_tnull(self) -> None:
+        header = {
+            "TFIELDS": 1,
+            "TTYPE1": "B",
+            "TFORM1": "B",
+            "TZERO1": -128,
+            "TSCAL1": 1,
+            "TNULL1": 0,
+        }
+        out = TNullToNan.from_header(header)(
+            {"B": torch.tensor([0, 128, 255], dtype=torch.uint8)}
+        )["B"].tolist()
+        assert math.isnan(out[0]) and out[1:] == [128.0, 255.0]
+
+    def test_scaled_column_nulls_then_scales(self) -> None:
+        header = {
+            "TFIELDS": 1,
+            "TTYPE1": "FLUX",
+            "TFORM1": "J",
+            "TSCAL1": 0.01,
+            "TZERO1": 0,
+            "TNULL1": -999,
+        }
+        nulled = TNullToNan.from_header(header)(
+            {"FLUX": torch.tensor([1, -999, 3], dtype=torch.int32)}
+        )
+        out = FITSScaleColumns.from_header(header)(nulled)["FLUX"].tolist()
+        assert out[0] == pytest.approx(0.01) and out[2] == pytest.approx(0.03)
+        assert math.isnan(out[1])
+        floats = TNullToNan.from_header(header)(
+            {"FLUX": torch.tensor([-999.0, 1.0, 0.0])}
+        )["FLUX"].tolist()
+        assert math.isnan(floats[0]) and floats[1:] == [1.0, 0.0]
+
+    @pytest.mark.parametrize(
+        ("dtype", "sentinel", "values"),
+        [(torch.int16, 32768, [-32768, 0, 1]), (torch.uint8, 256, [0, 1, 255])],
+    )
+    def test_out_of_range_sentinel_matches_nothing(
+        self, dtype, sentinel, values
+    ) -> None:
+        out = TNullToNan({"C": sentinel})({"C": torch.tensor(values, dtype=dtype)})
+        assert out["C"].tolist() == [float(v) for v in values]

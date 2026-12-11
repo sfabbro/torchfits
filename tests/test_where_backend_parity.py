@@ -251,14 +251,18 @@ def test_tnull_where_parity(tnull_offset_table, expr, expected):
     _assert_parity(tnull_offset_table, expr, expected)
 
 
-def test_tnull_to_nan_from_header_uses_decoded_values(tnull_offset_table):
+def test_tnull_to_nan_from_header_takes_stored_codes(tnull_offset_table):
+    # TNullToNan is a stored-state transform: its sentinels are the header's
+    # TNULLn codes, so it is given the codes before TZERO (decoded - TZERO).
     from torchfits.transforms import TNullToNan
 
     header = torchfits.read_header(tnull_offset_table, hdu=1)
     data = torchfits.table.read_torch(tnull_offset_table, hdu=1)
-    out = TNullToNan.from_header(header)(
-        {"U16": data["U16"].to(torch.float64), "I8": data["I8"].to(torch.float64)}
-    )
+    stored = {
+        "U16": data["U16"].to(torch.int64) - 32768,
+        "I8": data["I8"].to(torch.int64) + 128,
+    }
+    out = TNullToNan.from_header(header)(stored)
     assert torch.isnan(out["U16"]).tolist() == [True, False, False]
     assert torch.isnan(out["I8"]).tolist() == [True, False, False]
 

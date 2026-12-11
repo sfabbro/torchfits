@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -342,6 +343,28 @@ class FITSScaleColumns(FITSTransform):
         return f"FITSScaleColumns({{{items}}})"
 
 
+def _integer_sentinel_mask(val: torch.Tensor, tnull: Any) -> torch.Tensor:
+    """Cells of integer *val* equal to *tnull*, compared exactly.
+
+    A sentinel that is not an integer, or lies outside the dtype's range,
+    matches no cell: comparing it in the column's dtype would wrap it onto a
+    valid code (32768 onto int16 -32768, 256 onto uint8 0).
+    """
+    if isinstance(tnull, int):
+        code = tnull
+    else:
+        number = float(tnull)
+        if not math.isfinite(number) or number != int(number):
+            return torch.zeros_like(val, dtype=torch.bool)
+        code = int(number)
+    if val.dtype == torch.bool:
+        return val.eq(code)
+    info = torch.iinfo(val.dtype)
+    if not info.min <= code <= info.max:
+        return torch.zeros_like(val, dtype=torch.bool)
+    return val.eq(code)
+
+
 class TNullToNan(FITSTransform):
     """Replace FITS TNULL sentinel values with NaN.
 
@@ -381,13 +404,15 @@ class TNullToNan(FITSTransform):
     def from_header(
         cls, header: dict[str, object], *, state: DataState | str | None = None
     ) -> TNullToNan:
-        """Construct from a FITS table header dict-like object."""
-        from ..fits_schema import column_null_sentinel_map  # noqa: PLC0415
+        """Construct from a FITS table header dict-like object.
 
-        # Decoded-domain sentinels: TNULL is the raw stored value, and the
-        # tensors this transform sees are decoded (TZERO applied).
-        nulls = column_null_sentinel_map(header)
-        return cls(nulls, state=state)
+        The sentinels are the header's ``TNULLn`` cards as written: stored
+        codes, compared before ``TSCALn`` / ``TZEROn``, like the tensors
+        this transform expects.
+        """
+        from ..fits_schema import column_tnull_map  # noqa: PLC0415
+
+        return cls(column_tnull_map(header), state=state)
 
     def forward(
         self, x: dict[str, torch.Tensor], mask: torch.Tensor | None = None
@@ -408,7 +433,7 @@ class TNullToNan(FITSTransform):
             if val.dtype.is_floating_point or val.dtype.is_complex:
                 null_mask = val.eq(float(tnull))
             else:
-                null_mask = val.eq(int(tnull))
+                null_mask = _integer_sentinel_mask(val, tnull)
                 # Reader convention: NaN-carrying table columns are float64,
                 # keeping integer codes exact up to 2**53.
                 val = val.double()
