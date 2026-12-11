@@ -22,7 +22,7 @@ class FastHeaderParser:
 
     # FITS value type patterns
     _COMPLEX_PATTERN = re.compile(
-        r"^\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*\)$"
+        r"^\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?)\s*,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?)\s*\)$"
     )
 
     # Keywords whose *typing* is forced to string even when a file writes the
@@ -173,8 +173,8 @@ class FastHeaderParser:
                         elif first_char == "(":
                             complex_match = complex_pattern.match(value_str)
                             if complex_match:
-                                real_part = float(complex_match.group(1))
-                                imag_part = float(complex_match.group(2))
+                                real_part = _complex_part(complex_match.group(1))
+                                imag_part = _complex_part(complex_match.group(2))
                                 value = complex(real_part, imag_part)
 
                         if value is None:
@@ -365,8 +365,8 @@ class FastHeaderParser:
                             complex_match = cls._COMPLEX_PATTERN.match(pv)
                             if complex_match:
                                 value = complex(
-                                    float(complex_match.group(1)),
-                                    float(complex_match.group(2)),
+                                    _complex_part(complex_match.group(1)),
+                                    _complex_part(complex_match.group(2)),
                                 )
                         if value is None:
                             value = pv
@@ -495,6 +495,9 @@ def _longstr_marker(field: str) -> bool:
     return field.startswith("'") and FastHeaderParser._parse_string_value(
         field
     ).endswith("&")
+def _complex_part(text: str) -> float:
+    """One part of a complex pair; a Fortran D exponent (``-2.5D-1``) is an E."""
+    return float(text.replace("D", "E").replace("d", "e"))
 
 
 def fast_parse_header(header_string: str) -> Dict[str, Any]:
