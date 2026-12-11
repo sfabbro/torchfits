@@ -230,16 +230,19 @@ def _threaded_attr_names(cls: type) -> tuple[str, ...]:
 def _scan_threaded_attrs(cls: type) -> tuple[str, ...]:
     from .helpers import _ThreadedAttr
 
-    return tuple(
-        sorted(
-            {
-                name
-                for klass in cls.__mro__
-                for name, value in vars(klass).items()
-                if isinstance(value, _ThreadedAttr)
-            }
-        )
+    caches = sorted(
+        {
+            name
+            for klass in cls.__mro__
+            for name, value in vars(klass).items()
+            if isinstance(value, _ThreadedAttr) and name != "_last_input_state"
+        }
     )
+    # The state forward() started from is not a statistic: it travels with
+    # the statistics of a class that keeps some (every normalizer accepting
+    # several states does), and a class with none stays off the Payload
+    # push/pop path.
+    return (*caches, "_last_input_state") if caches else ()
 
 
 def _stats_owner(transform: Any) -> tuple[str, int]:
@@ -291,9 +294,9 @@ def _wrap_forward(fn: Callable[..., Any]) -> Callable[..., Any]:
     def forward(self: Any, x: Any, *args: Any, **kwargs: Any) -> Any:
         declared = get_state(x)
         if declared is not None and self.produces is not None:
-            # The numbers returned are in the produced domain: say so (as
-            # __call__ does), and keep the state an inverse() goes back to
-            # when the class accepts more than one.
+            # The numbers returned are in the produced domain: say so (here,
+            # so a direct forward() and __call__ agree), and keep the state an
+            # inverse() goes back to when the class accepts more than one.
             if self.inverse_state() is None:
                 self._last_input_state = declared
         out = fn(self, x, *args, **kwargs)
@@ -416,12 +419,8 @@ class FITSTransform:
         raise NotImplementedError
 
     def __call__(self, x: Any, mask: torch.Tensor | None = None) -> Any:
-        out = self.forward(x, mask=mask)
-        # Keep a declared processing state accurate: without this, a payload
-        # that says "stored" still says "stored" after being calibrated, and the
-        # guard against applying a header-scaling transform twice never fires
-        # inside a pipeline.
-        return stamp_state(out, self.produces)
+        # The wrapped forward() stamps the produced state (_wrap_forward).
+        return self.forward(x, mask=mask)
 
     def inverse_state(self) -> DataState | None:
         """State an ``inverse()`` pass restores: the one state it accepts."""
