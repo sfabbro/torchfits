@@ -19,6 +19,169 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Docs
 - architecture: Describe the ASCII-table row read
+- io: Document the two trailing-byte rules of the HDU walkers in one place
+- write: Put the write-open retry comment above open_fits_for_write
+- cli: Correct the -e, -o and --out-dir rows for each command
+- transforms: State the proxy zscale limits as median ± 1.4826 × MAD / contrast
+- tables: A scaled TNULL cell is a null from table.read, NaN from read_torch
+- extern: Give BAD_NAXES its status code 213 in UPSTREAM.md
+- data: Correct FitsMultiBandDataset mmap default and ivar_hdu arity
+- compatibility: Drop unmeasured RSS and warm-epoch figures
+- performance: Drop unmeasured RSS figures and fix the where= window size
+
+### Fixed
+- paths: Decode file URLs once, in file_url_local_path
+- transforms: Square the delta-method ivar slope in float64
+- cli: Check DATASUM in zipped cache entries too
+- io: Check truncation from any HDU selector in Metadata.num_hdus
+- write: Strip the clobber prefix of a literal name like every caller
+- table: Resolve an integer column's range once in the coercion check
+- hdu: Read random groups with the integer-BLANK image rule
+- io: Do not count one trailing byte as a cut-off HDU header
+- table: Range-check an ASCII Iw field by its width, not as int16
+- data: Read a spectrum label_key from the selected named HDU
+- header: Sanitize card comments in read_header_dict
+- transforms: Compare TNullToNan sentinels with stored codes
+- header: Blank a high-bit header byte instead of deleting it
+- table: Type ASCII fields by their width in schema and reader
+- io: Number HDUs from the one a filtered name opened
+- io: Raise instead of SIGBUS when a mapped image file shrinks
+- io: Check an HDU selector's file for a truncated header too
+- io: Read a filter section that has trailing whitespace
+- table: Read TFORM V as a 4-byte unsigned field
+- io: Read a handle's raw uint8 image from the file it opened
+- write: Handle CFITSIO's '!' prefix in one place
+- table: Read the blocks of a cut compressed heap that are present
+- table: Drop cached metadata when a native stream writer closes
+- io: Pin cached remote ranges to a strong ETag only
+- io: Treat '://' as a URL only when a scheme starts the path
+- table: Scale integer payloads of a 'K' column exactly
+- io: Raise when a range-cache fetch returns a short body
+- table: Name a column without a usable TTYPE with a free name
+- io: Keep a range-cache entry's never-validated clock unset
+- table: Bound a cut compressed table by the tiles a read decodes
+- table: Read and filter TFORM S bytes as stored int8
+- io: Apply the filename check to stream writers and generation lookups
+- table: Check a tile-compressed table's THEAP against its stored rows
+- data: Rescan a multiband file's EXTVER directory when it changes
+- table: Store variable-length int8 cells with TZERO = -128
+- cache: Compare a staged copy's mtime to the nanosecond
+- table: Keep time scales when an in-memory table goes to pandas
+- io: Include ctime in the header and gzip-index file identity
+- Read a .fits.gz image through CFITSIO, not the gzip bytes
+- Write random groups with zero groups
+- table: Parse a DATEREF leap second and a signed year
+- io: Keep one sizing GCOUNT when an HDU moves to or from the primary
+- table: Keep MJDREF and JDREF over half of a split reference
+- vos: Treat a negative VOSpace node length as unknown
+- table: Write ASCII uint16/int8 columns as wide-enough Iw fields
+- vos: Raise when a VOSpace range body is cut short
+- io: Reject a negative GCOUNT in the FITS structure walk
+- vos: Key pooled VOSpace clients on VOSPACE_CERTFILE
+- table: Add TIMEOFFS to relative time columns
+- sources: Raise an object-store range error inside the object
+- sources: Match object-store status codes as whole numbers
+- interop: Keep a string column under to_arrow(vla_policy='drop')
+- io: Resolve file URLs to the local path they name
+- table: Take time keywords from the table HDU a name reads
+- table: Write zero-size string arrays without np.char.ljust
+- sources: Pass an object-store URL's versionId to every request
+- http: Send a URL with a malformed port through http_open
+- table: Refuse a schema repeat that differs from the payload's
+- http: Refuse a 206 range body shorter than its Content-Range
+- table: Write a None string element as a blank cell
+- table: Infer a 2-D uint8 column as bytes, not characters
+- header: Leave an unquoted +inf as text
+- sources: Keep URL userinfo out of an object-store bucket name
+- table: Keep an ASCII null string through a column rewrite
+- http: Do not cache the body of a 2xx other than 200 or 206
+- io: Resolve an HDU name by EXTNAME or HDUNAME in place edits
+- header: Keep a repeated keyword's first value in read(return_header=True)
+- read: Apply BLANK before the unsigned offset and store a value BLANK as its code
+- read: Check row_slice against the autodetected HDU
+- data: Require an image companion to have the image's shape
+- header: Do not read an indented card as a keyword
+- read: Do not replay a vos:/vault: read from a same-named local file
+- http: Read Content-Length as ASCII digits only
+- table: Trim blanks before trailing NULs on the ascii/utf-8 path
+- data: Select from_bands HDUs by EXTVER and by index when unnamed
+- errors: Keep the message of an errno-first FITSFormatError
+- header: Type HIERARCH values the same on every read path
+- table: Add a sliced child's offset when unnesting N-D cells
+- sources: Never write a resume record through a symlink
+- read: Autodetect the HDU of each file in a list read
+- transforms: Keep inverse-variance weights in float64
+- data: Refuse a bare tensor in a batch of labeled pairs
+- verify: Reject a binary TFORM with text after the type code
+- header: Read a complex pair with D exponents as complex
+- verify: Report a negative GCOUNT and walk past it
+- data: Pad a collated batch in the samples' promoted dtype
+- io: Refuse a .bz2 output name that ends in a space
+- sources: Decode a file URL's path in FileSource
+- header: Drop a LONGSTRN '&' that blanks follow inside the quotes
+- data: Read a staged cutout file after make_loader(stage=)
+- where: Keep a placeholder-spelled word out of literal binding
+- io: Keep an edited gzip file gzip when its name has no .gz
+- data: Refuse a cutout window that truncates to no pixel
+- transforms: Test DQ bits in the stored integer width
+- sources: Keep a signed URL's other query parameters as spelled
+- data: Read a string multi-band sample from its own path
+- table: Map write_ipc stream compression like the file path
+- data: Promote a wide integer band to float64 beside a float band
+- transforms: Keep a complex dtype in apply_mask
+- data: Pack a uint4 batch tensor by its bytes
+- transforms: Compute LogStretch and ArcsinhStretch in float64
+- stub: Declare read_header_dict as (keyword, value, comment) string triples
+- io: Strip every leading '!' and space before the URL scheme check
+- table: Write a RecordBatch to parquet without stream=True
+- sources: Strip whitespace around a URL before the scheme check
+- transforms: Require lupton_rgb bands of one shape
+- table: Reject a fractional schema TNULL in the native table writer
+- transforms: Center weighted InterquantileScale on the weighted median
+- transforms: Label forward and inverse output with the state it is in
+- release: Keep --python to abi3 wheels and wheel paths whole in the matrix
+- release: Read every torch requirement and the Name in wheel METADATA
+- vendor: Stop calling a patched tree unpatched when other-tag patches exist
+- release: Reject sonames, nested .git, and resolve .. in sdist links
+- release: Mask rc and stable versions as whole tokens on both sides
+- release: Read changelog headings dated with a hyphen or en dash
+- table: Read 'PK' columns with TZERO 2**63 as uint64
+- table: Keep the quantizer's TNULL and scale over caller header cards
+- hdu: Label a TensorHDU with the dtype to_tensor returns
+- table: Refuse a null inside an Arrow cell on row updates
+- transforms: Square the ivar factor in float64
+- quantize: Mark non-finite samples blank in quantize_int16_minmax
+- write: Honor a caller TZERO/BZERO of 0 on unsigned and int8 data
+- hdu: Count TensorHDU.chunks axes as to_tensor does
+- cli: Keep int32 and int64 pixels exact through transform
+- table: Ignore TNULL on bit columns
+- hdu: Give TableHDURef.materialize its own header copy
+- transforms: Zero a dict payload's ivar where the flux is blanked
+- hdu: Build a selected TableHDU's schema from the columns it holds
+- hdu: Write the kept row count to NAXIS2 after head and filter
+- core: Skip PCOUNT parameters in the parallel scaled image read
+- hdu: Make TableHDU.filter compare what table.read compares
+- cli: Do not scale a scaled VLA column twice in convert
+- table: Keep Python ints past int64 exact in row writes
+- cli: Keep arith exact for int64 pixels just past 2**53
+- cli: Drop BSCALE/BZERO from a cutout of a scaled float image
+- io: Make write(compress="NONE") the plain uncompressed write
+- table: Treat TSCAL 0 as a zero scale when checking row writes
+- header: Insert a multi-line HISTORY at a negative index in order
+- HDUList.validate notices a deleted random-groups source
+- transforms: Undo a zero-span FITSHeaderNormalize without dividing by zero
+- table: Stream J/TZERO 32768 and I/TZERO -32768 columns as scaled under mmap
+- examples: Center MegaPipe collage stamps on the source pixel
+- examples: Keep the transit when sigma-clipping the time-series example
+- cli: Keep the column-9 space of template COMMENT and HISTORY lines
+- cli: Refuse a setkey output that is a hard link to its input
+- cli: Quote strings and keep HIERARCH in header text output
+- cli: Report header cards whose values differ only in type in diff
+- cli: Refuse a compress or decompress output that starts with '!'
+- io: Parse BSCALE and BZERO as FITS numbers in image metadata
+- cli: Report an unparsable cache prune --max-bytes as a usage error
+- cli: Check DATASUM of gzip cache entries and fail non-FITS entries
+- hdu: Decode random groups with the image dtype rules
 
 ## [1.4.0] — 2026-12-06
 
