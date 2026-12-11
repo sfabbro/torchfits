@@ -27,6 +27,7 @@ from .base import (
     O_NOFOLLOW,
     CancelCheck,
     durable,
+    write_resume_state,
     FetchResult,
     Progress,
     Source,
@@ -147,7 +148,7 @@ class FileSource(Source):
                 # the next attempt starts over instead of trusting it.
                 meta_path.unlink(missing_ok=True)
             elif size >= CHUNK_BYTES:  # smaller copies restart, never resume
-                meta_path.write_text(json.dumps(version.to_json()))
+                write_resume_state(meta_path, json.dumps(version.to_json()))
             flags = os.O_WRONLY | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC
             if start == 0:
                 # A new file, never one cut to length 0: ext4 writes a file

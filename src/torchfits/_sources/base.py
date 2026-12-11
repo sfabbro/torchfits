@@ -419,6 +419,23 @@ def env_snapshot(names: tuple[str, ...]) -> tuple[Any, ...]:
 O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 
+
+def write_resume_state(path: Path, text: str) -> None:
+    """Write a download's ``<tmp>.meta`` resume record as a new file.
+
+    Whatever sits at *path* (a stale record, or a symlink planted in a
+    shared cache directory) is removed first, never written through.
+    """
+    path.unlink(missing_ok=True)
+    fd = _posix.open(
+        path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644
+    )
+    try:
+        _posix.pwrite_all(fd, text.encode("utf-8"), 0)
+    finally:
+        os.close(fd)
+
+
 _checked_dirs: set[str] = set()
 
 # flock() errors meaning "this filesystem has no flock" (Lustre mounted with

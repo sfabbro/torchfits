@@ -38,6 +38,7 @@ from .base import (
     SourceVersion,
     TransientFetchError,
     durable,
+    write_resume_state,
     parse_retry_after,
 )
 
@@ -241,7 +242,7 @@ class HttpSource(Source):
             if (etag or last_modified) and (
                 expected is None or expected >= RESUME_MIN_BYTES
             ):
-                meta_path.write_text(validators)
+                write_resume_state(meta_path, validators)
                 resumable = True
             elif leftover:
                 # Only a leftover partial can have left resume state behind.
@@ -254,7 +255,7 @@ class HttpSource(Source):
         def keep_for_resume() -> bool:
             if not resumable and (etag or last_modified) and wrote > 0:
                 try:
-                    meta_path.write_text(validators)
+                    write_resume_state(meta_path, validators)
                 except OSError:
                     return False
                 return True

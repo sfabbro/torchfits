@@ -295,6 +295,85 @@ def test_file_source_resumes_a_matching_partial(tmp_path, monkeypatch):
     assert seen[0] == 2880 * 3
 
 
+def _plant_meta_symlink(tmp_path, name):
+    victim = tmp_path / f"{name}-victim.txt"
+    victim.write_text(f"{name}-ORIGINAL")
+    tmp = tmp_path / f"{name}.partial"
+    Path(str(tmp) + ".meta").symlink_to(victim)
+    return tmp, victim
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")
+def test_resume_records_never_write_through_a_symlink(tmp_path, monkeypatch):
+    """A symlink planted at ``<tmp>.meta`` had its target replaced by the
+    resume record (FS-ORIGINAL, the HTTP victim and OBJ-ORIGINAL were lost)."""
+    import http.server
+    import sys
+    import threading
+    import types
+
+    from torchfits import http_util
+    from torchfits._sources import objstore
+
+    # Filesystem: a streamed copy large enough to record resume state.
+    monkeypatch.setattr(fs_source, "CHUNK_BYTES", 2880)
+    monkeypatch.setattr(fs_source, "SMALL_BYTES", 0)
+    src_path = tmp_path / "src.fits"
+    src_path.write_bytes(_fits_bytes(50_000))
+    tmp, victim = _plant_meta_symlink(tmp_path, "FS")
+    FileSource(str(src_path)).download(tmp)
+    assert victim.read_text() == "FS-ORIGINAL"
+    assert tmp.read_bytes() == src_path.read_bytes()
+
+    # HTTP: a body of RESUME_MIN_BYTES or more with an ETag.
+    body = b"B" * (1024 * 1024 + 10)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - http.server API
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("ETag", '"bigetag"')
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(http_util, "_is_blocked_ip", lambda ip: False)
+    tmp, victim = _plant_meta_symlink(tmp_path, "HTTP")
+    try:
+        HttpSource(f"http://127.0.0.1:{server.server_port}/big").download(tmp)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert victim.read_text() == "HTTP-ORIGINAL"
+    assert tmp.read_bytes() == body
+
+    # Object store: an object larger than one request.
+    monkeypatch.setattr(objstore, "PARALLEL_MIN_BYTES", 4)
+    monkeypatch.setattr(objstore, "PART_BYTES", 4)
+    blob = b"0123456789"
+
+    class Result:
+        def __init__(self, lo, hi):
+            self.meta = {"size": len(blob), "e_tag": "eee"}
+            self.chunk = blob[lo:hi]
+
+        def stream(self, min_chunk_size=1):
+            yield self.chunk
+
+    fake = types.ModuleType("obstore")
+    fake.get = lambda store, key, options=None: Result(*options["range"])  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "obstore", fake)
+    monkeypatch.setattr(ObjectStoreSource, "_store", lambda self: object())
+    tmp, victim = _plant_meta_symlink(tmp_path, "OBJ")
+    ObjectStoreSource("s3://bucket/big.fits").download(tmp)
+    assert victim.read_text() == "OBJ-ORIGINAL"
+    assert tmp.read_bytes() == blob
+
+
 def test_file_source_copies_into_a_new_file_never_one_cut_to_zero(
     tmp_path, monkeypatch
 ):

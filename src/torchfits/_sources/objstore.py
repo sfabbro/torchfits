@@ -41,6 +41,7 @@ from .base import (
     SourceVersion,
     TransientFetchError,
     durable,
+    write_resume_state,
     env_snapshot,
     scrub_secrets,
 )
@@ -407,7 +408,7 @@ class ObjectStoreSource(Source):
         if size > PARALLEL_MIN_BYTES:
             # Resume state only where a retry would otherwise refetch parts;
             # a one-request object simply restarts.
-            meta_path.write_text(json.dumps({"etag": etag}))
+            write_resume_state(meta_path, json.dumps({"etag": etag}))
         if start == 0:
             # A new file, never one cut to length 0: ext4 writes a file
             # truncated to 0 back to disk at close() (auto_da_alloc).
