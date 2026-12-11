@@ -63,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the spectrum-label test and eight clean slices
 - work: Record the fast header parser and short-range checks
 - work: Record the random-groups and header-insert checks
+- work: Record the stats, transform, and oracle checks
 
 ## [1.4.0] — 2026-12-06
 
