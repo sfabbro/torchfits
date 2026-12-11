@@ -654,6 +654,31 @@ def test_theap_at_the_compressed_rows_end_reads(tmp_path):
     _same_torch(
         torchfits.table.read_torch(plain, 1), torchfits.table.read_torch(out, 1)
     )
+def test_a_cut_heap_serves_a_tile_that_is_most_of_it(tmp_path):
+    # 85 rows of 4000 random bytes (ZTILELEN 80): the first tile's block is
+    # 94% of the heap, so the read took the whole heap at once and refused
+    # a file cut 40 bytes before the heap end ("heap extends past the end
+    # of the file"), although that block is in the file and inflates.
+    rows = np.random.default_rng(7).integers(0, 256, (85, 4000)).astype(np.uint8)
+    packed = str(tmp_path / "rand.fits")
+    torchfits.table.write(packed, {"a": rows}, compress="GZIP_1", tile_rows=80)
+    _hstart, dstart, _end, raw = ztable._walk(packed)[1]
+    cards = ztable._cards(raw)
+    end = dstart + ztable._int_value(cards, "NAXIS1") * ztable._int_value(
+        cards, "NAXIS2"
+    )
+    end += ztable._int_value(cards, "PCOUNT")
+    cut = str(tmp_path / "cut.fits")
+    with open(packed, "rb") as f:
+        blob = f.read(end - 40)
+    with open(cut, "wb") as f:
+        f.write(blob)
+    torchfits.table.clear_cache()
+    got = torchfits.table.read_torch(cut, 1, start_row=1, num_rows=80)["a"]
+    assert np.array_equal(got.numpy(), rows[:80])
+    with pytest.raises(ValueError):
+        torchfits.table.read_torch(cut, 1)
+    torchfits.table.clear_cache()
 
 
 def test_fpack_theap_gap_layout_reads(tmp_path):

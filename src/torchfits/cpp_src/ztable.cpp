@@ -749,9 +749,13 @@ void decode_impl(const std::string& src_path, int hdu, const std::string& out_pa
     const LONGLONG heap_pos = L.data_start + L.c_heap_start;
     bool whole_heap = any_vla && static_cast<int64_t>(tiles.size()) == L.ntiles;
     if (!whole_heap) {
+        // Most of the heap: one read of all of it, unless the file ends
+        // before the heap does (cut after the wanted blocks, which the
+        // block reads below still serve).
         int64_t total = 0;
         for (auto& j : jobs) total += j.blk.len;
-        whole_heap = total * 10 >= L.c_heap_size * 9;
+        const int64_t file_size = static_cast<int64_t>(h.fptr->Fptr->logfilesize);
+        whole_heap = total * 10 >= L.c_heap_size * 9 && heap_pos + L.c_heap_size <= file_size;
     }
     if (whole_heap) {
         // Probe the end first: a corrupt PCOUNT must not allocate.
