@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the cutout staging and pack checks
 - work: Record the whole-second cache stamp check
 - work: Record the collate, band, and ivar checks
+- work: Record the normalize, RGB, and stretch checks
 
 ## [1.4.0] — 2026-12-06
 
