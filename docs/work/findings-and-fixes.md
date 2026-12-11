@@ -382,6 +382,34 @@ and the parameter table says `"proxy"` is `median ± MAD/contrast`. On a 64 by 6
 
 `_read_template` takes `text[8:].strip()`. Column 9 is a space, and `strip` removes it. The keyword field is the first 8 characters (`COMMENT `), so the text starts at column 9. Keep `line[8:].rstrip()`, the way the blank-keyword branch already does. Change the test to require the two-space cards.
 
+## 42. The sdist checker misses a library and a nested git directory
+
+The published `torchfits-1.4.0.tar.gz` passes `validate_release_sdist.py`. These extra members do not.
+
+`extern/cfitsio/libcfitsio.so.10` is accepted. The same member named `libcfitsio.so` is rejected. `PurePosixPath.suffix` of the soname is `.10`, and `.so` is checked only as the last suffix. Reject a member when any suffix is `.so`, `.dylib`, `.dll`, `.pyd`, `.pyc`, or `.pyo`.
+
+`extern/cfitsio/.git/HEAD` is accepted. `torchfits-1.4.0/.git/HEAD` is rejected. `.git` is checked only as the first directory under the sdist root. Reject a member when any path component is in `FORBIDDEN_ROOTS`.
+
+`torchfits-1.4.0/src/link` with target `../README.md` resolves to `torchfits-1.4.0/README.md`, a regular member, and `validate()` rejects it as an unsafe link. `_safe_path` rejects `..` before `_link_target` resolves it. The same link with target `torchfits/__init__.py` is accepted. Resolve `..` first. Keep rejecting a link that leaves the root (`../../escape`). Accept one that stays inside and names a member.
+
+## 43. The wheel checker reads one torch line and one library prefix
+
+The six published 1.4.0 wheels pass `validate_release_wheels.py`. These METADATA and native-member edits do not get caught.
+
+`_torch_requirement` returns the first `Requires-Dist` named torch that has no marker. A matrix with `torch>=2.12` plus a second line `torch<2.16`, `torch==2.12.0`, or `torch<2.16; python_version >= "3.11"` is accepted. One line `torch>=2.12,<2.16` is rejected with `torch requirement is '>=2.12,<2.16', not >=2.12 with no upper bound`. Read every torch requirement. A second requirement that pins torch or adds an upper bound must be rejected the way the single capped line is.
+
+`Name: not-torchfits` is accepted when the filename and `Version` are still torchfits 1.4.0. Require `Name` to be `torchfits`, as the sdist checker requires it in `PKG-INFO`.
+
+`LIBTORCH_NAMES` matches `libtorch_cpu` and misses `libtorch_global_deps.so` and `libc10d.so`. A native member containing either name is accepted. The same member containing `libtorch_cpu.so` is rejected. Add those two names. `libtorchfits_core` must still pass.
+
+## 44. The wheel-matrix script splits a path and overrides every interpreter
+
+The header of `verify_wheel_matrix.sh` says `--python` overrides the interpreter a cp312-abi3 wheel is tested on. `--python 3.13` also prints `fresh venv py3.13` for the cp311 wheel. That tag cannot install on 3.13, so the cell fails and the script exits 123. Without the flag the cp311 cell uses 3.11 and the abi3 cell uses 3.12. Apply `--python` only to an abi3 wheel.
+
+Each cell is `"$wheel $torch_minor"` fed to `xargs -n2`. A wheel in a directory named `my wheels` is split into the tags `my` and `2.12`. The script exits 123 and does not call uv. The same file in a path without a space is one cell. Pass the wheel path and the torch minor as separate NUL-terminated fields.
+
+`verify_wheel_cuda_canfar.sh` and `verify_wheel_cuda_canfar_incontainer.sh` were read and have no defect.
+
 ## What this list does not cover
 
-`examples-01` was read and has no defect. The scripts that check a number exited 0. `github-01` was read and has no defect. The workflows call commands that exist. `docs/api.md` shows `cutouts_per_file=500` for a survey mosaic. The constructor default is 100, and `docs/api-data.md` already says so. That call is an example, not a wrong default. The remaining test slices, the other docs, and `scripts-02` are not recorded yet. Do not treat this file as the whole tree.
+All 99 slices are recorded. A slice whose notes say `found: none` is not repeated here. `docs/api.md` shows `cutouts_per_file=500` for a survey mosaic. The constructor default is 100, and `docs/api-data.md` already says so. That call is an example, not a wrong default.

@@ -1,0 +1,7 @@
+sha256: f7ca141277499108cd3fb88ec00c43144b1e119c1b6275e10b72f3cba7893c8a
+first: #!/usr/bin/env python3
+last:     raise SystemExit(main())
+
+found: A symlink torchfits-1.4.0/src/link with target ../README.md normalizes to torchfits-1.4.0/README.md, already a regular member, and validate() rejects the archive as an unsafe link.
+found: An otherwise valid torchfits-1.4.0 sdist that also contains extern/cfitsio/libcfitsio.so.10 is accepted, while the same member named libcfitsio.so is rejected.
+found: An otherwise valid torchfits-1.4.0 sdist that contains extern/cfitsio/.git/HEAD is accepted, while torchfits-1.4.0/.git/HEAD is rejected.

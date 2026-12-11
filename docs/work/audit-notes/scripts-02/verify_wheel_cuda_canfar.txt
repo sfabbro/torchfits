@@ -1,0 +1,5 @@
+sha256: d8a550b5cc107d029b1615b7dfb35d32dcf1b4dbb4cab52c519e254ba01f5907
+first: #!/usr/bin/env bash
+last: echo "soft-fail: exiting 0 (set TORCHFITS_CUDA_VERIFY_STRICT=1 to fail hard)"
+
+found: none

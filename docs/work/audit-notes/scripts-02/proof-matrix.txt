@@ -1,0 +1,36 @@
+re-run: without --python the script prints fresh venv py3.11 for the cp311 wheel and py3.12 for the abi3 wheel. --python 3.13 prints fresh venv py3.13 for the cp311 wheel. A directory named "my wheels" is split into the tags my and 2.12, exits 123, and does not call uv.
+
+uv on PATH is a stub. cp311 installs only on Python 3.11. A cp312 tag (abi3) installs on Python >= 3.12. Other pairs exit 1.
+
+command: PATH=$STUB:$PATH bash scripts/verify_wheel_matrix.sh --torch 2.12 --jobs 1 $nospacedir
+wheels: torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl and torchfits-1.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+== verifying 2 cells (torch 2.12, jobs=1) ==
+[ OK ] torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl torch 2.12
+[ OK ] torchfits-1.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl torch 2.12
+exit:0
+--- uv log ---
+UV venv --python 3.11 --no-project /tmp/tmp.3zbSIIPdBs/venv-torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl-torch2.12 --quiet
+UV pip install --python /tmp/tmp.3zbSIIPdBs/venv-torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl-torch2.12/bin/python --quiet /tmp/tmp.sS4i8He5Ev/torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl torch==2.12.* pytest numpy pyarrow --extra-index-url https://download.pytorch.org/whl/cpu
+UV venv --python 3.12 --no-project /tmp/tmp.3zbSIIPdBs/venv-torchfits-1.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl-torch2.12 --quiet
+UV pip install --python /tmp/tmp.3zbSIIPdBs/venv-torchfits-1.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl-torch2.12/bin/python --quiet /tmp/tmp.sS4i8He5Ev/torchfits-1.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl torch==2.12.* pytest numpy pyarrow --extra-index-url https://download.pytorch.org/whl/cpu
+
+command: PATH=$STUB:$PATH bash scripts/verify_wheel_matrix.sh --torch 2.12 --python 3.13 --jobs 1 $nospacedir
+== verifying 2 cells (torch 2.12, jobs=1) ==
+[FAIL] torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl torch 2.12 (see /tmp/tmp.0UwA4SLkle/logs/torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl-torch2.12.log)
+== torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl: fresh venv py3.13, torch 2.12 ==
+ERROR: torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl is not compatible with Python 3.13 (tag cp311)
+[ OK ] torchfits-1.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl torch 2.12
+exit:123
+--- uv log ---
+UV venv --python 3.13 --no-project /tmp/tmp.0UwA4SLkle/venv-torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl-torch2.12 --quiet
+UV pip install --python /tmp/tmp.0UwA4SLkle/venv-torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl-torch2.12/bin/python --quiet /tmp/tmp.sS4i8He5Ev/torchfits-1.4.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl torch==2.12.* pytest numpy pyarrow --extra-index-url https://download.pytorch.org/whl/cpu
+UV venv --python 3.13 --no-project /tmp/tmp.0UwA4SLkle/venv-torchfits-1.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl-torch2.12 --quiet
+UV pip install --python /tmp/tmp.0UwA4SLkle/venv-torchfits-1.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl-torch2.12/bin/python --quiet /tmp/tmp.sS4i8He5Ev/torchfits-1.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl torch==2.12.* pytest numpy pyarrow --extra-index-url https://download.pytorch.org/whl/cpu
+
+command: PATH=$STUB:$PATH bash scripts/verify_wheel_matrix.sh --torch 2.12 --jobs 1 $spacedir
+spacedir: /tmp/tmp.9dz4AfjmHn/my wheels
+== verifying 1 cells (torch 2.12, jobs=1) ==
+[FAIL] my: cannot read the CPython version from the tag
+[FAIL] 2.12: cannot read the CPython version from the tag
+exit:123
+--- uv log (empty means xargs never reached uv) ---

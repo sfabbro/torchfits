@@ -1,0 +1,5 @@
+sha256: 431ee9e156898c8f0586823b9f408713f8d834a8c2b66d1b286309b2fa7b5ffe
+first: #!/usr/bin/env bash
+last: echo "[ OK ] lane=${TORCHFITS_CUDA_VERIFY_LANE} cu=${PICKED} driver=${DRIVER:-unknown}"
+
+found: none

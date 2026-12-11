@@ -1,0 +1,6 @@
+path	evidence
+scripts/validate_release_sdist.py	docs/work/audit-notes/scripts-02/validate_release_sdist.txt
+scripts/validate_release_wheels.py	docs/work/audit-notes/scripts-02/validate_release_wheels.txt
+scripts/verify_wheel_cuda_canfar.sh	docs/work/audit-notes/scripts-02/verify_wheel_cuda_canfar.txt
+scripts/verify_wheel_cuda_canfar_incontainer.sh	docs/work/audit-notes/scripts-02/verify_wheel_cuda_canfar_incontainer.txt
+scripts/verify_wheel_matrix.sh	docs/work/audit-notes/scripts-02/verify_wheel_matrix.txt

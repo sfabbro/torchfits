@@ -1,0 +1,7 @@
+sha256: 48466711c1fe2cd666237d40c64eba934507571ee3ef271aa8c50ca17472fedd
+first: #!/usr/bin/env python3
+last:     raise SystemExit(main())
+
+found: A six-wheel matrix whose METADATA lists Requires-Dist torch>=2.12 plus torch<2.16, torch==2.12.0, or torch<2.16; python_version >= "3.11" is accepted, while a single Requires-Dist torch>=2.12,<2.16 is rejected.
+found: A six-wheel matrix whose METADATA Name is not-torchfits, with the filename and Version still torchfits 1.4.0, is accepted.
+found: A native member containing libtorch_global_deps.so or libc10d.so is accepted, while the same member containing libtorch_cpu.so is rejected.

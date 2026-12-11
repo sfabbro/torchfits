@@ -1,0 +1,58 @@
+re-run: the six published 1.4.0 wheels are the matrix under test. A second Requires-Dist of torch<2.16, torch==2.12.0, or torch<2.16 with a python_version marker is accepted. One line torch>=2.12,<2.16 is rejected. Name not-torchfits is accepted. libtorch_global_deps.so and libc10d.so are accepted. libtorch_cpu.so is rejected.
+
+command: python3 -c <fixture using scripts/validate_release_wheels.validate>
+published control: validate /tmp/tf-wheels version 1.4.0 (the six PyPI 1.4.0 wheels)
+published problems: []
+
+== correct-darwin-marker
+Requires-Dist: torch>=2.12 | torch>=2.15; sys_platform == "darwin" and python_version >= "3.15"
+result: ACCEPTED
+
+== second-line-cap
+Requires-Dist: torch>=2.12 | torch<2.16
+result: ACCEPTED
+
+== second-line-pin
+Requires-Dist: torch>=2.12 | torch==2.12.0
+result: ACCEPTED
+
+== marker-cap
+Requires-Dist: torch>=2.12 | torch<2.16; python_version >= "3.11"
+result: ACCEPTED
+
+== one-line-cap
+Requires-Dist: torch>=2.12,<2.16
+result: REJECTED
+torchfits-1.4.0-cp311-cp311-macosx_14_0_arm64.whl: torch requirement is '>=2.12,<2.16', not >=2.12 with no upper bound
+torchfits-1.4.0-cp311-cp311-manylinux_2_28_aarch64.whl: torch requirement is '>=2.12,<2.16', not >=2.12 with no upper bound
+torchfits-1.4.0-cp311-cp311-manylinux_2_28_x86_64.whl: torch requirement is '>=2.12,<2.16', not >=2.12 with no upper bound
+torchfits-1.4.0-cp312-abi3-macosx_14_0_arm64.whl: torch requirement is '>=2.12,<2.16', not >=2.12 with no upper bound
+torchfits-1.4.0-cp312-abi3-manylinux_2_28_aarch64.whl: torch requirement is '>=2.12,<2.16', not >=2.12 with no upper bound
+torchfits-1.4.0-cp312-abi3-manylinux_2_28_x86_64.whl: torch requirement is '>=2.12,<2.16', not >=2.12 with no upper bound
+
+== wrong-name
+Requires-Dist: torch>=2.12
+Name: not-torchfits
+result: ACCEPTED
+
+== libtorch-global-deps
+Requires-Dist: torch>=2.12
+native: torchfits/_C.abi3.so payload b"\x7fELF" + b"libtorch_global_deps.so\x00"
+result: ACCEPTED
+
+== libc10d
+Requires-Dist: torch>=2.12
+native: torchfits/_C.abi3.so payload b"\x7fELF" + b"libc10d.so\x00"
+result: ACCEPTED
+
+== libtorch-cpu-control
+Requires-Dist: torch>=2.12
+native: torchfits/_C.abi3.so payload b"\x7fELF" + b"libtorch_cpu.so\x00"
+result: REJECTED
+torchfits-1.4.0-cp311-cp311-macosx_14_0_arm64.whl: torchfits/_C.abi3.so references libtorch (libtorch_cpu); the extension must stay torch-free
+torchfits-1.4.0-cp311-cp311-manylinux_2_28_aarch64.whl: torchfits/_C.abi3.so references libtorch (libtorch_cpu); the extension must stay torch-free
+torchfits-1.4.0-cp311-cp311-manylinux_2_28_x86_64.whl: torchfits/_C.abi3.so references libtorch (libtorch_cpu); the extension must stay torch-free
+torchfits-1.4.0-cp312-abi3-macosx_14_0_arm64.whl: torchfits/_C.abi3.so references libtorch (libtorch_cpu); the extension must stay torch-free
+torchfits-1.4.0-cp312-abi3-manylinux_2_28_aarch64.whl: torchfits/_C.abi3.so references libtorch (libtorch_cpu); the extension must stay torch-free
+torchfits-1.4.0-cp312-abi3-manylinux_2_28_x86_64.whl: torchfits/_C.abi3.so references libtorch (libtorch_cpu); the extension must stay torch-free
+
