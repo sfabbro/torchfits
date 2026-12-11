@@ -10,7 +10,8 @@
 #   bash scripts/verify_wheel_matrix.sh [--torch 2.12,2.15] [--python 3.13] [--jobs 2] [wheel-dir]
 #   default wheel-dir: dist-local
 #   --python overrides the CPython a cp312-abi3 wheel is tested on (default:
-#   the version in the wheel tag).
+#   the version in the wheel tag). A version-specific wheel (cp311) always
+#   uses the version in its tag.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -58,7 +59,10 @@ verify_cell_steps() {
 verify_cell() {
   local wheel="$1" torch_minor="$2"
   local log="$WORK/logs/$(basename "$wheel")-torch$torch_minor.log"
-  local py="$PYTHON_OVERRIDE"
+  local py=""
+  if [[ "$(basename "$wheel")" == *-abi3-* ]]; then
+    py="$PYTHON_OVERRIDE"
+  fi
   if [[ -z "$py" ]]; then
     # `-.*`, not an optional hyphen: BSD sed has no optional-escape
     # syntax, so the GNU spelling matched nothing on macOS.
@@ -97,11 +101,13 @@ if [[ ${#wheels[@]} -eq 0 ]]; then
   exit 2
 fi
 
+# Flat (wheel, torch minor) pairs, handed to xargs as NUL-terminated fields so
+# a wheel path with a space stays one argument.
 cells=()
 for wheel in "${wheels[@]}"; do
   for torch_minor in $(echo "$TORCHES" | tr ',' ' '); do
-    cells+=("$wheel $torch_minor")
+    cells+=("$wheel" "$torch_minor")
   done
 done
-echo "== verifying ${#cells[@]} cells (torch ${TORCHES}, jobs=$JOBS) =="
-printf '%s\n' "${cells[@]}" | xargs -P "$JOBS" -n2 bash -c 'verify_cell "$1" "$2"' _
+echo "== verifying $((${#cells[@]} / 2)) cells (torch ${TORCHES}, jobs=$JOBS) =="
+printf '%s\0' "${cells[@]}" | xargs -0 -P "$JOBS" -n2 bash -c 'verify_cell "$1" "$2"' _
