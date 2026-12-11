@@ -226,8 +226,11 @@ def to_arrow(
                 arrays.append(pa.array(decoded))
             else:
                 arrays.append(_tensor_to_arrow_array(value, pa))
-        elif isinstance(value, list):
-            # Handle VLA (list of tensors).
+        elif isinstance(value, list) and not all(
+            isinstance(v, (str, bytes)) or v is None for v in value
+        ):
+            # Handle VLA (list of tensors). A list of strings is a text
+            # column, not variable-length cells: it is kept under 'drop'.
             if vla_policy == "list":
                 converted_list = [
                     t.tolist() if isinstance(t, torch.Tensor) else t for t in value
