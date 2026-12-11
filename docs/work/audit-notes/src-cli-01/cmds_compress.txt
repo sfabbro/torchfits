@@ -1,0 +1,5 @@
+sha256: af85d6114ad73ef12f1a2e8135f5a55cf342949f3c3197b6556315c4b1333c90
+first: """``torchfits compress`` / ``decompress`` — tile-compressed FITS I/O."""
+last:     return _run_rewrite(args, compress=False)
+
+found: compress src.fits !cbang.fits exits 0 and writes a file named !cbang.fits, and decompress src.fits !dbang.fits writes !dbang.fits, where a leading ! is rejected on the arith write path.

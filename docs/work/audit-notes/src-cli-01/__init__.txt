@@ -1,0 +1,5 @@
+sha256: aab14eb044d7ef23805c52139cc586d0faa5e7c42005d1bfd4a9de9f05d9d3f2
+first: """Command-line interface for torchfits."""
+last: __all__: tuple[str, ...] = ()
+
+found: none

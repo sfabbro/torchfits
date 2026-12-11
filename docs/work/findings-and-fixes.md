@@ -196,6 +196,18 @@ These are in the ledger as open because this host is little-endian, or because t
 
 `dtype_str`, `repr`, and `HDUList.info` report the `BITPIX` storage kind. A `BLANK` image whose pixels are float32 `[1, 2, 3, NaN]` is labeled int16. `BSCALE 2.5` pixels `[[12.5, 15], [17.5, 20]]` are labeled int16. uint16 `[[0, 1], [65535, 2]]` is labeled int16. int8 `[[-128, -1], [0, 127]]` is labeled uint8. Report the dtype of `to_tensor()`.
 
+## 20. The arith, cache, and compress commands
+
+`arith` subtracts in float64. int64 pixels `9007199254740993` and `-9007199254740993` minus float64 `±9007199254740992` write `0`. The exact differences are `1` and `-1`. The neighboring values `9007199254740991 - 9007199254740992` and `9007199254740994 - 9007199254740992` already write `-1` and `2`. When both sides are integers, add and subtract in that integer width. Use float64 only when a value is fractional.
+
+`cache verify` of the plain file exits 4: `DATASUM mismatch (header 786448, data sums to 4278976528)`. The gzip of that file exits 0 and prints `OK`. Decompress, then run the same datasum check. A cache entry whose bytes are the text `not fits content!!!!!!!` also exits 0 and prints `OK`. That entry must fail.
+
+`cache prune --max-bytes nope` exits 5 and prints a `ValueError` traceback (`could not convert string to float: 'NOPE'`). `--older-than bogus` exits 2 with `--older-than: cannot parse 'bogus'`. Catch the size parse and exit 2 with a usage line.
+
+`compress src.fits !cbang.fits` exits 0 and writes a file named `!cbang.fits`. `decompress src.fits !dbang.fits` writes `!dbang.fits`. `arith` with `-o !abang.fits` exits 3. Reject a destination that starts with `!` on compress and decompress too.
+
+`tests-other-07` was read and has no defect. The uint64 edges, the where filters, the big-endian uint16 `[0, 1, 2]`, and compressed `u1`/`u2`/`u4` come back as written. `TZERO`/`BZERO` for those uint64 writes is `9223372036854775808`.
+
 ## What this list does not cover
 
-Facade slices 03–05, the CLI, HDU slice 01, `src/torchfits/_sources`, `src/torchfits/_table_engine`, the tests, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.
+Facade slices 03–05, CLI slices 02 and 03, HDU slice 01, `src/torchfits/_sources`, `src/torchfits/_table_engine`, the other test slices, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.

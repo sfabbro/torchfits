@@ -1,0 +1,16 @@
+re-run: the same subtraction wrote [-1, 0, 0, 2, 0]. The exact differences are [-1, 0, 1, 2, -1].
+
+command: PYTHONPATH=/agent/repos/torchfits/src LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python -m torchfits.cli arith /tmp/tf-cli01-final/arith/a.fits /tmp/tf-cli01-final/arith/b.fits --op sub -o /tmp/tf-cli01-final/arith/sub.fits -j 1
+
+output:
+exit: 0
+A readback [9007199254740991, 9007199254740992, 9007199254740993, 9007199254740994, -9007199254740993]
+B readback [9007199254740992, 9007199254740992, 9007199254740992, 9007199254740992, -9007199254740992]
+got [-1, 0, 0, 2, 0]
+expect [-1, 0, 1, 2, -1]
+
+command: PYTHONPATH=/agent/repos/torchfits/src LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python -m torchfits.cli arith /tmp/tf-cli01-final/arith/one.fits --op sub --value 9007199254740992.0 -o /tmp/tf-cli01-final/arith/scalar.fits -j 1
+
+output:
+exit: 0
+scalar got [1] expect [1]

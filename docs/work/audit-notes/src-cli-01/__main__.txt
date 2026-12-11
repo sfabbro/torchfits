@@ -1,0 +1,5 @@
+sha256: c07bd505a21aa6eb47861af3c2124500e2f0b9abaa0fac359954a070ead4fed1
+first: """``python -m torchfits.cli`` entry point."""
+last:     raise SystemExit(main())
+
+found: none
