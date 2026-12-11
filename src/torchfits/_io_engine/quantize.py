@@ -426,3 +426,43 @@ def dequantize_int16(
     if blank is not None:
         out = torch.where(codes == blank, torch.nan, out)
     return out
+
+
+_QUANTIZE_OWNED_CARDS = ("TNULL", "TSCAL", "TZERO")
+
+
+def without_quantized_column_cards(
+    header: Any, columns: list[str], quantized: Any
+) -> Any:
+    """*header* without the ``TNULLn``/``TSCALn``/``TZEROn`` of quantized columns.
+
+    Those cards belong to the packed codes: the quantizer writes its own. A
+    caller ``TNULL1 = 0`` replayed over them made the NaN code read back as
+    0.000985, and ``TSCAL1 = 2`` turned 0.0 into -65531.5. The dropped cards
+    are named in a ``UserWarning``.
+    """
+    if not header:
+        return header
+    owned = {
+        f"{card}{index}"
+        for index, name in enumerate(columns, start=1)
+        if name in quantized
+        for card in _QUANTIZE_OWNED_CARDS
+    }
+    dropped = [k for k in header.keys() if str(k).strip().upper() in owned]
+    if not dropped:
+        return header
+    import warnings
+
+    from ..hdu import Header
+
+    warnings.warn(
+        f"quantize= writes its own scale and null cards; ignoring header "
+        f"{', '.join(str(k) for k in dropped)}",
+        UserWarning,
+        stacklevel=4,
+    )
+    out = Header(header)
+    for key in dropped:
+        del out[key]
+    return out

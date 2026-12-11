@@ -195,9 +195,15 @@ def _write_single_table(
     data, schema, unsigned_converted = _prepare_unsigned_table_data_for_write(
         data, schema, ascii_table=table_kind == "ascii", header=hdr
     )
+    unpacked = dict(data)
     data, schema, quantized = _prepare_quantized_table_data_for_write(
         data, quantize, schema
     )
+    if quantized:
+        from .._io_engine.quantize import without_quantized_column_cards
+
+        packed = {n for n in data if data[n] is not unpacked.get(n)}
+        hdr = without_quantized_column_cards(hdr, list(data), packed)
     if quantize is not None and quantize is not False and not quantized:
         raise QuantizeError(
             f"quantize={quantize!r} requested but no table column qualifies for "

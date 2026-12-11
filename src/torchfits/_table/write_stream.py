@@ -788,6 +788,15 @@ class _StreamTableWriter(TableWriter):
         data, nulls = split_logical_nulls(_normalize_cpp_table_data(prepared))
         _warn_clipped_string_columns(data, schema, stacklevel=5)
         header = self._header
+        if self._qparams:
+            from .._io_engine.quantize import without_quantized_column_cards
+
+            header = without_quantized_column_cards(
+                header, list(cols), set(self._qparams)
+            )
+            replay_header = without_quantized_column_cards(
+                replay_header, list(cols), set(self._qparams)
+            )
         cpp.write_fits_table(
             self._temp,
             data,
