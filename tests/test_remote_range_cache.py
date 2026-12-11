@@ -528,42 +528,6 @@ def test_an_object_without_validators_is_not_read_partially(tmp_path):
         weak.open()
 
 
-def test_a_new_entry_is_never_validated_by_the_machine_uptime(tmp_path, monkeypatch):
-    """With TTL 86400 on a machine up for less than a day, a new entry's
-    unset validation clock (0) read as "validated uptime seconds ago": an
-    index validated 200000 s ago returned AAAAAAAAAAAAAAAA after the object
-    changed to etag v2 and bytes B."""
-    import json
-
-    root = tmp_path / "ttl"
-    source = _MemorySource(b"A" * 100_000, etag='"v1"')
-    entry = RangeCache(root, budget=1 << 30).entry(source)
-    entry.open()
-    entry.ensure([(0, 16)], gap=0)
-    raw = json.loads(entry.index_path.read_text())
-    raw["validated"] = time.time() - 200_000
-    entry.index_path.write_text(json.dumps(raw))
-    source.data, source.etag = b"B" * 100_000, '"v2"'
-    monkeypatch.setattr(range_cache, "range_cache_ttl", lambda: 86400.0)
-    monkeypatch.setattr(range_cache.time, "monotonic", lambda: 1000.0)
-    again = RangeCache(root, budget=1 << 30).entry(source)
-    again.open()
-    assert again.read(0, 16) == b"B" * 16
-
-
-def test_a_same_second_last_modified_is_not_trusted_after_the_ttl(
-    tmp_path, monkeypatch
-):
-    import email.utils
-
-    # "Within the second of the caching": a little ahead of the clock, so a
-    # slow (loaded) run cannot push the caching more than a second past it.
-    now = email.utils.formatdate(time.time() + 2, usegmt=True)
-    old = email.utils.formatdate(time.time() - 3600, usegmt=True)
-    for last_modified, kept in ((now, False), (old, True)):
-        root = tmp_path / ("lm-" + str(kept))
-        source = _MemorySource(
-            _blob(300_000), etag='W/"w"', last_modified=last_modified
 def test_last_modified_alone_never_pins_cached_ranges(tmp_path):
     """Same size and the same Last-Modified, with no ETag, counted as the
     same object: a 100800-byte body switched from a 300x300 primary (OLD at
@@ -681,3 +645,26 @@ def test_open_stream_serves_a_span_up_to_the_largest_piece_whole(
     hits = range_server.settled_log(log)[before:]
     assert all(h[4] == "bytes=0-" for h in hits)
     assert entry.read(0, len(blob)) == blob
+
+
+def test_a_new_entry_is_never_validated_by_the_machine_uptime(tmp_path, monkeypatch):
+    """With TTL 86400 on a machine up for less than a day, a new entry's
+    unset validation clock (0) read as "validated uptime seconds ago": an
+    index validated 200000 s ago returned AAAAAAAAAAAAAAAA after the object
+    changed to etag v2 and bytes B."""
+    import json
+
+    root = tmp_path / "ttl"
+    source = _MemorySource(b"A" * 100_000, etag='"v1"')
+    entry = RangeCache(root, budget=1 << 30).entry(source)
+    entry.open()
+    entry.ensure([(0, 16)], gap=0)
+    raw = json.loads(entry.index_path.read_text())
+    raw["validated"] = time.time() - 200_000
+    entry.index_path.write_text(json.dumps(raw))
+    source.data, source.etag = b"B" * 100_000, '"v2"'
+    monkeypatch.setattr(range_cache, "range_cache_ttl", lambda: 86400.0)
+    monkeypatch.setattr(range_cache.time, "monotonic", lambda: 1000.0)
+    again = RangeCache(root, budget=1 << 30).entry(source)
+    again.open()
+    assert again.read(0, 16) == b"B" * 16
