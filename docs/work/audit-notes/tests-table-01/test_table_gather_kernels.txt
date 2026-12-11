@@ -1,0 +1,5 @@
+sha256: 0c8ba4ea24b4de61c6ca01e7aa034f2a3b9c8edf8d14aba6195daf9e295f8293
+first: """Fixed-width column gathers against an independent big-endian reference.
+last:     np.testing.assert_array_equal(np.asarray(keep), _expected(rows, "f8", ">f8"))
+
+found: none

@@ -1,0 +1,16 @@
+path	evidence
+tests/test_write_close_failure.py	docs/work/audit-notes/tests-write-01/test_write_close_failure.txt
+tests/test_write_coerce_split.py	docs/work/audit-notes/tests-write-01/test_write_coerce_split.txt
+tests/test_write_comment_block.py	docs/work/audit-notes/tests-write-01/test_write_comment_block.txt
+tests/test_write_durability.py	docs/work/audit-notes/tests-write-01/test_write_durability.txt
+tests/test_write_error_types.py	docs/work/audit-notes/tests-write-01/test_write_error_types.txt
+tests/test_write_fast_paths.py	docs/work/audit-notes/tests-write-01/test_write_fast_paths.txt
+tests/test_write_gzip_target.py	docs/work/audit-notes/tests-write-01/test_write_gzip_target.txt
+tests/test_write_header_conformance.py	docs/work/audit-notes/tests-write-01/test_write_header_conformance.txt
+tests/test_write_negative_strides.py	docs/work/audit-notes/tests-write-01/test_write_negative_strides.txt
+tests/test_write_overwrite_race.py	docs/work/audit-notes/tests-write-01/test_write_overwrite_race.txt
+tests/test_write_plio_unsigned.py	docs/work/audit-notes/tests-write-01/test_write_plio_unsigned.txt
+tests/test_write_releases_gil.py	docs/work/audit-notes/tests-write-01/test_write_releases_gil.txt
+tests/test_write_stale_scale_cards.py	docs/work/audit-notes/tests-write-01/test_write_stale_scale_cards.txt
+tests/test_write_subset.py	docs/work/audit-notes/tests-write-01/test_write_subset.txt
+tests/test_write_validity.py	docs/work/audit-notes/tests-write-01/test_write_validity.txt

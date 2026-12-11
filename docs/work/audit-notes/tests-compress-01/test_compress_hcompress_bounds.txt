@@ -1,0 +1,5 @@
+sha256: 50486699ae44caaa1d061192268a53635c7d0cf7e7289a40668a2a3ab8c4f33f
+first: """HCOMPRESS_1 never writes past its tile buffer (cfitsio-4.7.0-hcompress-bounds).
+last:     assert result.stdout.strip().endswith("ok")
+
+found: none

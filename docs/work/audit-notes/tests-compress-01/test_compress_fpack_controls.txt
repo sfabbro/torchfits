@@ -1,0 +1,5 @@
+sha256: 08b6dd2a38729d64ce380342513dc35910e21c4fbf672f1fa1a821ad86fd90b1
+first: """fpack-style tile-compression controls on write() and ``torchfits compress``.
+last:     assert main(["decompress", str(one), str(two), "--out-dir", str(out)]) == 2
+
+found: none

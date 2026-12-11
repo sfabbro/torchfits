@@ -1,0 +1,5 @@
+sha256: 91fe5f991c82c3168e2f5990737cfcd879f34c425002f0e43867cfa4e96c488e
+first: """One table device move: tensors and VLA row lists, batched per column.
+last:     assert [t.device.type for t in chunk["V"]] == ["meta"] * 3
+
+found: none

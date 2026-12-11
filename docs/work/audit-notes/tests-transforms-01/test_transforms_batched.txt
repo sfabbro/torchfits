@@ -1,0 +1,5 @@
+sha256: 7e0f930890369730389775152bf9e43e4358b9888048c07af89445ac4d47edc1
+first: """Batched, device-resident transforms and robustness.
+last:                 failures.append(f"{tag}: inverse error {float(err.max()):.3g}")
+
+found: none

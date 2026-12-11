@@ -1,0 +1,5 @@
+sha256: e6c3d045669ccfd314440da7f9cf89acbabf98afe899b47bc03aff428e7646c1
+first: """``cache_layout=`` on the table datasets (decoded cache entries for tables).
+last:     assert len(rows) == len(want)
+
+found: none

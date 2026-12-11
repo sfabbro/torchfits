@@ -1,0 +1,11 @@
+path	evidence
+tests/test_compress_bzip2.py	docs/work/audit-notes/tests-compress-01/test_compress_bzip2.txt
+tests/test_compress_float_nan.py	docs/work/audit-notes/tests-compress-01/test_compress_float_nan.txt
+tests/test_compress_fpack_controls.py	docs/work/audit-notes/tests-compress-01/test_compress_fpack_controls.txt
+tests/test_compress_hcompress_bounds.py	docs/work/audit-notes/tests-compress-01/test_compress_hcompress_bounds.txt
+tests/test_compress_hcompress_noise.py	docs/work/audit-notes/tests-compress-01/test_compress_hcompress_noise.txt
+tests/test_compress_int64_rejected.py	docs/work/audit-notes/tests-compress-01/test_compress_int64_rejected.txt
+tests/test_compress_quantize_per_hdu.py	docs/work/audit-notes/tests-compress-01/test_compress_quantize_per_hdu.txt
+tests/test_compress_rice_decode_bounds.py	docs/work/audit-notes/tests-compress-01/test_compress_rice_decode_bounds.txt
+tests/test_compressed_empty_primary.py	docs/work/audit-notes/tests-compress-01/test_compressed_empty_primary.txt
+tests/test_compressed_tile_errors.py	docs/work/audit-notes/tests-compress-01/test_compressed_tile_errors.txt

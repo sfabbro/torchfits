@@ -1,0 +1,5 @@
+sha256: 76755577326b96cf0ebc265ab682cbb42ca619bdec65670ce60a29d453833e49
+first: """Batches that leave DataLoader workers through shared memory.
+last:         _same(a, b)
+
+found: none

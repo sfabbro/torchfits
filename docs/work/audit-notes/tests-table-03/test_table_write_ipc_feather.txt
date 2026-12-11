@@ -1,0 +1,5 @@
+sha256: fea4c4a90542b81c0ce951d6c710df58ec74545e033c2452f1929b4f202e8ba9
+first: """``table.write_ipc`` writes Feather V2 with the IPC writer, not write_feather.
+last:     assert out.read_bytes() == b"keep"
+
+found: none

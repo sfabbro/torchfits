@@ -1,0 +1,5 @@
+sha256: 1ff12ea1406a4af3a3fdfc7add8d8f4ba0dc0e63f66fe859a938f2fef2bcefac
+first: """Writes and HDU edits of x.fits.gz keep the file gzip-compressed.
+last:     assert torchfits.read_header(path)["OBJECT"] == "M31"
+
+found: none

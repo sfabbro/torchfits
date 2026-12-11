@@ -1,0 +1,5 @@
+sha256: fc5f73f82877befbe2bcc7c64f78930201bc185a238a0b869232aa0370c90ce8
+first: """``torch.compile`` traces the transforms without graph breaks: no host
+last:     torch.testing.assert_close(got, want, rtol=1e-5, atol=1e-5, equal_nan=True)
+
+found: none

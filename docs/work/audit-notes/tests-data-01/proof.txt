@@ -1,0 +1,88 @@
+re-run: a second run printed the same labels [0, 1, 0, 1] for hdu=['B','R'], KeywordNotFoundError for hdu=1 when B has no CLS, and [10, 11, 12, 13] for hdu=1 when B carries CLS.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -u /tmp/audit_tests_data_01_labels.py
+
+== fixture: CLS only on the primary, the test's expected list ==
+primary CLS {'CLS': 1}
+B CLS KeywordNotFoundError Keyword 'CLS' not found in HDU 1 of /tmp/tmp0mkajxnb/spec1.fits; read the header (torchfits.read_header) and use header.get(key) for an optional keyword
+hdu=['B','R'] labels [0, 1, 0, 1] batch [0, 1, 0, 1]
+hdu=1 KeywordNotFoundError Keyword 'CLS' not found in HDU 1 of /tmp/tmp0mkajxnb/spec0.fits; read the header (torchfits.read_header) and use header.get(key) for an optional keyword
+== B carries CLS 10+i, primary still i%2 ==
+primary CLS {'CLS': 1}
+B CLS {'CLS': 11}
+hdu=['B','R'] labels [0, 1, 0, 1] batch [0, 1, 0, 1]
+hdu=1 labels [10, 11, 12, 13]
+
+script:
+"""Show the multi-arm label assertion locks the primary header's CLS."""
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+BASE = "/tmp/torchfits-build/src/torchfits/cpp_src"
+
+
+def load_ext(name: str, filename: str) -> None:
+    spec = importlib.util.spec_from_file_location(name, os.path.join(BASE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    assert spec is not None and spec.loader is not None
+    spec.loader.exec_module(mod)
+
+
+load_ext("torchfits._core", "_core.cpython-312-x86_64-linux-gnu.so")
+load_ext("torchfits._C", "_C.cpython-312-x86_64-linux-gnu.so")
+
+import torch  # noqa: E402
+
+import torchfits  # noqa: E402
+from torchfits import Header, HDUList, TensorHDU  # noqa: E402
+from torchfits.data import FitsSpectrumDataset, make_loader  # noqa: E402
+
+
+def write_spectra(root: Path, *, b_cls: bool) -> list[str]:
+    paths = []
+    for i in range(4):
+        path = root / f"spec{i}.fits"
+        b_header = {"EXTNAME": "B"}
+        if b_cls:
+            b_header["CLS"] = 10 + i
+        HDUList(
+            [
+                TensorHDU(torch.empty(0), Header({"CLS": i % 2})),
+                TensorHDU(torch.arange(10.0) + i, Header(b_header)),
+                TensorHDU(torch.arange(12.0) + i, Header({"EXTNAME": "R"})),
+            ]
+        ).write(str(path), overwrite=True)
+        paths.append(str(path))
+    return paths
+
+
+def show(title: str, paths: list[str]) -> None:
+    print("==", title, "==")
+    path = paths[1]
+    print("primary CLS", torchfits.read_keys(path, ["CLS"], hdu=0))
+    try:
+        print("B CLS", torchfits.read_keys(path, ["CLS"], hdu="B"))
+    except Exception as exc:
+        print("B CLS", type(exc).__name__, str(exc).splitlines()[0])
+    named = FitsSpectrumDataset(paths, hdu=["B", "R"], label_key="CLS")
+    _arms, labels = next(iter(make_loader(named, batch_size=4, shuffle=False)))
+    print("hdu=['B','R'] labels", named.labels, "batch", labels.tolist())
+    try:
+        indexed = FitsSpectrumDataset(paths, hdu=1, label_key="CLS")
+    except Exception as exc:
+        print("hdu=1", type(exc).__name__, str(exc).splitlines()[0])
+    else:
+        print("hdu=1 labels", indexed.labels)
+
+
+root = Path(tempfile.mkdtemp())
+show("fixture: CLS only on the primary, the test's expected list", write_spectra(root, b_cls=False))
+other = root / "b"
+other.mkdir()
+show("B carries CLS 10+i, primary still i%2", write_spectra(other, b_cls=True))

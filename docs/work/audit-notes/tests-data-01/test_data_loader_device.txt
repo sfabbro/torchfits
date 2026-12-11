@@ -1,0 +1,5 @@
+sha256: 7ffdb9adcd445b7fcd1d7eec378fc381b04fb3eb8cf6168ab0a784b200b7970c
+first: """Payload/padded collation, shape buckets, seeding and device prefetch."""
+last:     assert torch.equal(fits_collate_fn(batch)["A"], torch.tensor([0.0, 1.0, 2.0, 5.0]))
+
+found: none

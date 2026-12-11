@@ -1,0 +1,5 @@
+sha256: 3585f8f9c4c1993aa5c943a7e39a877a66110854ed8f92bd0a839c2de00d868e
+first: """BSCALE/BZERO copied from a header whose storage the tensor left are dropped.
+last:         assert torch.allclose(got.float(), img, atol=1e-3)
+
+found: none

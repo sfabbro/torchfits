@@ -1,0 +1,5 @@
+sha256: cb7a447229626648e52edc1254ed07bc3a077bd98702b628cff86e2e219f2759
+first: """Lossless HCOMPRESS_1 of full-range noise compresses (poorly) instead of failing.
+last:     assert torch.equal(out, torch.from_numpy(data))
+
+found: none

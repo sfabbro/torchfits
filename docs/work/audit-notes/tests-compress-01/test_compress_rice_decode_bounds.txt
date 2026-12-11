@@ -1,0 +1,5 @@
+sha256: f456b00fac81d6b746c172dd286f90663534dce0b1c4ded9dffa891709603f5e
+first: """A corrupt RICE_1 tile is refused without reading past its buffer.
+last:         torchfits.read(str(path), hdu=1)
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 64535370b2c6f9e7b8c8bd1128cbd85ae5a6ad798f45885bc06124f1b7803458
+first: """insert_column / replace_column keep every other column exactly as stored."""
+last:     assert any("could not remove temp file" in r.message for r in caplog.records)
+
+found: none

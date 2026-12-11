@@ -1,0 +1,5 @@
+sha256: e1574e98814cb7ff1b7b366115b11e7cf511075ef7341305f0f38d52c16d0835
+first: """The native image/HDU-list writers run their CFITSIO IO without the GIL.
+last:         np.testing.assert_array_equal(torchfits.read(path, hdu=hdu).numpy(), image)
+
+found: none

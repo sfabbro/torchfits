@@ -1,0 +1,5 @@
+sha256: 60a122c3adf5a2bba47dc86e106db908ec8f2807aad1c9fa5d48c4ce0afbffd9
+first: """Column edits on a gzip-compressed table keep scaled columns intact.
+last:     assert after["N"].tolist() == [0, 1, 2]
+
+found: none

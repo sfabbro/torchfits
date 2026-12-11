@@ -1,0 +1,5 @@
+sha256: 133068159ef5a3d97e75a8bfbe4a8470f1aa0ac7293f50d2eb19fd95fbd1651d
+first: """Empty reads keep every column, typed as a non-empty read types it.
+last:         table.write(path, {"S": np.array([], dtype=object)}, overwrite=True)
+
+found: none

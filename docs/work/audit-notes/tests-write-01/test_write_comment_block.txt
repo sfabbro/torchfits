@@ -1,0 +1,5 @@
+sha256: def1869830b8dbd25a327f6527c259aa0d74c5b0ad960b56ab5455f3680aa3db
+first: """Rewrites do not accumulate copies of CFITSIO's standard COMMENT block.
+last:     assert _comments(path, 1) == ["user note"]
+
+found: none

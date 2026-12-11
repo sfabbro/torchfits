@@ -1,0 +1,5 @@
+sha256: 271036a22b5e68848db3ef463d9164ebd04a216ed47e7892ea77f7650a2cf15d
+first: """Tile compression of 64-bit integer images is refused up front.
+last:     assert not out.exists()
+
+found: none

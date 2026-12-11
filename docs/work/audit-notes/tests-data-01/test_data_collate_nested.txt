@@ -1,0 +1,5 @@
+sha256: 17032d4370fdbb7550c839fae36c03fd20c7f6668a54579a9fb94a0f735b7a3d
+first: """``fits_collate_fn`` collates nested per-arm dicts (multi-arm spectra)."""
+last:     assert all(isinstance(b["a"], torch.Tensor) for b in batches)
+
+found: test_multi_arm_spectra_collate_with_labels expects labels [0, 1, 0, 1] from FitsSpectrumDataset(hdu=["B", "R"], label_key="CLS") when those CLS values are only on the primary header; HDU B has no CLS, FitsSpectrumDataset(hdu=1) raises KeywordNotFoundError, and with B CLS [10, 11, 12, 13] the named dataset still returns [0, 1, 0, 1] while hdu=1 returns [10, 11, 12, 13].

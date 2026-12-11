@@ -1,0 +1,5 @@
+sha256: 062c8942d50ff249e28061c6820e57f414114bfa781f2c05c8fabfcb3cc3ab7f
+first: """An image header that declares more data than the file holds.
+last:     torchfits.clear_file_cache()
+
+found: none

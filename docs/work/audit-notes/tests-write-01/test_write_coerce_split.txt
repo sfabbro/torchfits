@@ -1,0 +1,5 @@
+sha256: 8731d0c2a0d7d4f567fc68d7a42c371b789c29ec052337d27d2754aeda057555
+first: """Structure tests: write/update input coercion runs before any byte is written.
+last:     assert normalized["N"].tolist() == [1, 2]
+
+found: none

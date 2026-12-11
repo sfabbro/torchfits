@@ -1,0 +1,5 @@
+sha256: 56a20260bbeb75869848a142e86e1ca8c5cdfaabd691e5e2c75bce212f34e629
+first: """Fast robust statistics: seeded subsampling, exact opt-out,
+last:         assert float((fast._last_bg - exact._last_bg).abs().amax()) < 0.1 * 10.0
+
+found: none

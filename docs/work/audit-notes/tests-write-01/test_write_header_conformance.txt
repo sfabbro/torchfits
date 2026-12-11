@@ -1,0 +1,5 @@
+sha256: 9bba5e808281c50a2da61d65b152fc243e40205a57a1965ff3191a01a05ddc72
+first: """User header cards that would make a written file wrong or non-standard.
+last:     assert got == {"a": [1.5, -2.0], "n": [1, 2], "s": ["x", "yy"]}
+
+found: none

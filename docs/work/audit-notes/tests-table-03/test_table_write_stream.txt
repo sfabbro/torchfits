@@ -1,0 +1,5 @@
+sha256: c2e5f168ffd8bc4b8700f754cf5f30e720dd051d8b294f973875e7f4b4562c0c
+first: """Incremental FITS table writes: ``table.write`` of batch streams and ``table.writer``.
+last:     assert torchfits.read_nrows(path, w.hdu) == 7
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 4e697bd19b5508c7a096a571adb9f08cecc7987b2c802d80c6b1e5f8bb7d4851
+first: """replace_hdu/delete_hdu find EXTNAMEs the way read() does.
+last:         empty.num_rows
+
+found: none

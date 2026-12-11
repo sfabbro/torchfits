@@ -1,0 +1,5 @@
+sha256: 9b13d41e3c8cf050e349c9d0dd3789f8d79d7faaf903f219142d5b200497b7e5
+first: """Learned HDU offsets must never send a read to the wrong HDU.
+last:     assert proc.stdout.strip().endswith("ok")
+
+found: none

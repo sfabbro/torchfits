@@ -1,0 +1,5 @@
+sha256: 4bd0ef880bad27a35c8dff0d488224cb35c777f1bc54ad3f49cfbb640dcdedcc
+first: """Map-style ``FitsTableDataset`` and ``FitsTableIterableDataset`` agree.
+last:         torchfits.read(numbered_table, hdu=1, row_slice=(5, 8), start_row=6)
+
+found: none

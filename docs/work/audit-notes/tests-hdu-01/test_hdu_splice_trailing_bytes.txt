@@ -1,0 +1,5 @@
+sha256: 1741da8a0efb65ebae8137e9ef2bc2746ddbd2b571207e941580b1d7fb9ee1ab
+first: """insert/replace/delete_hdu accept files with bytes after the last HDU.
+last:     assert torchfits.read(str(path), hdu=1).tolist() == torch.ones(3, 3).tolist()
+
+found: none

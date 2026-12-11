@@ -1,0 +1,5 @@
+sha256: fa814ead61cd656e0ec3806284d12e3b93e5e1072edba567ae40590bd317de78
+first: """A failed image-meta probe is cached like a successful one.
+last:     assert caches.signature_cached_get(cache, key) is None
+
+found: none

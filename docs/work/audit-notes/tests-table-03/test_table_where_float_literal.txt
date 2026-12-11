@@ -1,0 +1,5 @@
+sha256: b9af190ab9e31f40c34ca1cebbc2fa6ca758b0a9911685f246c8816db12f5eac
+first: """A float literal compared with an integer column must not be truncated.
+last:         assert out["X"].tolist() == expected, (op, literal, "multi")
+
+found: none

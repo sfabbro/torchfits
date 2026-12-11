@@ -1,0 +1,5 @@
+sha256: bbe7263436a85f76c570bf1148b67a84d19554fd101086718b7d7a21a5f64242
+first: """BIT ('X') columns whose repeat is not a multiple of 8 must read back per row.
+last:     assert via_mmap.numpy().reshape(expected.shape).tolist() == expected.tolist()
+
+found: none

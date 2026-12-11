@@ -1,0 +1,5 @@
+sha256: c84caac49e17ec81efe1d58607937f10b9dba4dba07de4561de18e09a33a3eb8
+first: """Durability of the atomic publish (TORCHFITS_FSYNC) and reclaiming the
+last:         assert bool(synced) == expected
+
+found: none

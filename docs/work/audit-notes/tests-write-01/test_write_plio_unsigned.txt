@@ -1,0 +1,5 @@
+sha256: 25a036f9745d8cbcbb42a8174743cd045255dd182ba862c06eebf5c7c2f14b75
+first: """uint16 images compress with PLIO_1.
+last:     assert not path.exists()
+
+found: none
