@@ -170,13 +170,16 @@ class TensorHDU:
         # axis is NAXIS3, so a y-band is not to_tensor()[start:stop].
         # ponytail: a spectral slab reads the whole cube, then views it.
         # An n-d subset would keep the bounded-memory path.
+        # A tile-compressed cube has NAXIS = 2 (its tile table) and
+        # ZNAXIS = 3; a 1-d vector has no rows for SubsetReader to window.
         naxis = 0
         if self._header is not None:
+            naxis_key = _image_geometry_keys(self._header)[0]
             try:
-                naxis = int(self._header.get("NAXIS", 0))
+                naxis = int(self._header.get(naxis_key, 0))
             except (TypeError, ValueError):
                 naxis = 0
-        if naxis >= 3:
+        if naxis >= 3 or naxis == 1:
             data = self.to_tensor()
             step = max(1, int(chunk_size[0])) if chunk_size else 64
             for start in range(0, int(data.shape[0]), step):

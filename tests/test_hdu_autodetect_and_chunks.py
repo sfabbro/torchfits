@@ -88,3 +88,27 @@ def test_chunks_of_a_cube_follow_the_first_axis(tmp_path):
         chunks = list(hdul[0].chunks((2, 4, 5)))
     assert [tuple(c.shape) for c in chunks] == [(2, 4, 5), (1, 4, 5)]
     assert torch.equal(torch.cat(chunks), data)
+
+
+def test_chunks_of_a_compressed_cube_follow_the_first_axis(tmp_path):
+    data = torch.arange(3 * 4 * 5, dtype=torch.int32).reshape(3, 4, 5)
+    path = str(tmp_path / "cube_rice.fits")
+    torchfits.write(path, data, compress="RICE_1")
+    with torchfits.open(path) as hdul:
+        hdu = hdul[len(hdul) - 1]
+        assert hdu.header["NAXIS"] == 2 and hdu.header["ZNAXIS"] == 3
+        chunks = list(hdu.chunks((2,)))
+    # NAXIS = 2 sent the cube to the 2-D reader: two (3, 2, 5) slabs.
+    assert [tuple(c.shape) for c in chunks] == [(2, 4, 5), (1, 4, 5)]
+    assert torch.equal(torch.cat(chunks), data)
+
+
+def test_chunks_of_a_file_backed_vector(tmp_path):
+    data = torch.arange(7, dtype=torch.float32)
+    path = str(tmp_path / "vec.fits")
+    torchfits.write(path, data)
+    with torchfits.open(path) as hdul:
+        # Raised "SubsetReader requires at least 2D image HDU".
+        chunks = list(hdul[0].chunks((3,)))
+    want = [c.tolist() for c in TensorHDU(data).chunks((3,))]
+    assert [c.tolist() for c in chunks] == want == [[0, 1, 2], [3, 4, 5], [6]]
