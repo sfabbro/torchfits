@@ -1354,4 +1354,44 @@ std::string blank_non_ascii_bytes(const std::string& input) {
 }
 
 }  // namespace detail
+
+// Declared, and documented, in fits_rw.h.
+int create_fits_file(fitsfile** fptr, const std::string& path) {
+    int status = 0;
+    *fptr = nullptr;
+    const size_t name_at = clobber_prefix_length(path);
+    const bool clobber = path.find('!') < name_at;
+    const std::string name = path.substr(name_at);
+    if (needs_literal_disk_name(name)) {
+        std::string aside;
+        struct stat st {};
+        if (clobber && ::lstat(name.c_str(), &st) == 0 && !S_ISDIR(st.st_mode)) {
+            for (unsigned n = 0; aside.empty() && n < 100; ++n) {
+                const std::string candidate =
+                    name + ".clobber-" + std::to_string(::getpid()) + "-" + std::to_string(n);
+                struct stat taken {};
+                if (::lstat(candidate.c_str(), &taken) != 0 &&
+                    ::rename(name.c_str(), candidate.c_str()) == 0) {
+                    aside = candidate;
+                }
+            }
+            if (aside.empty()) {
+                ffpmsg("could not move the existing file aside (create_fits_file)");
+                return FILE_NOT_CREATED;
+            }
+        }
+        fits_create_diskfile(fptr, name.c_str(), &status);
+        if (!aside.empty()) {
+            if (status == 0) {
+                ::unlink(aside.c_str());
+            } else {
+                ::rename(aside.c_str(), name.c_str());
+            }
+        }
+    } else {
+        fits_create_file(fptr, path.c_str(), &status);
+    }
+    return status;
+}
+
 }  // namespace torchfits
