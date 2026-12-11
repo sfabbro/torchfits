@@ -159,8 +159,22 @@ def _reader_column_name(raw: Any, index: int, seen: set[str]) -> str:
     """
     name = "" if raw is None else str(raw)
     if not name or name in seen:
-        name = _default_column_name(index)
+        name = _free_column_name(index, seen)
     seen.add(name)
+    return name
+
+
+def _free_column_name(index: int, seen: set[str]) -> str:
+    """``COL<i>``, or ``COL<i>_<k>`` when an earlier column already has it.
+
+    ``TTYPE1 = 'COL2'`` and no ``TTYPE2`` name the columns ``COL2`` and
+    ``COL2_1``; reusing ``COL2`` made every reader return one of the two.
+    """
+    base = name = _default_column_name(index)
+    k = 1
+    while name in seen:
+        name = f"{base}_{k}"
+        k += 1
     return name
 
 
@@ -192,7 +206,7 @@ def _iter_tfields_indexed(
             # every schema pass.
             label = "" if name is None else str(name)
             if not label or label in seen:
-                label = _default_column_name(i)
+                label = _free_column_name(i, seen)
             seen.add(label)
             yield (
                 i,

@@ -22,6 +22,7 @@
 #include "fits_rw.h"
 #include "table_ops.h"
 #include "table_pack.h"
+#include "column_names.h"
 
 namespace nb = nanobind;
 
@@ -172,12 +173,8 @@ std::vector<std::string> reader_column_names(fitsfile* fptr) {
         int kst = 0;
         fits_make_keyn("TTYPE", c, keyname, &kst);
         fits_read_key(fptr, TSTRING, keyname, value, nullptr, &kst);
-        std::string effective = kst == 0 ? std::string(value) : std::string();
-        if (effective.empty() || seen.count(effective) != 0) {
-            effective = "COL" + std::to_string(c);
-        }
-        seen.insert(effective);
-        names.push_back(std::move(effective));
+        names.push_back(torchfits::reader_column_name(
+            kst == 0 ? std::string(value) : std::string(), c, seen));
     }
     fits_clear_errmsg();
     return names;

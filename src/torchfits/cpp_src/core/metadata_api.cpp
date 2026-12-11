@@ -14,6 +14,7 @@
 #include <fitsio2.h>
 
 #include "security.h"
+#include "column_names.h"
 
 namespace torchfits {
 namespace core {
@@ -323,15 +324,10 @@ std::vector<std::string> table_colnames(fitsfile* fptr) {
     for (int i = 1; i <= ncols; ++i) {
         char keyname[FLEN_KEYWORD];
         std::snprintf(keyname, FLEN_KEYWORD, "TTYPE%d", i);
-        std::string name = read_tstring_card(fptr, keyname);
-        // Missing, empty or repeated TTYPE: COL<i>, as the table readers
-        // name it (fits_schema._reader_column_name).
-        if (name.empty() || seen.count(name) != 0) {
-            char fallback[FLEN_VALUE];
-            std::snprintf(fallback, FLEN_VALUE, "COL%d", i);
-            name = fallback;
-        }
-        seen.insert(name);
+        // Missing, empty or repeated TTYPE: a free COL<i> name, as the
+        // table readers name it (column_names.h).
+        std::string name =
+            torchfits::reader_column_name(read_tstring_card(fptr, keyname), i, seen);
         names.emplace_back(std::move(name));
     }
     return names;
@@ -350,15 +346,10 @@ TableInfo table_info(fitsfile* fptr) {
     for (int i = 1; i <= ncols; ++i) {
         char keyname[FLEN_KEYWORD];
         std::snprintf(keyname, FLEN_KEYWORD, "TTYPE%d", i);
-        std::string name = read_tstring_card(fptr, keyname);
-        // Missing, empty or repeated TTYPE: COL<i>, as the table readers
-        // name it (fits_schema._reader_column_name).
-        if (name.empty() || seen.count(name) != 0) {
-            char fallback[FLEN_VALUE];
-            std::snprintf(fallback, FLEN_VALUE, "COL%d", i);
-            name = fallback;
-        }
-        seen.insert(name);
+        // Missing, empty or repeated TTYPE: a free COL<i> name, as the
+        // table readers name it (column_names.h).
+        std::string name =
+            torchfits::reader_column_name(read_tstring_card(fptr, keyname), i, seen);
         info.colnames.emplace_back(std::move(name));
         std::snprintf(keyname, FLEN_KEYWORD, "TFORM%d", i);
         info.tforms.emplace_back(read_tstring_card(fptr, keyname));

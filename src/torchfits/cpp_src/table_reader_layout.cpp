@@ -16,6 +16,7 @@
 #include "checked_arithmetic.h"
 #include "fits_detail.h"
 #include "security.h"
+#include "column_names.h"
 
 namespace torchfits {
 
@@ -220,14 +221,12 @@ void TableReader::analyze_table() {
         snprintf(keyname, FLEN_KEYWORD, "TTYPE%d", i);
         fits_read_key(fptr_, TSTRING, keyname, ttype, nullptr, &col_status);
 
-        if (col_status != 0 || ttype[0] == '\0' || seen_names.count(ttype) != 0) {
-            // TTYPE is optional: a column without one (or with an empty
-            // or repeated one) is named COL<i>, as
-            // fits_schema._reader_column_name.
-            col_status = 0; // Reset status
-            snprintf(ttype, FLEN_VALUE, "COL%d", i);
-        }
-        seen_names.insert(ttype);
+        // TTYPE is optional: a column without one (or with an empty or
+        // repeated one) gets a COL<i> name no other column has.
+        const std::string name = reader_column_name(
+            col_status == 0 ? std::string(ttype) : std::string(), i, seen_names);
+        col_status = 0; // Reset status
+        snprintf(ttype, FLEN_VALUE, "%s", name.c_str());
 
         snprintf(keyname, FLEN_KEYWORD, "TFORM%d", i);
         fits_read_key(fptr_, TSTRING, keyname, tform, nullptr, &col_status);
