@@ -1574,7 +1574,9 @@ class FitsCutoutDataset(Dataset[Any]):
                     f"cutout origin must be non-negative; got ({x1}, {y1}) "
                     f"for {path!r} hdu={hdu!r}"
                 )
-            if x2 <= x1 or y2 <= y1:
+            # The read truncates each bound to an int: a window of 0.9
+            # pixels selects none.
+            if int(x2) <= int(x1) or int(y2) <= int(y1):
                 raise ValueError(
                     f"cutout {path!r} hdu={hdu!r} selects no pixels: "
                     f"({x1}, {y1}) -> ({x2}, {y2}); a half-open window needs "
