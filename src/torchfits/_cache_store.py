@@ -1725,13 +1725,25 @@ def entry_is_complete_for(source: Source, entry: Path) -> bool:
     return True
 
 
-def _same_mtime(entry_ns: int, source_ns: int) -> bool:
-    """*entry_ns* is *source_ns* as the entry's filesystem stored it: some
-    keep microseconds or whole seconds and truncate the rest."""
+def _same_mtime(entry: os.stat_result, source_ns: int) -> bool:
+    """*entry*'s mtime is *source_ns* as the entry's filesystem stored it.
+
+    Exact, unless that filesystem keeps only microseconds or whole seconds:
+    then the stamp is the source's mtime truncated to that unit. Whether it
+    does shows in the entry's atime, which :func:`stamp_mtime` takes from
+    the clock and the filesystem truncates alike. Where it keeps finer
+    times, a whole-second stamp is another version: the source was
+    rewritten within that second.
+    """
+    entry_ns = entry.st_mtime_ns
     if entry_ns == source_ns:
         return True
     for unit in (1_000, 1_000_000_000):
-        if entry_ns % unit == 0 and entry_ns == source_ns - source_ns % unit:
+        if (
+            entry.st_atime_ns % unit == 0
+            and entry_ns % unit == 0
+            and entry_ns == source_ns - source_ns % unit
+        ):
             return True
     return False
 
@@ -1749,7 +1761,7 @@ def file_entry_is_current(path: str, entry: Path | str) -> bool:
         src = os.stat(path)
     except OSError:
         return True
-    return st.st_size == src.st_size and _same_mtime(st.st_mtime_ns, src.st_mtime_ns)
+    return st.st_size == src.st_size and _same_mtime(st, src.st_mtime_ns)
 
 
 def fill_small_file(
@@ -1790,9 +1802,7 @@ def fill_small_file(
         except FileNotFoundError:
             have = None
         if have is not None:
-            if have.st_size == st.st_size and _same_mtime(
-                have.st_mtime_ns, st.st_mtime_ns
-            ):
+            if have.st_size == st.st_size and _same_mtime(have, st.st_mtime_ns):
                 return False
             return None  # stale: replaced (with its sidecar) under the lock
         data = _posix.pread(fd, st.st_size + 1, 0)

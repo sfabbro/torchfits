@@ -148,17 +148,41 @@ def test_a_stale_filesystem_copy_is_replaced_with_its_sidecar(tmp_path, caches):
 @pytest.mark.parametrize("unit", [1_000, 1_000_000_000])
 def test_a_copy_on_a_coarser_clock_is_still_current(tmp_path, unit):
     """Filesystems that keep microseconds or whole seconds truncate the
-    stamped mtime: the copy still matches its source."""
+    stamped mtime (and every other time): the copy still matches its
+    source."""
     src = tmp_path / "src.fits"
     src.write_bytes(b"x" * 2880)
     os.utime(src, ns=(1, 1_234_567_891_234_567_891))
     entry = tmp_path / "entry.fits"
     entry.write_bytes(b"x" * 2880)
     mtime = src.stat().st_mtime_ns
-    os.utime(entry, ns=(1, mtime - mtime % unit))
+    coarse_atime = 1_700_000_000 * 1_000_000_000
+    os.utime(entry, ns=(coarse_atime, mtime - mtime % unit))
     assert store.file_entry_is_current(str(src), entry)
-    os.utime(entry, ns=(1, mtime - mtime % unit - unit))
+    os.utime(entry, ns=(coarse_atime, mtime - mtime % unit - unit))
     assert not store.file_entry_is_current(str(src), entry)
+
+
+def test_a_whole_second_stamp_on_a_fine_clock_is_not_a_later_rewrite(tmp_path, caches):
+    """A source at a whole second is staged; it becomes ones 0.5 s later
+    (same size). stage() was a hit (cached sum 0, source sum 64): on a
+    filesystem that keeps nanoseconds the truncated match does not apply."""
+    src = tmp_path / "project" / "img.fits"
+    src.parent.mkdir()
+    torchfits.write(str(src), torch.zeros(8, 8), overwrite=True)
+    second = 1_700_000_000 * 1_000_000_000
+    os.utime(src, ns=(second, second))
+    out = tmp_path / "nvme"
+    first = torchfits.stage(str(src), to=out)
+    entry = Path(first.paths[0])
+    if entry.stat().st_atime_ns % 1_000_000_000 == 0:
+        pytest.skip("the cache filesystem keeps whole seconds only")
+    assert entry.stat().st_mtime_ns == second
+    torchfits.write(str(src), torch.ones(8, 8), overwrite=True)
+    os.utime(src, ns=(second, second + 500_000_000))
+    again = torchfits.stage(str(src), to=out)
+    assert again.fetched == [str(src)]
+    assert float(torchfits.read(again.paths[0]).sum()) == 64.0
 
 
 def test_filesystem_sources_skip_the_shared_tier(tmp_path, monkeypatch):
