@@ -148,8 +148,10 @@ UNSET_SIGNATURE: Any = object()
 def path_signature(path: str) -> Any:
     """Return a compact file identity for stale-cache detection.
 
-    A network URL gets a fresh object on every call, which never compares
-    equal, so its entries are never served.
+    ``(size, mtime_ns, ino, ctime_ns)``: ctime moves on every write, so an
+    in-place rewrite that keeps the size and restores the mtime is still a
+    new file. A network URL gets a fresh object on every call, which never
+    compares equal, so its entries are never served.
     """
     target = _stat_target(path)
     if target is None:
@@ -158,8 +160,12 @@ def path_signature(path: str) -> Any:
         st = os.stat(target)
     except (OSError, ValueError):  # ValueError: embedded NUL in the path
         return None
-    mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000))
-    return (int(st.st_size), int(mtime_ns), int(st.st_ino))
+    return (
+        int(st.st_size),
+        int(st.st_mtime_ns),
+        int(st.st_ino),
+        int(st.st_ctime_ns),
+    )
 
 
 def path_version(path: str) -> Any:

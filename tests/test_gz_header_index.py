@@ -11,6 +11,8 @@ from __future__ import annotations
 import gzip
 import os
 import shutil
+import struct
+import zlib
 
 import numpy as np
 import pytest
@@ -94,6 +96,50 @@ def test_changed_file_is_never_served_stale(gz_mef, tmp_path):
         shutil.copyfileobj(s, o)
     assert torchfits.read_num_hdus(gz_mef) == 2
     assert len(torchfits.open(gz_mef)) == 2
+
+
+def _gz_member(data: bytes, comment: bytes = b"") -> bytes:
+    """One gzip member; *comment* (FCOMMENT) only pads its size."""
+    head = b"\x1f\x8b\x08" + (b"\x10" if comment else b"\0") + b"\0" * 4 + b"\0\xff"
+    if comment:
+        head += comment + b"\0"
+    deflate = zlib.compressobj(1, zlib.DEFLATED, -15)
+    body = deflate.compress(data) + deflate.flush()
+    return head + body + struct.pack("<II", zlib.crc32(data), len(data))
+
+
+def test_same_size_rewrite_with_mtime_restored_is_not_served_stale(tmp_path):
+    """A cached 3-HDU ``.fits.gz`` rewritten in place by a same-size 1-HDU
+    gzip with its mtime restored still answered 3 HDUs."""
+    three, one = tmp_path / "three.fits", tmp_path / "one.fits"
+    hdus = [
+        TensorHDU(torch.zeros(1)),
+        TensorHDU(torch.ones(3)),
+        TensorHDU(torch.ones(2)),
+    ]
+    torchfits.write(str(three), HDUList(hdus))
+    torchfits.write(str(one), torch.zeros(1))
+    old = _gz_member(three.read_bytes())
+    new = _gz_member(one.read_bytes())
+    new = _gz_member(one.read_bytes(), b"x" * (len(old) - len(new) - 1))
+    assert len(new) == len(old)
+    gz = tmp_path / "swap.fits.gz"
+    gz.write_bytes(old)
+    path = str(gz)
+    gz_index.invalidate(None)
+    assert torchfits.read_num_hdus(path) == 3
+    st = os.stat(path)
+    with open(path, "r+b") as handle:  # in place: same inode
+        handle.write(new)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    now = os.stat(path)
+    assert (now.st_size, now.st_mtime_ns, now.st_ino) == (
+        st.st_size,
+        st.st_mtime_ns,
+        st.st_ino,
+    )
+    assert torchfits.read_num_hdus(path) == 1
+    gz_index.invalidate(None)
 
 
 def test_insert_hdu_on_gz_sees_new_layout(gz_mef):

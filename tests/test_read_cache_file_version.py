@@ -99,6 +99,33 @@ def test_same_size_inplace_rewrite_inside_window_is_read_as_new_file(
     assert "OK" in out
 
 
+def test_header_rewritten_with_size_and_mtime_kept_is_read_again(tmp_path) -> None:
+    """read_header kept returning OBJECT 'AAA' after the card was rewritten
+    in place to 'BBB' with the size, mtime and inode unchanged (only the
+    ctime moved)."""
+    import torch
+
+    import torchfits
+
+    path = tmp_path / "stale-header.fits"
+    torchfits.write(path, torch.ones(2, 2), header={"OBJECT": "AAA"}, overwrite=True)
+    assert torchfits.read_header(str(path), 0)["OBJECT"] == "AAA"
+    st = path.stat()
+    raw = bytearray(path.read_bytes())
+    at = raw.find(b"OBJECT")
+    raw[at : at + 80] = raw[at : at + 80].replace(b"AAA", b"BBB")
+    with open(path, "r+b") as handle:
+        handle.write(raw)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    now = path.stat()
+    assert (now.st_size, now.st_mtime_ns, now.st_ino) == (
+        st.st_size,
+        st.st_mtime_ns,
+        st.st_ino,
+    )
+    assert torchfits.read_header(str(path), 0)["OBJECT"] == "BBB"
+
+
 def test_extname_swap_inside_window_is_not_cached_under_new_version(tmp_path) -> None:
     script = """
     p, scratch = sys.argv[1], sys.argv[2]
