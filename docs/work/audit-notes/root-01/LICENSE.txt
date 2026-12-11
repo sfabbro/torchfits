@@ -1,0 +1,5 @@
+sha256: 7683ec90e7c8594ef767b3f2854944fa8372760bd3bfa5431e2fefa837f91aef
+first: MIT License
+last: SOFTWARE.
+
+found: none

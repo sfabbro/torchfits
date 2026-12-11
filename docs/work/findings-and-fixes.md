@@ -304,6 +304,8 @@ Match status codes as tokens. `_map_error(RuntimeError('read failed at offset 40
 
 After `VOSPACE_CERTFILE` changes from `old-cert` to `new-cert`, `_client()` must use the new cert. It returns the same client, still on `old-cert`. `VosSource.read_range(100, 10)` returns `b'AA'` for `bytes=100-109`. A short body must raise. `stat()` on a node whose length is `'-1'` returns `SourceVersion(size=-1, tag='abc')`. A negative length is not a size.
 
+`root-01` was read and has no defect. The repo configs name paths and commands that exist.
+
 ## What this list does not cover
 
 The remaining test slices, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.

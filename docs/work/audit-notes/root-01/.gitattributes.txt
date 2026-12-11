@@ -1,0 +1,5 @@
+sha256: d941637a07ddccd356680bcf6c06ae0449a6fad43123ca47c4ebcc05a654d70f
+first: # SCM syntax highlighting & preventing 3-way merges
+last: extern/** text eol=lf
+
+found: none

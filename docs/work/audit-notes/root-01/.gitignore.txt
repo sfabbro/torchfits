@@ -1,0 +1,5 @@
+sha256: 9f2645b32bb858e872ad2f0f0a4f29af788eea0fedabbce212cc9330b952dd7c
+first: # Python
+last: .cursor/
+
+found: none

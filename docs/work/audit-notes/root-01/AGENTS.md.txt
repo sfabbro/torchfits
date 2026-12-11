@@ -1,0 +1,5 @@
+sha256: c58bca5b77c26305e623db4c7c728bbb28916753c9b3d32f164e90fd883ff1da
+first: # Agent guidance (torchfits)
+last:   resources, headless behavior, and port forwarding.
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 349797995c383b333f699c1dc75e2e621af455408c9e8f0c354eac6aed9c967f
+first: repos:
+last:       - id: ruff-format
+
+found: none
