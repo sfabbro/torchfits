@@ -480,10 +480,11 @@ def _parse_fits_number(text: str) -> "float | int | None":
 
     Accepts Fortran-style D exponents (``1D5``), which legacy headers use and
     Python's float() rejects. Rejects Python-only spellings that are not FITS
-    numbers (underscore separators such as ``1_0``).
+    numbers (underscore separators such as ``1_0``, ``inf``, ``nan``): only
+    the characters the C++ ``parse_fits_number`` accepts may appear.
     """
     cleaned = text.strip()
-    if "_" in cleaned or not cleaned:
+    if not cleaned or cleaned.strip("0123456789+-.EeDd"):
         return None
     try:
         if "." in cleaned or "e" in cleaned or "E" in cleaned:
