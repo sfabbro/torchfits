@@ -76,9 +76,8 @@ TORCHFITS_CORE_API std::vector<KeyValue> read_keywords(
 
 // num_hdus, then the truncation check: fits_get_num_hdus stops silently at the
 // first unparsable HDU, so a file truncated mid-header under-reports its
-// inventory. `start_hdu` is the handle's absolute first HDU (1, or N for
-// extended-syntax paths).
-TORCHFITS_CORE_API int checked_num_hdus(fitsfile* fptr, int start_hdu);
+// inventory. The count is the whole file's, also through an HDU selector.
+TORCHFITS_CORE_API int checked_num_hdus(fitsfile* fptr);
 
 // --------------------------------------------------------------------------
 // Path-level entry points (open / query / close, via SharedReadMeta).

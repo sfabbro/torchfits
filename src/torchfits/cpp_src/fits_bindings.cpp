@@ -521,12 +521,7 @@ int checked_num_hdus(FITSFile& file) {
     // metadata module and the tensor extension apply the same rule.
     // Under the handle lock: the walk moves CFITSIO's current HDU, which a
     // concurrent read on the same handle would otherwise race with.
-    return file.with_open_fptr([&](fitsfile* fptr) {
-        // fits_get_num_hdus() counts the whole file, even through an HDU
-        // selector ("f.fits[1]"), so its last HDU is reached from HDU 1 (as
-        // in core::num_hdus_path), not from the selector's start HDU.
-        return core::checked_num_hdus(fptr, 1);
-    });
+    return file.with_open_fptr([&](fitsfile* fptr) { return core::checked_num_hdus(fptr); });
 }
 }  // namespace
 

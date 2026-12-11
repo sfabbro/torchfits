@@ -404,7 +404,7 @@ std::vector<KeyValue> read_keywords(
     return out;
 }
 
-int checked_num_hdus(fitsfile* fptr, int start_hdu) {
+int checked_num_hdus(fitsfile* fptr) {
     int status = 0;
     int num_hdus = 0;
     fits_get_num_hdus(fptr, &num_hdus, &status);
@@ -437,8 +437,11 @@ int checked_num_hdus(fitsfile* fptr, int start_hdu) {
         return num_hdus;
     }
 
+    // fits_get_num_hdus() counts the whole file, even through an HDU selector
+    // ("f.fits[1]"), so the last HDU is num_hdus whatever HDU the handle
+    // opened on.
     int mstatus = 0;
-    fits_movabs_hdu(fptr, start_hdu + num_hdus - 1, nullptr, &mstatus);
+    fits_movabs_hdu(fptr, num_hdus, nullptr, &mstatus);
     if (mstatus != 0) {
         return num_hdus;
     }
@@ -512,14 +515,8 @@ int num_hdus_path(const std::string& path) {
         std::shared_lock<std::shared_mutex> lock(meta->mutex);
         if (meta->num_hdus >= 0) return meta->num_hdus;
     }
-    const int num_hdus = with_open(path, [](fitsfile* fptr) {
-        // checked_num_hdus() seeks to `start_hdu + num_hdus - 1` to find the
-        // last HDU's byte extent, and fits_get_num_hdus() is absolute, so the
-        // last HDU of the *file* is num_hdus and 1 is the argument that lands
-        // on it. Passing the filter's start_hdu here instead would seek past
-        // the last HDU and silently skip the truncation check.
-        return checked_num_hdus(fptr, 1);
-    }, &opened);
+    const int num_hdus =
+        with_open(path, [](fitsfile* fptr) { return checked_num_hdus(fptr); }, &opened);
     publish_if_current(meta, opened, [&](d::SharedReadMeta& m) { m.num_hdus = num_hdus; });
     return num_hdus;
 }
@@ -731,7 +728,7 @@ int FitsReader::num_hdus() {
             if (fits_movabs_hdu(fptr, target, nullptr, &status) != 0) *cache = -1;
         }
     } restore{fptr_, restore_to, &current_hdu_};
-    return core::checked_num_hdus(fptr_, start_hdu_);
+    return core::checked_num_hdus(fptr_);
 }
 
 // Every accessor below takes io_mutex_ for the *whole* move-then-read, not just
