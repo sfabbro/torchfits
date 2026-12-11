@@ -111,3 +111,12 @@ def test_a_real_read_error_is_caught_by_the_base(tmp_path):
     bad.write_bytes(b"not a fits file" * 300)
     with pytest.raises(torchfits.TorchFitsError):
         torchfits.read(str(bad))
+
+
+@pytest.mark.parametrize(
+    "cls", [torchfits.FITSFormatError, _errors.UnsupportedURLSchemeError]
+)
+def test_errno_first_arguments_keep_the_message(cls) -> None:
+    # str() was args[0], the errno: "2". OSError(2, msg) keeps msg.
+    assert str(cls(2, "the disk is full")) == "the disk is full"
+    assert str(cls("a sentence")) == "a sentence"
