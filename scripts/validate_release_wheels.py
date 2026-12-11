@@ -41,7 +41,9 @@ LIBTORCH_NAMES = (
     b"libtorch_cpu",
     b"libtorch_python",
     b"libtorch_cuda",
+    b"libtorch_global_deps",
     b"libc10.",
+    b"libc10d",
     b"libc10_cuda",
 )
 
@@ -57,15 +59,24 @@ def _field(message, name: str) -> str | None:
     return value.strip() if value is not None else None
 
 
-def _torch_requirement(message) -> str | None:
+def _torch_requirements(message) -> list[tuple[str, str | None]]:
+    """Every ``Requires-Dist`` on torch as ``(specifier, marker or None)``."""
+    found: list[tuple[str, str | None]] = []
     for requirement in message.get_all("Requires-Dist", []):
-        compact = requirement.replace(" ", "")
+        spec, _, marker = requirement.partition(";")
+        compact = spec.replace(" ", "")
         match = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(.*)$", compact)
         if match is not None:
             name = re.sub(r"[-_.]+", "-", match.group(1)).lower()
-            if name == "torch" and ";" not in compact:
-                return match.group(2)
-    return None
+            if name == "torch":
+                found.append((match.group(2), marker.strip() or None))
+    return found
+
+
+def _torch_requirement(message) -> str | None:
+    """The unmarked torch specifiers, comma-joined (None when there are none)."""
+    unmarked = [spec for spec, marker in _torch_requirements(message) if not marker]
+    return ",".join(unmarked) if unmarked else None
 
 
 def _cell(python: str, abi: str, platform: str) -> tuple[str, str, str, str] | None:
@@ -155,6 +166,8 @@ def validate(
             wheel_metadata = Parser().parsestr(
                 archive.read(wheel_names[0]).decode("utf-8")
             )
+        if _field(metadata, "Name") != "torchfits":
+            problems.append(f"{wheel.name}: METADATA Name is not torchfits")
         if _field(metadata, "Version") != version:
             problems.append(f"{wheel.name}: METADATA Version is not {version}")
         if _field(metadata, "Requires-Python") != ">=3.11":
@@ -165,6 +178,14 @@ def validate(
                 f"{wheel.name}: torch requirement is {torch_spec!r}, not "
                 f"{want_torch} with no upper bound"
             )
+        # A marked line may only raise the floor (macOS 3.15 needs a newer
+        # torch); a pin or an upper bound there caps torch the same way.
+        for spec, marker in _torch_requirements(metadata):
+            if marker and not all(c.startswith(">=") for c in spec.split(",")):
+                problems.append(
+                    f"{wheel.name}: torch requirement {spec!r} ({marker}) "
+                    "pins or caps torch"
+                )
         expected_tags = {
             f"{python}-{abi}-{platform_tag}" for platform_tag in platform.split(".")
         }

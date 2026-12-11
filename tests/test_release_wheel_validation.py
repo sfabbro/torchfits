@@ -30,6 +30,8 @@ def _wheel(
     abi: str | None = None,
     torch: str = "torch>=2.12",
     members: dict[str, bytes] | None = None,
+    extra_requires: tuple[str, ...] = (),
+    dist_name: str = "torchfits",
 ) -> Path:
     abi = abi or ("abi3" if python != "cp311" else python)
     name = f"torchfits-{version}-{python}-{abi}-{platform}.whl"
@@ -37,11 +39,11 @@ def _wheel(
     dist_info = f"torchfits-{version}.dist-info"
     metadata = (
         "Metadata-Version: 2.4\n"
-        "Name: torchfits\n"
+        f"Name: {dist_name}\n"
         f"Version: {version}\n"
         "Requires-Python: >=3.11\n"
         f"Requires-Dist: {torch}\n"
-    )
+    ) + "".join(f"Requires-Dist: {line}\n" for line in extra_requires)
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr(f"{dist_info}/METADATA", metadata)
         tags = "".join(
@@ -116,7 +118,14 @@ def test_release_matrix_rejects_version_specific_wheel_above_cp311(
 
 
 @pytest.mark.parametrize(
-    "needed", [b"libtorch_python.so", b"@rpath/libc10.dylib", b"libtorch_cpu.so"]
+    "needed",
+    [
+        b"libtorch_python.so",
+        b"@rpath/libc10.dylib",
+        b"libtorch_cpu.so",
+        b"libtorch_global_deps.so",
+        b"libc10d.so",
+    ],
 )
 def test_release_matrix_rejects_libtorch_linkage(tmp_path: Path, needed: bytes) -> None:
     _matrix(
@@ -140,6 +149,37 @@ def test_release_matrix_accepts_torchfits_core_library(tmp_path: Path) -> None:
     )
     _, problems = release_wheels.validate(tmp_path, "1.4.0rc2")
     assert problems == []
+
+
+@pytest.mark.parametrize(
+    "second",
+    ["torch<2.16", "torch==2.12.0", 'torch<2.16; python_version >= "3.11"'],
+)
+def test_release_matrix_rejects_a_second_torch_pin_or_cap(
+    tmp_path: Path, second: str
+) -> None:
+    """Only the first unmarked torch line was read, so a second cap passed."""
+    _matrix(tmp_path, extra_requires=(second,))
+    _, problems = release_wheels.validate(tmp_path, "1.4.0rc2")
+    assert len([item for item in problems if "torch requirement" in item]) == 6
+
+
+def test_release_matrix_accepts_a_marked_higher_floor(tmp_path: Path) -> None:
+    """pyproject.toml raises the floor on macOS 3.15 with a marked `>=` line."""
+    _matrix(
+        tmp_path,
+        extra_requires=(
+            'torch>=2.15; sys_platform == "darwin" and python_version >= "3.15"',
+        ),
+    )
+    _, problems = release_wheels.validate(tmp_path, "1.4.0rc2")
+    assert problems == []
+
+
+def test_release_matrix_rejects_wrong_distribution_name(tmp_path: Path) -> None:
+    _matrix(tmp_path, dist_name="not-torchfits")
+    _, problems = release_wheels.validate(tmp_path, "1.4.0rc2")
+    assert len([item for item in problems if "METADATA Name" in item]) == 6
 
 
 def test_manifest_rejects_changed_wheel(tmp_path: Path) -> None:
