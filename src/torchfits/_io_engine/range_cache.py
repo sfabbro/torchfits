@@ -445,7 +445,9 @@ class RangeEntry:
         self.stat: SourceStat | None = None
         self.data_path: Path | None = None
         self.ranges: list[Range] = []
-        self._validated_at = 0.0
+        # When this process last validated the entry (monotonic seconds);
+        # None: never (a monotonic 0 is the machine's boot, not "long ago").
+        self._validated_at: float | None = None
         # An open-ended response positioned at an offset (see open()).
         self._stream: tuple[Any, int] | None = None
         # Fetched but not yet written (ensure(defer=True)): (offset, bytes).
@@ -703,7 +705,10 @@ class RangeEntry:
                     fresh = _offline() or (
                         ttl > 0
                         and (
-                            time.monotonic() - self._validated_at < ttl
+                            (
+                                self._validated_at is not None
+                                and time.monotonic() - self._validated_at < ttl
+                            )
                             or time.time() - float(raw.get("validated", 0)) < ttl
                         )
                     )
@@ -807,7 +812,7 @@ class RangeEntry:
             self.stat = None
             self.data_path = None
             self.ranges = []
-            self._validated_at = 0.0
+            self._validated_at = None
             self._checked_at = float("-inf")
             self.generation += 1
 
