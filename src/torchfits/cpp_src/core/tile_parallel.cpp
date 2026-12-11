@@ -1240,6 +1240,9 @@ bool read_scaled_image_pieces(fitsfile* fptr, int fd, LONGLONG data_offset, int 
     const double scale = image->tscale;
     const double zero = image->tzero;
     const LONGLONG tnull = image->tnull;
+    // The image column starts after PCOUNT parameters (tbcol bytes), as
+    // ffgcle reads it: those bytes are not pixels.
+    const LONGLONG pixels_offset = data_offset + image->tbcol;
     int nullcheck = 1;
     if (tnull == 1234554321 /* NULL_UNDEFINED */) {
         nullcheck = 0;
@@ -1262,7 +1265,7 @@ bool read_scaled_image_pieces(fitsfile* fptr, int fd, LONGLONG data_offset, int 
             const long n = static_cast<long>(std::min(kPiecePixels, nelements - first));
             unsigned char* dst = raw.data();
             size_t left = static_cast<size_t>(n) * in_size;
-            off_t at = static_cast<off_t>(data_offset + first * static_cast<LONGLONG>(in_size));
+            off_t at = static_cast<off_t>(pixels_offset + first * static_cast<LONGLONG>(in_size));
             while (left > 0) {
                 const ssize_t got = ::pread(fd, dst, left, at);
                 if (got < 0 && errno == EINTR) continue;
