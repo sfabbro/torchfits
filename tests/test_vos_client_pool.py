@@ -41,6 +41,7 @@ def fake_vos(monkeypatch, tmp_path):
     module.Client = _Client  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "vos", module)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("VOSPACE_CERTFILE", raising=False)
     monkeypatch.setattr(vos_source, "_idle", [])
     monkeypatch.setattr(vos_source, "_idle_key", None)
     _Client.made = []
@@ -86,6 +87,25 @@ def test_a_renewed_certificate_gets_new_clients(fake_vos, tmp_path):
     cert.write_text("renewed proxy")
     _fetch(tmp_path, "c")
     assert len(_Client.made) == 2
+
+
+def test_a_changed_vospace_certfile_gets_new_clients(fake_vos, tmp_path, monkeypatch):
+    """After VOSPACE_CERTFILE's certificate changed from old-cert to
+    new-cert, _client() returned the same client, still on old-cert."""
+    cert = tmp_path / "cert.pem"
+    cert.write_text("old-cert")
+    monkeypatch.setenv("VOSPACE_CERTFILE", str(cert))
+    _fetch(tmp_path, "a")
+    _fetch(tmp_path, "b")
+    assert len(_Client.made) == 1
+    cert.write_text("new-cert, renewed")
+    _fetch(tmp_path, "c")
+    assert len(_Client.made) == 2
+    other = tmp_path / "other.pem"
+    other.write_text("another-cert")
+    monkeypatch.setenv("VOSPACE_CERTFILE", str(other))
+    _fetch(tmp_path, "d")
+    assert len(_Client.made) == 3
 
 
 def test_a_client_whose_transfer_failed_is_dropped(fake_vos, tmp_path, monkeypatch):

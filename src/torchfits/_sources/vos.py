@@ -43,7 +43,7 @@ def _vos_module() -> Any:
 #: What a ``vos.Client()`` authenticates and connects with: the process, the
 #: environment it reads, and the proxy certificate's stamp (``cadc-get-cert``
 #: renews it in place); with the client class, these key the idle pool.
-_ENV = ("HOME", "VOSPACE_WEBSERVICE", "LOCAL_VOSPACE_WEBSERVICE")
+_ENV = ("HOME", "VOSPACE_CERTFILE", "VOSPACE_WEBSERVICE", "LOCAL_VOSPACE_WEBSERVICE")
 #: Idle clients kept per process (one per concurrent transfer is reused).
 _MAX_IDLE = 64
 
@@ -54,9 +54,13 @@ _idle_lock = threading.Lock()
 
 def _client_key(client_class: Any) -> tuple[Any, ...]:
     env = env_snapshot(_ENV)
-    home = os.environ.get("HOME") or ""
+    # The certificate the client reads: VOSPACE_CERTFILE, else the proxy
+    # cadc-get-cert writes under HOME.
+    path = os.environ.get("VOSPACE_CERTFILE") or os.path.join(
+        os.environ.get("HOME") or "", ".ssl", "cadcproxy.pem"
+    )
     try:
-        st = os.stat(os.path.join(home, ".ssl", "cadcproxy.pem"))
+        st = os.stat(path)
         cert: tuple[int, int, int] | None = (st.st_ino, st.st_size, st.st_mtime_ns)
     except OSError:
         cert = None
