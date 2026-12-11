@@ -63,7 +63,9 @@ def cfitsio_card(line: str) -> str:
     card = ctypes.create_string_buffer(81)
     kind = ctypes.c_int()
     status = ctypes.c_int(0)
-    rc = lib.ffgthd(line.encode("ascii"), card, ctypes.byref(kind), ctypes.byref(status))
+    rc = lib.ffgthd(
+        line.encode("ascii"), card, ctypes.byref(kind), ctypes.byref(status)
+    )
     if rc > 0 or status.value > 0:
         raise RuntimeError(f"ffgthd {line!r} rc={rc} status={status.value}")
     return card.value.decode("ascii").rstrip("\0").rstrip()
@@ -84,9 +86,7 @@ def torchfits_cards(root: Path) -> list[str]:
     raw = image.read_bytes()[:2880].decode("ascii")
     cards = [raw[i : i + 80] for i in range(0, 2880, 80)]
     commentary = [
-        card.rstrip()
-        for card in cards
-        if card[:8] in ("COMMENT ", "HISTORY ", " " * 8)
+        card.rstrip() for card in cards if card[:8] in ("COMMENT ", "HISTORY ", " " * 8)
     ]
     return [card for card in commentary if card][-4:]
 
