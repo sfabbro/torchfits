@@ -1,0 +1,21 @@
+Localization is a local stand-in (remote.fits filled with nines). The run does not open a socket.
+
+re-run: the same script printed sums 144 then 16 then 16, row_slice sums of 120 for auto and none, FileNotFoundError for file://localhost, and IsADirectoryError for FILE://.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python /tmp/audit-src-facade-05.py
+
+output:
+root /tmp/tmpr8o5j6lj
+row_slice
+explicit ValueError row_slice= selects table rows; HDU 0 of /tmp/tmpr8o5j6lj/img.fits is IMAGE
+auto shape (4, 4) sum 120.0
+none shape (4, 4) sum 120.0
+auto_empty shape (4, 4) sum 120.0
+vault_replay
+localize_calls [('vault:img.fits', 0)]
+sums 144.0 16.0 16.0
+stage_file_url
+real_dir_exists True
+file_scheme n 1 bytes 5760
+localhost FileNotFoundError [Errno 2] No such file or directory: '/tmp/tmpr8o5j6lj/localhost/tmp/tmpr8o5j6lj/dir'
+FILE IsADirectoryError [Errno 21] Is a directory

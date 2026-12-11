@@ -1,0 +1,5 @@
+sha256: 7919e487f830dcb8568865f7fc48783dc5b87dd741b3b49c4943d0b15b9886d4
+first: """Public table-predicate parsing and evaluation helpers."""
+last: ]
+
+found: none
