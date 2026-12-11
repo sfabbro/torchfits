@@ -387,3 +387,17 @@ def test_arith_hard_link_alias_refused(tmp_path):
     assert result.returncode == 2, result.stderr
     assert REFUSAL in result.stderr
     assert img.read_bytes() == before
+
+
+def test_setkey_hard_link_output_refused(tmp_path):
+    img = tmp_path / "hl_in.fits"
+    torchfits.write(str(img), torch.zeros(2, 2), overwrite=True)
+    alias = tmp_path / "hl_out.fits"
+    _hardlink_or_skip(img, alias)
+    before = img.read_bytes()
+    result = _run_cli(
+        "setkey", str(img), "-o", str(alias), "-k", "LINKED", "--value", "yes"
+    )
+    assert result.returncode == 2, result.stderr
+    assert REFUSAL in result.stderr
+    assert img.read_bytes() == before
