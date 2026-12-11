@@ -415,7 +415,12 @@ def _rows_of_slice(path: Any, hdu: Any, row_slice: Any) -> tuple[int, int]:
         raise ValueError("row_slice= selects the rows of one table HDU, not a list")
     start_row, num_rows = _normalize_row_slice(row_slice)
     if hdu is None or (isinstance(hdu, str) and hdu.strip().lower() == "auto"):
-        return start_row, num_rows
+        from ._io_engine.paths import is_remote_read_url
+
+        if not isinstance(path, str) or is_remote_read_url(path):
+            return start_row, num_rows  # the partial read resolves the HDU
+        # The HDU the read will autodetect: an image is refused here too.
+        hdu = _autodetect_hdu_impl(path)
     kind = str(read_hdu_type(path, hdu))
     if "TABLE" not in kind.upper():
         raise ValueError(

@@ -330,6 +330,26 @@ def test_read_row_slice_clips_like_table_read_and_refuses_images(tmp_path):
         torchfits.read(path, hdu=[1, 1], row_slice=(0, 2))
 
 
+@pytest.mark.parametrize(
+    "hdu,row_slice",
+    [("auto", slice(0, 1)), (None, slice(1, 3)), ("auto", slice(5, 5))],
+)
+def test_read_row_slice_refuses_an_autodetected_image(tmp_path, hdu, row_slice):
+    # hdu="auto"/None skipped the image check and returned the whole 4x4
+    # image (sum 120); the default hdu already raised.
+    image = str(tmp_path / "i.fits")
+    torchfits.write(image, torch.arange(16, dtype=torch.float32).reshape(4, 4))
+    with pytest.raises(ValueError, match="table rows"):
+        torchfits.read(image, hdu=hdu, row_slice=row_slice)
+
+
+def test_read_row_slice_with_autodetected_table(tmp_path):
+    path = str(tmp_path / "t.fits")
+    torchfits.write(path, {"X": np.arange(10)})
+    assert torchfits.read(path, hdu="auto", row_slice=(8, 20))["X"].tolist() == [8, 9]
+    assert torchfits.read(path, hdu=None, row_slice=(30, 40))["X"].numel() == 0
+
+
 def _all_rows(ds) -> list:
     return [ds[i] for i in range(len(ds))]
 
