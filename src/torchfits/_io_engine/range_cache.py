@@ -975,6 +975,17 @@ class RangeEntry:
 
             stream_broken = False
 
+            def read_exactly(start: int, stop: int) -> bytes:
+                # Every job lies inside the object: a shorter body is a
+                # dropped connection, never bytes to record as the range.
+                data, _st = source.read_range(start, stop, expect=stat)
+                if len(data) != stop - start:
+                    raise TransientFetchError(
+                        f"{_shown(source)}: short range body ({len(data)} of "
+                        f"{stop - start} bytes at offset {start})"
+                    )
+                return data
+
             def fetch(job: Range) -> Range:
                 nonlocal stream_broken
                 started = time.perf_counter()
@@ -1003,11 +1014,8 @@ class RangeEntry:
                         )
                         while pos < job[1]:
                             stop = min(job[1], pos + CHUNK_BYTES)
-                            data, _st = _with_retries(
-                                functools.partial(
-                                    source.read_range, pos, stop, expect=stat
-                                ),
-                                source,
+                            data = _with_retries(
+                                functools.partial(read_exactly, pos, stop), source
                             )
                             write(data, pos)
                             _count(requests=1)
@@ -1015,9 +1023,7 @@ class RangeEntry:
                     _count(bytes_fetched=job[1] - job[0])
                     _record(source, job[1] - job[0], started)
                     return job
-                data, _st = _with_retries(
-                    lambda: source.read_range(job[0], job[1], expect=stat), source
-                )
+                data = _with_retries(lambda: read_exactly(job[0], job[1]), source)
                 if defer:
                     with staged_lock:
                         staged.append((job[0], data))

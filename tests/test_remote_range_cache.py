@@ -485,6 +485,38 @@ class _MemorySource:
         return self.data[start:end], st
 
 
+def test_a_short_range_body_is_never_recorded_as_the_range(tmp_path, monkeypatch):
+    """read_range(100, 132) answering only payload[100:108] made read(100, 32)
+    return defghijk plus 24 zero bytes, and the next read did not fetch."""
+    payload = bytes(range(256)) * 4
+
+    class Short(_MemorySource):
+        calls = 0
+        short = True
+
+        def read_range(self, start, end, *, expect=None):
+            data, st = super().read_range(start, end, expect=expect)
+            if start:
+                Short.calls += 1
+                if Short.short:
+                    data = data[:8]
+            return data, st
+
+    monkeypatch.setenv("TORCHFITS_FETCH_RETRIES", "0")
+    monkeypatch.setattr(range_cache, "OPEN_HEAD_BYTES", 16)
+    entry = RangeCache(tmp_path / "short", budget=1 << 30).entry(
+        Short(payload, etag='"v1"')
+    )
+    entry.open()
+    with pytest.raises(OSError, match="short range body"):
+        entry.read(100, 32)
+    assert Short.calls == 1
+    assert (100, 132) not in entry.ranges
+    Short.short = False
+    assert entry.read(100, 32) == payload[100:132]
+    assert Short.calls == 2
+
+
 def test_an_object_without_validators_is_not_read_partially(tmp_path):
     """Same size is no proof of the same content (review M3)."""
     cache = RangeCache(tmp_path / "nv", budget=1 << 30)
