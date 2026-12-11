@@ -200,8 +200,15 @@ def test_declared_return_types_are_accurate(fits_inputs: tuple[str, str]) -> Non
         "dict[str, torch.Tensor]": is_tensor_dict,
         "dict[str, NDArray[Any]]": is_array_dict,
         "dict[str, Any]": lambda v: isinstance(v, dict),
-        "list[tuple[str, Any]]": lambda v: (
-            isinstance(v, list) and all(isinstance(x, tuple) for x in v)
+        # read_header_dict: each card is (keyword, value, comment), all text.
+        "list[tuple[str, str, str]]": lambda v: (
+            isinstance(v, list)
+            and all(
+                isinstance(x, tuple)
+                and len(x) == 3
+                and all(isinstance(y, str) for y in x)
+                for x in v
+            )
         ),
         "tuple[Any, ...]": lambda v: isinstance(v, tuple),
         "tuple[FITSFile, list[Any]]": lambda v: isinstance(v, tuple),

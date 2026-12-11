@@ -83,7 +83,7 @@ C_RETURN_TYPES: dict[str, str] = {
     "TableReader.read_rows_numpy": "dict[str, NDArray[Any]]",
     # Header / metadata reads with heterogeneous contents.
     "read_keys": "dict[str, Any]",
-    "read_header_dict": "list[tuple[str, Any]]",
+    "read_header_dict": "list[tuple[str, str, str]]",
     "read_table_info": "dict[str, Any]",
     # Tuple returns whose element order is not pinned by the binding.
     "read_full_raw_with_scale": "tuple[Any, ...]",
