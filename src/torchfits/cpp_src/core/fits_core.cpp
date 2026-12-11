@@ -156,10 +156,15 @@ ScaleDetectionResult detect_scale_info_fast(fitsfile* fptr, int bitpix) {
     // BLANK means undefined pixels. Identity BSCALE/BZERO is otherwise the
     // unscaled-int16 fast path, which cannot hold NaN — promote to scaled
     // float so nulval=NaN applies (quantize + integer images with BLANK).
+    // Only an integer BLANK is a code: CFITSIO also converts a logical T to
+    // a number, but BLANK = T marks no pixel.
     int blank_status = 0;
-    long blank_val = 0;
-    fits_read_key(fptr, TLONG, "BLANK", &blank_val, nullptr, &blank_status);
-    const bool has_blank = (blank_status == 0);
+    char blank_text[FLEN_VALUE] = {0};
+    char blank_type = 0;
+    fits_read_keyword(fptr, "BLANK", blank_text, nullptr, &blank_status);
+    if (blank_status == 0) fits_get_keytype(blank_text, &blank_type, &blank_status);
+    const bool has_blank = (blank_status == 0 && blank_type == 'I');
+    out.blank = has_blank;
 
     int equiv_status = 0;
     int equiv_type = bitpix;

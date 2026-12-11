@@ -57,6 +57,22 @@ inline bool is_unsigned_longlong_offset(double offset) {
     return offset == 9223372036854775808.0;
 }
 
+// The integer conventions an image is read as in its own dtype: int8
+// (BZERO = -128) and uint16/32/64 (BZERO = 2^15/2^31/2^63), all with
+// BSCALE = 1. BLANK is a stored code, so an image that declares one is read
+// as float with NaN for it, like every other scaled integer image: on the
+// convention path a stored 5 under BZERO = 32768 and BLANK = 5 read 32773.
+enum class IntConvention { None, SignedByte, UInt16, UInt32, UInt64 };
+
+inline IntConvention integer_convention(int bitpix, const ScaleDetectionResult& s) {
+    if (!s.scaled || s.blank || s.bscale != 1.0) return IntConvention::None;
+    if (bitpix == BYTE_IMG && s.bzero == -128.0) return IntConvention::SignedByte;
+    if (bitpix == SHORT_IMG && is_unsigned_short_offset(s.bzero)) return IntConvention::UInt16;
+    if (bitpix == LONG_IMG && is_unsigned_long_offset(s.bzero)) return IntConvention::UInt32;
+    if (bitpix == LONGLONG_IMG && is_unsigned_longlong_offset(s.bzero)) return IntConvention::UInt64;
+    return IntConvention::None;
+}
+
 // fits_update_key(TDOUBLE) prints 15 significant digits, which does not
 // round-trip every double: BZERO = 2^63 became 9.22337203685478E+18, so the
 // uint64 convention was lost on disk. Keep the familiar 15-digit spelling
@@ -205,6 +221,7 @@ struct ResolvedFITSMeta {
     bool scaled = false;
     double bscale = 1.0;
     double bzero = 0.0;
+    bool blank = false;
     bool compressed = false;
 };
 
@@ -459,16 +476,19 @@ inline native::Tensor read_tensor_canonical(
     for (int i = 0; i < naxis; ++i)
         torch_shape[i] = static_cast<int64_t>(naxes_ll[naxis - 1 - i]);
 
-    // Unsigned conventions
-    const bool unsigned_short = scaled && bitpix == SHORT_IMG && bscale == 1.0 && is_unsigned_short_offset(bzero);
-    const bool unsigned_long  = scaled && bitpix == LONG_IMG  && bscale == 1.0 && is_unsigned_long_offset(bzero);
-    const bool unsigned_longlong =
-        scaled && bitpix == LONGLONG_IMG && bscale == 1.0 && is_unsigned_longlong_offset(bzero);
+    // Signed-byte and unsigned conventions
+    ScaleDetectionResult scale;
+    scale.scaled = scaled; scale.bscale = bscale; scale.bzero = bzero; scale.blank = meta.blank;
+    const IntConvention convention = integer_convention(bitpix, scale);
+    const bool signed_byte_scaled = convention == IntConvention::SignedByte;
+    const bool unsigned_short = convention == IntConvention::UInt16;
+    const bool unsigned_long  = convention == IntConvention::UInt32;
+    const bool unsigned_longlong = convention == IntConvention::UInt64;
 
     native::ScalarType dtype;
     int datatype;
     if (scaled) {
-        if (bitpix == BYTE_IMG && bscale == 1.0 && bzero == -128.0) {
+        if (signed_byte_scaled) {
             dtype = native::kChar; datatype = TSBYTE;
         } else if (unsigned_short) {
             dtype = native::kUInt16; datatype = TUSHORT;
@@ -498,7 +518,6 @@ inline native::Tensor read_tensor_canonical(
 
     // BYTE_IMG direct pread — works for mmap on/off (pread is buffered I/O,
     // not a secret mmap). Beats CFITSIO fits_read_img on large int8 payloads.
-    const bool signed_byte_scaled = scaled && bitpix == BYTE_IMG && bscale == 1.0 && bzero == -128.0;
     if (!compressed && bitpix == BYTE_IMG && (!scaled || signed_byte_scaled)) {
         int status = 0;
         LONGLONG headstart = 0, data_offset = 0, dataend = 0;

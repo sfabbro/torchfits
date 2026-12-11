@@ -196,8 +196,7 @@ void FITSFile::publish_scale(int hdu_num, const ScaleInfo& info) const {
     if (!shared_meta_ || !open_identity_valid_) return;
     std::unique_lock<std::shared_mutex> lock(shared_meta_->mutex);
     if (!owns_current_generation_locked()) return;
-    shared_meta_->scale_cache[hdu_num] = std::make_tuple(
-        info.scaled, info.trusted, info.bscale, info.bzero);
+    shared_meta_->scale_cache[hdu_num] = info;
 }
 
 void FITSFile::publish_compressed(int hdu_num, bool compressed) const {
@@ -283,19 +282,12 @@ const FITSFile::ScaleInfo& FITSFile::get_scale_info(int hdu_num, int bitpix) {
         // opened; after an out-of-band rewrite it belongs to the new file.
         auto sit = shared_meta_->scale_cache.find(hdu_num);
         if (owns_current_generation_locked() && sit != shared_meta_->scale_cache.end()) {
-            auto [scaled, trusted, bscale, bzero] = sit->second;
-            ScaleInfo shared_info;
-            shared_info.scaled = scaled; shared_info.trusted = trusted;
-            shared_info.bscale = bscale; shared_info.bzero = bzero;
-            auto inserted = scale_cache_.emplace(hdu_num, shared_info);
+            auto inserted = scale_cache_.emplace(hdu_num, sit->second);
             return inserted.first->second;
         }
     }
-    ScaleInfo info;
     ensure_hdu_checked(hdu_num, "scale lookup");
-    const auto detected = detail::detect_scale_info_fast(fptr_, bitpix);
-    info.scaled = detected.scaled; info.trusted = detected.trusted;
-    info.bscale = detected.bscale; info.bzero = detected.bzero;
+    const ScaleInfo info = detail::detect_scale_info_fast(fptr_, bitpix);
     auto inserted = scale_cache_.emplace(hdu_num, info);
     publish_scale(hdu_num, inserted.first->second);
     return inserted.first->second;
@@ -414,6 +406,7 @@ native::Tensor FITSFile::read_tensor(int hdu_num, bool use_mmap) {
     meta.scaled = scale_info.scaled;
     meta.bscale = scale_info.bscale;
     meta.bzero = scale_info.bzero;
+    meta.blank = scale_info.blank;
     meta.compressed = is_compressed_image_cached(hdu_num);
 
     // Raw pread/mmap go through this read-only handle's own descriptor when
@@ -877,19 +870,12 @@ native::Tensor FITSFile::read_subset(int hdu_num, long x1, long y1, long x2, lon
     int datatype;
     // Mirror the dtype conventions of read_tensor_canonical: BZERO=32768 /
     // 2^31 / -128 are unsigned/signed integer conventions, not float scale.
-    const bool signed_byte_scaled =
-        scaled && bitpix == BYTE_IMG && scale_info.bscale == 1.0 && scale_info.bzero == -128.0;
-    const bool unsigned_short =
-        scaled && bitpix == SHORT_IMG && scale_info.bscale == 1.0 && detail::is_unsigned_short_offset(scale_info.bzero);
-    const bool unsigned_long =
-        scaled && bitpix == LONG_IMG && scale_info.bscale == 1.0 && detail::is_unsigned_long_offset(scale_info.bzero);
-    if (signed_byte_scaled) { dtype = native::kInt8;  datatype = TSBYTE; }
-    else if (unsigned_short) { dtype = native::kUInt16; datatype = TUSHORT; }
-    else if (unsigned_long) { dtype = native::kUInt32; datatype = TUINT; }
-    else if (scaled && bitpix == LONGLONG_IMG && scale_info.bscale == 1.0 &&
-             detail::is_unsigned_longlong_offset(scale_info.bzero)) {
-        dtype = native::kUInt64; datatype = TULONGLONG;
-    }
+    const auto convention = detail::integer_convention(bitpix, scale_info);
+    using detail::IntConvention;
+    if (convention == IntConvention::SignedByte) { dtype = native::kInt8;  datatype = TSBYTE; }
+    else if (convention == IntConvention::UInt16) { dtype = native::kUInt16; datatype = TUSHORT; }
+    else if (convention == IntConvention::UInt32) { dtype = native::kUInt32; datatype = TUINT; }
+    else if (convention == IntConvention::UInt64) { dtype = native::kUInt64; datatype = TULONGLONG; }
     else if (scaled && (bitpix == BYTE_IMG || bitpix == SHORT_IMG)) {
         dtype = native::kFloat32; datatype = TFLOAT;
     } else if (scaled) { dtype = native::kFloat64; datatype = TDOUBLE; }
@@ -1588,19 +1574,18 @@ void SubsetReader::init_from_hdu() {
     // Keep mmap eligible for the three FITS integer conventions (same as
     // read_tensor_canonical); only arbitrary BSCALE/BZERO falls back to
     // fits_read_subset float promotion.
-    if (scale.scaled && bitpix == BYTE_IMG && scale.bscale == 1.0 && scale.bzero == -128.0) {
+    const auto convention = detail::integer_convention(bitpix, scale);
+    using detail::IntConvention;
+    if (convention == IntConvention::SignedByte) {
         dtype_ = native::kInt8; datatype_ = TSBYTE; elem_bytes_ = 1;
         mmap_conv_ = MmapConv::SignedByte;
-    } else if (scale.scaled && bitpix == SHORT_IMG && scale.bscale == 1.0 &&
-               detail::is_unsigned_short_offset(scale.bzero)) {
+    } else if (convention == IntConvention::UInt16) {
         dtype_ = native::kUInt16; datatype_ = TUSHORT; elem_bytes_ = 2;
         mmap_conv_ = MmapConv::UInt16;
-    } else if (scale.scaled && bitpix == LONG_IMG && scale.bscale == 1.0 &&
-               detail::is_unsigned_long_offset(scale.bzero)) {
+    } else if (convention == IntConvention::UInt32) {
         dtype_ = native::kUInt32; datatype_ = TUINT; elem_bytes_ = 4;
         mmap_conv_ = MmapConv::UInt32;
-    } else if (scale.scaled && bitpix == LONGLONG_IMG && scale.bscale == 1.0 &&
-               detail::is_unsigned_longlong_offset(scale.bzero)) {
+    } else if (convention == IntConvention::UInt64) {
         // uint64 convention: CFITSIO converts (TULONGLONG); no mmap path.
         dtype_ = native::kUInt64; datatype_ = TULONGLONG; return;
     } else if (scale.scaled && (bitpix == BYTE_IMG || bitpix == SHORT_IMG)) {

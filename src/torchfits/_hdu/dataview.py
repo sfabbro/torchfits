@@ -65,8 +65,12 @@ def decoded_kind(bitpix: int, header: Any) -> str:
     # Mirror read_tensor_canonical (fits_detail.h) exactly: scale is
     # "BSCALE != 1 or BZERO != 0" with no tolerance, BSCALE must be
     # exactly 1 for every integer convention, and only the uint16 /
-    # uint32 offsets get is_unsigned_*_offset's 1e-5 slack.
-    if bscale == 1.0:
+    # uint32 offsets get is_unsigned_*_offset's 1e-5 slack. An
+    # integer BLANK reads every convention as float, NaN for BLANK
+    # (integer_convention); a logical BLANK = T is not a code.
+    blank = header.get("BLANK")
+    has_blank = blank is not None and not isinstance(blank, bool)
+    if bscale == 1.0 and not has_blank:
         if bitpix == 8 and bzero == -128.0:
             return "int8"
         if bitpix == 16 and abs(bzero - 32768.0) < 1e-5:
@@ -80,7 +84,7 @@ def decoded_kind(bitpix: int, header: Any) -> str:
     # BITPIX=8/16 stay float32 (those codes are exact). BITPIX=32/64
     # are float64 so values above 2^24 do not round.
     scaled = bscale != 1.0 or bzero != 0.0
-    if scaled or "BLANK" in header:
+    if scaled or has_blank:
         return "float32" if bitpix in (8, 16) else "float64"
     return base
 

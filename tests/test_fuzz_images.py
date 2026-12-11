@@ -132,8 +132,10 @@ def test_scaled_images_match_the_stored_integers(tmp_path, seed):
         full = _np(torchfits.read(str(path)))
         if full.dtype.kind in "iu":
             # An integer result is one of the unsigned/signed-byte conventions:
-            # exact, computed with Python integers.
+            # exact, computed with Python integers. Never with a BLANK card: a
+            # stored pixel equal to BLANK is undefined, not a count.
             assert bscale == 1.0 and bzero == int(bzero)
+            assert blank is None, f"BLANK = {blank} read as an integer image"
             want = np.array(
                 [int(v) + int(bzero) for v in raw.reshape(-1).tolist()], dtype=object
             )

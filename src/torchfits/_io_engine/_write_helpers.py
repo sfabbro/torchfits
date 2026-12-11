@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import warnings
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, Iterator, List, Optional, TYPE_CHECKING
 
 from .._native_arrays import LazyModule, dtype_name, is_floating, is_tensor, numel
 
@@ -25,6 +25,7 @@ from ._file_ops import (
 )
 from .._errors import QuantizeError as QuantizeError
 from ._caller_offset import caller_zero, store_with_caller_offset
+from ._blank_code import blank_as_stored_code
 from .._errors import TorchFitsError
 from .quantize import (
     parse_image_quantize_spec,
@@ -800,6 +801,20 @@ def _without_float_blank(header: Any) -> Any:
     return _without_cards(header, ("BLANK",))
 
 
+def _stale_int8_scale_cards(header: Any) -> Iterator[str]:
+    """BSCALE/BZERO cards of *header* that are not int8's own (1 and -128)."""
+    own = {"BSCALE": 1, "BZERO": -128}
+    for key, value in header.items():
+        name = str(key).strip().upper()
+        if name in own:
+            try:
+                if float(value) == own[name] and not isinstance(value, bool):
+                    continue
+            except (TypeError, ValueError):
+                pass
+            yield name
+
+
 def _drop_stale_integer_scale_cards(
     header: Optional[Dict[str, Any]],
     tensor: Tensor,
@@ -820,13 +835,18 @@ def _drop_stale_integer_scale_cards(
     writes itself, and a replayed ``BZERO = 0`` (a header copied from a
     uint8 file) would shift every value by 128 -- the unsigned dtypes'
     convention cards override the header the same way.
+
+    A ``BLANK`` given in an int8/unsigned tensor's own values becomes the
+    stored code first (``_blank_code``), while the header's ``BZERO`` still
+    tells which domain it is in.
     """
     if header is None:
         return header
+    header = blank_as_stored_code(header, tensor)
     name = dtype_name(tensor)
     floating = is_floating(tensor)
     if name == "int8" and header:
-        header = _without_cards(header, ("BSCALE", "BZERO"))
+        header = _without_cards(header, tuple(_stale_int8_scale_cards(header)))
     if floating and header:
         header = _without_float_blank(header)
     getter = getattr(header, "get", None)

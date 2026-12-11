@@ -25,12 +25,7 @@ struct RawFdHolder;
 
 class FITSFile {
 public:
-    struct ScaleInfo {
-        bool scaled = false;
-        bool trusted = true;
-        double bscale = 1.0;
-        double bzero = 0.0;
-    };
+    using ScaleInfo = detail::ScaleDetectionResult;
 
     FITSFile(const char* filename, int mode);
     ~FITSFile();

@@ -69,6 +69,8 @@ struct ScaleDetectionResult {
     bool trusted = true;
     double bscale = 1.0;
     double bzero = 0.0;
+    // The header has a BLANK card: stored codes equal to it are undefined.
+    bool blank = false;
 };
 
 TORCHFITS_CORE_API ScaleDetectionResult detect_scale_info_fast(fitsfile* fptr, int bitpix);
@@ -118,7 +120,7 @@ struct TORCHFITS_CORE_API SharedReadMeta {
     std::atomic<uint64_t> uid{0};
     std::unordered_map<int, std::tuple<int, int, std::array<LONGLONG, 9>>> image_info_cache;
     std::unordered_map<int, bool> compressed_cache;
-    std::unordered_map<int, std::tuple<bool, bool, double, double>> scale_cache;
+    std::unordered_map<int, ScaleDetectionResult> scale_cache;
     std::unordered_map<std::string, int> hdu_name_cache;
     // Structural table metadata, keyed by HDU. These exist so the "skinny"
     // probes (read_nrows / read_colnames / read_hdu_type / read_num_hdus) can
