@@ -1,0 +1,57 @@
+re-run: cache ls -e 0 exited 2 with unrecognized arguments. cutout -e 0,1 exited 2 with invalid int value.
+
+PYTHONPATH=/agent/repos/torchfits/src
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src
+interpreter=/tmp/tf-venv/bin/python -m torchfits.cli
+
+===== cache ls -e 0 =====
++ /tmp/tf-venv/bin/python -m torchfits.cli cache ls -e 0
+exit=2
+-- stdout --
+-- stderr --
+usage: torchfits [-h] [--version] {cache} ...
+torchfits: error: unrecognized arguments: -e
+
+===== cutout -e 0,1 =====
++ /tmp/tf-venv/bin/python -m torchfits.cli cutout science.fits -o c.fits -e 0,1 --box 0,0,2,2
+exit=2
+-- stdout --
+-- stderr --
+usage: torchfits cutout [-h] [-o OUT] [--out-dir OUT_DIR] [-e HDU] [--box BOX]
+                        [-J N] [--progress]
+                        paths [paths ...]
+torchfits cutout: error: argument -e/--hdu: invalid int value: '0,1'
+
+===== transform -e 0,1 =====
++ /tmp/tf-venv/bin/python -m torchfits.cli transform science.fits -o t.fits -e 0,1 --name LogStretch
+exit=2
+-- stdout --
+-- stderr --
+usage: torchfits transform [-h] --name NAME [-e HDU] [-o OUT]
+                           [--out-dir OUT_DIR] [-j N] [-J N] [--progress]
+                           paths [paths ...]
+torchfits transform: error: argument -e/--hdu: invalid int value: '0,1'
+
+===== convert -e 1,2 =====
++ /tmp/tf-venv/bin/python -m torchfits.cli convert a.fits out.parquet -e 1,2
+exit=2
+-- stdout --
+-- stderr --
+usage: torchfits convert [-h] [-o OUT]
+                         [--to {parquet,csv,tsv,arrow,votable,fits,png}]
+                         [-e HDU] [-w WHERE] [-c COLUMNS]
+                         [--row-slice START:STOP] [--bands BANDS]
+                         [--recipe {auto,lupton}] [--brightness BRIGHTNESS]
+                         [--saturation SATURATION] [--calibrated]
+                         [--zeropoints ZEROPOINTS] [--q Q] [--stretch STRETCH]
+                         [--origin {lower,upper}]
+                         paths [paths ...]
+torchfits convert: error: argument -e/--hdu: invalid int value: '1,2'
+
+===== info -e 0,1 parses =====
++ /tmp/tf-venv/bin/python -m torchfits.cli info science.fits -e 0,1
+exit=2
+-- stdout --
+-- stderr --
+HDU index 1 out of range for science.fits (1 HDU)
+

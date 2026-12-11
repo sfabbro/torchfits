@@ -324,4 +324,18 @@ The same page calls the `read_torch(where=)` window about 64 MB for a 1-byte col
 
 `docs/python-workflows.md` says `torchfits.table.write_parquet("huge_catalog.parquet", "huge_catalog.fits")` converts Parquet to FITS without loading the Parquet file. That call reads the FITS path and writes a Parquet file (magic `PAR1`). Passing the Parquet path as the data argument raises `FITSFormatError` because it is opened as FITS. Delete that line. The batch loop already under it is the Parquet-to-FITS recipe.
 
-`examples-01` was read and has no defect. The scripts that check a number exited 0. The remaining test slices, the other docs, `examples-02`, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.
+## 33. The vendor warning after a patch applies
+
+`extern/vendor.sh` applies every `cfitsio-4.7.0-*.patch`, then warns if any other patch file remains. With `cfitsio-4.7.0-mark.patch` and `cfitsio-4.6.2-other.patch`, the 4.7.0 patch is applied (`imcompress.c` ends with `/* patched */`) and the script still prints that `cfitsio-4.7.0` has no matching patch and that `extern/cfitsio` is NOT patched. Exit 0. Say that the other-version patches were skipped. Say the tree is not patched only when no matching patch was applied.
+
+## 34. CLI flag rows
+
+`docs/cli.md` says `-e` is on every subcommand except `diff` and shows `-e 1,2`. `cache ls -e 0` exits 2 with `unrecognized arguments: -e`. `cutout -e 0,1` exits 2 with `invalid int value: '0,1'`. `transform` and `convert` do the same. Say which commands take `-e`, and that a comma list is not an int.
+
+The `-o` row calls that flag an alias of a positional OUTPUT on `setkey`. `setkey a.fits b.fits -k OBSERVER --value Hubble` exits 0 and writes `OBSERVER=Hubble` into both files. Help says `-o` is optional and the default is in place. The `--out-dir` row says the flag is required for multi-input batches on `setkey`. That same command has no `--out-dir`. Say `setkey` edits inputs in place.
+
+`docs/compatibility.md` says a hard-link OUTPUT is refused with exit 2. `setkey hl_in.fits -o hl_out.fits` exits 0 and stores the keyword in the shared file. `copy` of a hard-link pair exits 2. Make `setkey` refuse the link the way `copy` does, or say `setkey` writes through it.
+
+`tests-vendor-01` and `tests-cfitsio-01` were read and have no defect. The vendor tests match `extern/vendor.sh`. Integer tiles, `ZDITHER0`, and quantization agree with the written values.
+
+`examples-01` was read and has no defect. The scripts that check a number exited 0. The remaining test slices, the other docs, `examples-02`, the scripts, and the patch files are not recorded yet. Do not treat this file as the whole tree.

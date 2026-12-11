@@ -1,0 +1,5 @@
+sha256: 0eabcd0d28e489a3af35b94a03e243d55667e48a8b0907ccde1bebfd5ac07d0c
+first: # Environment & Platform Compatibility
+last: | `checksum=` | `False` | `DATASUM` / `CHECKSUM` cost a pass over the data; opt in when the file is archived or shared. |
+
+found: A hard-link OUTPUT is not refused with exit 2 by `setkey`: `setkey hl_in.fits -o hl_out.fits -k LINKED --value yes` exits 0 and stores the keyword in the shared file, while `copy` of a hard-link pair exits 2.

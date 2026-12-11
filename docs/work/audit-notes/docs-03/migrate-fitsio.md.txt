@@ -1,0 +1,5 @@
+sha256: f37165e220facf4cb7894bbc918d06dcd2f93a08742505dad7ddc1fd97270a64
+first: # Coming from fitsio, CFITSIO and the FITS tools
+last: fitsverify, fitsdiff, ftools and STILTS task to its `torchfits` command.
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 4111a89df491a550d468e77800da785fbe53b654f10af9fe7041aec2a3e2593f
+first: # Machine Learning with FITS
+last: | [`bench_training_loop.py`](published-examples/bench_training_loop.py) | "GPU never idle": training step with `make_loader(device=...)` vs a perfect in-memory loader on four reference workloads |
+
+found: none

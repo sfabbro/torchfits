@@ -1,0 +1,16 @@
+path	evidence
+docs/cli.md	docs/work/audit-notes/docs-03/cli.md.txt
+docs/compatibility.md	docs/work/audit-notes/docs-03/compatibility.md.txt
+docs/contributing.md	docs/work/audit-notes/docs-03/contributing.md.txt
+docs/cookbook.md	docs/work/audit-notes/docs-03/cookbook.md.txt
+docs/denoise-pipeline.md	docs/work/audit-notes/docs-03/denoise-pipeline.md.txt
+docs/evaluation.md	docs/work/audit-notes/docs-03/evaluation.md.txt
+docs/examples-ml.md	docs/work/audit-notes/docs-03/examples-ml.md.txt
+docs/examples-transforms.md	docs/work/audit-notes/docs-03/examples-transforms.md.txt
+docs/examples.md	docs/work/audit-notes/docs-03/examples.md.txt
+docs/index.md	docs/work/audit-notes/docs-03/index.md.txt
+docs/install.md	docs/work/audit-notes/docs-03/install.md.txt
+docs/javascripts/katex.js	docs/work/audit-notes/docs-03/katex.js.txt
+docs/logo.svg	docs/work/audit-notes/docs-03/logo.svg.txt
+docs/migrate-astropy.md	docs/work/audit-notes/docs-03/migrate-astropy.md.txt
+docs/migrate-fitsio.md	docs/work/audit-notes/docs-03/migrate-fitsio.md.txt

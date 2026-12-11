@@ -1,0 +1,5 @@
+sha256: 557fd62334952f688be2f944f3fbb678f686a657f969268aa65e44a94a4c9749
+first: # Coming from astropy.io.fits
+last:   read the header with torchfits and hand it to `astropy.wcs.WCS`.
+
+found: none

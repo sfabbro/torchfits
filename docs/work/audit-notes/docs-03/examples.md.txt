@@ -1,0 +1,5 @@
+sha256: c28d56371578bf0254fcf341a5876ff2466e95ec14b69f883a3fc91d4a0e9257
+first: # Examples & Tutorial Scripts
+last: - [`test_examples.py`](published-examples/test_examples.py) — runs every example on this page
+
+found: none

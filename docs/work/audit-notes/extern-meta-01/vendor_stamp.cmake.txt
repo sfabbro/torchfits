@@ -1,0 +1,5 @@
+sha256: 12ae29e236963f6e4daa504d844655b83f906f27ab20f7977dbcefbb425b05cc
+first: # Freshness stamp for the vendored CFITSIO tree.
+last: endif()
+
+found: none

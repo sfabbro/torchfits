@@ -1,0 +1,3 @@
+path	evidence
+tests/test_vendor_script.py	docs/work/audit-notes/tests-vendor-01/test_vendor_script.txt
+tests/test_vendor_stamp.py	docs/work/audit-notes/tests-vendor-01/test_vendor_stamp.txt

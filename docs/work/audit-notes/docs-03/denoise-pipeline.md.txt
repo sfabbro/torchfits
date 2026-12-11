@@ -1,0 +1,5 @@
+sha256: b46638e82a6c73afb219d6d70cbefc5102b3588121d0079b5f4a178a919444fb
+first: # Case Study: Conservative MegaCam Denoising with Noise2Noise
+last: measurable inference result without exporting images in between.
+
+found: none

@@ -1,0 +1,6 @@
+sha256: 8df0d05c4b9e54fd258a12ec6048a7f050a3336e85394070e98ab3de93bc8cf8
+first: """A vendored extern/cfitsio must match the checked-in inputs it is built from.
+last:     assert "CMAKE_CONFIGURE_DEPENDS" in cmake[check:]
+
+found: none
+
