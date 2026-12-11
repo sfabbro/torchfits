@@ -1774,6 +1774,17 @@ void write_table_hdu(fitsfile* fptr, nb::dict tensor_dict, nb::dict header, nb::
                     }
                     col.repeat = schema_info.repeat;
                 }
+            } else if (!is_ascii && rows > 0 && schema_info.repeat != col.repeat) {
+                // The table gets the schema's repeat while the payload holds
+                // col.repeat elements per row: a 1-D [1..6] under '3J' made
+                // six rows of three, the last four zero. (A zero-row payload
+                // writes no element, so any shape of it declares the column.)
+                throw std::invalid_argument(
+                    "Column '" + col.name + "': schema format '" + schema_tform +
+                    "' has " + std::to_string(schema_info.repeat) +
+                    " elements per row but the data has " +
+                    std::to_string(col.repeat) +
+                    "; pass a (rows, repeat) array");
             }
         } else if (is_ascii) {
             col.tform = ascii_tform(tensor.dtype(), col.repeat);
