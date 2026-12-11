@@ -264,6 +264,18 @@ def test_make_loader_stage_directory_copies_filesystem_files(tmp_path, caches):
     assert all(store.read_sidecar(Path(f))["pinned"] for f in ds.files)
 
 
+def test_make_loader_stage_directory_cutouts_read_the_staged_file(tmp_path, caches):
+    from torchfits.data import FitsCutoutDataset
+
+    src = tmp_path / "project" / "img.fits"
+    src.parent.mkdir()
+    torchfits.write(str(src), torch.arange(16.0).reshape(4, 4), overwrite=True)
+    ds = FitsCutoutDataset([(str(src), 0, 0, 0, 2, 2)])
+    make_loader(ds, batch_size=1, shuffle=False, stage=tmp_path / "nvme")
+    src.unlink()  # the read must come from the staged copy
+    assert ds[0][0].tolist() == [[0.0, 1.0], [4.0, 5.0]]
+
+
 def test_make_loader_stage_needs_a_file_list():
     class NoFiles(torch.utils.data.Dataset):
         def __len__(self):

@@ -1587,6 +1587,9 @@ class FitsCutoutDataset(Dataset[Any]):
         self.device = device
         self.add_channel_dim = add_channel_dim
         self.files = sorted({c[0] for c in self.cutouts})
+        # Where each cutout path sits in ``files``: make_loader(stage=)
+        # rewrites ``files``, and the read follows it.
+        self._file_index = {f: i for i, f in enumerate(self.files)}
 
     def __len__(self) -> int:
         return len(self.cutouts)
@@ -1596,6 +1599,7 @@ class FitsCutoutDataset(Dataset[Any]):
         from torchfits import read_subset
 
         path, hdu, x1, y1, x2, y2 = self.cutouts[idx]
+        path = self.files[self._file_index[path]]
         # HTTP(S) uncompressed 2D uses Range cutouts; compressed/vos fall back
         # inside read_subset. Do not force full prefetch here.
         image = read_subset(path, hdu, x1, y1, x2, y2)
