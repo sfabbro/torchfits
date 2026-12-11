@@ -285,7 +285,7 @@ ds = FitsMultiBandDataset(
     return_label=None,  # None: pair a label exactly when labels= is given
     keep_dq=False,  # True: also return the raw (C, H, W) bitfields
     device="cpu",
-    mmap="auto",
+    mmap=True,
     cache_dir=None,
     cache_layout=None,  # or "blocks" / "fits": read a decoded cache entry
 )
@@ -308,7 +308,7 @@ legacy = FitsMultiBandDataset(samples, [g])
 | `return_label` | `bool` or `None` | `None` | `None`: items are `(payload, label)` exactly when `labels=` is given |
 | `keep_dq` | `bool` | `False` | Also return the raw DQ bitfields under `"dq"` (zeros for a band without one), e.g. for augmentations that carry them |
 | `device` | `str` | `"cpu"` | Torch device |
-| `mmap` | `bool` or `str` | `"auto"` | `"auto"`: images read with `pread`, tables mapped; `True` / `False` force one path |
+| `mmap` | `bool` or `str` | `True` | `"auto"`: images read with `pread`, tables mapped; `True` / `False` force one path |
 | `cache_dir` | `str` or `Path` or `None` | `None` | Override remote prefetch directory |
 | `cache_layout` | `"blocks"`, `"fits"` or `None` | `None` | Keyword-only. Read each of the sample's files through a [decoded cache entry](api-remote.md#decoded-cache-layouts), as in `FitsTensorDataset` (one entry per file, multi-file samples included). Items are identical to plain reads |
 
@@ -373,7 +373,8 @@ ds = FitsSpectrumDataset(
 |---|---|---|---|
 | `paths` | `str` or `list[str]` | *(required)* | File paths, glob, or HTTP(S) URLs |
 | `hdu` | `int` or `str` or `sequence` | `0` | IMAGE flux HDU(s), one per arm |
-| `ivar_hdu` / `mask_hdu` | same arity as `hdu`, or one shared HDU | `None` | Companion IMAGE HDUs per arm |
+| `ivar_hdu` | same arity as `hdu` (one entry per arm) | `None` | Companion inverse-variance IMAGE HDUs; a single shared HDU raises `ValueError` |
+| `mask_hdu` | same arity as `hdu`, or one shared HDU | `None` | Companion mask IMAGE HDUs per arm |
 | `column` | `str` or `None` | `None` | Table flux column (mutually exclusive with `hdu` image path) |
 | `ivar_column` | `str` or `None` | `None` | Table ivar column |
 | `mask_column` | `str` or `None` | `None` | Table mask / DQ column |
