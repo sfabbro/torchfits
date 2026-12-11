@@ -1,0 +1,5 @@
+sha256: 12bef78f53747349d9c72fb3a2411ce5b56b561a707eb59032527e28eecc83b1
+first: """The FITS format coverage table is generated, and every row is backed.
+last:     )
+
+found: none

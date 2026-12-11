@@ -1,0 +1,5 @@
+sha256: ebebc1ade3654a431ba9958461db5a661f657d146e814acd730eb83d8935d877
+first: """Error audit: every user-triggerable error names what is wrong.
+last:     assert "not a FITS file" in err
+
+found: none

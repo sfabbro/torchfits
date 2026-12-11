@@ -1,0 +1,5 @@
+sha256: 107c485c153f33cc349c2063d08d1a29c35d097559bc02ce8dae93694b6105b3
+first: """Behavioural smoke for public names that no other test referenced."""
+last:         transforms.AffineTransform(scale=0.0)
+
+found: none

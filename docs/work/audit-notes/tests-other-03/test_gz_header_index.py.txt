@@ -1,0 +1,5 @@
+sha256: a45d69276b3e262ec3d9528f2faafa9ad1d356875e5cc778ae35ba60aeaf58a7
+first: """Metadata of ``.fits.gz`` files comes from one decompression, not one per call.
+last:     assert gz_index.num_hdus(str(tmp_path / "fake.fits.gz")) is None
+
+found: none

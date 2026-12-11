@@ -1,0 +1,5 @@
+sha256: 4bb33ce5c090125680223792807da9b687ddd0db9778c17c72f7bee14c5db339
+first: """An HDUList dropped without close() releases its file descriptor.
+last:     assert tuple(view.shape) == (4, 4)
+
+found: none

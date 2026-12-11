@@ -1,0 +1,5 @@
+sha256: 0ef24496b5a4172980ce524ac2de435e0735f647bd61818934492e4b1237e37e
+first: """HDUList header typing and table row-count probes."""
+last:         _ = ref.num_rows
+
+found: none

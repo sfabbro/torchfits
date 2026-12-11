@@ -1,0 +1,5 @@
+sha256: e3600157e23a18723cd21e7eb0aa9b8f4c83f414da040d79b4c7a0a49d46c6d7
+first: """Tests for shared FITS table schema parsing."""
+last:     assert fits_schema.parse_tform(" 16a ") is first
+
+found: none

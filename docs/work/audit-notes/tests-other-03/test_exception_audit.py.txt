@@ -1,0 +1,5 @@
+sha256: 7fb95704533b0446c80c08a3b658c4cee2a7815d54d74e6b49b3b21d7960eec8
+first: """Behaviour pinned by the ``except Exception`` audit.
+last:     assert TableHDURef(header=object())._is_ascii_table() is False  # type: ignore[arg-type]
+
+found: none

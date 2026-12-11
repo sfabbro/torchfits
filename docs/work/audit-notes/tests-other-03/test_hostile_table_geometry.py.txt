@@ -1,0 +1,5 @@
+sha256: ec4aefa946518dca54365ddae20529d432a14e919937bcb2ef0ce17cc0db1aa4
+first: from __future__ import annotations
+last:     _assert_geometry_rejected_under_memory_limit(path, mmap, "Invalid table geometry")
+
+found: none

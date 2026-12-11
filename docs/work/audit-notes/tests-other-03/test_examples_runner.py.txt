@@ -1,0 +1,5 @@
+sha256: 06d1131219f4313bc6526b911688260abe4e8641a44aa0d6105ff076c1c5d8a3
+first: """Pytest wrapper for runnable example scripts."""
+last:     assert not runner._declined("")
+
+found: none

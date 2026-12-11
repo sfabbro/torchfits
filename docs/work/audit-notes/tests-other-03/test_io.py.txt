@@ -1,0 +1,5 @@
+sha256: 0ad03be2feefbce25282eb6872ee8f5422a8f658b299ed8553b48cf73f084ef4
+first: import pytest
+last:     # only thing a device= test could reach, and it needs a real device.
+
+found: none
