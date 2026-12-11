@@ -218,10 +218,7 @@ struct ResolvedFITSMeta {
     int bitpix = 0;
     int naxis = 0;
     std::array<LONGLONG, 9> naxes_ll{};
-    bool scaled = false;
-    double bscale = 1.0;
-    double bzero = 0.0;
-    bool blank = false;
+    ScaleDetectionResult scale;
     bool compressed = false;
 };
 
@@ -449,9 +446,7 @@ inline native::Tensor read_tensor_canonical(
     const int bitpix = meta.bitpix;
     const int naxis = meta.naxis;
     const std::array<LONGLONG, 9>& naxes_ll = meta.naxes_ll;
-    const bool scaled = meta.scaled;
-    const double bscale = meta.bscale;
-    const double bzero = meta.bzero;
+    const bool scaled = meta.scale.scaled;
     const bool compressed = meta.compressed;
 
     validate_image_naxis(naxis);
@@ -481,9 +476,7 @@ inline native::Tensor read_tensor_canonical(
         torch_shape[i] = static_cast<int64_t>(naxes_ll[naxis - 1 - i]);
 
     // Signed-byte and unsigned conventions
-    ScaleDetectionResult scale;
-    scale.scaled = scaled; scale.bscale = bscale; scale.bzero = bzero; scale.blank = meta.blank;
-    const IntConvention convention = integer_convention(bitpix, scale);
+    const IntConvention convention = integer_convention(bitpix, meta.scale);
     const bool signed_byte_scaled = convention == IntConvention::SignedByte;
     const bool unsigned_short = convention == IntConvention::UInt16;
     const bool unsigned_long  = convention == IntConvention::UInt32;

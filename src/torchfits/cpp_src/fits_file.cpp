@@ -383,9 +383,7 @@ native::Tensor FITSFile::read_tensor(int hdu_num, bool use_mmap) {
     // on macOS; a scaled image stays float32 through CFITSIO.)
     const bool float_like = (bitpix == FLOAT_IMG || bitpix == DOUBLE_IMG);
     auto read_float_thin = [&] {
-        meta.scaled = false;
-        meta.bscale = 1.0;
-        meta.bzero = 0.0;
+        meta.scale = ScaleInfo{};
         meta.compressed = false;
         return detail::read_tensor_canonical(
             fptr_, filename_, meta, /*use_mmap=*/false, /*raw_fd=*/-1, /*use_chunking=*/false);
@@ -402,11 +400,7 @@ native::Tensor FITSFile::read_tensor(int hdu_num, bool use_mmap) {
     image_info_cache_[hdu_num] = std::make_tuple(bitpix, naxis, naxes_ll);
     publish_image_info(hdu_num, image_info_cache_[hdu_num]);
 
-    const auto& scale_info = get_scale_info(hdu_num, bitpix);
-    meta.scaled = scale_info.scaled;
-    meta.bscale = scale_info.bscale;
-    meta.bzero = scale_info.bzero;
-    meta.blank = scale_info.blank;
+    meta.scale = get_scale_info(hdu_num, bitpix);
     meta.compressed = is_compressed_image_cached(hdu_num);
 
     // Raw pread/mmap go through this read-only handle's own descriptor when

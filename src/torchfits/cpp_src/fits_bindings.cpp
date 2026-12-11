@@ -216,11 +216,7 @@ native::Tensor read_full_cached(const std::string& path, int hdu_num, bool use_m
         bool has_compressed = false;
         bool compressed = false;
         bool has_scale = false;
-        bool scaled = false;
-        bool trusted = true;
-        double bscale = 1.0;
-        double bzero = 0.0;
-        bool blank = false;
+        d::ScaleDetectionResult scale;
     };
     static thread_local std::unordered_map<LocalKey, LocalHduMeta, LocalKeyHash> tl_cache;
     static thread_local std::list<LocalKey> tl_lru;
@@ -309,10 +305,8 @@ native::Tensor read_full_cached(const std::string& path, int hdu_num, bool use_m
         get_image_info();
         if (local->bitpix == FLOAT_IMG || local->bitpix == DOUBLE_IMG) {
             // Scaled floats are read by CFITSIO below (keeping their width).
-            local->scaled = d::float_image_has_scale(fptr);
-            local->trusted = true;
-            local->bscale = 1.0;
-            local->bzero = 0.0;
+            local->scale = d::ScaleDetectionResult{};
+            local->scale.scaled = d::float_image_has_scale(fptr);
             local->has_scale = true;
             return;
         }
@@ -320,26 +314,16 @@ native::Tensor read_full_cached(const std::string& path, int hdu_num, bool use_m
             std::shared_lock<std::shared_mutex> lock(meta->mutex);
             auto it = meta->scale_cache.find(hdu_num);
             if (meta_is_current() && it != meta->scale_cache.end()) {
-                local->scaled = it->second.scaled;
-                local->trusted = it->second.trusted;
-                local->bscale = it->second.bscale;
-                local->bzero = it->second.bzero;
-                local->blank = it->second.blank;
+                local->scale = it->second;
                 local->has_scale = true;
                 return;
             }
         }
-        const auto detected = d::detect_scale_info_fast(fptr, local->bitpix);
-        local->scaled = detected.scaled;
-        local->trusted = detected.trusted;
-        local->bscale = detected.bscale;
-        local->bzero = detected.bzero;
-        local->blank = detected.blank;
-
+        local->scale = d::detect_scale_info_fast(fptr, local->bitpix);
         {
             std::unique_lock<std::shared_mutex> lock(meta->mutex);
             if (meta_is_current()) {
-                meta->scale_cache[hdu_num] = detected;
+                meta->scale_cache[hdu_num] = local->scale;
             }
         }
         local->has_scale = true;
@@ -365,14 +349,11 @@ native::Tensor read_full_cached(const std::string& path, int hdu_num, bool use_m
     }
 
     get_scale();
-    if (local->scaled && (bitpix == FLOAT_IMG || bitpix == DOUBLE_IMG)) {
+    if (local->scale.scaled && (bitpix == FLOAT_IMG || bitpix == DOUBLE_IMG)) {
         auto tensor = d::read_float_image_via_cfitsio(fptr, bitpix, naxis, naxes_ll);
         tl_last_read_generation = meta_is_current() ? generation : 0;
         return tensor;
     }
-    const bool scaled = local->scaled;
-    const double bscale = local->bscale;
-    const double bzero = local->bzero;
     const bool compressed = get_compressed();
 
     // Build resolved metadata and delegate to canonical read path
@@ -380,10 +361,7 @@ native::Tensor read_full_cached(const std::string& path, int hdu_num, bool use_m
     resolved.bitpix = bitpix;
     resolved.naxis = naxis;
     resolved.naxes_ll = naxes_ll;
-    resolved.scaled = scaled;
-    resolved.bscale = bscale;
-    resolved.bzero = bzero;
-    resolved.blank = local->blank;
+    resolved.scale = local->scale;
     resolved.compressed = compressed;
 
     // Raw pread/mmap through this handle's own descriptor; without one, the
@@ -843,10 +821,7 @@ native::Tensor read_full_nocache(const std::string& path, int hdu_num, bool use_
         resolved.bitpix = bitpix;
         resolved.naxis = naxis;
         resolved.naxes_ll = naxes_ll;
-        resolved.scaled = scale.scaled;
-        resolved.bscale = scale.bscale;
-        resolved.bzero = scale.bzero;
-        resolved.blank = scale.blank;
+        resolved.scale = scale;
         resolved.compressed = compressed;
 
         // Raw pread/mmap through this handle's own descriptor (the file the
