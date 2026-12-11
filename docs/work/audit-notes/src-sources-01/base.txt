@@ -1,0 +1,5 @@
+sha256: 09772be2e91f84413d5c9aba0ce16af902717071aec0e9c029b1787bd2d6212a
+first: """The byte-source interface behind torchfits' remote cache (internal).
+last:     return random.uniform(0.0, ceiling)
+
+found: canonical_cache_key of a URL whose query is file=a%20b&X-Amz-Signature=sig1 equals the key for file=a+b&X-Amz-Signature=sig2, and ensure() of the second URL returns pixels AAAAAAAA from the first body with fetched False.

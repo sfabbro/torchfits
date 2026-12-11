@@ -284,6 +284,26 @@ These test slices were read and have no locked-in wrong number: `tests-table-01`
 
 `cmds_setkey.py`, `cmds_table.py`, `cmds_verify.py`, `common.py`, and `main.py` had no defect.
 
+## 30. Sources: URLs, cache keys, and sidecars
+
+Strip whitespace before the scheme check. `open_source(" https://example.com/a.fits")` raises `UnsupportedURLSchemeError` for scheme `https`. A supported scheme with a leading space must be that URL, not an unknown scheme.
+
+`canonical_cache_key` must not treat `file=a%20b` as `file=a+b`, and a signature query is part of the object. `ensure()` of `X-Amz-Signature=sig2` returns `AAAAAAAA` from the `sig1` body with `fetched False`. The second URL must be fetched.
+
+`FileSource` must decode a `file://` path. `Path('my file.fits').as_uri()` keeps `%20`, and `read_range(0, 8)` raises `FileNotFoundError` while the file exists. `file://localhost` plus an absolute path resolves under the working directory as `localhost/<absolute>`. `file://not-a-host` plus that path resolves as `not-a-host/<absolute>`. `file:` plus an absolute path resolves as `file:<absolute>`. `localhost` and `file:/abs` are the local absolute path. A host that is not local must not be opened under the working directory.
+
+Do not follow a symlink when writing the `.meta` sidecar. `FileSource.download`, `HttpSource.download`, and `ObjectStoreSource.download` replace the symlink target. The original text (`FS-ORIGINAL`, the HTTP victim, `OBJ-ORIGINAL`) must stay.
+
+Parse `Content-Length` as ASCII digits. A 200 and a HEAD whose length is the latin-1 byte `0xB2` raise `ValueError: invalid literal for int() with base 10: '²'`. Reject that header.
+
+An HTTP 202 is not a payload. `HttpSource.download` of a 202 whose body is a 5760-byte FITS file returns it with `framed True`, and `ensure()` caches it. Do not cache that body.
+
+An `s3://` URL with userinfo must not use `user:secret@bucket` as the bucket name, and the secret must not appear in the `OSError` or the cache key. `s3://bucket/data.fits?versionId=7` must pass the version id to `get`. The download writes `b'LATE'` and calls `get` on `data.fits` with `{'range': (0, 33554432)}` and no version id.
+
+Match status codes as tokens. `_map_error(RuntimeError('read failed at offset 4012'), ...)` returns `SourceAuthError` because `4012` contains `401`. `_map_error(RuntimeError('short body, got 1500 bytes'), ...)` returns `TransientFetchError`. An offset is not an auth failure. `read_range(50, 10)` returns `b''` when `get_range` raises `Requested range 50-60 is not valid`. Raise.
+
+After `VOSPACE_CERTFILE` changes from `old-cert` to `new-cert`, `_client()` must use the new cert. It returns the same client, still on `old-cert`. `VosSource.read_range(100, 10)` returns `b'AA'` for `bytes=100-109`. A short body must raise. `stat()` on a node whose length is `'-1'` returns `SourceVersion(size=-1, tag='abc')`. A negative length is not a size.
+
 ## What this list does not cover
 
-`src/torchfits/_sources`, the remaining test slices, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.
+The remaining test slices, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.

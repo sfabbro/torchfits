@@ -1,0 +1,7 @@
+sha256: 204eb60c6da90384738872e3193492db88452862965434463e0b32daac367f1c
+first: """VOSpace source through the optional ``vos`` client (internal).
+last:         return FetchResult(framed=True, version=SourceVersion(size, None))
+
+found: After VOSPACE_CERTFILE changes from old-cert to new-cert, _client() returns the same client and its cert text is still old-cert.
+found: VosSource.read_range(100, 10) returns b'AA' for the requested range bytes=100-109.
+found: VosSource.stat() on a node whose length property is '-1' returns SourceVersion(size=-1, tag='abc').
