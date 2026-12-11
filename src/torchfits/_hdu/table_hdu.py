@@ -185,7 +185,15 @@ class TableHDU:
             return set()
         from ..fits_schema import string_column_names
 
-        return set(string_column_names(header))
+        return set(string_column_names(header, selected=self._present_columns()))
+
+    def _present_columns(self) -> Optional[set[str]]:
+        """Columns this table holds, or ``None`` for a header-only table.
+
+        select/drop_columns keep the source header, whose column cards also
+        describe the columns they left out.
+        """
+        return {str(name) for name in self._raw_data} if self._raw_data else None
 
     # Cache string column derivation and schema builds, invalidated when the
     # header is mutated (Header._version bumps on every change) or replaced.
@@ -220,7 +228,10 @@ class TableHDU:
     def _build_schema(self) -> Dict[str, Any]:
         from ..fits_schema import build_table_schema_dict
 
-        return build_table_schema_dict(self.header)
+        present = self._present_columns()
+        return build_table_schema_dict(
+            self.header, selected_columns=None if present is None else sorted(present)
+        )
 
     def get_vla_column(self, name: str) -> List[Tensor]:
         value = self._raw_data.get(name)
