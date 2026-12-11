@@ -990,10 +990,10 @@ void ensure_vla_descriptor_capacity(fitsfile* fptr, const std::vector<PlannedCol
 
 // The plan as one row-packed write, when it is one: every column of a
 // binary table, each a single write of the same rows in its stored type
-// (no TSCAL/TZERO conversion unless `stored`), strings 'wA'. Returns false,
+// (no TSCAL/TZERO conversion unless the column is `stored`), strings 'wA'. Returns false,
 // having written nothing, for any other plan.
 bool commit_planned_rows_packed(fitsfile* fptr, const std::vector<PlannedColumn>& plan,
-                                bool stored, int* status) {
+                                int* status) {
     if (fptr == nullptr || fptr->Fptr == nullptr || plan.empty()) return false;
     FITSfile* f = fptr->Fptr;
     if (fptr->HDUposition != f->curhdu || f->hdutype != BINARY_TBL ||
@@ -1036,7 +1036,7 @@ bool commit_planned_rows_packed(fitsfile* fptr, const std::vector<PlannedColumn>
                 default: break;
             }
             if (esize == 0 || w.data == nullptr) return false;
-            if (!stored && !col.stored && !pc.logical &&
+            if (!col.stored && !pc.logical &&
                 (tc.tscale != 1.0 || tc.tzero != 0.0)) return false;
             if (w.nelements % tc.trepeat != 0) return false;
             rows = w.nelements / tc.trepeat;
@@ -1058,19 +1058,19 @@ bool commit_planned_rows_packed(fitsfile* fptr, const std::vector<PlannedColumn>
 }
 
 void commit_planned_rows(fitsfile* fptr, const std::vector<PlannedColumn>& plan,
-                         const std::string& op, bool stored) {
+                         const std::string& op) {
     // Commit. Every column is resolved and converted by now, so nothing below
     // can reject the payload: a non-zero status here is a CFITSIO I/O failure.
     // Touches no Python object, so callers run it with the GIL released.
     //
-    // ``stored`` writes the payload as stored values: TSCALn/TZEROn are
+    // A ``stored`` column is written as stored values: TSCALn/TZEROn are
     // switched off for the handle first, so CFITSIO copies the numbers as
     // given instead of inverting the column's scaling (the convention
     // write_table_hdu's payload follows, since it writes before the scaling
     // cards exist).
     int commit_status = 0;
     ensure_vla_descriptor_capacity(fptr, plan, &commit_status);
-    const bool packed = commit_planned_rows_packed(fptr, plan, stored, &commit_status);
+    const bool packed = commit_planned_rows_packed(fptr, plan, &commit_status);
     for (const PlannedColumn& col : plan) {
         if (packed) break;
         if (commit_status != 0) {
@@ -1079,7 +1079,7 @@ void commit_planned_rows(fitsfile* fptr, const std::vector<PlannedColumn>& plan,
             // silently.
             break;
         }
-        if ((stored || col.stored) && !col.is_string && !col.writes.empty()) {
+        if (col.stored && !col.is_string && !col.writes.empty()) {
             fits_set_tscale(fptr, col.writes[0].colnum, 1.0, 0.0, &commit_status);
         }
         if (col.is_string) {
@@ -1183,7 +1183,7 @@ bool append_rows(const char* filename, int hdu_num, nb::dict tensor_dict,
         throw std::runtime_error("Failed to insert rows for append_rows");
     }
     try {
-        commit_planned_rows(fptr, plan, "append", false);
+        commit_planned_rows(fptr, plan, "append");
     } catch (...) {
         rollback_inserted_rows(fptr, start_row, num_rows);
         throw;
@@ -1244,7 +1244,7 @@ bool insert_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long s
     // open for insert+populate). Best-effort rollback if column writes fail
     // after the structural insert.
     try {
-        commit_planned_rows(fptr, plan, "update", false);
+        commit_planned_rows(fptr, plan, "update");
         fits_close_file(fptr, &status);
         fptr = nullptr;
         if (status != 0) {
@@ -1317,7 +1317,7 @@ void populate_rows(fitsfile* fptr, nb::dict tensor_dict, long start_row, long nu
     // open/close; errors propagate as exceptions (the caller closes).
     std::vector<PlannedColumn> plan =
         plan_rows(fptr, tensor_dict, start_row, num_rows, "update_rows");
-    commit_planned_rows(fptr, plan, "update", false);
+    commit_planned_rows(fptr, plan, "update");
 }
 
 bool update_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long start_row,
@@ -1346,7 +1346,7 @@ bool update_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long s
     nb::gil_scoped_release release;
     if (refuse_in_place_widening(fptr, plan, widen_in_place)) return false;
     try {
-        commit_planned_rows(fptr, plan, "update", false);
+        commit_planned_rows(fptr, plan, "update");
     } catch (...) {
         close_file_ignore_status(fptr);
         throw;
@@ -1600,12 +1600,14 @@ void TableStreamWriter::write_rows(nb::dict tensor_dict) {
     // released region and is destroyed with the GIL held again.
     std::vector<PlannedColumn> plan =
         plan_rows(fptr_, tensor_dict, num_rows_ + 1, nrows, "write_rows");
+    // The payload is in stored form, like the first batch write_table_hdu
+    // wrote before the scaling cards existed.
+    for (PlannedColumn& col : plan) col.stored = true;
     {
         nb::gil_scoped_release release;
         // Writing past the last row extends the table (CFITSIO updates
-        // NAXIS2 on close); the payload is in stored form, like the first
-        // batch write_table_hdu wrote before the scaling cards existed.
-        commit_planned_rows(fptr_, plan, "write", true);
+        // NAXIS2 on close).
+        commit_planned_rows(fptr_, plan, "write");
     }
     num_rows_ += nrows;
     // A batch that widened 'P' descriptors to 'Q' changed the row length.
