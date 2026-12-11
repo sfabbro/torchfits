@@ -575,6 +575,28 @@ def test_object_store_url_userinfo_is_not_the_bucket(monkeypatch):
     with pytest.raises(ValueError) as bad:
         ObjectStoreSource("s3://AKIAKEY:wJalrXUtnFEMI@/")
     assert "wJalrXUtnFEMI" not in str(bad.value)
+def test_object_store_range_error_inside_the_object_raises(monkeypatch):
+    """read_range(50, 10) returned b'' when get_range raised "Requested range
+    50-60 is not valid" on an object of 100 bytes: only a start at or past
+    the end reads as empty."""
+    import sys
+    import types
+
+    size = {"n": 100}
+
+    def get_range(store, key, start=0, length=0):
+        raise RuntimeError(f"Requested range {start}-{start + length} is not valid")
+
+    fake = types.ModuleType("obstore")
+    fake.get_range = get_range  # type: ignore[attr-defined]
+    fake.head = lambda store, key: {"size": size["n"], "e_tag": "e"}  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "obstore", fake)
+    monkeypatch.setattr(ObjectStoreSource, "_store", lambda self: object())
+    source = ObjectStoreSource("s3://bucket/data.fits")
+    with pytest.raises(OSError, match="Requested range 50-60"):
+        source.read_range(50, 10)
+    size["n"] = 50
+    assert source.read_range(50, 10) == b""
 
 
 def test_object_store_url_needs_bucket_and_key():

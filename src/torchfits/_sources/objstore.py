@@ -385,9 +385,18 @@ class ObjectStoreSource(Source):
                 obs.get_range(self._store(), self.key, start=offset, length=length)
             )
         except Exception as exc:
-            if "range" in str(exc).lower() and offset > 0:
+            if "range" in str(exc).lower() and offset > 0 and self._at_end(offset):
                 return b""  # start at/after EOF
             raise _map_error(exc, self.display) from None
+
+    def _at_end(self, offset: int) -> bool:
+        """*offset* is at or past the end of the object (a range error
+        there means "nothing left", anywhere else a failed read)."""
+        try:
+            size = self.stat().size
+        except OSError:
+            return False
+        return size is not None and offset >= size
 
     def download(
         self,
