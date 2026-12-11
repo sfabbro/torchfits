@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the data API page and two clean test slices
 - work: Record the where tests
 - work: Record the performance page and the Parquet recipe
+- work: Record the vendor warning and the CLI flag rows
 
 ## [1.4.0] — 2026-12-06
 
