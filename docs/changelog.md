@@ -74,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the tile-parallel test
 - work: Record the HTTP contract tests
 - work: Record the repo root configs
+- changelog: List the first examples note
 
 ## [1.4.0] — 2026-12-06
 
