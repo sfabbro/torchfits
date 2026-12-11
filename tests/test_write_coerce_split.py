@@ -54,7 +54,7 @@ def test_update_rows_coercion_classifies_and_pads_strings():
     codes = mc._update_column_codes(tforms)
     assert codes.string_widths == {"S": 4}
     assert set(codes.vla) == {"V"} and set(codes.complex) == {"C"}
-    normalized, n = mc._normalize_update_rows(
+    normalized, n, _stored = mc._normalize_update_rows(
         {"S": ["ab", ""], "N": np.array([1, 2], dtype=np.int32)},
         codes,
         tforms,

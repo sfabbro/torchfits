@@ -40,7 +40,6 @@ from ._mutation_coerce import (
     _replacement_column_layout,
     _update_column_codes,
 )
-from ._scaled_int import exact_scaled_columns
 
 
 def _resolve_mutable_table(
@@ -343,7 +342,7 @@ def append_rows(
     tnull_map = _column_tnull_map(header_map)
     unsigned = unsigned_column_dtype_names_from_header(header_map)
     scaling = _column_scaling_map(header_map, unsigned)
-    normalized, expected_rows = _normalize_mutation_rows(
+    normalized, expected_rows, stored = _normalize_mutation_rows(
         rows,
         columns,
         tform_map,
@@ -355,8 +354,6 @@ def append_rows(
     )
     if expected_rows <= 0:
         return
-    stored = exact_scaled_columns(normalized, tform_map, scaling)
-
     data, nulls = split_logical_nulls(normalized)
     _mutation_cache_barrier(path)
     _commit_rows(
@@ -396,7 +393,7 @@ def insert_rows(
     tnull_map = _column_tnull_map(header_map)
     unsigned = unsigned_column_dtype_names_from_header(header_map)
     scaling = _column_scaling_map(header_map, unsigned)
-    normalized, expected_rows = _normalize_mutation_rows(
+    normalized, expected_rows, stored = _normalize_mutation_rows(
         rows,
         columns,
         tform_map,
@@ -408,8 +405,6 @@ def insert_rows(
     )
     if expected_rows <= 0:
         return
-    stored = exact_scaled_columns(normalized, tform_map, scaling)
-
     start_row = row + 1
     data, nulls = split_logical_nulls(normalized)
     _mutation_cache_barrier(path)
@@ -494,7 +489,7 @@ def update_rows(
     if num_rows == 0:
         return
 
-    normalized, expected_rows = _normalize_update_rows(
+    normalized, expected_rows, stored = _normalize_update_rows(
         rows, codes, tform_map, unsigned_names, scaling
     )
     if expected_rows is None:
@@ -537,7 +532,6 @@ def update_rows(
             "use append_rows to add rows"
         )
 
-    stored = exact_scaled_columns(normalized, tform_map, scaling)
     _write_row_update(
         path,
         target_hdu,
@@ -566,7 +560,7 @@ def _write_row_update(
     """Write a validated, normalized update window (mmap writer, then CFITSIO).
 
     ``stored`` names columns that already hold stored codes (see
-    ``exact_scaled_columns``).
+    ``_check_numeric_coercion``).
     """
     import torchfits._C as cpp
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
     import numpy as np
@@ -53,31 +53,3 @@ def exact_stored_codes(
 
 def count_outside_int64(codes: list[int]) -> int:
     return sum(1 for code in codes if not INT64_MIN <= code <= INT64_MAX)
-
-
-def exact_scaled_columns(
-    normalized: dict[str, Any],
-    tform_map: dict[str, Any],
-    scaling: dict[str, tuple[float, float]],
-) -> list[str]:
-    """Replace scaled ``K`` columns that need exact codes by those codes.
-
-    Runs after the payload was checked (every code fits int64). Returns the
-    names replaced: the writer must store them without TSCAL/TZERO.
-    """
-    import numpy as np
-
-    from ..fits_schema import parse_tform
-
-    names: list[str] = []
-    for name, (scale, zero) in scaling.items():
-        arr = normalized.get(name)
-        info = parse_tform(str(tform_map.get(name) or ""))
-        if not isinstance(arr, np.ndarray) or info.vla or info.code != "K":
-            continue
-        codes = exact_stored_codes(arr, scale, zero)
-        if codes is None:
-            continue
-        normalized[name] = np.array(codes, dtype=np.int64).reshape(arr.shape)
-        names.append(name)
-    return names

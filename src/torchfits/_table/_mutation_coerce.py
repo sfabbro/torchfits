@@ -267,7 +267,7 @@ def _check_numeric_coercion(
     scaling: tuple[float, float] | None = None,
     *,
     stacklevel: int = 3,
-) -> None:
+) -> Any:
     """Check *arr* against an integer-TFORM column before anything is written.
 
     A value the column cannot hold is refused with ValueError: CFITSIO writes
@@ -278,57 +278,59 @@ def _check_numeric_coercion(
     TSCAL`` must fall in the stored type's range, then is truncated toward
     zero (unscaled column, warned about when it drops a fraction) or rounded
     half away from zero (TSCAL/TZERO, including the unsigned conventions).
+
+    Returns the exact int64 stored codes when an integer payload of a scaled
+    ``K`` column needs them (see ``exact_stored_codes``), else None: the
+    writers must store those codes as given, without TSCAL/TZERO.
     """
     if not tform:
-        return
+        return None
     is_vla, code, _repeat = _parse_tform(str(tform))
     if is_vla or code not in {"B", "I", "J", "K"}:
-        return
+        return None
     if arr.dtype.kind not in {"f", "i", "u"}:
-        return
+        return None
     import numpy as _np
 
     ascii_bounds = _ascii_integer_field_bounds(tform)
     if arr.dtype.kind == "f" or scaling is not None:
+        exact = None
         if scaling is not None:
             scale, zero = scaling
             exact = exact_stored_codes(arr, scale, zero) if code == "K" else None
-            if exact is not None:
-                # Integers past 2**53: judged on the exact codes, which the
-                # writers then store as given (see exact_scaled_columns).
-                out_of_range = count_outside_int64(exact)
-                if out_of_range:
-                    raise ValueError(
-                        f"Column '{col_name}' has integer FITS format '{tform}': "
-                        f"{out_of_range} value(s) fall outside the stored range "
-                        f"of '{tform}' once scaled as (value - {zero!r}) / "
-                        f"{scale!r}; nothing was written"
-                    )
-                return
         elif unsigned_dtype is not None:
             scale, zero = 1.0, float(_UNSIGNED_TZERO[code])
         else:
             scale, zero = 1.0, 0.0
-        values = _np.asarray(arr, dtype=_np.float64)
-        finite = values[_np.isfinite(values)]
-        n_nonfinite = int(values.size - finite.size)
-        lo, hi, hi_exclusive = _STORED_DOUBLE_WINDOW[code]
-        if ascii_bounds is not None:
-            lo, hi, hi_exclusive = ascii_bounds[0] - 0.49, ascii_bounds[1] + 0.49, False
-        truncates = scale == 1.0 and zero == 0.0
-        if code == "K" and scale == 1.0 and zero == 2.0**63:
-            # uint64: CFITSIO truncates the value and flips the sign bit.
-            stored, lo, hi, truncates = finite, -0.49, 2.0**64, True
-        elif truncates:
-            stored = finite
-        elif scale == 0.0:
-            # Every stored code reads back as TZERO, and CFITSIO divides by
-            # the zero scale: no value can be written.
-            stored = _np.full(finite.shape, _np.inf)
+        if exact is not None:
+            # Integers past 2**53: judged on the exact codes, which the
+            # writers then store as given.
+            out_of_range = count_outside_int64(exact)
         else:
-            stored = (finite - zero) / scale
-        too_high = stored >= hi if hi_exclusive or hi == 2.0**64 else stored > hi
-        out_of_range = int(_np.count_nonzero((stored < lo) | too_high))
+            values = _np.asarray(arr, dtype=_np.float64)
+            finite = values[_np.isfinite(values)]
+            n_nonfinite = int(values.size - finite.size)
+            lo, hi, hi_exclusive = _STORED_DOUBLE_WINDOW[code]
+            if ascii_bounds is not None:
+                lo, hi, hi_exclusive = (
+                    ascii_bounds[0] - 0.49,
+                    ascii_bounds[1] + 0.49,
+                    False,
+                )
+            truncates = scale == 1.0 and zero == 0.0
+            if code == "K" and scale == 1.0 and zero == 2.0**63:
+                # uint64: CFITSIO truncates the value and flips the sign bit.
+                stored, lo, hi, truncates = finite, -0.49, 2.0**64, True
+            elif truncates:
+                stored = finite
+            elif scale == 0.0:
+                # Every stored code reads back as TZERO, and CFITSIO divides by
+                # the zero scale: no value can be written.
+                stored = _np.full(finite.shape, _np.inf)
+            else:
+                stored = (finite - zero) / scale
+            too_high = stored >= hi if hi_exclusive or hi == 2.0**64 else stored > hi
+            out_of_range = int(_np.count_nonzero((stored < lo) | too_high))
         if out_of_range:
             if unsigned_dtype is not None and scaling is None:
                 bits = {"B": 8, "I": 16, "J": 32, "K": 64}[code]
@@ -355,6 +357,8 @@ def _check_numeric_coercion(
                 f"Column '{col_name}' has integer FITS format '{tform}': "
                 f"{out_of_range} value(s) fall outside {where}; nothing was written"
             )
+        if exact is not None:
+            return _np.array(exact, dtype=_np.int64).reshape(arr.shape)
         parts = []
         if arr.dtype.kind == "f" and (truncates or scaling is None):
             non_integral = int(_np.count_nonzero(finite != _np.trunc(finite)))
@@ -373,7 +377,7 @@ def _check_numeric_coercion(
                 RuntimeWarning,
                 stacklevel=stacklevel,
             )
-        return
+        return None
 
     bits = {"B": 8, "I": 16, "J": 32, "K": 64}[code]
     if ascii_bounds is not None:
@@ -396,6 +400,7 @@ def _check_numeric_coercion(
             f"{out_of_range} value(s) fall outside [{low}, {high}]; "
             "nothing was written"
         )
+    return None
 
 
 def _fills_as_undefined(tform: str, tnull: Any) -> bool:
@@ -424,7 +429,13 @@ def _normalize_mutation_rows(
     unsigned_dtypes: Optional[dict[str, str]] = None,
     scaling: Optional[dict[str, tuple[float, float]]] = None,
     binary_table: bool = False,
-) -> tuple[dict[str, Any], int]:
+) -> tuple[dict[str, Any], int, list[str]]:
+    """Coerce an ``append_rows`` / ``insert_rows`` payload to the table.
+
+    Returns ``(normalized, expected_rows, stored)``: ``stored`` names the
+    columns replaced by exact stored codes, which the writer must store
+    without TSCAL/TZERO.
+    """
     rows_by_name = {str(k): v for k, v in rows.items()}
     input_columns = set(rows_by_name)
     expected_columns = set(columns)
@@ -459,6 +470,7 @@ def _normalize_mutation_rows(
     normalized: dict[str, Any] = {}
     expected_rows: Optional[int] = None
     deferred_defaults: list[str] = []
+    stored: list[str] = []
 
     for col_name in columns:
         if col_name not in rows_by_name:
@@ -506,7 +518,7 @@ def _normalize_mutation_rows(
             if expected_rows is None:
                 expected_rows = int(arr.shape[0])
             # user -> append_rows/insert_rows -> here -> check: stacklevel 4.
-            _check_numeric_coercion(
+            exact = _check_numeric_coercion(
                 col_name,
                 arr,
                 tform_map.get(col_name),
@@ -514,12 +526,15 @@ def _normalize_mutation_rows(
                 (scaling or {}).get(col_name),
                 stacklevel=4,
             )
+            if exact is not None:
+                arr = exact
+                stored.append(col_name)
             normalized[col_name] = arr
 
     if expected_rows is None:
         raise ValueError("Could not infer row count from mutation payload")
     if expected_rows <= 0:
-        return {}, 0
+        return {}, 0, []
 
     for col_name in deferred_defaults:
         tform = tform_map.get(col_name, "")
@@ -543,7 +558,7 @@ def _normalize_mutation_rows(
             expected_rows,
         )
 
-    return normalized, expected_rows
+    return normalized, expected_rows, stored
 
 
 def _is_object_payload(value: Any) -> bool:
@@ -594,15 +609,17 @@ def _normalize_update_rows(
     tform_map: dict[str, Any],
     unsigned_names: dict[str, str],
     scaling: dict[str, Any],
-) -> tuple[dict[str, Any], Optional[int]]:
+) -> tuple[dict[str, Any], Optional[int], list[str]]:
     """Coerce an ``update_rows`` payload to the writer's column layout.
 
-    Returns ``(normalized, expected_rows)``; ``expected_rows`` is ``None``
-    when the payload has no columns. Every column must have the same row
-    count as the first one.
+    Returns ``(normalized, expected_rows, stored)``; ``expected_rows`` is
+    ``None`` when the payload has no columns, and ``stored`` names the
+    columns replaced by exact stored codes (see ``_check_numeric_coercion``).
+    Every column must have the same row count as the first one.
     """
     normalized: dict[str, Any] = {}
     expected_rows: Optional[int] = None
+    stored: list[str] = []
     for name, value in rows.items():
         col_name = str(name)
         if col_name in codes.vla:
@@ -653,19 +670,22 @@ def _normalize_update_rows(
             )
             if expected_rows is None:
                 expected_rows = int(arr.shape[0])
-            _check_numeric_coercion(
+            exact = _check_numeric_coercion(
                 col_name,
                 arr,
                 tform_map.get(col_name),
                 unsigned_names.get(col_name),
                 scaling.get(col_name),
             )
-            if unsigned_names.get(col_name) == "uint64" and arr.dtype.kind == "i":
+            if exact is not None:
+                arr = exact
+                stored.append(col_name)
+            elif unsigned_names.get(col_name) == "uint64" and arr.dtype.kind == "i":
                 # Physical uint64 values (negatives refused above): send them
                 # as uint64 so every writer applies the TZERO = 2**63 offset.
                 arr = arr.astype("uint64")
             normalized[col_name] = arr
-    return normalized, expected_rows
+    return normalized, expected_rows, stored
 
 
 # Bytes per element of each binary-table TFORM code (X is per 8 bits, P/Q
