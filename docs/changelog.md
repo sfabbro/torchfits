@@ -72,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the error-message tests
 - work: Record the tensor-HDU geometry tests
 - work: Record the tile-parallel test
+- work: Record the HTTP contract tests
 
 ## [1.4.0] — 2026-12-06
 
