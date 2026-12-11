@@ -2514,3 +2514,11 @@ def test_stretches_compute_float32_input_in_float64() -> None:
     assert back.item() == pytest.approx(1e35, rel=1e-5)
     asinh = ArcsinhStretch(a=10)(torch.tensor([-1e38]))
     assert asinh.item() == pytest.approx(-30.183, rel=1e-4)
+def test_weighted_background_keeps_an_ivar_float32_cannot_hold() -> None:
+    # ivar 1e39 cast to the float32 flux was inf, so the weight became 0 and
+    # the weighted median of [10, 0, 1] was 0 (1e38, or float64 flux: 10).
+    flux = torch.tensor([10.0, 0.0, 1.0])
+    ivar = torch.tensor([1e39, 1.0, 1.0], dtype=torch.float64)
+    med, std = estimate_background(flux, dim=(-1,), ivar=ivar, weighted=True)
+    assert med.tolist() == [10.0]
+    assert med.dtype == std.dtype == torch.float32
