@@ -428,10 +428,7 @@ int checked_num_hdus(fitsfile* fptr, int start_hdu) {
         // so it gets the same check as "cut.fits". Only a plain disk file
         // ("file://") has that file's extent; a filter that builds a copy
         // is named mem://... and returned above.
-        char url_type[FLEN_FILENAME] = {0};
-        int ustatus = 0;
-        fits_url_type(fptr, url_type, &ustatus);
-        if (ustatus != 0 || std::strcmp(url_type, "file://") != 0) return num_hdus;
+        if (!d::handle_reads_disk_file(fptr)) return num_hdus;
         path = cfitsio_stat_path(path);
         if (path.empty()) return num_hdus;
     }
