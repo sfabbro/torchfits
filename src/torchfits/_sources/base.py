@@ -320,8 +320,14 @@ def canonical_cache_key(uri: str) -> str:
         names = {k.lower() for k, _ in pairs}
         removable = _signature_params(names) | (names & _key_ignored_params())
         if removable:
-            kept = [(k, v) for k, v in pairs if k.lower() not in removable]
-            query = urllib.parse.urlencode(kept)
+            # The kept parameters stay as the URL spelled them: re-encoding
+            # turned ``a%20b`` into ``a+b``, the key of another object.
+            query = "&".join(
+                item
+                for item in query.split("&")
+                if urllib.parse.unquote_plus(item.split("=", 1)[0]).lower()
+                not in removable
+            )
             changed = True
     if not changed:
         return uri

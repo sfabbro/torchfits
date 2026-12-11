@@ -135,6 +135,59 @@ def test_content_selecting_query_parameters_stay_in_the_cache_key(monkeypatch):
     assert canonical_cache_key(a) == "https://svc.example/download"
 
 
+def test_dropping_a_signature_keeps_the_query_as_spelled(tmp_path, monkeypatch):
+    """``file=a%20b`` and ``file=a+b`` are two spellings a server may tell
+    apart: dropping the signature re-encoded both to ``file=a+b``, and
+    ensure() of the second URL returned AAAAAAAA from the first body with
+    fetched False."""
+    import http.server
+    import threading
+
+    from torchfits import http_util
+
+    header = _fits_bytes(8)[:2880]
+    bodies = {
+        True: header + b"A" * 8 + b"\0" * 2872,
+        False: header + b"B" * 8 + b"\0" * 2872,
+    }
+    hits: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - http.server API
+            hits.append(self.path)
+            body = bodies["a%20b" in self.path]
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("ETag", '"v"')
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(http_util, "_is_blocked_ip", lambda ip: False)
+    base = f"http://127.0.0.1:{server.server_port}/a.fits"
+    u1 = f"{base}?file=a%20b&X-Amz-Signature=sig1&X-Amz-Credential=AKIA"
+    u2 = f"{base}?file=a+b&X-Amz-Signature=sig2&X-Amz-Credential=AKIA"
+    assert canonical_cache_key(u1) == f"{base}?file=a%20b"
+    assert canonical_cache_key(u2) == f"{base}?file=a+b"
+    try:
+        p1, f1 = _cache_store.ensure(HttpSource(u1), cache_dir=tmp_path)
+        p2, f2 = _cache_store.ensure(HttpSource(u2), cache_dir=tmp_path)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (f1, f2) == (True, True)
+    assert len(hits) == 2
+    assert p1.read_bytes()[2880:2888] == b"AAAAAAAA"
+    assert p2.read_bytes()[2880:2888] == b"BBBBBBBB"
+    # A re-signed URL is still the same object.
+    resigned = u1.replace("sig1", "sig9")
+    assert canonical_cache_key(resigned) == canonical_cache_key(u1)
+
+
 def test_scrub_secrets_removes_env_credentials(monkeypatch):
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fake-secret-value-123")
     monkeypatch.setenv("TORCHFITS_HTTP_TOKEN", "tok-abcdef")
