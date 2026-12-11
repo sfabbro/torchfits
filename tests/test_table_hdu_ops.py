@@ -198,3 +198,57 @@ def test_in_memory_table_slices_numpy_and_tuple_columns():
     assert t.head(2)._raw_data["c"] == (100, 101)
     assert t.filter("c > 102")._raw_data["c"] == (103, 104)
     assert t.filter("a > 2")._raw_data["b"].tolist() == [30, 40]
+
+
+def _filter_vs_read(tmp_path, data, schema, where):
+    p = str(tmp_path / "f.fits")
+    table.write(p, data, schema=schema, overwrite=True)
+    want = table.read_torch(p, hdu=1, where=where)
+    got = TableHDU.from_fits(p, 1).filter(where)
+    return {k: v.tolist() for k, v in got._raw_data.items()}, {
+        k: v.tolist() for k, v in want.items()
+    }
+
+
+def test_filter_compares_what_table_read_compares(tmp_path):
+    # A 2B byte column holding 255 was decoded as ASCII: UnicodeDecodeError.
+    got, want = _filter_vs_read(
+        tmp_path,
+        {
+            "ID": np.arange(5, dtype=np.int32),
+            "B": np.array([[255, 0], [1, 2], [3, 4], [5, 6], [7, 8]], np.uint8),
+        },
+        {"B": {"format": "2B"}},
+        "ID > 1",
+    )
+    assert got["ID"] == want["ID"] == [2, 3, 4]
+    assert got["B"] == want["B"]
+
+    # TNULL 32767 under TZERO 32768 is the physical 65535: [65535], not [].
+    got, want = _filter_vs_read(
+        tmp_path,
+        {"U": np.array([1, 65535, 3], dtype=np.uint16)},
+        {"U": {"tnull": 65535}},
+        "U > 10",
+    )
+    assert got["U"] == want["U"] == []
+
+    # TNULL -999 is null, not a negative value: [-999, -3], not [-3].
+    got, want = _filter_vs_read(
+        tmp_path,
+        {"X": np.array([1, -999, 5, -3], dtype=np.int32)},
+        {"X": {"tnull": -999}},
+        "X < 0",
+    )
+    assert got["X"] == want["X"] == [-3]
+
+    # A complex column the predicate does not name raised
+    # ArrowNotImplementedError (numpy type 14).
+    got, want = _filter_vs_read(
+        tmp_path,
+        {"ID": np.arange(4, dtype=np.int32), "Z": np.arange(4).astype(np.complex64)},
+        None,
+        "ID > 1",
+    )
+    assert got["ID"] == want["ID"] == [2, 3]
+    assert got["Z"] == want["Z"]

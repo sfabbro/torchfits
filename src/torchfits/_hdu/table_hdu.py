@@ -38,14 +38,15 @@ def _is_sequence_cell(value: Any) -> bool:
     return isinstance(value, (list, tuple)) or hasattr(value, "ndim")
 
 
-def _predicate_array(value: Any) -> Any:
+def _predicate_array(value: Any, text: bool = True) -> Any:
     """The array a ``where`` predicate may compare a column against.
 
     Returns ``None`` when the grammar has nothing to compare: a vector (TDIM)
     or variable-length column, whose per-row cells are sequences rather than
     scalars. A packed FITS string column is a ``(rows, width)`` uint8 tensor,
     which ``pyarrow.array`` rejects, so it is decoded to text and a predicate
-    sees the same strings the file holds.
+    sees the same strings the file holds. ``text=False`` (the header says the
+    column is not a string, e.g. ``2B``) keeps a uint8 column as bytes.
     """
     import numpy as np
 
@@ -57,7 +58,7 @@ def _predicate_array(value: Any) -> Any:
         tensor = value.detach()
         if tensor.device.type != "cpu":
             tensor = tensor.cpu()
-        if tensor.dtype == torch.uint8 and tensor.dim() == 2:
+        if text and tensor.dtype == torch.uint8 and tensor.dim() == 2:
             from .._string_decode import decode_byte_tensor
 
             return np.asarray(
@@ -67,7 +68,7 @@ def _predicate_array(value: Any) -> Any:
         arr: Any = tensor.numpy()
     else:
         arr = value
-        if arr.dtype == np.uint8 and arr.ndim == 2:
+        if text and arr.dtype == np.uint8 and arr.ndim == 2:
             from .._string_decode import decode_byte_tensor
 
             return np.asarray(
@@ -363,18 +364,41 @@ class TableHDU:
         if num_rows <= 0:
             return self
 
+        from .._where import parse_where_expression, where_columns_from_ast
+        from ..fits_schema import column_null_sentinel_map, iter_table_columns
+
+        # Compare what table.read(where=...) compares: only the named
+        # columns (a complex column elsewhere has no Arrow type), a uint8
+        # column as text only when the header says it is a string, and a
+        # TNULL cell as null rather than as its sentinel value.
+        referenced = set(where_columns_from_ast(parse_where_expression(condition)))
+        missing = sorted(name for name in referenced if name not in data_map)
+        if missing:
+            raise UnknownColumnError.for_names(
+                missing,
+                self.columns,
+                path=self._source_path,
+                hdu=self._source_hdu,
+                prefix=f"where={condition!r}: ",
+            )
+        described = {col.name: col for col in iter_table_columns(self.header)}
+        sentinels = column_null_sentinel_map(self.header)
         eval_locals: Dict[str, Any] = {}
         row_aligned: set[str] = set()
         for name, value in data_map.items():
             if _row_aligned_count(value) != num_rows:
                 continue
             row_aligned.add(str(name))
-            comparable = _predicate_array(value)
+            if str(name) not in referenced:
+                continue
+            col = described.get(str(name))
+            text = col is None or col.tform_info.is_string
+            comparable = _predicate_array(value, text=text)
             if comparable is not None:
                 eval_locals[str(name)] = comparable
 
         if not eval_locals:
-            if row_aligned:
+            if row_aligned & referenced:
                 raise ValueError(
                     "no column in this table can be used in a where condition "
                     "(vector and variable-length columns are not comparable)"
@@ -386,8 +410,11 @@ class TableHDU:
 
         pa_arrays = {}
         for name, arr in eval_locals.items():
+            sentinel = sentinels.get(name)
             if isinstance(arr, np.ndarray) and arr.dtype.kind == "O":
                 pa_arrays[name] = pa.array(arr.tolist())
+            elif isinstance(sentinel, int) and arr.dtype.kind in "iu":
+                pa_arrays[name] = pa.array(arr, mask=arr == sentinel)
             else:
                 pa_arrays[name] = pa.array(arr)
         pa_table = pa.table(pa_arrays)
