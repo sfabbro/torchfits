@@ -216,6 +216,12 @@ TORCHFITS_CORE_API bool handle_file_version(fitsfile* fptr, const std::string& p
 // -1. It belongs to CFITSIO: callers may fstat(), pread() and mmap() it, never
 // read(), seek or close it.
 TORCHFITS_CORE_API int handle_file_descriptor(fitsfile* fptr);
+// True when the handle reads a plain local file through CFITSIO's file://
+// driver, so its data offsets are byte offsets into the file on disk. A
+// gzip-compressed file is decompressed into memory (compress:// driver): its
+// offsets are into the decompressed stream, and the bytes on disk at those
+// offsets are gzip data. Raw pread/mmap must not read such a handle's file.
+TORCHFITS_CORE_API bool handle_reads_disk_file(fitsfile* fptr);
 // Make `meta` describe `opened`, the version a just-opened handle reads. True,
 // with the generation (uid) under which meta's caches describe that version
 // in *uid, when it already does or when the path still names that version

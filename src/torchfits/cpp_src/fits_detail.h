@@ -471,6 +471,10 @@ inline native::Tensor read_tensor_canonical(
 
     LONGLONG nelements = checked_nelements_product(naxes_ll.data(), naxis);
     ensure_image_data_within_file(fptr, bitpix, nelements);
+    // A descriptor reads the file on disk: only a file:// handle's data
+    // offsets index it (a .fits.gz handle's offsets are into the
+    // decompressed stream).
+    if (raw_fd != -1 && !handle_reads_disk_file(fptr)) raw_fd = -1;
 
     int64_t torch_shape[9];
     for (int i = 0; i < naxis; ++i)

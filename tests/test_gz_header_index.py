@@ -152,3 +152,26 @@ def test_plain_fits_is_not_indexed(tmp_path):
     assert gz_index.header_string(str(p), 0) is None
     os.rename(p, tmp_path / "fake.fits.gz")  # not gzip data despite the name
     assert gz_index.num_hdus(str(tmp_path / "fake.fits.gz")) is None
+
+
+@pytest.mark.parametrize("dtype", [torch.uint8, torch.int16, torch.float32])
+@pytest.mark.parametrize("mmap", [True, False])
+def test_gzip_image_pixels_are_decompressed_not_raw_file_bytes(tmp_path, dtype, mmap):
+    # A stored (level 0) .fits.gz is as long as the plain file, so a raw
+    # pread/mmap at the decompressed data offset (2880) found bytes in the
+    # .gz file: read returned 32 as the first uint8 pixel, and read_subset at
+    # (3, 2)-(9, 6) returned [[116, ...]] where the window is [[131, ...]].
+    image = (torch.arange(48 * 64) % 256).reshape(48, 64).to(dtype)
+    plain = tmp_path / "store.fits"
+    torchfits.write(str(plain), image)
+    store = tmp_path / "store.fits.gz"
+    with open(plain, "rb") as s, gzip.open(store, "wb", compresslevel=0) as o:
+        shutil.copyfileobj(s, o)
+    assert os.path.getsize(store) >= 2880 + image.numel() * image.element_size()
+    torchfits.clear_file_cache()
+    assert torch.equal(torchfits.read(str(store), mmap=mmap), image)
+    assert torch.equal(torchfits.read(str(store), use_cache=False), image)
+    cut = torchfits.read_subset(str(store), 0, 3, 2, 9, 6)
+    assert cut.tolist() == image[2:6, 3:9].tolist()
+    if dtype == torch.uint8:
+        assert cut[0].tolist() == [131, 132, 133, 134, 135, 136]

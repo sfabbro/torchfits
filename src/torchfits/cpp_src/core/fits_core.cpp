@@ -858,6 +858,14 @@ int handle_file_descriptor(fitsfile* fptr) {
 #endif
 }
 
+bool handle_reads_disk_file(fitsfile* fptr) {
+    if (fptr == nullptr || fptr->Fptr == nullptr) return false;
+    char urltype[FLEN_FILENAME] = {0};
+    int status = 0;
+    fits_url_type(fptr, urltype, &status);
+    return status == 0 && std::strcmp(urltype, "file://") == 0;
+}
+
 bool handle_file_version(fitsfile* fptr, const std::string& path, FileVersion* out) {
     if (fptr == nullptr || out == nullptr) return false;
     if (handle_file_descriptor(fptr) >= 0) return descriptor_version(fptr, out);
