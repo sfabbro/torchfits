@@ -244,11 +244,13 @@ TORCHFITS_CORE_API bool resolve_existing_local_path(const std::string& path, std
 // ---------------------------------------------------------------------------
 // Lenient: drops bytes outside printable ASCII so sloppy files stay readable.
 TORCHFITS_CORE_API std::string sanitize_fits_string(const std::string& input);
-// Drop only bytes that cannot appear in UTF-8 (>= 0x80). nanobind converts a
-// std::string to Python `str` by UTF-8 decoding, so one stray high-bit byte in
-// a header made read_header_string() raise; the caller then quietly fell back
-// to the raw string dict, where every value loses its type (17 -> '17').
-TORCHFITS_CORE_API std::string drop_non_ascii_bytes(const std::string& input);
+// Replace each byte that cannot appear in UTF-8 (>= 0x80) with a space, keeping
+// the text's length. nanobind converts a std::string to Python `str` by UTF-8
+// decoding, so one stray high-bit byte in a header made read_header_string()
+// raise; the caller then quietly fell back to the raw string dict, where every
+// value loses its type (17 -> '17'). Removing the byte instead would shorten
+// its 80-column card and shift every card after it.
+TORCHFITS_CORE_API std::string blank_non_ascii_bytes(const std::string& input);
 
 }  // namespace detail
 }  // namespace torchfits

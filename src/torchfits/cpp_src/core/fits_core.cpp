@@ -1336,24 +1336,19 @@ std::string sanitize_fits_string(const std::string& input) {
     return output;
 }
 
-// Drop only the bytes that cannot appear in UTF-8 (>= 0x80), leaving every
-// card's structure intact. nanobind converts a std::string to Python `str` by
-// UTF-8 decoding, so one stray high-bit byte in a header made
-// read_header_string() raise; the caller then quietly fell back to the raw
-// string dict, where every value loses its type (17 -> '17', T -> 'T'). Card
-// text is written in printable ASCII, so a byte >= 0x80 is always corruption,
-// and the read side already drops exactly such bytes from header values via
-// sanitize_fits_string().
-std::string drop_non_ascii_bytes(const std::string& input) {
-    if (std::none_of(input.begin(), input.end(), [](unsigned char c) {
-            return c >= 0x80;
-        })) {
-        return input;
-    }
-    std::string output;
-    output.reserve(input.size());
-    for (unsigned char c : input) {
-        if (c < 0x80) output.push_back(static_cast<char>(c));
+// Blank the bytes that cannot appear in UTF-8 (>= 0x80), in place. nanobind
+// converts a std::string to Python `str` by UTF-8 decoding, so one stray
+// high-bit byte in a header made read_header_string() raise; the caller then
+// quietly fell back to the raw string dict, where every value loses its type
+// (17 -> '17', T -> 'T'). Card text is written in printable ASCII, so a byte
+// >= 0x80 is always corruption. Each becomes a space rather than being
+// removed: the parser reads the text as 80-column cards, and deleting one
+// byte slid every later card left (OBJECT = 'Jose' with an accented e
+// followed by EXPTIME = 12.5 read back as a keyword XPTIME).
+std::string blank_non_ascii_bytes(const std::string& input) {
+    std::string output(input);
+    for (char& c : output) {
+        if (static_cast<unsigned char>(c) >= 0x80) c = ' ';
     }
     return output;
 }

@@ -2665,9 +2665,9 @@ void bind_fits(nb::module_& m) {
         }
         // The Python fast parser consumes this text. A stray high-bit byte would
         // make nanobind's str conversion raise, silently rerouting the caller to
-        // the raw-string fallback where every value loses its type. Drop only the
-        // bytes that cannot be UTF-8 so the typed fast path stays available.
-        return d::drop_non_ascii_bytes(text);
+        // the raw-string fallback where every value loses its type. Blank only
+        // the bytes that cannot be UTF-8 so the typed fast path stays available.
+        return d::blank_non_ascii_bytes(text);
     });
 
     m.def("get_num_hdus", [](FITSFile& file) {

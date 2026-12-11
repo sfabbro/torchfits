@@ -500,7 +500,7 @@ std::string header_text_path(const std::string& path, int hdu) {
         int status = 0;
         fits_movabs_hdu(fptr, absolute_hdu(fptr, hdu), nullptr, &status);
         if (status != 0) throw std::runtime_error("read_header_string: could not move to HDU");
-        return d::drop_non_ascii_bytes(header_text(fptr));
+        return d::blank_non_ascii_bytes(header_text(fptr));
     });
 }
 
@@ -765,7 +765,7 @@ std::vector<HeaderCard> FitsReader::header(int hdu) {
 std::string FitsReader::header_text(int hdu) {
     std::lock_guard<std::recursive_mutex> lock(io_mutex_);
     move_to(hdu);
-    return d::drop_non_ascii_bytes(core::header_text(fptr_));
+    return d::blank_non_ascii_bytes(core::header_text(fptr_));
 }
 long FitsReader::nrows(int hdu) {
     std::lock_guard<std::recursive_mutex> lock(io_mutex_);
