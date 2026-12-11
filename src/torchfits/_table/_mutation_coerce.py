@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
@@ -231,28 +232,15 @@ def _column_scaling_map(
     return out
 
 
-# CFITSIO's accepted double range for each stored integer type (fitsio2.h
-# DUCHAR/DSHRT/DINT/DLONGLONG_MIN/MAX). The 64-bit upper bound is 2**63 in
-# float64, which CFITSIO lets through to an overflowing cast; it is refused
-# here (exclusive bound) instead.
-_STORED_DOUBLE_WINDOW: dict[str, tuple[float, float, bool]] = {
-    "B": (-0.49, 255.49, False),
-    "I": (-32768.49, 32767.49, False),
-    "J": (-2147483648.49, 2147483647.49, False),
-    "K": (-9.2233720368547758e18, 2.0**63, True),
-}
+# An ASCII-table integer field: the code-first ``Iw`` spelling. A binary
+# TFORM puts its repeat first (``1I``), so ``I8`` is not a 16-bit integer.
+_ASCII_INTEGER_TFORM = re.compile(r"\s*I\s*(\d+)\s*", re.IGNORECASE)
 
 
 def _ascii_integer_field_bounds(tform: Any) -> tuple[int, int] | None:
     """``(low, high)`` of an ASCII-table ``Iw`` field: the integers whose text
-    fits in ``w`` characters (within int64), or None for any other TFORM.
-
-    The code-first ``Iw`` form is the ASCII one; a binary TFORM puts its
-    repeat first (``1I``), so ``I8`` is not a 16-bit integer.
-    """
-    import re
-
-    match = re.fullmatch(r"\s*I\s*(\d+)\s*", str(tform), re.IGNORECASE)
+    fits in ``w`` characters (within int64), or None for any other TFORM."""
+    match = _ASCII_INTEGER_TFORM.fullmatch(str(tform))
     if match is None or int(match.group(1)) < 1:
         return None
     width = int(match.group(1))
@@ -292,113 +280,86 @@ def _check_numeric_coercion(
         return None
     import numpy as _np
 
-    ascii_bounds = _ascii_integer_field_bounds(tform)
-    if arr.dtype.kind == "f" or scaling is not None:
-        exact = None
-        if scaling is not None:
-            scale, zero = scaling
-            exact = exact_stored_codes(arr, scale, zero) if code == "K" else None
-        elif unsigned_dtype is not None:
-            scale, zero = 1.0, float(_UNSIGNED_TZERO[code])
-        else:
-            scale, zero = 1.0, 0.0
-        if exact is not None:
-            # Integers past 2**53: judged on the exact codes, which the
-            # writers then store as given.
-            out_of_range = count_outside_int64(exact)
-        else:
-            values = _np.asarray(arr, dtype=_np.float64)
-            finite = values[_np.isfinite(values)]
-            n_nonfinite = int(values.size - finite.size)
-            lo, hi, hi_exclusive = _STORED_DOUBLE_WINDOW[code]
-            if ascii_bounds is not None:
-                lo, hi, hi_exclusive = (
-                    ascii_bounds[0] - 0.49,
-                    ascii_bounds[1] + 0.49,
-                    False,
-                )
-            truncates = scale == 1.0 and zero == 0.0
-            if code == "K" and scale == 1.0 and zero == 2.0**63:
-                # uint64: CFITSIO truncates the value and flips the sign bit.
-                stored, lo, hi, truncates = finite, -0.49, 2.0**64, True
-            elif truncates:
-                stored = finite
-            elif scale == 0.0:
-                # Every stored code reads back as TZERO, and CFITSIO divides by
-                # the zero scale: no value can be written.
-                stored = _np.full(finite.shape, _np.inf)
-            else:
-                stored = (finite - zero) / scale
-            too_high = stored >= hi if hi_exclusive or hi == 2.0**64 else stored > hi
-            out_of_range = int(_np.count_nonzero((stored < lo) | too_high))
-        if out_of_range:
-            if unsigned_dtype is not None and scaling is None:
-                bits = {"B": 8, "I": 16, "J": 32, "K": 64}[code]
-                low, high = (
-                    (-128, 127) if unsigned_dtype == "int8" else (0, (1 << bits) - 1)
-                )
-                where = f"[{low}, {high}] ({unsigned_dtype})"
-            elif scaling is not None:
-                where = (
-                    f"the stored range of '{tform}' once scaled as "
-                    f"(value - {zero!r}) / {scale!r}"
-                )
-            elif ascii_bounds is not None:
-                where = f"[{ascii_bounds[0]}, {ascii_bounds[1]}]"
-            else:
-                bits = {"B": 8, "I": 16, "J": 32, "K": 64}[code]
-                low, high = (
-                    (0, 255)
-                    if code == "B"
-                    else (-(1 << (bits - 1)), (1 << (bits - 1)) - 1)
-                )
-                where = f"[{low}, {high}]"
-            raise ValueError(
-                f"Column '{col_name}' has integer FITS format '{tform}': "
-                f"{out_of_range} value(s) fall outside {where}; nothing was written"
-            )
-        if exact is not None:
-            return _np.array(exact, dtype=_np.int64).reshape(arr.shape)
-        parts = []
-        if arr.dtype.kind == "f" and (truncates or scaling is None):
-            non_integral = int(_np.count_nonzero(finite != _np.trunc(finite)))
-            if non_integral:
-                how = "truncated toward zero" if truncates else "rounded to an integer"
-                parts.append(f"{non_integral} non-integral value(s) will be {how}")
-        if n_nonfinite:
-            parts.append(f"{n_nonfinite} non-finite value(s) will become undefined")
-        if parts:
-            import warnings
+    from ..fits_schema import _STORED_INT_RANGE
 
-            warnings.warn(
-                f"Column '{col_name}' has integer FITS format '{tform}': "
-                + " and ".join(parts)
-                + ". Cast explicitly to silence this warning.",
-                RuntimeWarning,
-                stacklevel=stacklevel,
-            )
-        return None
+    # The range the column holds: stored codes (an ASCII field's width, or
+    # the binary code's range) for a scaled column, else the values: the
+    # codes shifted by an unsigned convention's TZERO.
+    low, high = _ascii_integer_field_bounds(tform) or _STORED_INT_RANGE[code]
+    if scaling is not None:
+        scale, zero = scaling
+        label = (
+            f"the stored range of '{tform}' once scaled as "
+            f"(value - {zero!r}) / {scale!r}"
+        )
+    else:
+        scale, zero = 1.0, 0.0
+        label = f"[{low}, {high}]"
+        if unsigned_dtype is not None:
+            low += _UNSIGNED_TZERO[code]
+            high += _UNSIGNED_TZERO[code]
+            label = f"[{low}, {high}] ({unsigned_dtype})"
 
-    bits = {"B": 8, "I": 16, "J": 32, "K": 64}[code]
-    if ascii_bounds is not None:
-        low, high = ascii_bounds
-    elif unsigned_dtype == "int8":
-        # Signed-byte convention: 'B' with TZERO = -128.
-        low, high = -128, 127
-    elif code == "B" or unsigned_dtype is not None:
-        # 'B' is unsigned bytes; TZERO = 2**(bits-1) makes I/J/K unsigned.
-        low, high = 0, (1 << bits) - 1
+    exact = None
+    if arr.dtype.kind != "f" and scaling is None:
+        if arr.dtype.kind == "u":
+            out_of_range = int(_np.count_nonzero(arr > high))
+        else:
+            out_of_range = int(_np.count_nonzero((arr > high) | (arr < low)))
+    elif code == "K" and (exact := exact_stored_codes(arr, scale, zero)) is not None:
+        # Integers past 2**53: judged on the exact codes, which the writers
+        # then store as given.
+        out_of_range = count_outside_int64(exact)
     else:
-        low, high = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
-    if arr.dtype.kind == "u":
-        out_of_range = int(_np.count_nonzero(arr > high))
-    else:
-        out_of_range = int(_np.count_nonzero((arr > high) | (arr < low)))
+        # CFITSIO's window: the stored value (scaled or not) is rounded or
+        # truncated, so up to 0.49 past either end still fits. A bound that
+        # float64 rounds outward (2**63 - 1 -> 2**63) is exclusive.
+        values = _np.asarray(arr, dtype=_np.float64)
+        finite = values[_np.isfinite(values)]
+        n_nonfinite = int(values.size - finite.size)
+        if scaling is None:
+            stored = finite
+        elif scale == 0.0:
+            # Every stored code reads back as TZERO, and CFITSIO divides by
+            # the zero scale: no value can be written.
+            stored = _np.full(finite.shape, _np.inf)
+        else:
+            stored = (finite - zero) / scale
+        lo, hi = float(low) - 0.49, float(high) + 0.49
+        too_low = stored <= lo if float(low) < low else stored < lo
+        too_high = stored >= hi if float(high) > high else stored > hi
+        out_of_range = int(_np.count_nonzero(too_low | too_high))
     if out_of_range:
         raise ValueError(
             f"Column '{col_name}' has integer FITS format '{tform}': "
-            f"{out_of_range} value(s) fall outside [{low}, {high}]; "
-            "nothing was written"
+            f"{out_of_range} value(s) fall outside {label}; nothing was written"
+        )
+    if exact is not None:
+        return _np.array(exact, dtype=_np.int64).reshape(arr.shape)
+    if arr.dtype.kind != "f":
+        return None
+
+    parts = []
+    if scaling is None:
+        non_integral = int(_np.count_nonzero(finite != _np.trunc(finite)))
+        if non_integral:
+            # Truncated toward zero (uint64 too: CFITSIO truncates and flips
+            # the sign bit); the other unsigned conventions' TZERO rounds
+            # half away from zero.
+            truncates = unsigned_dtype in (None, "uint64")
+            how = "truncated toward zero" if truncates else "rounded to an integer"
+            parts.append(f"{non_integral} non-integral value(s) will be {how}")
+    if n_nonfinite:
+        parts.append(f"{n_nonfinite} non-finite value(s) will become undefined")
+    if parts:
+        import warnings
+
+        warnings.warn(
+            f"Column '{col_name}' has integer FITS format '{tform}': "
+            + " and ".join(parts)
+            + ". Cast explicitly to silence this warning.",
+            RuntimeWarning,
+            stacklevel=stacklevel,
         )
     return None
 

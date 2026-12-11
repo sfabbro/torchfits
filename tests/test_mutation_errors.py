@@ -350,3 +350,30 @@ def test_ascii_integer_fields_take_values_that_fit_their_width(tmp_path):
         with pytest.raises(ValueError, match=r"outside \[-9999999, 99999999\]"):
             torchfits.table.append_rows(path, {"n": np.array([value])})
     assert open(path, "rb").read() == before
+
+
+def test_ascii_integer_field_range_holds_at_float_precision_and_tzero(tmp_path):
+    # The float window of a wide 'Iw' field was inclusive at its top: 2.0**63
+    # rounds from 2**63 - 1 + 0.49, so it passed for 'I20' and was written
+    # past int64. And the integer check ignored TZERO while the float check
+    # applied it: -70000 was taken for an 'I6' field with TZERO = 32768,
+    # although its stored code -102768 needs 7 characters.
+    path = str(tmp_path / "ascii.fits")
+    torchfits.table.write(
+        path,
+        {"w": np.array([1], dtype=np.int64), "u": np.array([1], dtype=np.int32)},
+        table_type="ascii",
+        schema={"w": {"format": "I20"}, "u": {"format": "I6"}},
+        overwrite=True,
+    )
+    torchfits.update_header(path, {"TZERO2": 32768}, hdu=1)
+    before = open(path, "rb").read()
+    with pytest.raises(ValueError, match=r"outside \[-9223372036854775808, "):
+        torchfits.table.append_rows(
+            path, {"w": np.array([2.0**63]), "u": np.array([1], dtype=np.int32)}
+        )
+    with pytest.raises(ValueError, match=r"outside \[-67231, 1032767\] \(uint16\)"):
+        torchfits.table.update_rows(
+            path, {"u": np.array([-70000], dtype=np.int64)}, slice(0, 1)
+        )
+    assert open(path, "rb").read() == before
