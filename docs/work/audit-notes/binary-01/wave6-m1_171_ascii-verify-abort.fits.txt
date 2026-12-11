@@ -1,0 +1,4 @@
+file: FITS image data, 16-bit, two's complement binary integer
+
+
+found: none

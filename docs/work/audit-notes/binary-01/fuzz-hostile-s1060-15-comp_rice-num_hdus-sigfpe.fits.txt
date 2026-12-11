@@ -1,0 +1,4 @@
+file: FITS image data, 8-bit, character or unsigned binary integer
+
+
+found: none

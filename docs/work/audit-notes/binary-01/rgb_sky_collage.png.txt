@@ -1,0 +1,4 @@
+file: PNG image data, 756 x 756, 8-bit/color RGB, non-interlaced
+
+
+found: none

@@ -1,0 +1,4 @@
+generator: scripts/gen_native_stub.py
+
+
+found: none
