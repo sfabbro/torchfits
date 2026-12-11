@@ -2026,12 +2026,7 @@ def _prepare_unsigned_table_data_for_write(
         raw, code, bzero = converted
         meta = prepared_schema.setdefault(col_name, {})
         zero = caller_zero(meta, header, len(out) + 1)
-        if (
-            zero is not None
-            and zero != bzero
-            and not ascii_table
-            and vla_cells is None
-        ):
+        if zero is not None and zero != bzero and not ascii_table and vla_cells is None:
             out[col_name] = store_with_caller_offset(col_name, value, meta, zero)
             changed = True
             continue

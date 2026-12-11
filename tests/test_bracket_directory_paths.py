@@ -98,6 +98,8 @@ def test_colon_slash_slash_inside_a_local_path_is_not_a_url(tmp_path):
     assert torchfits.read_header(aliased)["NAXIS1"] == 2
     torchfits.update_header(aliased, {"PROBE": 1})
     assert torchfits.read_header(str(root / "x.fits"))["PROBE"] == 1
+
+
 def _planted(path, payload=b"ORIGINAL"):
     with open(path, "wb") as fh:
         fh.write(payload)

@@ -506,6 +506,8 @@ def _longstr_marker(field: str) -> bool:
     return field.startswith("'") and FastHeaderParser._parse_string_value(
         field
     ).endswith("&")
+
+
 def _complex_part(text: str) -> float:
     """One part of a complex pair; a Fortran D exponent (``-2.5D-1``) is an E."""
     return float(text.replace("D", "E").replace("d", "e"))

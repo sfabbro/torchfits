@@ -778,6 +778,8 @@ def _vla_cells_as_stored(path: str, hdu: int, col: Any) -> list[Any]:
             stored = np.rint(stored).astype(np.int64)
         out.append(stored)
     return out
+
+
 def _text_tnull(header_map: dict[str, Any], tnull: Any) -> bool:
     """Whether ``tnull`` is an ASCII-table null string that is not a number."""
     ascii_table = str(header_map.get("XTENSION", "")).strip().upper() == "TABLE"

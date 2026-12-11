@@ -771,6 +771,8 @@ def test_time_series_example_keeps_the_transit() -> None:
     assert result.returncode == 0, result.stderr
     assert "Clipped 11 outlier spike(s)." in result.stdout
     assert "In-transit min flux: 0.977" in result.stdout
+
+
 def test_megapipe_stamp_is_centered_on_the_source_pixel(tmp_path: Path) -> None:
     """SExtractor X_IMAGE 51.6 lies in 0-based pixel 51 (pixel 1 is centered
     at 1.0); truncating 50.6 put the stamp center on pixel 50."""

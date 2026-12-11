@@ -442,6 +442,8 @@ def test_negative_gcount_in_a_primary_is_reported(tmp_path):
     path.write_bytes(header(cards) + pad(b"\x00\x01" * 6) + _image_extension(1))
     found = [(i.hdu, i.message) for i in check_standard(path)]
     assert found == [(0, "GCOUNT = -1 is negative")]
+
+
 def test_character_tform_suffixes_stay_valid(tmp_path):
     path = tmp_path / "a.fits"
     path.write_bytes(image() + bintable([("S", "12A4", 12), ("T", "8A:SSTR4", 8)], 2))

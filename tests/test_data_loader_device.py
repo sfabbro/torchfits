@@ -78,6 +78,8 @@ def test_pad_allocates_the_promoted_dtype():
     assert out["flux"].dtype == torch.int64
     assert out["flux"].tolist() == [[1, 2], [3000000001, 0]]
     assert out["mask"].tolist() == [[True, True], [True, False]]
+
+
 def test_a_bare_tensor_after_a_labeled_pair_is_not_split_into_a_label():
     # Row 1 of the unlabeled image became its label: [[1, 0, 0], [4, 5, 6]].
     with pytest.raises(ValueError, match="pairs and samples without a label"):

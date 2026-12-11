@@ -74,6 +74,8 @@ def test_timeoffs_is_added_like_timezero(tmp_path):
     )
     table = torchfits.table.read(path, time_columns=True)
     assert _ints(table, "TIME") == [_ns("2000-01-01T00:00:12.5")]
+
+
 @pytest.mark.parametrize(
     "ref",
     [{"MJDREF": 51544.5, "MJDREFI": 51544}, {"JDREF": 2451545.0, "JDREFI": 2451544}],
@@ -88,6 +90,8 @@ def test_half_a_split_reference_does_not_replace_the_single_value(tmp_path, ref)
     )
     table = torchfits.table.read(path, time_columns=True)
     assert _ints(table, "TIME") == [_ns("2000-01-01T12:00:00")]
+
+
 def test_dateref_takes_a_leap_second_and_a_signed_year(tmp_path):
     # Second 60 raised "second must be in 0..59"; '+02000' was not ISO-8601.
     cols = {"TIME": torch.tensor([0.0, 1.0, 2.0], dtype=torch.float64)}

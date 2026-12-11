@@ -132,6 +132,8 @@ def test_uint16_convention_streams_through_mmap(tmp_path: Path) -> None:
     chunks = list(stream_table(torchfits.read_header, path, 1, mmap=True))
     assert chunks[0]["C"].dtype == torch.uint16
     assert torch.cat([c["C"] for c in chunks]).tolist() == values.tolist()
+
+
 def test_file_url_streams_the_local_file(table_path: str) -> None:
     # stream_table and table.scan(backend="torch") called os.path.exists on
     # the URL and raised FITSFileNotFoundError; torchfits.read reads it.

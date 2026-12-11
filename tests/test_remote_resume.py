@@ -203,6 +203,8 @@ def test_a_content_length_of_non_ascii_digits_is_no_length():
             ),
         ):
             assert HttpSource(url).stat().size is None
+
+
 def test_an_http_202_body_is_not_cached(tmp_path):
     """A 202 Accepted carrying a 5760-byte FITS body was downloaded with
     framed True and cached by ensure() (fetched True)."""

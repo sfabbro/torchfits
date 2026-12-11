@@ -575,6 +575,8 @@ def test_object_store_url_userinfo_is_not_the_bucket(monkeypatch):
     with pytest.raises(ValueError) as bad:
         ObjectStoreSource("s3://AKIAKEY:wJalrXUtnFEMI@/")
     assert "wJalrXUtnFEMI" not in str(bad.value)
+
+
 def test_object_store_range_error_inside_the_object_raises(monkeypatch):
     """read_range(50, 10) returned b'' when get_range raised "Requested range
     50-60 is not valid" on an object of 100 bytes: only a start at or past

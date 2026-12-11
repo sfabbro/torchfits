@@ -339,6 +339,8 @@ def test_none_string_element_is_written_blank(tmp_path):
         ["ab", ""],
         ["cd", "ef"],
     ]
+
+
 def test_zero_size_string_arrays(tmp_path):
     # np.char.ljust raised "zero-size array to reduction operation maximum"
     # for both shapes.

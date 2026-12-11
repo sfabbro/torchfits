@@ -654,6 +654,8 @@ def test_theap_at_the_compressed_rows_end_reads(tmp_path):
     _same_torch(
         torchfits.table.read_torch(plain, 1), torchfits.table.read_torch(out, 1)
     )
+
+
 def test_a_cut_heap_serves_a_tile_that_is_most_of_it(tmp_path):
     # 85 rows of 4000 random bytes (ZTILELEN 80): the first tile's block is
     # 94% of the heap, so the read took the whole heap at once and refused

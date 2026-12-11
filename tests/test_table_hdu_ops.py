@@ -252,6 +252,8 @@ def test_filter_compares_what_table_read_compares(tmp_path):
     )
     assert got["ID"] == want["ID"] == [2, 3]
     assert got["Z"] == want["Z"]
+
+
 def test_head_and_filter_then_drop_every_column_keep_the_row_count(path):
     hdu = TableHDU.from_fits(path, 1).select(["ID"])
     columns = ["ID"]
@@ -262,6 +264,8 @@ def test_head_and_filter_then_drop_every_column_keep_the_row_count(path):
     kept = hdu.filter("ID > 3")
     assert kept["ID"].tolist() == [4]
     assert kept.drop_columns(columns).num_rows == 1
+
+
 def test_select_and_drop_schema_list_the_columns_kept(tmp_path):
     p = str(tmp_path / "s.fits")
     table.write(p, {"ID": np.arange(3, dtype=np.int32), "NAME": ["a", "b", "c"]})
@@ -280,6 +284,8 @@ def test_select_and_drop_schema_list_the_columns_kept(tmp_path):
         materialized = hdul[1].select(["ID"]).materialize()
         assert materialized.columns == names(materialized) == ["ID"]
     assert names(hdu) == ["ID", "NAME"] and hdu.string_columns == ["NAME"]
+
+
 def test_materialize_copies_the_ref_header(path):
     with torchfits.open(path) as hdul:
         ref = hdul[1]

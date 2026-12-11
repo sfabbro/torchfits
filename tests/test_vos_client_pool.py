@@ -106,6 +106,8 @@ def test_a_changed_vospace_certfile_gets_new_clients(fake_vos, tmp_path, monkeyp
     monkeypatch.setenv("VOSPACE_CERTFILE", str(other))
     _fetch(tmp_path, "d")
     assert len(_Client.made) == 3
+
+
 def test_a_short_range_body_raises(fake_vos, monkeypatch):
     """read_range(100, 10) returned b'AA' for ``bytes=100-109`` of a
     1000-byte node: a short body before the end of the object must raise."""
@@ -139,6 +141,8 @@ def test_a_short_range_body_raises(fake_vos, monkeypatch):
     assert requested == ["bytes=100-109"]
     size["length"] = "102"  # the object ends after those two bytes
     assert source.read_range(100, 10) == b"AA"
+
+
 def test_a_negative_node_length_is_no_size(fake_vos, monkeypatch):
     """stat() of a node whose length is '-1' returned
     SourceVersion(size=-1, tag='abc')."""

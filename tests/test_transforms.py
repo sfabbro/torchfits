@@ -2464,6 +2464,8 @@ def test_ivar_factor_is_squared_in_float64() -> None:
     divided = FITSTransform.divide_ivar(torch.tensor([0.01], dtype=torch.float16), 256)
     assert divided.dtype == torch.float16
     assert divided.tolist() == [655.5]
+
+
 @pytest.mark.parametrize(
     "cls",
     [ZScaleNormalize, RobustNormalize, MinMaxNormalize, GlobalScalarNorm],
@@ -2494,6 +2496,8 @@ def test_inverse_of_a_still_physical_payload_is_a_no_op() -> None:
     t.forward(Payload(flux=torch.tensor([[1.0, 2.0], [4.0, 8.0]])))
     ones = Payload(flux=torch.ones(2, 2), state=DataState.PHYSICAL)
     assert t.inverse(ones).flux.tolist() == [[1.0, 1.0], [1.0, 1.0]]  # was 8s
+
+
 def test_weighted_interquantile_centers_on_the_weighted_median() -> None:
     # The unweighted median 20 was subtracted: [-1, -0.5, 0, 0.5, 1].
     flux = torch.tensor([[0.0, 10.0, 20.0, 30.0, 40.0]])
@@ -2503,6 +2507,8 @@ def test_weighted_interquantile_centers_on_the_weighted_median() -> None:
     )
     out = t({"flux": flux, "ivar": ivar})["flux"]
     assert out.tolist() == [[-2.0, -1.5, -1.0, -0.5, 0.0]]
+
+
 def test_stretches_compute_float32_input_in_float64() -> None:
     # a * x overflowed float32: LogStretch(3.5e35) was inf, ArcsinhStretch
     # (a=10) of -1e38 was -inf; and the inverse exponent cap of 37.9 turned
@@ -2515,6 +2521,8 @@ def test_stretches_compute_float32_input_in_float64() -> None:
     assert back.item() == pytest.approx(1e35, rel=1e-5)
     asinh = ArcsinhStretch(a=10)(torch.tensor([-1e38]))
     assert asinh.item() == pytest.approx(-30.183, rel=1e-4)
+
+
 def test_weighted_background_keeps_an_ivar_float32_cannot_hold() -> None:
     # ivar 1e39 cast to the float32 flux was inf, so the weight became 0 and
     # the weighted median of [10, 0, 1] was 0 (1e38, or float64 flux: 10).
@@ -2523,6 +2531,8 @@ def test_weighted_background_keeps_an_ivar_float32_cannot_hold() -> None:
     med, std = estimate_background(flux, dim=(-1,), ivar=ivar, weighted=True)
     assert med.tolist() == [10.0]
     assert med.dtype == std.dtype == torch.float32
+
+
 class TestTNullToNanStoredCodes:
     """``from_header`` compares the header's TNULL with the stored codes."""
 

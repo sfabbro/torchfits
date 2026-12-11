@@ -182,6 +182,8 @@ def test_apply_mask_keeps_a_complex_dtype() -> None:
     assert out.dtype == torch.complex64
     assert out[0].item() == 1 + 2j
     assert torch.isnan(out[1])
+
+
 def test_mask_from_dq_tests_bits_in_the_stored_width() -> None:
     # Cast to int64 first, int16 -32768 and -1 had bit 16 set by sign
     # extension, so bad_bits=16 matched like bad_bits=15.
