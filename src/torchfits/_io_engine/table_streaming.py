@@ -42,18 +42,14 @@ def stream_table(
     import torchfits._C as cpp
     from .paths import (
         cfitsio_base_path,
-        file_url_local_path,
         guard_fits_path,
         is_cfitsio_network_url,
-        is_file_url,
     )
     from .table_api import _squeeze_scalar_columns
 
     if chunk_rows <= 0:
         raise ValueError("batch_size must be > 0")
-    guard_fits_path(file_path)
-    if is_file_url(file_path):
-        file_path = file_url_local_path(file_path)
+    file_path = guard_fits_path(file_path)
     # Network URLs are opened by CFITSIO; local paths may use ``file.fits[HDU]``.
     if not is_cfitsio_network_url(file_path):
         check_path = cfitsio_base_path(file_path)

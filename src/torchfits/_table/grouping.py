@@ -73,10 +73,9 @@ def _member_path(base: str, location: str | None, uri_type: str | None) -> str:
             f"grouping member location {location!r} has MEMBER_URI_TYPE "
             f"{uri_type!r}; only 'URL' locations are resolved"
         )
-    if location[:5].lower() == "file:":
-        # file:///abs, file://localhost/abs and file:/abs name /abs; a
-        # file URL for another host is not a local file and raises.
-        location = urllib.parse.unquote(file_url_local_path(location))
+    # file:///abs, file://localhost/abs and file:/abs name /abs; a file URL
+    # for another host is not a local file and raises.
+    location = file_url_local_path(location)
     if "://" in location or os.path.isabs(location):
         return location
     if "://" in base:

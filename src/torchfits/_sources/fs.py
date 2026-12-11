@@ -17,11 +17,11 @@ import os
 import shutil
 import sys
 import time
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from torchfits import _posix
+from torchfits._io_engine.paths import file_url_local_path
 from .base import (
     O_CLOEXEC,
     O_NOFOLLOW,
@@ -50,25 +50,6 @@ _FALLBACK_ERRNOS = frozenset(
 )
 
 
-def _local_path(uri: str) -> str:
-    """The filesystem path *uri* names: a path as given, or the decoded
-    path of a ``file:`` URL (``file:///abs``, ``file://localhost/abs`` or
-    ``file:/abs``). A URL naming another host is refused rather than looked
-    up as a directory of that name."""
-    if uri[:5].lower() != "file:":
-        return os.path.expanduser(uri)
-    rest = uri[5:]
-    if rest.startswith("//"):
-        host, slash, tail = rest[2:].partition("/")
-        if host.lower() not in ("", "localhost"):
-            raise ValueError(
-                f"{uri}: file URL names host {host!r}; only local file URLs "
-                "(file:///path or file://localhost/path) can be read"
-            )
-        rest = slash + tail
-    return urllib.request.url2pathname(rest)
-
-
 def stamp_mtime(fd: int, path: Path | str, mtime_ns: int) -> None:
     """Give a copy (open as *fd*) its source's mtime: the cache's version
     stamp of a filesystem entry (``_cache_store.file_entry_is_current``)."""
@@ -89,7 +70,7 @@ class FileSource(Source):
 
     def __init__(self, uri: str) -> None:
         super().__init__(uri)
-        self.path = os.path.abspath(_local_path(uri))
+        self.path = os.path.abspath(os.path.expanduser(file_url_local_path(uri)))
 
     @property
     def cache_key(self) -> str:

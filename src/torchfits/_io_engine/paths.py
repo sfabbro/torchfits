@@ -18,7 +18,6 @@ __all__ = [
     "has_curl_support",
     "has_cfitsio_filter",
     "is_cfitsio_network_url",
-    "is_file_url",
     "refuse_clobber_prefix",
 ]
 
@@ -210,31 +209,33 @@ def require_curl_support(path: str) -> None:
         )
 
 
-def is_file_url(path: Any) -> bool:
-    """True for a ``file://`` URL (any letter case)."""
-    return isinstance(path, str) and path[:7].lower() == "file://"
-
-
 def file_url_local_path(url: str) -> str:
-    """The local path a ``file:`` URL names (RFC 8089).
+    """The local path a ``file:`` URL names (RFC 8089), percent-decoded.
 
     ``file:///abs``, ``file://localhost/abs`` and ``file:/abs`` all name
-    ``/abs``, in any letter case of the scheme. A URL that names another
-    host is not a local file and raises ``ValueError``; anything that is not
-    a ``file:`` URL is returned unchanged.
+    ``/abs``, in any letter case of the scheme, and ``%20`` decodes to a
+    space (``Path.as_uri()`` spelling). A URL that names another host is not
+    a local file and raises ``ValueError``; anything that is not a ``file:``
+    URL is returned unchanged.
     """
-    if url[:5].lower() != "file:" or url[5:6] != "/":
+    if not isinstance(url, str) or url[:5].lower() != "file:" or url[5:6] != "/":
         return url
     rest = url[5:]
-    if not rest.startswith("//"):
-        return rest
-    host, slash, tail = rest[2:].partition("/")
-    if host and host.lower() != "localhost":
-        raise ValueError(
-            f"{url}: a file URL for host {host!r} does not name a local file; "
-            "use file:///path or file://localhost/path"
-        )
-    return slash + tail
+    if rest.startswith("//"):
+        host, slash, tail = rest[2:].partition("/")
+        if host and host.lower() != "localhost":
+            raise ValueError(
+                f"{url}: a file URL for host {host!r} does not name a local "
+                "file; use file:///path or file://localhost/path"
+            )
+        rest = slash + tail
+    if os.name == "nt":  # /C:/x -> C:\x
+        from urllib.request import url2pathname
+
+        return url2pathname(rest)
+    from urllib.parse import unquote
+
+    return unquote(rest)
 
 
 def coerce_fits_path(path: Any) -> Any:
@@ -257,7 +258,11 @@ def coerce_fits_path(path: Any) -> Any:
 
 
 def guard_fits_path(path: str, *, cfitsio_opens: bool = True) -> str:
-    """SSRF-check CFITSIO network URLs; return *path* unchanged for CFITSIO.
+    """SSRF-check CFITSIO network URLs; return the path to open.
+
+    That is *path* itself, or the local path a ``file:`` URL names (see
+    :func:`file_url_local_path`), so Python-side readers and CFITSIO open the
+    same file.
 
     ``cfitsio_opens=False`` is for callers that fetch ``http(s)`` URLs in
     Python (range cutouts, cached downloads): they need the SSRF check but not
@@ -274,7 +279,7 @@ def guard_fits_path(path: str, *, cfitsio_opens: bool = True) -> str:
         guard_cfitsio_remote_path(path)
     if cfitsio_opens:
         require_curl_support(path)
-    return path
+    return file_url_local_path(path)
 
 
 def refuse_clobber_prefix(path: str, hint: str = "") -> None:

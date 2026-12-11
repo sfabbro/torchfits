@@ -245,7 +245,7 @@ def _read_unified(
     if not path:
         raise ValueError("Path must be a non-empty string")
 
-    from .paths import file_url_local_path, guard_fits_path, is_file_url
+    from .paths import guard_fits_path
 
     if isinstance(path, (list, tuple)):
         if any(not isinstance(item_path, str) or not item_path for item_path in path):
@@ -271,11 +271,9 @@ def _read_unified(
 
     if not isinstance(path, str):
         raise ValueError("Path must be a string or list of strings")
-    guard_fits_path(path)
-    if is_file_url(path):
-        # The local file it names: Python-side readers (random groups, the
-        # existence checks) open the path, not the URL.
-        path = file_url_local_path(path)
+    # A file: URL becomes the local file it names: Python-side readers
+    # (random groups, the existence checks) open the path, not the URL.
+    path = guard_fits_path(path)
 
     # Fixed: pass hdu then device (matches function signature order)
     force_image, force_table = _validate_single_path_params(

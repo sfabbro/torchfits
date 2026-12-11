@@ -284,12 +284,9 @@ def _reassemble_longstr_cards(cards: Any) -> list[Any] | None:
 def open_hdulist(path: str, mode: str = "r", *, inherit: bool = False) -> HDUList:
     """Open a FITS file for reading/writing."""
     path = coerce_fits_path(path)
-    guard_fits_path(path)
+    path = guard_fits_path(path)
     if mode == "r" and isinstance(path, str):
-        from .paths import file_url_local_path, is_file_url, is_remote_read_url
-
-        if is_file_url(path):
-            path = file_url_local_path(path)
+        from .paths import is_remote_read_url
 
         if is_remote_read_url(path):
             # An HDUList reads its HDUs through one open file handle, so it

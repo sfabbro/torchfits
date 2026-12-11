@@ -375,6 +375,23 @@ def test_stage_a_file_url_directory_stages_the_files_in_it(tmp_path, caches, sch
     assert Path(staged.mapping[str(source)]).read_bytes() == source.read_bytes()
 
 
+def test_a_percent_encoded_file_url_names_the_decoded_file(tmp_path, caches):
+    # Path.as_uri() spells a space %20: torchfits.read looked up a%20b.fits
+    # (FITSFileNotFoundError), and stage() stat'ed my%20dir, missed it, and
+    # handed the directory to FileSource, which opened "my dir" as a file.
+    project = tmp_path / "my dir"
+    (source,) = _write_images(project, 1)
+    spaced = source.rename(project / "a b.fits")
+    url = spaced.as_uri()
+    assert url.endswith("my%20dir/a%20b.fits")
+    assert torchfits.read(url).flatten()[0] == 0.0
+    with torchfits.open(url) as hdul:
+        assert hdul[0].data.shape == (8, 8)
+    staged = torchfits.stage(project.as_uri(), to=tmp_path / "nvme")
+    assert list(staged.mapping) == [str(spaced)]
+    assert Path(staged.mapping[str(spaced)]).read_bytes() == spaced.read_bytes()
+
+
 def test_stage_reuses_keep_alive_connections_for_many_small_files(
     tmp_path, caches, monkeypatch
 ):
