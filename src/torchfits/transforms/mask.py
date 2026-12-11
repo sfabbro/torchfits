@@ -104,6 +104,10 @@ def mask_from_dq(
             "Read the extension with its native dtype."
         )
     wide = dq.to(torch.int64)
+    if dq.dtype.is_signed and dq.element_size() < 8:
+        # Test the bits of the stored width: sign extension would set every
+        # bit above it for a negative code (int16 -1 has no bit 16).
+        wide = wide & ((1 << (8 * dq.element_size())) - 1)
     if bad_bits is None:
         # No defect list: the default is "zero is good", except when the
         # caller opts into an explicit science-good flag instead.
