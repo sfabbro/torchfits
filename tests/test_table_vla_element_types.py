@@ -73,3 +73,28 @@ def test_variable_length_complex_column_is_rejected(tmp_path):
     _write_vla_table(path, "1PC(2)", [(2, 0)], heap)
     with pytest.raises(RuntimeError, match="not supported"):
         C.read_fits_table(path, 1)
+
+
+def test_variable_length_uint64_column_is_exact(tmp_path):
+    # A 'PK' cell with TZERO = 2**63 was scaled in float64: 0, 1, 2**63 + 1
+    # read back as 0.0, 0.0, 2**63. The fixed 'K' column returns uint64.
+    import numpy as np
+    import torch
+
+    import torchfits
+
+    path = str(tmp_path / "u64vla.fits")
+    values = np.array([0, 1, 2**63 + 1], dtype=np.uint64)
+    stored = (values ^ np.uint64(2**63)).view(np.int64)
+    torchfits.table.write(
+        path, {"V": [stored, stored[:1]]}, schema={"V": {"format": "1PK"}}
+    )
+    torchfits.update_header(path, {"TZERO1": 2**63}, hdu=1)
+    torchfits.clear_all_caches()
+    cells = torchfits.read(path, hdu=1)["V"]
+    assert [c.dtype for c in cells] == [torch.uint64, torch.uint64]
+    assert [[int(v) for v in c.tolist()] for c in cells] == [[0, 1, 2**63 + 1], [0]]
+    assert torchfits.table.read(path).column("V").to_pylist() == [
+        [0, 1, 2**63 + 1],
+        [0],
+    ]

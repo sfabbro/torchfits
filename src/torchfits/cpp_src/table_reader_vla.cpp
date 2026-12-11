@@ -10,6 +10,7 @@
 #include "table_reader.h"
 
 #include "checked_arithmetic.h"
+#include "fits_detail.h"
 #include "hardware.h"
 #include "internal_utils.h"
 
@@ -227,8 +228,15 @@ std::pair<native::Tensor, native::Tensor> TableReader::read_vla_column_flat(
     // TSCAL/TZERO/TNULL follow the fixed-width convention: raw cells in,
     // float64 physical values (NaN at TNULL) out. The heap decode copies raw
     // cells, so the map is applied once here.
+    // A 'PK' / 'QK' column with TZERO = 2^63 is uint64, as its fixed 'K'
+    // form is: float64 cannot hold its values (2^63 + 1 read as 2^63).
+    const bool vla_uint64 = -col.fits_typecode == TLONGLONG && col.tscale == 1.0 &&
+                            detail::is_unsigned_longlong_offset(col.tzero);
     auto finish = [&]() {
-        if (col.scaled && !col.is_unsigned_int && values.scalar_type() != native::kBool) {
+        if (vla_uint64) {
+            values = apply_unsigned_offset(std::move(values), native::kUInt64);
+        } else if (col.scaled && !col.is_unsigned_int &&
+                   values.scalar_type() != native::kBool) {
             values = apply_scale_and_nulls(col, values);
         }
         return std::make_pair(values, offs);
