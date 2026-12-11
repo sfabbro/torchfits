@@ -460,7 +460,7 @@ int checked_num_hdus(fitsfile* fptr, int start_hdu) {
         return num_hdus;  // no trailing bytes (a short file is data truncation)
     }
 
-    unsigned char probe[8] = {0};
+    unsigned char probe[9] = {0};
     const int fd = d::open_readonly_fd(path);
     if (fd == -1) {
         return num_hdus;
@@ -470,12 +470,13 @@ int checked_num_hdus(fitsfile* fptr, int start_hdu) {
     if (got <= 0) {
         return num_hdus;
     }
-    auto starts_hdu_header = [probe, got](const char* word) {
-        const size_t want = std::strlen(word);
-        const size_t have = std::min(static_cast<size_t>(got), want);
-        return std::memcmp(probe, word, have) == 0;
+    // The whole keyword and value indicator, not a prefix of it: one trailing
+    // byte such as 'X' or 'S' is trailing junk, not a cut-off HDU header.
+    auto starts_hdu_header = [probe, got](const char* card_start) {
+        const size_t want = std::strlen(card_start);
+        return static_cast<size_t>(got) >= want && std::memcmp(probe, card_start, want) == 0;
     };
-    if (starts_hdu_header("SIMPLE") || starts_hdu_header("XTENSION")) {
+    if (starts_hdu_header("SIMPLE  =") || starts_hdu_header("XTENSION=")) {
         throw std::runtime_error(
             "FITS file appears truncated or corrupt: the HDU scan parsed " +
             std::to_string(num_hdus) + " HDU(s) but another HDU header at byte " +

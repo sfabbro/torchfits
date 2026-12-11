@@ -69,7 +69,7 @@ from torchfits import _posix
 from torchfits._fits_structure import FITS_BLOCK, FITS_CARD
 from torchfits._fits_structure import FitsStructureError as _FitsStructureError
 from torchfits._fits_structure import hdu_data_size as _hdu_data_size
-from torchfits._fits_structure import walk_fits_hdus as _walk_fits_hdus
+from torchfits._fits_structure import walk_fits_hdus
 from torchfits._sources import base as _base
 from torchfits._sources.base import (
     CacheFullError,
@@ -110,6 +110,12 @@ _SIZE_UNITS = {
     "TB": 1024**4,
     "TIB": 1024**4,
 }
+
+
+def _walk_fits_hdus(handle: Any, size: int | None) -> int:
+    """Walk a downloaded body: with no length to check against, a tail that
+    is the start of ``XTENSION=`` was cut short, not padded with junk."""
+    return walk_fits_hdus(handle, size, cut_header_prefix=True)
 
 
 def parse_size(text: str | int | None) -> int | None:

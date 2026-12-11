@@ -510,7 +510,7 @@ namespace {
 // truncated mid-header — or with a hostile HDU header tail — under-reports its
 // HDU count and every caller exits 0 with the wrong inventory (astropy warns;
 // we used to be silent). Detect it honestly: bytes past the last parsed HDU
-// that begin an HDU header (SIMPLE / XTENSION, possibly a partial card) mean
+// that begin an HDU header (a whole "SIMPLE  =" / "XTENSION=") mean
 // the walk stopped early. Contract boundaries: trailing bytes that do not
 // begin an HDU are tolerated (same as the read paths — garbage after the last
 // HDU is ignored), and a file truncated after a complete header set

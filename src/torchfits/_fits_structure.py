@@ -128,6 +128,7 @@ def iter_fits_hdus(
     *,
     check_data: bool = True,
     start: tuple[int, int] = (0, 0),
+    cut_header_prefix: bool = False,
 ) -> Iterator[HduExtent]:
     """Yield each HDU's :class:`HduExtent` while walking *handle*.
 
@@ -140,7 +141,9 @@ def iter_fits_hdus(
     header are ignored as trailing junk. *size* is the byte length for
     seekable files, ``None`` for streams. ``start=(index, offset)`` resumes
     a walk at HDU *index*, whose header the caller has positioned *handle*
-    at (*offset*).
+    at (*offset*). With ``cut_header_prefix``, a tail shorter than a card
+    that is the start of ``XTENSION=`` is a header cut short, not junk (a
+    download with no length to check it against).
     """
     index, offset = start
     while True:
@@ -150,7 +153,11 @@ def iter_fits_hdus(
         if index == 0:
             if not block.startswith(b"SIMPLE  ="):
                 raise FitsStructureError("no primary header")
-        elif not block or not b"XTENSION=".startswith(block[:9]):
+        elif not block.startswith(b"XTENSION="):
+            if cut_header_prefix and block and b"XTENSION=".startswith(block):
+                raise FitsStructureError(f"HDU {index}: header ends before END card")
+            # Not an extension header (one trailing 'X' is junk, not a
+            # header cut short): the walk ends at the last complete HDU.
             return
         cards: dict[str, bytes] = {}
         found_end = False
@@ -191,18 +198,21 @@ def iter_fits_hdus(
         index += 1
 
 
-def walk_fits_hdus(handle: ByteStream, size: int | None) -> int:
+def walk_fits_hdus(
+    handle: ByteStream, size: int | None, *, cut_header_prefix: bool = False
+) -> int:
     """Check that *handle* covers every HDU its headers declare.
 
     Header blocks are read up to each ``END`` card and each data unit is
     sized from the header; a body that ends inside a header or a data unit
     raises :class:`FitsStructureError`. A missing final 2880-byte pad is
     tolerated (CFITSIO reads such files), and bytes after the last HDU that
-    do not start an ``XTENSION`` header are ignored as trailing junk.
+    do not start an ``XTENSION`` header are ignored as trailing junk
+    (``cut_header_prefix``: see :func:`iter_fits_hdus`).
     *size* is the byte length for seekable files, ``None`` for streams.
     Returns the number of HDUs walked.
     """
     count = 0
-    for _extent in iter_fits_hdus(handle, size):
+    for _extent in iter_fits_hdus(handle, size, cut_header_prefix=cut_header_prefix):
         count += 1
     return count
