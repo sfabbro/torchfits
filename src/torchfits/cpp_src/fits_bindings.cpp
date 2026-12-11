@@ -2877,6 +2877,8 @@ void bind_fits(nb::module_& m) {
     // the file change, so Python-side read plans keyed on it never outlive the
     // file state they were built from. A URL gets a fresh value every call.
     m.def("shared_meta_generation", [](const std::string& filename) {
+        // The same filename policy as the reads the generation stands for.
+        check_fits_filename_security(filename);
         uint64_t generation = 0;
         {
             nb::gil_scoped_release release;

@@ -1371,6 +1371,9 @@ ImageStreamWriter::ImageStreamWriter(const std::string& path, const std::vector<
                                      const std::string& storage, int compression_type,
                                      nb::handle options, nb::handle header, int reserve_keys)
     : path_(path), shape_(shape) {
+    // The filename policy every FITSFile open applies (no '|' pipes, no
+    // sh:// commands) before CFITSIO sees the name.
+    check_fits_filename_security(path_);
     // Called with the GIL held: the options and header are Python objects.
     if (shape_.empty() || shape_.size() > 3)
         throw std::invalid_argument("a compressed image stream has 1 to 3 axes");
