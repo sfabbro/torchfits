@@ -106,6 +106,39 @@ def test_a_changed_vospace_certfile_gets_new_clients(fake_vos, tmp_path, monkeyp
     monkeypatch.setenv("VOSPACE_CERTFILE", str(other))
     _fetch(tmp_path, "d")
     assert len(_Client.made) == 3
+def test_a_short_range_body_raises(fake_vos, monkeypatch):
+    """read_range(100, 10) returned b'AA' for ``bytes=100-109`` of a
+    1000-byte node: a short body before the end of the object must raise."""
+    from torchfits._sources.base import TransientFetchError
+
+    requested: list[str] = []
+    size = {"length": "1000"}
+
+    class Handle:
+        def read(self, n):
+            return b"AA"
+
+        def close(self):
+            pass
+
+    class Node:
+        props = size
+
+    class RangeClient:
+        def open(self, uri, view=None, byte_range=None):
+            requested.append(byte_range)
+            return Handle()
+
+        def get_node(self, uri, force=False):
+            return Node()
+
+    monkeypatch.setattr(fake_vos, "Client", RangeClient)
+    source = vos_source.VosSource("vos:alice/a.fits")
+    with pytest.raises(TransientFetchError, match="short range body"):
+        source.read_range(100, 10)
+    assert requested == ["bytes=100-109"]
+    size["length"] = "102"  # the object ends after those two bytes
+    assert source.read_range(100, 10) == b"AA"
 
 
 def test_a_client_whose_transfer_failed_is_dropped(fake_vos, tmp_path, monkeypatch):

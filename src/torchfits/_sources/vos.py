@@ -27,6 +27,7 @@ from .base import (
     Progress,
     Source,
     SourceVersion,
+    TransientFetchError,
     env_snapshot,
 )
 
@@ -132,9 +133,19 @@ class VosSource(Source):
                 byte_range=f"bytes={offset}-{offset + length - 1}",
             )
             try:
-                return bytes(handle.read(length))
+                data = bytes(handle.read(length))
             finally:
                 handle.close()
+        if len(data) < length:
+            # Shorter only at the end of the object; anywhere else the body
+            # was cut short.
+            size = self.stat().size
+            if size is None or offset + len(data) < min(size, offset + length):
+                raise TransientFetchError(
+                    f"{self.display}: short range body ({len(data)} of "
+                    f"{length} bytes at offset {offset}, object size {size})"
+                )
+        return data
 
     def download(
         self,
