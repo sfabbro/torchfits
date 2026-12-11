@@ -1,0 +1,47 @@
+re-run: the same command printed the same numbers. 2**62-1 is refused by update, append, and insert, and replace_column reads it back as -2**62. The proxy z1 matches median minus (1.4826 times MAD) over contrast. TNullToNan.from_header nulls 0. table.read returns an Arrow null for the scaled TNULL cell.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python docs/work/audit-notes/docs-02/proof.py
+
+output:
+/agent/repos/torchfits/src/torchfits/_table/_mutation_coerce.py:1300: RuntimeWarning: invalid value encountered in cast
+  out = np.where(finite, stored, 0).astype(stored_dtype)
+
+== staged cutout default
+cutouts_per_file 100
+
+== 1K TSCAL 0.5 stored code of 2**62-1 fits; 2**62 does not
+2**62-1 stored 9223372036854775806 exact True fits int64 True
+2**62 stored 9223372036854775808 exact True fits int64 False
+
+== replace_column writes both and reads -2**62
+fit wrote -4.611686018427388e+18 equals -2**62 True
+overflow wrote -4.611686018427388e+18 equals -2**62 True
+small wrote 4.0 equals -2**62 False
+
+== update append insert refuse the fitting value
+update fit ValueError Column 'a' has integer FITS format '1K': 1 value(s) fall outside the stored range of '1K' once scaled as (value - 0.0) / 0.5
+  unchanged [0.0, 0.0, 0.0]
+append fit ValueError Column 'a' has integer FITS format '1K': 1 value(s) fall outside the stored range of '1K' once scaled as (value - 0.0) / 0.5
+insert fit ValueError Column 'a' has integer FITS format '1K': 1 value(s) fall outside the stored range of '1K' once scaled as (value - 0.0) / 0.5
+update overflow ValueError Column 'a' has integer FITS format '1K': 1 value(s) fall outside the stored range of '1K' once scaled as (value - 0.0) / 0.5
+  unchanged [0.0, 0.0, 0.0]
+append overflow ValueError Column 'a' has integer FITS format '1K': 1 value(s) fall outside the stored range of '1K' once scaled as (value - 0.0) / 0.5
+insert overflow ValueError Column 'a' has integer FITS format '1K': 1 value(s) fall outside the stored range of '1K' once scaled as (value - 0.0) / 0.5
+
+== scaled TNULL is an Arrow null; a real NaN stays NaN
+auto values [0.01, None, 0.03] is_null [False, True, False]
+cpp values [0.01, None, 0.03] is_null [False, True, False]
+torch values [0.01, None, 0.03] is_null [False, True, False]
+read_torch [0.01, nan, 0.03]
+real NaN [0.01, nan, 0.03] is_null [False, False, False]
+
+== TNullToNan.from_header compares to 0, not header TNULL -32768
+TFORM I TZERO 32768 TNULL -32768
+from_header nulls {'A': 0}
+stored through factory [-32768.0, nan, 1.0, 100.0]
+stored through header TNULL [nan, 0.0, 1.0, 100.0]
+
+== proxy zscale is median ± (1.4826 × MAD) / contrast
+z1 -4.065409183502197
+median - (1.4826*MAD)/contrast -4.065409183502197 delta 0.0
+median - MAD/contrast -2.753726005554199 delta 1.311683177947998

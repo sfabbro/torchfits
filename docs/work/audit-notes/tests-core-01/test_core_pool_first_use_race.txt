@@ -1,0 +1,5 @@
+sha256: afb4fa822597dccf53438bff90b37dcb7eeef6b421e68a76e64a0524f23d8d65
+first: """Concurrent first use of the core thread pool builds exactly one pool.
+last:     assert "OK" in proc.stdout
+
+found: none

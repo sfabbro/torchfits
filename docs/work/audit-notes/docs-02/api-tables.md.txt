@@ -1,0 +1,8 @@
+sha256: 7bed038623118d0e9c6e11d17a197d4d94ee4ce280f335283e60adf7e3162fc6
+first: # Table Reference
+last: backend names for callers that select an explicit backend.
+
+found: table.read of stored [1, -999, 3] with TFORM J, TSCAL 0.01, and TNULL -999 returns [0.01, None, 0.03], an Arrow null, on backends auto, cpp, and torch; a column that contains NaN returns nan with is_null false.
+found: update_rows, append_rows, and insert_rows of 2**62-1 into a 1K column with TSCAL 0.5 raise ValueError and leave [0.0, 0.0, 0.0], although (2**62-1)/0.5 = 9223372036854775806 fits in int64.
+found: replace_column of 2**62-1 into a 1K column with TSCAL 0.5 reads back -2**62 instead of the value whose stored code is 9223372036854775806.
+found: replace_column of 2**62 into that column writes the same -2**62 result and emits RuntimeWarning: invalid value encountered in cast.

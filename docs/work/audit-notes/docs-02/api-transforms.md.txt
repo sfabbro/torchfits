@@ -1,0 +1,6 @@
+sha256: 73baaefc9b6d1840adc48bb1fe1c608922c96e45e1c55d9cf4554db6adbaed66
+first: # Transforms
+last: `examples/example_lupton_rgb_sdss.py` (Lupton RGB) for runnable demos.
+
+found: zscale_limits(algorithm='proxy') on a 64 by 64 N(0, 1) field returns z1 -4.065409183502197, equal to median minus (1.4826 times MAD) over contrast 0.25; median minus MAD over contrast is -2.753726005554199.
+found: TNullToNan.from_header on TFORM I, TZERO 32768, TNULL -32768 compares against 0, so stored codes [-32768, 0, 1, 100] become [-32768.0, nan, 1.0, 100.0]; the same codes compared with header TNULL -32768 become [nan, 0.0, 1.0, 100.0].

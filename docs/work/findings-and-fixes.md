@@ -266,7 +266,7 @@ A card with a column-1 space, `' BSCALE = 99.0'`, before a real `BSCALE=2.0`, ma
 
 `tests/test_data_collate_nested.py` expects labels `[0, 1, 0, 1]` from `FitsSpectrumDataset(hdu=["B", "R"], label_key="CLS")` when those `CLS` values are only on the primary header. HDU B has no `CLS`, and `FitsSpectrumDataset(hdu=1)` raises `KeywordNotFoundError`. With B `CLS` values `[10, 11, 12, 13]`, the named dataset still returns `[0, 1, 0, 1]` and `hdu=1` returns `[10, 11, 12, 13]`. Change the expected labels to the selected HDU's `CLS` when that read is fixed. Do not keep asserting the primary values.
 
-These test slices were read and have no locked-in wrong number: `tests-table-01`, `tests-table-02`, `tests-table-03`, `tests-read-01`, `tests-hdu-01`, `tests-header-01`, `tests-image-01`, `tests-write-01`, `tests-compress-01`, `tests-transforms-01`, `tests-other-03`, `tests-other-06`, `tests-tile-01`, `tests-http-01`, `tests-where-01`, `tests-public-01`, and `tests-cpp-01`. The transform tests do not expect the float32 stretch overflow. `tests-table-02` matches the extension on the Fermi and UTC timestamps, `TDIM`, uint16 `TNULL` 32767, signed-byte `TZERO` -128, and the scale `10 + 0.5 * raw`.
+These test slices were read and have no locked-in wrong number: `tests-table-01`, `tests-table-02`, `tests-table-03`, `tests-read-01`, `tests-hdu-01`, `tests-header-01`, `tests-image-01`, `tests-write-01`, `tests-compress-01`, `tests-transforms-01`, `tests-other-03`, `tests-other-06`, `tests-tile-01`, `tests-http-01`, `tests-where-01`, `tests-public-01`, `tests-cpp-01`, and `tests-core-01`. The transform tests do not expect the float32 stretch overflow. `tests-table-02` matches the extension on the Fermi and UTC timestamps, `TDIM`, uint16 `TNULL` 32767, signed-byte `TZERO` -128, and the scale `10 + 0.5 * raw`.
 
 ## 27. The integer image oracle drops BLANK
 
@@ -342,6 +342,28 @@ The `-o` row calls that flag an alias of a positional OUTPUT on `setkey`. `setke
 
 `tests-other-02`, `tests-other-04`, `tests-cli-01`, `tests-docs-01`, and `extern-patches-02` were read and have no defect. The CLI arith tests do not expect `9007199254740993 - 9007199254740992` to be 0. The second patch set applies.
 
+## 36. Integer scaling goes through float64
+
+`update_rows`, `append_rows`, and `insert_rows` of `2**62 - 1` into a `1K` column with `TSCAL` `0.5` raise `ValueError` and leave `[0.0, 0.0, 0.0]`. The exact stored code is `(2**62 - 1) / 0.5` = `9223372036854775806`, which fits in int64. The check in `_check_numeric_coercion` casts the value to float64 first. `2**62 - 1` rounds to `2**62`, division by `0.5` lands on `2**63`, and the `K` window treats `2**63` as out of range.
+
+`replace_column` of the same value does not raise. It reads back `-2**62`. `_physical_to_stored_column` does the same float64 division, then compares with `stored > info.max`. float64 cannot tell `2**63` from `2**63 - 1`, so the comparison passes, and `astype(int64)` of `2**63` wraps to `-2**63`. Times `0.5`, that is `-2**62`. `replace_column` of `2**62` (stored code `2**63`, which does not fit) writes the same `-2**62` and emits `RuntimeWarning: invalid value encountered in cast`. The file is already changed.
+
+Compute `(value - TZERO) / TSCAL` in integer arithmetic when the result is an integer. Accept `2**62 - 1` and write stored code `9223372036854775806`, which reads back as `2**62 - 1`. Refuse `2**62` from `replace_column` before writing, the way the other three calls already refuse it.
+
+## 37. A scaled null is not a NaN, and the stored sentinel is 0
+
+`docs/api-tables.md` says a scaled column's `TNULL` cells read as NaN. `table.read` of stored `[1, -999, 3]` with `TFORM` `J`, `TSCAL` `0.01`, and `TNULL` `-999` returns `[0.01, None, 0.03]` on `auto`, `cpp`, and `torch`, and the middle cell is null. `read_torch` returns `[0.01, nan, 0.03]`. A column that actually contains NaN returns `nan` with `is_null` false. Say `table.read` returns a null and `read_torch` returns NaN.
+
+`TNullToNan` expects stored codes. `from_header` calls `column_null_sentinel_map`, which returns the decoded sentinel. On `TFORM` `I`, `TZERO` `32768`, `TNULL` `-32768` the factory's nulls are `{'A': 0}`. Stored codes `[-32768, 0, 1, 100]` become `[-32768.0, nan, 1.0, 100.0]`. Comparing those codes with the header `TNULL` `-32768` gives `[nan, 0.0, 1.0, 100.0]`. Use `column_tnull_map` in `from_header`, and drop the comment that says the tensors are already decoded.
+
+## 38. The proxy zscale row drops 1.4826
+
+`docs/api-transforms.md` gives
+
+`z1 = median - (MAD × 1.4826) / contrast`
+
+and the parameter table says `"proxy"` is `median ± MAD/contrast`. On a 64 by 64 `N(0, 1)` field, `zscale_limits(algorithm="proxy")` returns `z1` `-4.065409183502197`, which equals median minus `(1.4826 × MAD) / 0.25`. Median minus `MAD / 0.25` is `-2.753726005554199`. The code does `estimate_background`'s `std` (MAD times 1.4826) divided by contrast. The formula is the one that matches. Change the table cell, and the same phrase in the `zscale_limits` docstring, to `median ± (1.4826 × MAD) / contrast`.
+
 ## What this list does not cover
 
-`examples-01` was read and has no defect. The scripts that check a number exited 0. `github-01` was read and has no defect. The workflows call commands that exist. The remaining test slices, the other docs, `examples-02`, and the scripts are not recorded yet. Do not treat this file as the whole tree.
+`examples-01` was read and has no defect. The scripts that check a number exited 0. `github-01` was read and has no defect. The workflows call commands that exist. `docs/api.md` shows `cutouts_per_file=500` for a survey mosaic. The constructor default is 100, and `docs/api-data.md` already says so. That call is an example, not a wrong default. The remaining test slices, the other docs, `examples-02`, and the scripts are not recorded yet. Do not treat this file as the whole tree.

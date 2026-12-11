@@ -1,0 +1,4 @@
+path	evidence
+tests/test_core_library.py	docs/work/audit-notes/tests-core-01/test_core_library.txt
+tests/test_core_library_real_data.py	docs/work/audit-notes/tests-core-01/test_core_library_real_data.txt
+tests/test_core_pool_first_use_race.py	docs/work/audit-notes/tests-core-01/test_core_pool_first_use_race.txt
