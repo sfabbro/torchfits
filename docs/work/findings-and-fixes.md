@@ -236,6 +236,38 @@ A table written as `COL2=[10, 20, 30]` and `B=[1, 2, 3]`, after `TTYPE2` is set 
 
 `src-table-engine-01` was read and has no defect. Unsigned `TZERO`, `TSCAL`, `TNULL`, and ASCII tables matched across `auto`, `cpp`, and `torch`.
 
+## 24. Random groups, file URLs, and a header insert
+
+Random groups with `BITPIX=64`, `BSCALE=1`, and `BZERO=9223372036854775808` return one float64 for physical pixels `9223372036854775807`, `9223372036854775808`, and `9223372036854775809`. The same cards on an image return three distinct uint64 values. `BITPIX=16` with `BZERO=32768` returns float32 from groups and uint16 from the image. Read groups with the same dtype the image path uses.
+
+`BITPIX=16` random groups with `BLANK=T` return NaN where the stored pixel is 1. The image with that card returns 1.0. `BLANK=T` is not a blank code. Ignore a logical blank, which the image path already does.
+
+`torchfits.read("file:///tmp/audit-u16-groups.fits")` raises `FileNotFoundError` for a file that is on disk. `HDUList.fromfile("file:///tmp/audit-blankt-image.fits")` raises `FITSFileNotFoundError` while `torchfits.read` of that URL returns the image. Resolve `file://` before the existence check.
+
+`HDUList.validate()` returns true for a `GroupsHDU` after its source file is deleted. The following data read raises `FileNotFoundError`. Validate must notice the file is gone.
+
+`Header.insert(-1, ("HISTORY", ["x", "y"]))` on cards A, B, C stores `HISTORY y`, A, B, `HISTORY x`, C. Insert the two lines in order, `x` then `y`, at the requested position. A single string already lands between B and C.
+
+## 25. The fast header parser and a short HTTP range
+
+A continued string `SVALUE='This is a long string value &'` plus `CONTINUE 'extending& '` plus `CONTINUE ' over 3 lines.'` must be `'This is a long string value extending over 3 lines.'`. `read_header` and `read()` keep the ampersand. `read_keys` already drops it. Drop the continuation ampersand in the fast parser too.
+
+`CPLXD=(1.0D0, -2.5D-1)` must be `complex(1.0, -0.25)`. It stays the string `'(1.0D0, -2.5D-1)'`. The same pair with an E exponent is already complex. Parse a D exponent inside a complex pair.
+
+`HIERARCH TELESCOP X = 1.5` makes `read_header` return the string `'1.5'`. `read_keys` returns the float `1.5`. Parse that value as a float. `HIERARCH FOO=(1.0, 2.0)` makes `read(return_header=True)` return the string `'(1.0, 2.0)'` while `read_header` returns `complex(1, 2)`. Both paths must return the complex value.
+
+A card with a column-1 space, `' BSCALE = 99.0'`, before a real `BSCALE=2.0`, makes `read_header` return `99.0`. `read_keys` returns `2.0`. A card that does not start in column 1 is not a keyword. A second real `BSCALE=99.0` after `BSCALE=2.0` makes `read(return_header=True)` return `99.0` while `read_header` and `read_keys` return `2.0`. Keep the first value on every path. `BSCALE=+inf` makes `read_header` return infinity. `read_keys` returns the token `'+inf'`. Leave that token as text.
+
+`http_read_range` of `bytes=0-99`, answered with HTTP 206, `Content-Range: bytes 0-99/1000`, and a 10-byte body, returns those 10 bytes. Raise when the body is shorter than the range. `http_open_keepalive('http://127.0.0.1:99999/x.fits')` raises `ValueError: Port out of range 0-65535` from the URL parser. Turn that into the same class of error `http_open` already raises for a bad URL.
+
+`to_arrow({'name': ['a', 'b']}, vla_policy='drop')` returns a table with no columns. A list of strings is not a variable-length FITS cell. Keep column `name`. `vla_policy='list'` already does.
+
+## 26. A test that locks the primary-header label
+
+`tests/test_data_collate_nested.py` expects labels `[0, 1, 0, 1]` from `FitsSpectrumDataset(hdu=["B", "R"], label_key="CLS")` when those `CLS` values are only on the primary header. HDU B has no `CLS`, and `FitsSpectrumDataset(hdu=1)` raises `KeywordNotFoundError`. With B `CLS` values `[10, 11, 12, 13]`, the named dataset still returns `[0, 1, 0, 1]` and `hdu=1` returns `[10, 11, 12, 13]`. Change the expected labels to the selected HDU's `CLS` when that read is fixed. Do not keep asserting the primary values.
+
+These test slices were read and have no locked-in wrong number: `tests-table-01`, `tests-table-03`, `tests-hdu-01`, `tests-header-01`, `tests-image-01`, `tests-write-01`, `tests-compress-01`, and `tests-transforms-01`. The transform tests do not expect the float32 stretch overflow.
+
 ## What this list does not cover
 
-Facade slice 04, CLI slice 03, HDU slice 01, `src/torchfits/_sources`, the other test slices, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.
+CLI slice 03, `src/torchfits/_sources`, the remaining test slices, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.

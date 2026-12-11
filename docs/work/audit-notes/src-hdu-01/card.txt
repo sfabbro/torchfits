@@ -1,0 +1,5 @@
+sha256: c359209bd3d3c0e4da0431f40a849155ede4f170a2ac9a6760b0c7d03f17f864
+first: """FITS header card — a single (key, value, comment) record."""
+last:     return out
+
+found: none

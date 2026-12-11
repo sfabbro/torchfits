@@ -1,0 +1,50 @@
+re-run: groups collapsed three uint64 values to one float64, BLANK=T made stored 1 into NaN, file:// raised FileNotFoundError, validate stayed true after unlink, and HISTORY insert stored y then x.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python /tmp/src-hdu-01-proof.py
+
+output:
+== uint64 BZERO=2**63 groups vs image
+physical [0, 9223372036854775807, 9223372036854775808, 9223372036854775809, 9232379236109516800, 9232379236109516803]
+image torch.uint64 [0, 9223372036854775807, 9223372036854775808, 9223372036854775809, 9232379236109516800, 9232379236109516803]
+groups torch.float64 [0.0, 9.223372036854776e+18, 9.223372036854776e+18, 9.223372036854776e+18, 9.232379236109517e+18, 9.232379236109517e+18]
+groups pixels 1,2,3 identical True image pixels 1,2,3 distinct True
+
+== uint16 / int8 conventions, values match, dtypes do not
+image torch.uint16
+groups torch.float32
+image8 torch.int8 [[-128, 0, 127]]
+groups8 torch.float32 [-128.0, 0.0, 127.0]
+
+== BLANK = T
+parsed True bool
+image [0.0, 1.0, 2.0, -32768.0]
+groups [0.0, nan, 2.0, -32768.0]
+
+== file:// URL
+exists path True exists url False
+read image url torch.float32 [0.0, 1.0, 2.0, -32768.0]
+-- HDUList.fromfile image url
+FITSFileNotFoundError: FITS file not found: file:///tmp/audit-blankt-image.fits
+  at /agent/repos/torchfits/src/torchfits/_hdu/hdu_list.py:135 fromfile
+-- read groups url
+FileNotFoundError: [Errno 2] No such file or directory: 'file:///tmp/audit-u16-groups.fits'
+  at /agent/repos/torchfits/src/torchfits/_hdu/groups.py:245 read_random_groups
+  at /agent/repos/torchfits/src/torchfits/_hdu/groups.py:205 _read_raw
+  at /agent/repos/torchfits/src/torchfits/_hdu/groups.py:189 _open_stream
+-- HDUList.fromfile groups url
+FITSFileNotFoundError: FITS file not found: file:///tmp/audit-u16-groups.fits
+  at /agent/repos/torchfits/src/torchfits/_hdu/hdu_list.py:135 fromfile
+
+== GroupsHDU validate after unlink
+type GroupsHDU before True
+after unlink True file exists False
+-- read data after unlink
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/audit-validate-groups.fits'
+  at /agent/repos/torchfits/src/torchfits/_hdu/groups.py:308 data
+  at /agent/repos/torchfits/src/torchfits/_hdu/groups.py:245 read_random_groups
+  at /agent/repos/torchfits/src/torchfits/_hdu/groups.py:205 _read_raw
+  at /agent/repos/torchfits/src/torchfits/_hdu/groups.py:189 _open_stream
+
+== Header.insert negative multi-line commentary
+[('HISTORY', 'y'), ('A', 1), ('B', 2), ('HISTORY', 'x'), ('C', 3)]
+single line [('A', 1), ('B', 2), ('HISTORY', 'only'), ('C', 3)]

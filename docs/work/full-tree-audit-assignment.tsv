@@ -708,7 +708,7 @@ binary-01	tests/data/fuzz_regressions/wave6-m1_313_comp_rice-read1-abort.fits	BI
 binary-01	tests/data/fuzz_regressions/wave6-m1_326_comp_plio-read1-abort.fits	BINARY	07f5134192503124b341318198947e92f8eb4facfe81e5d1e5253b5f103f90d7	0
 binary-01	tests/data/fuzz_regressions/wave6-m1_78_tab-tinfo-hang.fits	BINARY	ce801c4a44d5f21b2d87b95a3f59a9f9be19bd331dd40e8e8dd54ffbe8286ff9	0
 binary-01	tests/data/fuzz_regressions/wave6-m4_839_cube-dataset-hang.fits	BINARY	e6451ae1828bb628f815cd03534d23a3b610d20d2b06c815d3b84cabcbff9965	0
-generated-01	docs/changelog.md	GENERATED	e4f2cfdf8555e1977127d87e82072f53b59d6adab4bb7591048f4985945f5fb1	2382
+generated-01	docs/changelog.md	GENERATED	8eadc39cb55db310e2a4db5e17a803a292344d8452b52f8bdb049d85050d60e3	2386
 generated-01	pixi.lock	GENERATED	49daf5821cd2a97e57862978d1073b1d3223140bea5758ddf99817e42df14d1a	8353
 generated-01	src/torchfits/_C.pyi	GENERATED	ddd0c14155d0a9ddedf0d5cf9b858d880fd7731bed645cfac822dcc994577006	292
 generated-01	src/torchfits/_core.pyi	GENERATED	441002f20c38c469b9f5ccbb47ddd8ed8833def0191d33f69b2e51cd82ab44f8	137

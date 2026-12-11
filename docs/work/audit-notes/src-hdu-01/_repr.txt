@@ -1,0 +1,5 @@
+sha256: 775f3c399e1aa7c29ae768b152b7e0f61be311a653b542f63e6bbd7a412fb59f
+first: """Shared HTML table renderer for notebook ``_repr_html_`` output.
+last:     return "".join(parts)
+
+found: none

@@ -1,0 +1,7 @@
+path	line	class	evidence
+src/torchfits/_hdu/groups.py	267	PROVEN	docs/work/audit-notes/src-hdu-01/proof.txt
+src/torchfits/_hdu/groups.py	264	PROVEN	docs/work/audit-notes/src-hdu-01/proof.txt
+src/torchfits/_hdu/groups.py	189	PROVEN	docs/work/audit-notes/src-hdu-01/proof.txt
+src/torchfits/_hdu/hdu_list.py	135	PROVEN	docs/work/audit-notes/src-hdu-01/proof.txt
+src/torchfits/_hdu/hdu_list.py	382	PROVEN	docs/work/audit-notes/src-hdu-01/proof.txt
+src/torchfits/_hdu/header.py	308	PROVEN	docs/work/audit-notes/src-hdu-01/proof.txt

@@ -1,0 +1,6 @@
+sha256: 3b920707eccc6d89079838ab1e54be1fbeb92eaa7a0e97dba30f694473b74dff
+first: """HDU container: ordered list of HDUs with file-level operations."""
+last:         return self._get_summary()
+
+found: HDUList.fromfile("file:///tmp/audit-blankt-image.fits") raises FITSFileNotFoundError even though that file is on disk and torchfits.read of the same URL returns the image.
+found: HDUList.validate() returns True for a GroupsHDU after its source file is deleted, and the following data read raises FileNotFoundError.
