@@ -772,10 +772,11 @@ class InterquantileScale(FITSTransform):
             if self.weighted and ivar is not None:
                 q_lo = _weighted_quantile(xf, self.q_low, dim, mask=mask, ivar=ivar)
                 q_hi = _weighted_quantile(xf, self.q_high, dim, mask=mask, ivar=ivar)
+                # The weighted center, like the weighted limits.
                 median = (
                     None
                     if self.zero_preserving
-                    else _median(xf, dim, mask=mask).to(xf.dtype)
+                    else _weighted_quantile(xf, 0.5, dim, mask=mask, ivar=ivar)
                 )
             else:
                 # One selection for every quantile the transform needs.

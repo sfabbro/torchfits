@@ -2493,3 +2493,12 @@ def test_inverse_of_a_still_physical_payload_is_a_no_op() -> None:
     t.forward(Payload(flux=torch.tensor([[1.0, 2.0], [4.0, 8.0]])))
     ones = Payload(flux=torch.ones(2, 2), state=DataState.PHYSICAL)
     assert t.inverse(ones).flux.tolist() == [[1.0, 1.0], [1.0, 1.0]]  # was 8s
+def test_weighted_interquantile_centers_on_the_weighted_median() -> None:
+    # The unweighted median 20 was subtracted: [-1, -0.5, 0, 0.5, 1].
+    flux = torch.tensor([[0.0, 10.0, 20.0, 30.0, 40.0]])
+    ivar = torch.tensor([[1.0, 1.0, 1.0, 1.0, 8.0]])
+    t = InterquantileScale(
+        q_low=0.25, q_high=0.75, zero_preserving=False, weighted=True
+    )
+    out = t({"flux": flux, "ivar": ivar})["flux"]
+    assert out.tolist() == [[-2.0, -1.5, -1.0, -0.5, 0.0]]
