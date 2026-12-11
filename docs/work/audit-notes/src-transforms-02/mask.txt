@@ -1,0 +1,6 @@
+sha256: ff178f27cebc76eb74b556984c59008921831eb110bd10f0923241bec09ed727
+first: """Canonical mask construction for FITS companions (DQ, IVAR, NaN).
+last:     return torch.where(mask.to(torch.bool), x, value)
+
+found: apply_mask on complex [1+2j, 3+4j] with mask [True, False] returns float64 [1.0, nan].
+found: mask_from_dq on int16 [-32768, 1, -1] with bad_bits=16 returns [False, True, False], the same result as bad_bits=15.

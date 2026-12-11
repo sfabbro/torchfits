@@ -1,0 +1,5 @@
+sha256: 10d7cc42ff3283440c8f8c4f6950f0339cf35c71d364967926110783c7b8317d
+first: from __future__ import annotations
+last: ]
+
+found: estimate_background on float32 [10.0, 0.0, 1.0] with float64 ivar [1e39, 1.0, 1.0] and weighted=True returns median 0.0, while ivar 1e38 returns median 10.0 and that same 1e39 ivar on float64 flux returns median 10.0.
