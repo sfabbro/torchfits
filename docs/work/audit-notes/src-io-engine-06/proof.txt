@@ -1,0 +1,87 @@
+re-run: the same script printed serves_old_bytes True with 0 calls, control_serves_new_bytes True, prefix_is_old True, tail_is_new True, walk_cached stopping at offset 95040, and the 8-byte read followed by 24 zero bytes with second_read_calls 0.
+
+$ /tmp/tf-venv/bin/python -u /tmp/audit_src_io_engine_06.py
+real_monotonic 15830.372689803
+
+== stale cache while uptime < TTL
+cached_ranges [(0, 20000)]
+cached_head b'AAAAAAAAAAAAAAAA'
+new_entry_validated_at 0.0
+monotonic 15830.376881605
+ttl 86400.0
+index_age_s 200000.0
+uptime_lt_ttl True
+index_older_than_ttl True
+versions_differ True
+calls_after_reopen 0
+read_0_16 b'AAAAAAAAAAAAAAAA'
+serves_old_bytes True
+control_ttl 60.0
+control_calls 2
+control_read_0_16 b'BBBBBBBBBBBBBBBB'
+control_serves_new_bytes True
+
+== mixed versions land on the wrong HDU
+size 100800 head 65536
+walk_old [(0, 0, 2880, 95040, 300, 300, ''), (1, 95040, 97920, 100800, 10, 10, 'OLD')]
+walk_new [(0, 0, 2880, 5760, 10, 10, ''), (1, 5760, 8640, 11520, 10, 10, 'NEW')]
+old_at_boundary b'\x11\x11\x11\x11\x11\x11\x11\x11'
+new_at_boundary b'""""""""'
+/agent/repos/torchfits/src/torchfits/http_util.py:763: RuntimeWarning: TORCHFITS_ALLOW_PRIVATE_HOSTS is set: the SSRF guard lets loopback and private addresses through. Use it only for tests and benchmarks against local servers.
+  addrs = _resolve_public_addrs(url)
+TORCHFITS_ALLOW_PRIVATE_HOSTS is set: private hosts are allowed
+fetched_tail 35264
+requests [(0, 'bytes=0-65535', '-', '-'), (1, 'bytes=65536-100799', 'Tue, 15 Nov 1994 12:45:26 GMT', '-')]
+cached_ranges [(0, 100800)]
+prefix_is_old True
+tail_is_new True
+walk_cached [(0, 0, 2880, 95040, 300, 300, '')]
+walk_old_again [(0, 0, 2880, 95040, 300, 300, ''), (1, 95040, 97920, 100800, 10, 10, 'OLD')]
+walk_new_again [(0, 0, 2880, 5760, 10, 10, ''), (1, 5760, 8640, 11520, 10, 10, 'NEW')]
+ttl0_requests [(0, 'bytes=0-0', '-', '-')]
+ttl0_ranges [(0, 100800)]
+ttl0_prefix b'SIMPLE  =       '
+ttl0_still_old_prefix True
+
+== control strong etag change
+raised RangeSourceChanged http://127.0.0.1:39493/obj.bin: remote file changed (If-Range answered 200)
+requests [(0, 'bytes=0-65535', '-', '"v1"'), (1, 'bytes=65536-79999', '"v1"', '"v2"')]
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 43278)
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/socketserver.py", line 692, in process_request_thread
+    self.finish_request(request, client_address)
+  File "/usr/lib/python3.12/socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "/usr/lib/python3.12/socketserver.py", line 761, in __init__
+    self.handle()
+  File "/usr/lib/python3.12/http/server.py", line 438, in handle
+    self.handle_one_request()
+  File "/usr/lib/python3.12/http/server.py", line 404, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 707, in readinto
+    return self._sock.recv_into(b)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+ConnectionResetError: [Errno 104] Connection reset by peer
+----------------------------------------
+
+== short HTTP range body
+raised TransientFetchError http://127.0.0.1:33861/short.bin: short Range body (10 bytes, expected 100 at offset 0)
+
+== dropped open stream
+after_open_ranges [(0, 100)]
+stream_pos 100
+equal True
+requests ['bytes=0-', 'bytes=100-89999']
+final_ranges [(0, 90000)]
+
+== cache records a short body as the full range
+open_ranges [(0, 8)]
+open_calls 1
+ensure_calls 1
+read_100_32 b'defghijk\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
+len 32
+second_read_calls 0
+second_read b'defghijk\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
+expected b'defghijklmnopqrstuvwxyz{|}~\x7f\x80\x81\x82\x83'

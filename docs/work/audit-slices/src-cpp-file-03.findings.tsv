@@ -1,0 +1,3 @@
+path	line	class	evidence
+src/torchfits/cpp_src/fits_rw.h	185	PROVEN	docs/work/audit-notes/src-cpp-file-03/create_fits_file_clobber.txt
+src/torchfits/cpp_src/fits_rw.h	183	PROVEN	docs/work/audit-notes/src-cpp-file-03/create_fits_file_clobber.txt

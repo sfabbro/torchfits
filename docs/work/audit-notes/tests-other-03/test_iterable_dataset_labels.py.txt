@@ -1,0 +1,5 @@
+sha256: 49a516bfa99c92534cd4172cfb3aec20713761243d6e4413baf702321bd4c3b7
+first: """labels= / label_key= on FitsImageIterableDataset and FitsCubeIterableDataset.
+last:         FitsImageIterableDataset(files, labels=[0, 1])
+
+found: none

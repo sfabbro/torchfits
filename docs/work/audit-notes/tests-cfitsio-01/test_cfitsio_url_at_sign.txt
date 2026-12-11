@@ -1,0 +1,5 @@
+sha256: e643bba05fa0b4a272e0476cc57b545e69a50d492dd72f02abd9a7ad0658bd66
+first: """An '@' after the authority must not pick the host CFITSIO connects to.
+last:     assert f"Host=127.0.0.1:{port_a}" in hits
+
+found: none

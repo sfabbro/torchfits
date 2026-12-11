@@ -1,0 +1,6 @@
+path	evidence
+tests/test_transforms_augment.py	docs/work/audit-notes/tests-transforms-01/test_transforms_augment.txt
+tests/test_transforms_batched.py	docs/work/audit-notes/tests-transforms-01/test_transforms_batched.txt
+tests/test_transforms_compile.py	docs/work/audit-notes/tests-transforms-01/test_transforms_compile.txt
+tests/test_transforms_fast_stats.py	docs/work/audit-notes/tests-transforms-01/test_transforms_fast_stats.txt
+tests/test_transforms_typing.py	docs/work/audit-notes/tests-transforms-01/test_transforms_typing.txt

@@ -1,0 +1,8 @@
+sha256: c07b4d8c3b7fd5359721fc65bc3a862abf72a1d3f8c9c9031cac326cb6802e9e
+first: """N-D table cells: ``TDIMn`` on read (``shape_cells=True``) and on write.
+last:         arr = arr.flatten()
+
+found: Writing the object array [["ab", None], ["cd", "ef"]] stores the missing cell as the text None, and shape_cells reads it back as [['ab', 'None'], ['cd', 'ef']].
+found: table.write of a U4 array with shape (2, 0) raises ValueError: zero-size array to reduction operation maximum which has no identity from np.char.ljust.
+found: arrow_unnest of a nested fixed-size list whose child was sliced, logical rows [[[3, 4], [5, 6]], [[7, 8], [9, 10]]], returns [[1, 2, 3, 4], [5, 6, 7, 8]].
+

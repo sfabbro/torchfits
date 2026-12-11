@@ -1,0 +1,9 @@
+sha256: 7b2b6a3dd76fa5d7a1424f6e03fb619adce5bd77fe0bae0a8bc1cc6201b87a52
+first: #undef READONLY
+last: } // namespace torchfits
+
+found: Opening mef.fits[1] (primary ones, SCI twos, ERR threes) makes resolve_hdu_name("SCI") return 1, and reading that index returns the ERR image of threes.
+found: Replacing an open 8x8 uint8 image of ones with an image of nines makes read_full_raw(handle, 0, True) return nines while read_full_raw(handle, 0, False) returns ones.
+found: A SubsetReader on an 8x8 uint8 image dies with SIGBUS (exit 135) on read(0, 0, 2, 2) after the file is truncated to 0 bytes.
+found: Writing uint16 values [0, 1, 32768, 65535] with header BZERO=0 reads back as int16 [-32768, -32767, 0, 32767].
+found: ImageStreamWriter passes its path to fits_create_file without the filename check FITSFile uses, so a name that check rejects is not rejected here.

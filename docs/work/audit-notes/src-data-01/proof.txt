@@ -1,0 +1,107 @@
+re-run: the same script printed the staged window [[0.0, 1.0], [4.0, 5.0]], FITSFileNotFoundError for the cutout sample, image sample shape (1, 4, 4), cutout shape (1, 0, 0), and the UInt4 NotImplementedError. The temp directory name differs between runs.
+
+command:
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -u /tmp/audit_src_data_01_proof.py
+
+program:
+"""Local proof for src-data-01. Load the built extension before torchfits."""
+from __future__ import annotations
+
+import importlib.util
+import os
+import pickle
+import sys
+import tempfile
+from multiprocessing.reduction import ForkingPickler
+
+BASE = "/tmp/torchfits-build/src/torchfits/cpp_src"
+
+
+def load_ext(name: str, filename: str) -> None:
+    spec = importlib.util.spec_from_file_location(name, os.path.join(BASE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    assert spec is not None and spec.loader is not None
+    spec.loader.exec_module(mod)
+
+
+load_ext("torchfits._core", "_core.cpython-312-x86_64-linux-gnu.so")
+load_ext("torchfits._C", "_C.cpython-312-x86_64-linux-gnu.so")
+
+import torch
+import torch.multiprocessing  # noqa: F401  registers tensor reductions
+import torchfits
+from torchfits.data import FitsCutoutDataset, FitsImageDataset, make_loader
+from torchfits.data._packed import pack_batch
+
+tmp = tempfile.mkdtemp()
+stage = os.path.join(tmp, "nvme")
+os.makedirs(stage)
+image = torch.arange(16, dtype=torch.float32).reshape(4, 4)
+
+print("CASE cutout-stage")
+src = os.path.join(tmp, "img.fits")
+torchfits.write(src, image, overwrite=True)
+cut = FitsCutoutDataset([(src, 0, 0, 0, 2, 2)], add_channel_dim=False)
+make_loader(cut, batch_size=1, shuffle=False, stage=stage)
+staged = cut.files[0]
+print("files", cut.files)
+print("cutout_path", cut.cutouts[0][0])
+print("staged_window", torchfits.read(staged)[:2, :2].tolist())
+os.remove(src)
+try:
+    print("sample", cut[0].tolist())
+except Exception as exc:
+    print("sample", type(exc).__name__, str(exc))
+print("staged_still", torchfits.read(staged)[:2, :2].tolist())
+
+print("CASE image-stage-control")
+src2 = os.path.join(tmp, "img2.fits")
+torchfits.write(src2, image, overwrite=True)
+images = FitsImageDataset([src2], hdu=0, return_label=False)
+make_loader(images, batch_size=1, shuffle=False, stage=stage)
+print("image_files", images.files)
+os.remove(src2)
+got = images[0]
+print("image_sample_shape", tuple(got.shape), "corner", got.reshape(-1)[:4].tolist())
+
+print("CASE float-window")
+src3 = os.path.join(tmp, "img3.fits")
+torchfits.write(src3, image, overwrite=True)
+ds = FitsCutoutDataset([(src3, 0, 0, 0, 0.9, 0.9)])
+sample = ds[0]
+print("shape", tuple(sample.shape), "numel", int(sample.numel()))
+
+print("CASE uint4-pack")
+batch = {
+    "u": torch.zeros(4, dtype=torch.uint4),
+    "v": torch.zeros(4, dtype=torch.int32),
+}
+loaded = pickle.loads(ForkingPickler.dumps(batch))
+print(
+    "pickle",
+    str(loaded["u"].dtype),
+    tuple(loaded["u"].shape),
+    loaded["u"].view(torch.uint8).tolist(),
+)
+try:
+    pack_batch(batch)
+    print("pack", "returned")
+except Exception as exc:
+    print("pack", type(exc).__name__, str(exc))
+
+output:
+CASE cutout-stage
+files ['/tmp/tmpxuphz7t4/nvme/e1571b0d11e9619000f12f89915dad5a.fits']
+cutout_path /tmp/tmpxuphz7t4/img.fits
+staged_window [[0.0, 1.0], [4.0, 5.0]]
+sample FITSFileNotFoundError FITS file not found: /tmp/tmpxuphz7t4/img.fits
+staged_still [[0.0, 1.0], [4.0, 5.0]]
+CASE image-stage-control
+image_files ['/tmp/tmpxuphz7t4/nvme/28284a7181f3f9216c1b7c55b7666c9c.fits']
+image_sample_shape (1, 4, 4) corner [0.0, 1.0, 2.0, 3.0]
+CASE float-window
+shape (1, 0, 0) numel 0
+CASE uint4-pack
+pickle torch.uint4 (4,) [0, 0, 0, 0]
+pack NotImplementedError "copy_kernel" not implemented for 'UInt4'

@@ -1,0 +1,5 @@
+sha256: 61bc8ac456d8eb0d182f366ddaf9a995d8955b159e1e6e9f2dea35d6f6bc4a53
+first: """HISTORY/COMMENT cards accept multi-line payloads from every entry point.
+last:         cpp.write_hdu_header_cards(path, 1, [("HISTORY", ["line 1"])])
+
+found: none

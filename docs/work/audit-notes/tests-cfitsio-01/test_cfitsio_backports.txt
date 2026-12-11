@@ -1,0 +1,5 @@
+sha256: f0cdc5c2d292da05bf5f55c72dd7ae7182f6ba8231c726b3403974b4c767ebcd
+first: """Crafted inputs for the CFITSIO fixes carried in extern/patches/.
+last:     assert torch.allclose(restored[finite], image[finite], rtol=0, atol=1.0)
+
+found: none

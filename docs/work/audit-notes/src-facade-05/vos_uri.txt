@@ -1,0 +1,5 @@
+sha256: ec9579177e996f9e12741d3754156db45b08caffe97839b2bf4cbe14a290881e
+first: """VOSpace / vault URI helpers (no Dataset imports)."""
+last:     raise ValueError(f"not a vos/vault path: {path}")
+
+found: none

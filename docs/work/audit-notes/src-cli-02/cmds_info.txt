@@ -1,0 +1,5 @@
+sha256: 60fa70080e515c979cf02f7c469b337874b6e53274bf7d9227a34a50491d795f
+first: """``torchfits info`` — HDU inventory."""
+last:     return EXIT_OK
+
+found: none

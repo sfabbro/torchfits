@@ -1,0 +1,5 @@
+sha256: 69a8abe9111d257b9f234fdc30091b7ba4443d232cc7323565f55201daf1d9c5
+first: """Corrupt table header cards fail (or read) the same way on every route."""
+last:         torchfits.table.read(str(path))
+
+found: none

@@ -1,0 +1,6 @@
+path	evidence
+extern/VERSIONS.txt	docs/work/audit-notes/extern-meta-01/VERSIONS.txt.txt
+extern/licenses/BZIP2-LICENSE.txt	docs/work/audit-notes/extern-meta-01/BZIP2-LICENSE.txt.txt
+extern/licenses/CFITSIO-LICENSE.txt	docs/work/audit-notes/extern-meta-01/CFITSIO-LICENSE.txt.txt
+extern/vendor.sh	docs/work/audit-notes/extern-meta-01/vendor.sh.txt
+extern/vendor_stamp.cmake	docs/work/audit-notes/extern-meta-01/vendor_stamp.cmake.txt

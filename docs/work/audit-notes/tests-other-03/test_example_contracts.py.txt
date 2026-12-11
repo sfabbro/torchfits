@@ -1,0 +1,5 @@
+sha256: 1d7a132e3086bab905830c2a1d1314cade3d587c585ef03657d06080da97f27a
+first: """Example scripts must check what they claim and stay out of the docs tree."""
+last:     assert not leftover.exists()
+
+found: none

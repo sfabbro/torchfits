@@ -1,0 +1,5 @@
+sha256: bdf9c5c8a7ef4a9fbf00806f61d7d8241d2036ce345dd2eedef81c71657ae793
+first: """Table-shaped wrappers over unified FITS reads."""
+last:     return out
+
+found: none

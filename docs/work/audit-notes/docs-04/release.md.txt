@@ -1,0 +1,5 @@
+sha256: e3508f7e0efd574d7a94465bb84db8ce84ee998fc567ce1033a935c8290c1d8e
+first: # Release Checklist
+last: - [ ] Changelog and release notes links resolve.
+
+found: none

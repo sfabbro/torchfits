@@ -1,0 +1,3 @@
+path	evidence
+src/torchfits/_io_engine/_write_helpers.py	docs/work/audit-notes/src-io-engine-03/_write_helpers.txt
+src/torchfits/_io_engine/batch.py	docs/work/audit-notes/src-io-engine-03/batch.txt

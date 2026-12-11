@@ -1,0 +1,5 @@
+sha256: cb0f60dc49b18f7417c6cac951c07a7ecdc18552bc68752733ca25fdab159bef
+first: import torch
+last:     assert subset.shape == (5, 5)
+
+found: none

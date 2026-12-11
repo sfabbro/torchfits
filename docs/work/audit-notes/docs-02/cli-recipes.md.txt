@@ -1,0 +1,5 @@
+sha256: 4a429749710273f2be22b564a5623e68c4ed1312da947db111d4dbf1495e0cdb
+first: # CLI Recipes
+last:   from astropy (`Table.read(...).write("x.fits")`) first.
+
+found: none

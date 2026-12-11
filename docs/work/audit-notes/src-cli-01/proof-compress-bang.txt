@@ -1,0 +1,30 @@
+re-run: compress wrote !rbang.fits (8640 bytes, exit 0) and decompress wrote !rdecomp.fits (exit 0).
+
+command: PYTHONPATH=/agent/repos/torchfits/src LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python -m torchfits.cli compress src.fits !cbang.fits --algorithm GZIP_1 -j 1
+
+cwd: /tmp/tf-cli01-final/comp
+
+output:
+exit: 0
+created !cbang.fits size 8640
+magic b'SIMPLE  '
+nhdu 2
+pixels [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+command: PYTHONPATH=/agent/repos/torchfits/src LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python -m torchfits.cli decompress src.fits !dbang.fits -j 1
+
+cwd: /tmp/tf-cli01-final/comp
+
+output:
+exit: 0
+decompress created True magic b'SIMPLE'
+
+command: PYTHONPATH=/agent/repos/torchfits/src LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python -m torchfits.cli arith src.fits --op add --value 1 -o !abang.fits -j 1
+
+cwd: /tmp/tf-cli01-final/comp
+
+output:
+exit: 3
+stderr: Write path '!abang.fits' starts with '!': CFITSIO clobber syntax is not supported; pass overwrite=True instead.
+arith bang exists False
+names ['!cbang.fits', '!dbang.fits', 'src.fits']

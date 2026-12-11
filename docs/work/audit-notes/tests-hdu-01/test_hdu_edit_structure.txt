@@ -1,0 +1,5 @@
+sha256: 580192170c67e0890a2a47d790d8c17d81f804b561059085174b6aec403f8c65
+first: """HDU edits keep every HDU they do not insert or replace byte-for-byte.
+last:         torchfits.delete_hdu(comp, 0)
+
+found: none

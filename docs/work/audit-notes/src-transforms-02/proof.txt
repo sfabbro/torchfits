@@ -1,0 +1,98 @@
+re-run: the same script printed [-32768.0, nan, 1.0, 100.0], the NaN-to-integer ValueError, bscale 0 mapping to zeros and ZeroDivisionError, constant inverse ivar inf, complex [1.0, nan], identical DQ masks for bits 15 and 16, and median 0.0 for float32 flux with ivar 1e39.
+
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src PYTHONUNBUFFERED=1 /tmp/tf-venv/bin/python docs/work/audit-notes/src-transforms-02/proof.py
+
+torch 2.15.0+cu132
+core /tmp/torchfits-build/src/torchfits/cpp_src/_core.cpython-312-x86_64-linux-gnu.so
+C /tmp/torchfits-build/src/torchfits/cpp_src/_C.cpython-312-x86_64-linux-gnu.so
+
+== unsigned nulls
+{'FLUX': 0}
+
+== unsigned from_header
+[-32768.0, nan, 1.0, 100.0]
+
+== unsigned raw sentinel -32768
+[nan, 0.0, 1.0, 100.0]
+
+== scaled nulls
+{'FLUX': nan}
+
+== scaled int32
+ValueError: cannot convert float NaN to integer
+
+== scaled float32
+[-999.0, 1.0, 0.0]
+
+== int16 sentinel 32768
+[nan, 0.0, 1.0]
+
+== uint8 sentinel 256
+[nan, 1.0, 255.0]
+
+== legacy nulls
+{'F': 65535}
+
+== legacy int16
+[nan, 0.0, 32767.0, -32768.0]
+
+== byte nulls
+{'BCOL': -128}
+
+== byte uint8
+[0.0, nan, 255.0]
+
+== bscale0 range
+(5.0, 5.0)
+
+== bscale0 forward
+('torch.float32', [0.0, 0.0, 0.0])
+
+== bscale0 inverse
+ZeroDivisionError: float division by zero
+
+== bscale0 int16 forward
+('torch.int16', [0, 0, 0])
+
+== bscale0 int16 inverse
+ZeroDivisionError: float division by zero
+
+== constant forward
+(0.0, 2.0)
+
+== constant inverse
+(5.0, inf)
+
+== varied inverse flux
+[1.0, 2.0, 4.0]
+
+== varied inverse ivar
+[2.000000238418579, 3.000000238418579, 4.000000476837158]
+/agent/repos/torchfits/src/torchfits/transforms/mask.py:181: UserWarning: Casting complex values to real discards the imaginary part (Triggered internally at /__w/pytorch/pytorch/aten/src/ATen/native/Copy.cpp:308.)
+  x = x.to(
+
+== apply_mask complex
+('torch.float64', [1.0, nan])
+
+== dq bit 15
+[False, True, False]
+
+== dq bit 16
+[False, True, False]
+
+== dq32 bit 31
+[False, True, False]
+
+== dq32 bit 32
+[False, True, False]
+
+== float32 flux ivar 1e38
+([10.0], [1.3453624272153137e-18], 'torch.float64')
+
+== float32 flux ivar 1e39
+([0.0], [0.7071067690849304], 'torch.float64')
+
+== float64 flux ivar 1e39
+([10.0], [4.2544094772365294e-19])
+
+DONE

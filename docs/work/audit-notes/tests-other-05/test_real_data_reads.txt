@@ -1,0 +1,5 @@
+sha256: 8ce93c27e181fcfd52d4b41034e83215b67846c69bcf728dd9b534ef1a4e94ed
+first: """Real CFHT payloads through every path the public read API exposes.
+last:         )
+
+found: none

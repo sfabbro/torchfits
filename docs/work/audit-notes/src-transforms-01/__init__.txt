@@ -1,0 +1,5 @@
+sha256: 7ca5331c39faee3e611b7d36de73a32aee6552d3dc8ba2000c2654e1e9d3c6e6
+first: """Machine-learning friendly transformations for FITS images and high-DR data.
+last: ]
+
+found: none

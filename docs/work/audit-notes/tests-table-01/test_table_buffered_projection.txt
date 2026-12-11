@@ -1,0 +1,5 @@
+sha256: 9309436dc9aacaec54bb8e73d272c7895393a2f152db5d9e8578da9507ea9530
+first: """Buffered (mmap=False) table reads: single/few-column projections and windows.
+last:         assert buffered.equals(full), name
+
+found: none

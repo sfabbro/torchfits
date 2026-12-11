@@ -1,0 +1,6 @@
+sha256: 335cc56f598fe96d7173bcc4b1ac364b712a2a89a771dfe4e64ca512753624fa
+first: """Schema inference and full-read capability checks for table reads."""
+last:     return first.schema
+
+found: An ASCII column TFORM I6 containing 40000 makes table.schema and table.read(row_slice=(0, 0)) report int16, while table.read returns int32.
+found: An ASCII column TFORM E15.7 makes table.schema and table.read(row_slice=(0, 0)) report float32, while table.read returns float64.

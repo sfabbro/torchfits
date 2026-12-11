@@ -1,0 +1,5 @@
+sha256: 9a58c645f8aa5a6bdf386c46b32cb469247ff663013ae28d7dce6e265f5e1235
+first: """FITS header as a dict-like mapping from keyword to value."""
+last:     return merged
+
+found: Header.insert(-1, ("HISTORY", ["x", "y"])) on cards A, B, C stores HISTORY y, A, B, HISTORY x, C, so the two lines are split and reversed.

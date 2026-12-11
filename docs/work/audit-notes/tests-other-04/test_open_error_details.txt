@@ -1,0 +1,5 @@
+sha256: d47aec0f94889d920f52e4fc408a4a59c3266f8b828167515cc7ff03799c95f5
+first: """Open failures carry CFITSIO's own reason, and TLS URLs on builds without
+last:     assert str(excinfo.value).startswith(f"Could not open FITS file: {url} (")
+
+found: none

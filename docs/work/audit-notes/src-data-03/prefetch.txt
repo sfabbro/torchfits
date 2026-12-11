@@ -1,0 +1,6 @@
+sha256: 43141222a67bf9d76a855c5005431ee25f0bd3cca4e6debdd1d49a2605c4b1e6
+first: """Move loader batches to a device ahead of the training step."""
+last:         )
+
+found: none
+

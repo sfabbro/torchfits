@@ -1,0 +1,5 @@
+sha256: eb08d98c09107ac8dd83df9dabeceeef6c1c688d735133690a22c54c8edf266c
+first: """Type annotation tests — verify mask parameter typing across all transforms.
+last:     assert result is not None
+
+found: none

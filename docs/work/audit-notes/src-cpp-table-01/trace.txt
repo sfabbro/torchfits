@@ -1,0 +1,3 @@
+Code trace for table_pack.h. Not a run. This machine is little-endian.
+
+pack_column_rows byte-swaps every 2-, 4-, and 8-byte unit. There is no host_is_little_endian test. swap_unit is the host element size, set in fits_bindings.cpp and table_ops.cpp. On a big-endian host an int16 value 1 is stored as bytes 01 00. A reader that leaves big-endian bytes alone then returns 256.

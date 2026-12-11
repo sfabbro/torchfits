@@ -1,0 +1,7 @@
+sha256: e9aca6389af1818a731a11e1dcaab7d507f53ed6c9ef0f18a5060b2d400d5607
+first: """Table interop: Arrow-native conversion to pandas, polars, DuckDB, parquet."""
+last:     return result
+
+found: write_ipc of a 1000-row table with stream=True and compression=None writes 13626 bytes, the same size as compression='uncompressed' with stream=False, and stream=True with compression='uncompressed' raises ValueError: Invalid value for compression: 'uncompressed'; stream=False with compression=None writes 4778 bytes, the same size as compression='lz4'.
+found: write_parquet(path, a RecordBatch with n=[1, 2, 3] and s=['a', 'b', 'c'], stream=False) raises TypeError: Cannot convert pyarrow.lib.Int64Array to pyarrow.lib.RecordBatch.
+found: to_pandas(table.read(path, time_columns=True)) on a TT TIME column whose Arrow metadata is fits_timesys b'TT' returns a DataFrame with attrs {}, while to_pandas(path, time_columns=True) returns attrs {'fits_time_scales': {'TIME': 'TT'}}.

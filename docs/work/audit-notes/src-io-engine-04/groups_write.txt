@@ -1,0 +1,6 @@
+sha256: 04d5227a4754f81ff18773c9ced614520cfb37b7ddbd180e710877b5fd25fa67
+first: """Write a random-groups primary HDU (``GROUPS = T``; FITS 4.0 section 6).
+last:         _write_all_checksums(path)
+
+
+found: torchfits.write of RandomGroups data shaped (0, 2, 2) with one parameter column raises ValueError: cannot reshape array of size 0 into shape (0,newaxis).

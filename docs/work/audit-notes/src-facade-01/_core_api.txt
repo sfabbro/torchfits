@@ -1,0 +1,5 @@
+sha256: 5f4bb8ae91ab97cff40ccecb290151d72ad207b9097480ddf200fa0cda4f2540
+first: """Torch-free path to the native metadata surface.
+last:         ]
+
+found: none

@@ -1,0 +1,5 @@
+sha256: a60ab24432e18d893211aebe627949bb36f2ea05d7bda35704e0bf536ceca84b
+first: # torchfits: fix in fitsio2.h, cfileio.c and fitscore.c, not (yet) upstream
+last:    a file with write access because it is a soft link to a file that
+
+found: none

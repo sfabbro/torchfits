@@ -1,0 +1,5 @@
+sha256: 9c61a83d3e47e3f022a80c91aded443a40d0a4e1f27075fd1b7474c51867ccff
+first: """Loopback HTTP fixture server, run as a separate process.
+last:     main()
+
+found: none

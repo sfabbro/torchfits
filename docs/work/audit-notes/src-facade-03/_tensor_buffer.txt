@@ -1,0 +1,5 @@
+sha256: 4f6ed6092bab2fe8573dbff46a6a8a194486e64a4c26cdb3b15a344cdd90a8b9
+first: """Tensor-to-PyArrow conversion via the buffer protocol.
+last:     return pa.Array.from_buffers(arrow_type, tensor.numel(), [None, buf])
+
+found: none

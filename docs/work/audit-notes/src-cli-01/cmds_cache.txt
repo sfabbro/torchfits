@@ -1,0 +1,7 @@
+sha256: 8ba05cae2c18d6db35f83f9600ecdedbe260639158ce8ba50c42abebf6876103
+first: """``torchfits cache`` — inspect and manage the remote-file cache."""
+last:     return EXIT_OK
+
+found: cache verify exits 0 and prints OK for the gzip of a FITS file whose plain form fails with a DATASUM mismatch (header 786448, data sums to 4278976528).
+found: cache verify exits 0 and prints OK for a cache entry whose bytes are the text "not fits content!!!!!!!".
+found: cache prune --max-bytes nope exits 5 with a ValueError traceback, while --older-than bogus exits 2.

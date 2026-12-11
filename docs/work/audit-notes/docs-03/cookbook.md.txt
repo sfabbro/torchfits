@@ -1,0 +1,5 @@
+sha256: 22a8ab98e9101258282f49f0de5966cd51808874d1f4cbffd14b6a1818922484
+first: # Cookbook
+last: `stage=True` remote files; see [Data Module](api-data.md).
+
+found: none

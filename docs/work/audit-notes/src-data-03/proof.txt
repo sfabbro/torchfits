@@ -1,0 +1,23 @@
+re-run: the same script printed the rounded float32 band, files [], IndexError on index 0, the cached EXTVER read 8.0, and a new dataset reading 9.0.
+
+$ LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -u /tmp/audit-src-data-03-proof.py
+
+== float32 band rounds an int32 band; int32 alone is exact
+stored int32 torch.int32 [[16777217, 16777219], [3001, -16777217]]
+alone dtype torch.float64 values [[16777217.0, 16777219.0], [3001.0, -16777217.0]]
+mixed dtype torch.float32
+mixed int32 band [[16777216.0, 16777220.0], [3001.0, -16777216.0]]
+
+== string sample beside a one-file mapping
+mapping only 4.0
+string only 4.0
+len 2 files [] single_file False
+mixed[1] 4.0
+IndexError: list index out of range
+
+== cached EXTVER index returns the other version after rewrite
+before 2.0
+hdu1 2 9.0
+hdu2 1 8.0
+same dataset sci=('SCI', 2) 8.0
+new dataset sci=('SCI', 2) 9.0

@@ -1,0 +1,5 @@
+sha256: b52e547b366d9b74d7a9f935e0d6dacb151fd7ac38a32f07b4bb168b06ecf02e
+first: """HDU rewrite and multi-HDU write paths for FITS I/O."""
+last:         )
+
+found: none

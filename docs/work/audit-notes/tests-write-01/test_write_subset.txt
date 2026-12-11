@@ -1,0 +1,5 @@
+sha256: a1a48869e5ab36c263dcb0f1be18b10f8b0431e9869acab19a73805868c96588
+first: """In-place image section updates: ``torchfits.write_subset()``.
+last:     assert torchfits.read_header(str(path))["DATASUM"].strip() == "0"
+
+found: none

@@ -1,0 +1,5 @@
+sha256: e540a5cede5c2c49155661a7ac6aac56e16412fe0d89f6e19ee04cab0981ecb3
+first: """Real CFHT observations through the torch-free core.
+last:     )
+
+found: none

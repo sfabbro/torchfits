@@ -1,0 +1,5 @@
+sha256: d20e40962681212f47bd398786d87bda0c3ea73d3ace4f34a2fa02ce02fb892d
+first: """A path-level probe must not publish an answer from a replaced file.
+last:     assert "OK" in proc.stdout
+
+found: none

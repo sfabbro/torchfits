@@ -1,0 +1,5 @@
+sha256: ff6a102f7d4b38d7cbeeddbb984acbc5b4b8586419042c6580fe96220b9d6d4b
+first: """``torchfits diff`` fitsdiff-style options (CLI parity).
+last:     assert flag in capsys.readouterr().err
+
+found: none

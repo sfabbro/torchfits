@@ -1,0 +1,30 @@
+re-run on the repo-built extension: ASCII I10 2147483648 with TORCHFITS_TABLE_BUFFERED=1 raises "unknown error status"; with the variable set to 0 it raises "datatype conversion overflow". Literal TFORM 1V is "aggregate column storage 8 exceeds NAXIS1 4", and 1V plus 1I is storage 10 versus NAXIS1 6. Literal TFORM 1S bytes -128, 0, 127, -1 read back as 0, -128, -1, 127, and the native negative comparisons return no rows. The same bytes as 1B with TZERO=-128 filter correctly, so the recorded claim that S == 0 returns the -128 row did not reproduce.
+
+$ pixi run python (ASCII I10/I11 overflow, both read paths)
+
+TORCHFITS_TABLE_BUFFERED 1
+I10 field 2147483648 RuntimeError Failed to read FITS file '/tmp/ascii_i10.fits': Failed to read table extension: Failed to read column N: unknown error status
+I11 field 3000000000 RuntimeError Failed to read FITS file '/tmp/ascii_i11.fits': Failed to read table extension: Failed to read column N: unknown error status
+I11 field 2147483647 OK [2147483647]
+
+$ TORCHFITS_TABLE_BUFFERED=0 pixi run python (fits_read_col path)
+
+TORCHFITS_TABLE_BUFFERED 0
+I10 field 2147483648 RuntimeError Failed to read column N: datatype conversion overflow
+I11 field 3000000000 RuntimeError Failed to read column N: datatype conversion overflow
+
+$ pixi run python (TFORM 1V width and TFORM 1S filter)
+
+TFORM 1V NAXIS1=4 bytes 00 00 00 01
+RuntimeError Failed to read FITS file '/tmp/tform_v.fits': Failed to read table extension: Invalid table geometry: aggregate column storage 8 exceeds NAXIS1 4
+TFORM 1V + 1I NAXIS1=6 bytes 00 00 00 01 00 02
+RuntimeError Failed to read FITS file '/tmp/tform_vi.fits': Failed to read table extension: Invalid table geometry: aggregate column storage 10 exceeds NAXIS1 6
+unfiltered ID [10, 11, 12, 13] S [-128, 0, 127, -1]
+cpp S == 0 -> ID [10] S [0]
+  table.read -> ID [11] S [0]
+cpp S == -1 -> ID [] S []
+  table.read -> ID [13] S [-1]
+cpp S == -128 -> ID [] S []
+  table.read -> ID [10] S [-128]
+cpp S < 0 -> ID [] S []
+  table.read -> ID [10, 13] S [-128, -1]

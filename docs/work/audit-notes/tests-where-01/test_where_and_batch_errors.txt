@@ -1,0 +1,5 @@
+sha256: 6459f1971b556f0426acbb4e5dd3f811df67c0a3b7a79d9acc03461e7e926a58
+first: """WHERE on large tables must not full-read; batch path errors must propagate."""
+last:         assert a["a"].tolist() == b["a"].tolist() == [0, 1, 2]
+
+found: none

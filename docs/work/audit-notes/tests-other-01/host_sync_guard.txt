@@ -1,0 +1,5 @@
+sha256: f1769ee57df61278b9ad8c540c897d4736205387c843d6cd14130259fef78005
+first: """Host-synchronisation detector for device-resident code, usable on CPU.
+last:             setattr(owner, name, original)
+
+found: none

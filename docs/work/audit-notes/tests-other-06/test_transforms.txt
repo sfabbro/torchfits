@@ -1,0 +1,5 @@
+sha256: cb249bfbc063cfb634f9bfa91bd65c37922dc97d0b91d4c2bd250ffa63431f66
+first: """Tests for torchfits.transforms — ML-friendly FITS image preprocessing."""
+last:     assert big.dtype == torch.float16 and torch.isfinite(big).all()
+
+found: none

@@ -1,0 +1,5 @@
+sha256: c13bddc3e3f5da092cd42dc792f485bfcd27988b8c433a5931936f12332a64d7
+first: """The byte-source interface behind the remote cache (``torchfits._sources``).
+last:         ObjectStoreSource("s3://bucket-only")
+
+found: none

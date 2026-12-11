@@ -1,0 +1,5 @@
+sha256: 84d785529d5730e24639a3847467d484b7f86f8dc8b8695e8c4bc33a2d167e96
+first: from __future__ import annotations
+last:         assert str(payload["object"]).strip() == "COREMETA"
+
+found: none

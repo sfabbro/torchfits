@@ -1,0 +1,4 @@
+path	evidence
+src/torchfits/_table/_read_scan.py	docs/work/audit-notes/src-table-02/_read_scan.txt
+src/torchfits/_table/_read_schema.py	docs/work/audit-notes/src-table-02/_read_schema.txt
+src/torchfits/_table/_read_strategies.py	docs/work/audit-notes/src-table-02/_read_strategies.txt

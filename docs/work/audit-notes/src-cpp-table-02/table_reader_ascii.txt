@@ -1,0 +1,5 @@
+sha256: d490e54e006f7e8855508b8f58b1662bc54d511d14dd059e24effb78a99a8fcc
+first: // TableReader ASCII-table reads: whole rows are read at once (one pread on
+last: }  // namespace torchfits
+
+found: An ASCII I10 field 2147483648 makes the fast path raise "unknown error status" because the converter returns CFITSIO's internal overflow code -11, which fits_get_errstatus does not know, while the same file through fits_read_col says "datatype conversion overflow" and neither path returns 2147483648.

@@ -1,0 +1,5 @@
+path	evidence
+tests/test_table_votable.py	docs/work/audit-notes/tests-table-03/test_table_votable.txt
+tests/test_table_where_float_literal.py	docs/work/audit-notes/tests-table-03/test_table_where_float_literal.txt
+tests/test_table_write_ipc_feather.py	docs/work/audit-notes/tests-table-03/test_table_write_ipc_feather.txt
+tests/test_table_write_stream.py	docs/work/audit-notes/tests-table-03/test_table_write_stream.txt

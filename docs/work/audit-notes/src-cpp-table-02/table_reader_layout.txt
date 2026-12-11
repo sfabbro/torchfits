@@ -1,0 +1,6 @@
+sha256: 1906b9183f04744c67ee1c03ea86d1879bda2670c0ff81a620d5109683524836
+first: // TableReader: opening a table HDU, its TFORM/TTYPE column layout, lazy
+last: }  // namespace torchfits
+
+found: TFORM 1V is given width 8 when long is 8 bytes, so a 4-byte column plus a following 1I (NAXIS1 6, first cell bytes 00 00 00 01) is rejected as aggregate storage 10.
+found: An ASCII I column wider than four characters is typed int32, so the I10 field 2147483648 cannot be read.

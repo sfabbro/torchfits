@@ -1,0 +1,5 @@
+sha256: 0ab3a8bd21286bfc22a14318943f6d5fbeeaaab348be1c9d9a779a3750af8c6a
+first: """``torchfits verify`` — checksum and structure verification.
+last:     return EXIT_OK if all_ok else EXIT_VERIFY_FAIL
+
+found: none

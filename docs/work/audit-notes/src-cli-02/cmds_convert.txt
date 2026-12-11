@@ -1,0 +1,5 @@
+sha256: 6e2e6c4d716677fadd1ccbe86c64ccdc89983f88b25885d541afdb047802ab80
+first: """``torchfits convert`` — table export and RGB→PNG."""
+last:         raise IoError(str(exc)) from exc
+
+found: convert of a table whose variable-length column v is stored as 1PI with TSCAL=2 and TZERO=10 reads back [[34.0, 38.0], [42.0], [46.0, 50.0, 54.0]] instead of the source values [[12.0, 14.0], [16.0], [18.0, 20.0, 22.0]].

@@ -1,0 +1,5 @@
+sha256: 276620e7aad697b3da4613b793af034d8defabc822da34f03004b649973fa570
+first: """Lupton asinh RGB plus auto-adaptive multi-band ``rgb()``.
+last:             handle.write(png)
+
+found: lupton_rgb(zeros(2, 2), [[1.0, 0.0]], zeros(2, 2), Q=8, stretch=5) returns a (2, 2, 3) image whose rows are identical, copying green 0.209 into the second row.

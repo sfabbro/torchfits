@@ -1,0 +1,5 @@
+sha256: bddc8fc86e798868abfda38017da6a996cdd3cffda263c2693656b0279a6fe19
+first: """User code that calls the public API type-checks under ``mypy --strict``.
+last:     assert not missing, f"not imported under TYPE_CHECKING: {missing}"
+
+found: none

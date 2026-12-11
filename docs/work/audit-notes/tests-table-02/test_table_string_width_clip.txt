@@ -1,0 +1,5 @@
+sha256: e0d945b3c91e8cb704be6af20ae3e7bcd913538de327077ee8a14a7a5218076f
+first: """A string longer than its schema width is clipped with a RuntimeWarning.
+last:         T.write(str(tmp_path / "t.fits"), {"s": ["abcdef", "x"]})
+
+found: none

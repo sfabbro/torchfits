@@ -1,0 +1,5 @@
+sha256: 33e25d4c8b5a0a77c0377d27295a5a7ae3eb2a2bf603377c7f70bc2e3978ee67
+first: """Tiled background estimation (SExtractor-style mesh).
+last:         )
+
+found: none

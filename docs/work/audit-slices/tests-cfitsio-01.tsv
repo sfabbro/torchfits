@@ -1,0 +1,5 @@
+path	evidence
+tests/test_cfitsio_backports.py	docs/work/audit-notes/tests-cfitsio-01/test_cfitsio_backports.txt
+tests/test_cfitsio_first_use.py	docs/work/audit-notes/tests-cfitsio-01/test_cfitsio_first_use.txt
+tests/test_cfitsio_redirect_guard.py	docs/work/audit-notes/tests-cfitsio-01/test_cfitsio_redirect_guard.txt
+tests/test_cfitsio_url_at_sign.py	docs/work/audit-notes/tests-cfitsio-01/test_cfitsio_url_at_sign.txt

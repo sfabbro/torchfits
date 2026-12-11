@@ -1,0 +1,5 @@
+sha256: 30bd1374848eadaa22fb1de851b5718b2fdad8c154a647e40da6f09a349ad82f
+first: """Table I/O with Arrow as the contract and tensors as one destination.
+last: ]
+
+found: none

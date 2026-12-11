@@ -1,0 +1,5 @@
+sha256: f4a9c9efde5bc11cd7e27a9b24717751610b76f6d725a03592268130c3a8e0af
+first: """Per-survey ML recipes: HST, JWST, Euclid, Rubin, Legacy Survey, SDSS, DESI.
+last:     main()
+
+found: none

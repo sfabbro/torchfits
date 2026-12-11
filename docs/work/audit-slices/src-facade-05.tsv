@@ -1,0 +1,8 @@
+path	evidence
+src/torchfits/io.py	docs/work/audit-notes/src-facade-05/io.txt
+src/torchfits/logging.py	docs/work/audit-notes/src-facade-05/logging.txt
+src/torchfits/py.typed	docs/work/audit-notes/src-facade-05/py.typed.txt
+src/torchfits/staging.py	docs/work/audit-notes/src-facade-05/staging.txt
+src/torchfits/table.py	docs/work/audit-notes/src-facade-05/table.txt
+src/torchfits/vos_uri.py	docs/work/audit-notes/src-facade-05/vos_uri.txt
+src/torchfits/where.py	docs/work/audit-notes/src-facade-05/where.txt

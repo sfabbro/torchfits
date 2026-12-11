@@ -1,0 +1,6 @@
+sha256: f9dc36c5d78342999e57dabcc75cf80c507f027a435104c47e8e3e9606d0b5fd
+first: """Device normalization, validation, and MPS-safe tensor transfer."""
+last:     return out
+
+
+found: none

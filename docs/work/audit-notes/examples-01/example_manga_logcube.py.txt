@@ -1,0 +1,5 @@
+sha256: c12ff4ef75dd13a1472f6c4743fec3346be57d54a2f31b9d4185705e0bf76b3e
+first: """Example: MaNGA DRP LOGCUBE — named-HDU reads, spaxel spectra, narrowband map.
+last:     raise SystemExit(main())
+
+found: none

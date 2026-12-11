@@ -1,0 +1,5 @@
+sha256: 7e15ef2632d1b97d034f1030603baaaa6ad953da834f84a2a3a43e37d45fcf9b
+first: name: Docs drift
+last:         run: python scripts/check_docs_links.py
+
+found: none

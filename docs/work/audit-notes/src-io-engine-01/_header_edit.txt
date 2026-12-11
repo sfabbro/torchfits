@@ -1,0 +1,5 @@
+sha256: d274e255942c5c33e8019bc4c0b7884600ee7a059a730ce25d916a1fe583c9da
+first: """Keyword edits of an existing header: :func:`torchfits.update_header` and
+last:     apply_plan(path, plans)
+
+found: none

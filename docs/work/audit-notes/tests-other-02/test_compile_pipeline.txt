@@ -1,0 +1,5 @@
+sha256: afb093ddd845c72bd5c69a1c61a82e929a5b2eef6624b42c7e65489c0575eb6b
+first: """Loader batches feed a compiled step without graph breaks.
+last:     assert _breaks(step, images, labels) == (0, [])
+
+found: none

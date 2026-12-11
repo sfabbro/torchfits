@@ -1,0 +1,5 @@
+sha256: 8fe6ac53c89a4835b5eb3d62ae70255fb890a604f4aeea9ad10911419197c388
+first: """The per-path metadata registry is bounded.
+last:     assert core.shared_meta_entry_count() == 0
+
+found: none

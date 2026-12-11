@@ -1,0 +1,5 @@
+sha256: 9dc82958d2c5dcdcf3760e0a06d03d1b8419ea51dd760f4b9e4b284325d40ff3
+first: """Float payloads into integer columns are range-checked before any write.
+last:     assert torchfits.table.read(path).column("a").to_pylist()[0] == -(2**63)
+
+found: none

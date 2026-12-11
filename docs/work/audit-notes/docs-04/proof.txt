@@ -1,0 +1,44 @@
+re-run: the RSS strings are absent from src and scripts, the 1-byte where window is 4194304 bytes, and write_parquet of the parquet path then the FITS path writes PAR1 after reading the FITS file.
+
+command: cd /agent/repos/torchfits && LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -u docs/work/audit-notes/docs-04/proof.py
+
+output:
+=== performance strings in src/ and scripts/ ===
+'0.2-0.3' 0
+'0.2–0.3' 0
+'0.26 GB' 0
+'89-162' 0
+'89–162' 0
+'in-memory list of tensors' 0
+'3.4 GiB' 0
+'7.2 GB' 0
+'0.3 GB' 0
+'9 MB' 0
+=== tests/test_scale_large.py ===
+contains '0.26': False
+contains '0.2-0.3': False
+contains '0.2–0.3': False
+contains '0.3 GB': False
+contains 'psutil': False
+module head:
+  """Large-scale probes: >2 GiB / >4 GiB files, >2^31-row tables, 10k HDUs/files.
+  
+  Marked ``performance``: skipped unless pytest runs with ``--run-performance``
+  (``pixi run test-scale``) and deselected in CI. Most files are sparse (zero
+  data plus marker bytes), so a 7 GB table costs kilobytes of disk; the
+  streaming-writer test really writes 2.1 GB. Expect a few minutes and up to
+  ~2.5 GB RSS. The default suite keeps small proxies of each fix
+  (test_many_hdus_scale.py, test_table_scale.py, test_io_releases_gil.py).
+scan/rss lines in the 7.2 GB and 2^31 writer tests:
+  206:     n = 600_000_000  # 12-byte rows: 7.2 GB
+  226:         scanned = [b.to_pydict() for b in T.scan(p, 1, row_slice=(n - 2, n), mmap=mmap)]
+  227:         assert scanned == [want]
+  test_table_rows_beyond_4gib_offsets: matching lines True
+  test_stream_writer_and_append_cross_2_31_rows: matching lines False
+=== read_torch where window, 1-byte rows, 2.1e9 rows ===
+budget 67108864 min_rows 65536 max_rows 4194304
+window (1, 2100000000, 4194304) bytes 4194304
+=== write_parquet(parquet, fits) ===
+magic b'PAR1' calls [('read', '/tmp/tmpl_5j0ixu/huge_catalog.fits')]
+swapped FITSFormatError /tmp/tmpl_5j0ixu/huge_catalog.parquet is not a FITS file: it does not start with a 'SIMPLE  =' card (first bytes: b'PAR1\x15\x04\x150\x15BL\x15\x06\x15\x00\x12\x00\x00(\xb5')
+swapped calls [('read', '/tmp/tmpl_5j0ixu/huge_catalog.parquet')]

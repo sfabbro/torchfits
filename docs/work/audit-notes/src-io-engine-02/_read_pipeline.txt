@@ -1,0 +1,5 @@
+sha256: b244a6aac73eb1682689d8c11d9c7797fcecfe777609b00a980f1487e206c4fc
+first: """Private read dispatch helpers for root FITS I/O."""
+last:         return None
+
+found: read([primary of ones, empty primary plus a 2x2 image of nines], hdu=None) returns shape (0,) for the second file, while reading that file alone returns the 2x2 nines.

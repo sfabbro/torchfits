@@ -1,0 +1,5 @@
+sha256: 9b67ceb7f7e6b826fd34ac0b80722975a79fb2abff602cef8040300b2837e2cb
+first: """``write_parquet`` / ``write_csv`` / ``write_ipc`` accept a column dict."""
+last:         torchfits.table.write_parquet(str(tmp_path / "x.parquet"), {"a": [1]}, hdu=1)
+
+found: none

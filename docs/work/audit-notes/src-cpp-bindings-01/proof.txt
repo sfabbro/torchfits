@@ -1,0 +1,40 @@
+re-run: /tmp/tf-venv/bin/python /tmp/audit_probe.py reproduced the rows below. The CHECKSUM string differs between runs. read_full_nocache hdu -1 versus hdu 0 matches the relative-index comment at fits_bindings.cpp:717 and is not a defect. A second command, write_fits_file_compressed_images("!/tmp/tf-bang-c.fits", ..., overwrite=False), returned and then MARK was gone.
+
+command: /tmp/tf-venv/bin/python /tmp/audit_probe.py
+# The script loads /tmp/torchfits-build/src/torchfits/cpp_src/_C.cpython-312-x86_64-linux-gnu.so
+# and calls write_fits_table, read_fits_table_rows_numpy, read_keys,
+# write_hdu_header_cards, write_hdu_checksums, update_hdu_datasum,
+# verify_hdu_checksums, delete_hdu_header_key, read_full_nocache,
+# write_fits_file, and shared_meta_generation.
+
+output:
+--- schema format 3J, 1-d int32 [1,2,3,4,5,6] ---
+(6, 3)
+[[1, 2, 3], [4, 5, 6], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
+--- schema null 1.9 on int32 column ---
+{'TNULL1': 1}
+--- filtered name hdu 0 vs primary ---
+header primary {'PROBE': 'from-filter'}
+header extension RuntimeError read_keys: keyword not found: PROBE
+checksum primary {'CHECKSUM': 'gEFXjDEXgDEXgDEX'}
+checksum extension RuntimeError read_keys: keyword not found: CHECKSUM
+datasum primary {'DATASUM': '1'}
+datasum extension RuntimeError read_keys: keyword not found: DATASUM
+verify filtered hdu 0 (-1, -1)
+probe primary after delete RuntimeError read_keys: keyword not found: PROBE
+--- read_full_nocache hdu ---
+filtered hdu 0 pixel0 7
+filtered hdu -1 pixel0 1
+plain hdu -1 RuntimeError Could not move to HDU
+--- write_fits_file bang with overwrite False ---
+before {'MARK': 'old'}
+after {'MARK': 'new'}
+--- shared_meta_generation vs read_num_hdus ---
+generation 7
+num_hdus RuntimeError Security Error: Filenames starting with '|' are not allowed to prevent command execution.
+
+command: /tmp/tf-venv/bin/python -c 'write_fits_file_compressed_images("!/tmp/tf-bang-c.fits", ..., overwrite=False)'
+output:
+before {'MARK': 'old'}
+RuntimeError read_keys: keyword not found: MARK
+read RuntimeError read_keys: keyword not found: MARK

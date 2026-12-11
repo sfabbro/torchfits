@@ -1,0 +1,6 @@
+path	evidence
+src/torchfits/hdu.py	docs/work/audit-notes/src-facade-04/hdu.txt
+src/torchfits/header_parser.py	docs/work/audit-notes/src-facade-04/header_parser.txt
+src/torchfits/http_util.py	docs/work/audit-notes/src-facade-04/http_util.txt
+src/torchfits/image.py	docs/work/audit-notes/src-facade-04/image.txt
+src/torchfits/interop.py	docs/work/audit-notes/src-facade-04/interop.txt

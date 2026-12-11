@@ -1,0 +1,5 @@
+sha256: 1fe1d5f7a424a0cbf5d79fb4d80ded69fb3bcb7487aa9dfab1696813d26dcf04
+first: """Torch-free HDU edit helpers: locate an HDU by index or EXTNAME, and delete it.
+last:     publish_spliced(path, _nonempty([(path, 0, start), (path, stop, end)]))
+
+found: none

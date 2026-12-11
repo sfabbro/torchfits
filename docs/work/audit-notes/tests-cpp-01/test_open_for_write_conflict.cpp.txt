@@ -1,0 +1,5 @@
+sha256: 80f45b93bda9f9f7db4955077f574102b9ce5fe9be44a63e0c35986968752027
+first: // Standalone self-check: the CFITSIO contract that open_fits_for_write relies on.
+last: }
+
+found: none

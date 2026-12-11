@@ -1,0 +1,6 @@
+path	evidence
+src/torchfits/_cpp.py	docs/work/audit-notes/src-facade-02/_cpp.txt
+src/torchfits/_decoded.py	docs/work/audit-notes/src-facade-02/_decoded.txt
+src/torchfits/_env.py	docs/work/audit-notes/src-facade-02/_env.txt
+src/torchfits/_errors.py	docs/work/audit-notes/src-facade-02/_errors.txt
+src/torchfits/_fits_structure.py	docs/work/audit-notes/src-facade-02/_fits_structure.txt

@@ -1,0 +1,5 @@
+sha256: 5944d5f154c89a0132763b070dd5fde237bc3d3a272aeb56905f182703bc2f2b
+first: """Example: Asynchronous Staged Remote Mosaics and Fast Cutout Extraction.
+last:     main()
+
+found: none

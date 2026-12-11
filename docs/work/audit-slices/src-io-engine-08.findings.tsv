@@ -1,0 +1,4 @@
+path	line	class	evidence
+src/torchfits/_io_engine/table_streaming.py	108	PROVEN	docs/work/audit-notes/src-io-engine-08/proof.txt
+src/torchfits/_io_engine/table_streaming.py	109	PROVEN	docs/work/audit-notes/src-io-engine-08/proof.txt
+src/torchfits/_io_engine/table_streaming.py	52	PROVEN	docs/work/audit-notes/src-io-engine-08/proof.txt

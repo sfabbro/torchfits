@@ -1,0 +1,5 @@
+sha256: 94890dfcd44d8ded26fb2e2d3ba96abc68fcee7c17533d690a02854dd9c15a0d
+first: """Row/column mutations wait out a read in flight on another thread.
+last:     assert torchfits.table.read_torch(path)["a"].tolist() == [1, 2, 3]
+
+found: none

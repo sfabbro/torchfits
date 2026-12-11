@@ -1,0 +1,4 @@
+path	line	class	evidence
+src/torchfits/_io_engine/caches.py	162	PROVEN	docs/work/audit-notes/src-io-engine-04/proof-stale-header.txt
+src/torchfits/_io_engine/gz_index.py	36	PROVEN	docs/work/audit-notes/src-io-engine-04/proof-gz-count.txt
+src/torchfits/_io_engine/groups_write.py	233	PROVEN	docs/work/audit-notes/src-io-engine-04/proof-empty-groups.txt

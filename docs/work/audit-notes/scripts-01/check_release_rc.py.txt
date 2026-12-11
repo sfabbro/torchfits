@@ -1,0 +1,5 @@
+sha256: a66f4f2b72b305198d70d7b57e9ca229b4fd6c19eca08f5a2fc86143b7e768ff
+first: #!/usr/bin/env python3
+last:     raise SystemExit(main())
+
+found: validate_source_tree("v1.2.0rc1") raises ValueError 'non-version content changed after v1.2.0rc1: pyproject.toml' when the rc file is 'version = "1.2.0rc1"\n# series 1.2.0 notes\n' and the stable file is 'version = "1.2.0"\n# series 1.2.0 notes\n'.

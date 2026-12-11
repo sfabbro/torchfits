@@ -1,0 +1,64 @@
+re-run: setkey a.fits b.fits -k OBSERVER --value Hubble exited 0 and wrote Hubble into both files.
+
+PYTHONPATH=/agent/repos/torchfits/src
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src
+interpreter=/tmp/tf-venv/bin/python -m torchfits.cli
+
+===== setkey two inputs, no --out-dir =====
++ /tmp/tf-venv/bin/python -m torchfits.cli setkey a.fits b.fits -k OBSERVER --value Hubble
+exit=0
+-- stdout --
+-- stderr --
+
+===== headers after that command =====
+a.fits OBSERVER 'Hubble' OBJECT 'NGC'
+b.fits OBSERVER 'Hubble' OBJECT 'NGC'
+
+===== setkey --help =====
++ /tmp/tf-venv/bin/python -m torchfits.cli setkey --help
+exit=0
+-- stdout --
+usage: torchfits setkey [-h] [--stdin] [-k KEY] [--value VALUE]
+                        [--rename OLD=NEW] [--delete KEY] [--template FILE]
+                        [--checksum] [-e HDU] [-o OUT] [--out-dir OUT_DIR]
+                        [-J N] [--progress]
+                        [inputs ...]
+
+Set (--key/--value), rename (--rename OLD=NEW), or delete (--delete KEY)
+header keywords in place via CFITSIO card update/delete (preserves tile-
+compressed HDUs). Paths may include @list files. -J fans out across files;
+copies use a binary file copy then edit.
+
+positional arguments:
+  inputs               input FITS path(s); @list expands one path per line;
+                       --stdin may be the only source
+
+options:
+  -h, --help           show this help message and exit
+  --stdin              read paths from stdin (one per line; may be used
+                       without positional paths)
+  -k KEY, --key KEY    header keyword to set (supports long / HIERARCH names)
+  --value VALUE        new value when setting --key: true/false -> bool, plain
+                       numeric literals (12, -3, 1.5e3) -> int/float, anything
+                       else (e.g. '007', '1_000') -> string; a non-finite
+                       number is a usage error
+  --rename OLD=NEW     rename a keyword (e.g. --rename OBJECT=TARGET)
+  --delete KEY         delete keyword(s); repeatable
+  --template FILE      apply the edits listed in FILE, one per line (fthedit /
+                       CFITSIO template syntax): 'KEY = value / comment' sets,
+                       '-KEY' deletes, '-OLD NEW' renames, 'HISTORY text' /
+                       'COMMENT text' append; blank lines and lines starting
+                       with '#' are skipped
+  --checksum           write (or update) CHECKSUM/DATASUM on the selected
+                       HDUs, after any other edit (fitscheck --write; use -e
+                       all for every HDU)
+  -e HDU, --hdu HDU    HDU index, comma list, or 'all' (default: 0)
+  -o OUT, --out OUT    output path when editing a single input (default: in
+                       place)
+  --out-dir OUT_DIR    write edited copies into this directory (multi-file)
+  -J N, --file-jobs N  parallel file workers via a Python thread pool
+                       (default: 0 = CPU count when ≥2 files, else 1). Caps
+                       PyTorch intra-op threads to 1 per worker.
+  --progress           print '[k/N] INPUT' to stderr as each input finishes
+-- stderr --
+

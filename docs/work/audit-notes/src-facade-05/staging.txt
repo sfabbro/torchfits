@@ -1,0 +1,5 @@
+sha256: 1487a7b1b19cfd967e07f9bcc7dfbe33e0f3aaa33196fac048b1d5e1573d9861
+first: """Stage a working set of FITS files to fast local storage.
+last:     os.replace(tmp, path)
+
+found: stage("file://localhost" + an existing directory) raises FileNotFoundError for a path ending in localhost/tmp/.../dir, and stage("FILE://" + that directory) raises IsADirectoryError, while stage("file://" + that directory) copies the one FITS file inside it.

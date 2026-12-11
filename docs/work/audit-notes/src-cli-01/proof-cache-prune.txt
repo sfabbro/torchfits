@@ -1,0 +1,23 @@
+re-run: --max-bytes nope exited 5 with ValueError on 'NOPE'. --older-than bogus exited 2.
+
+command: PYTHONPATH=/agent/repos/torchfits/src LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python -m torchfits.cli cache prune --dir /tmp/tf-cli01-final/junk --max-bytes nope -n
+
+output:
+exit: 5
+stderr: Traceback (most recent call last):
+  File "/agent/repos/torchfits/src/torchfits/cli/main.py", line 133, in main
+    code = int(args.func(args))
+               ^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/cli/cmds_cache.py", line 444, in run_prune
+    max_bytes = store.parse_size(args.max_bytes) if args.max_bytes else None
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_cache_store.py", line 130, in parse_size
+    value = float(number)
+            ^^^^^^^^^^^^^
+ValueError: could not convert string to float: 'NOPE'
+
+command: PYTHONPATH=/agent/repos/torchfits/src LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python -m torchfits.cli cache prune --dir /tmp/tf-cli01-final/junk --older-than bogus -n
+
+output:
+exit: 2
+stderr: --older-than: cannot parse 'bogus' (e.g. 12h, 7d)

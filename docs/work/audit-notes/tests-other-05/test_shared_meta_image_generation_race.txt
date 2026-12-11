@@ -1,0 +1,5 @@
+sha256: e4a8587947455c313586161dc579fcbc3b5773939b6b08596a628e186fafa06b
+first: """Image readers must not publish a replaced file's metadata.
+last:     assert "OK" in proc.stdout
+
+found: none

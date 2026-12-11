@@ -1,0 +1,5 @@
+path	evidence
+src/torchfits/_table/_read_where.py	docs/work/audit-notes/src-table-03/_read_where.txt
+src/torchfits/_table/arrow_convert.py	docs/work/audit-notes/src-table-03/arrow_convert.txt
+src/torchfits/_table/cache.py	docs/work/audit-notes/src-table-03/cache.txt
+src/torchfits/_table/engine.py	docs/work/audit-notes/src-table-03/engine.txt

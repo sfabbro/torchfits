@@ -1,0 +1,5 @@
+sha256: 7673844ee27b4b857f5224efb0c92484cb68e33ecef321286ab4dcb72b599dcb
+first: # CFITSIO upstream reports
+last: unchanged.
+
+found: The patched-result line says a failed open returns BAD_NAXES (212); fitsio.h defines BAD_NAXES as 213 and BAD_NAXIS as 212, and the patch returns BAD_NAXES.

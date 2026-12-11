@@ -1,0 +1,5 @@
+sha256: c99b7d64bdcc3380c3bae9c1d63ef7e02ff6fb3df2f455ff5d269e466906f900
+first: """A process's first CFITSIO calls may start on many threads at once.
+last:         )
+
+found: none

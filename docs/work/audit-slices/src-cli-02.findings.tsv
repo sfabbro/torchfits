@@ -1,0 +1,7 @@
+path	line	class	evidence
+src/torchfits/cli/cmds_convert.py	641	PROVEN	docs/work/audit-notes/src-cli-02/proof.txt
+src/torchfits/cli/cmds_cutout.py	239	PROVEN	docs/work/audit-notes/src-cli-02/proof.txt
+src/torchfits/cli/cmds_diff.py	295	PROVEN	docs/work/audit-notes/src-cli-02/proof.txt
+src/torchfits/cli/cmds_header.py	167	PROVEN	docs/work/audit-notes/src-cli-02/proof.txt
+src/torchfits/cli/cmds_header.py	181	PROVEN	docs/work/audit-notes/src-cli-02/proof.txt
+src/torchfits/cli/cmds_header.py	199	PROVEN	docs/work/audit-notes/src-cli-02/proof.txt

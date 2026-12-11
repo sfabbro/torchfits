@@ -1,0 +1,5 @@
+sha256: aaae9b87e3fcebbec214a0c625b79e65e52b269922a244a40bc9dd1c3c43f958
+first: # torchfits: fix in imcompress.c and quantize.c, not (yet) upstream (still
+last:              iseed = (int) ((row - 1) % N_RANDOM);
+
+found: none

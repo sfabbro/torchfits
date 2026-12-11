@@ -1,0 +1,5 @@
+sha256: 4549d9bf61c755341c84456d390bfcf1e05b8f859ad24eb76d13f5965bd8f1bf
+first: """where= results agree across every read backend and the reference evaluator.
+last:     assert np.flatnonzero(mask).tolist() == expected
+
+found: none

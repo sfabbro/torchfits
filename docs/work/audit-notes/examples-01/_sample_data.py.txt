@@ -1,0 +1,5 @@
+sha256: 2fc1933f819883aa80f86652e8c42c157233cf6c75b770c03d5bf8ff98ae9655
+first: """Download and cache public FITS samples for gallery examples."""
+last:         return None
+
+found: none

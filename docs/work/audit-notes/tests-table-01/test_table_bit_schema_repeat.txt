@@ -1,0 +1,5 @@
+sha256: 609184566cb31dec455f3720f757a1dbd10f7e9fd7381e72459cdabdc8cfdd8d
+first: """A schema 'rX' repeat that disagrees with a 2-D bit payload must be rejected.
+last:     assert got.reshape(x.shape).tolist() == x.tolist()
+
+found: none

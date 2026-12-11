@@ -1,0 +1,5 @@
+sha256: e1102d3fa2a264969eb83c5e70f4d7cf047d8123955670a0defe4a183914dd41
+first: from functools import lru_cache
+last: where_columns_from_ast = _where_columns_from_ast
+
+found: parse_where_expression("CODE == __tf_where_lit0__ AND NAME == 'hi'") compares CODE to 'hi' and table.read returns that row, and parse_where_expression("A == __tf_where_lit0__") raises IndexError.

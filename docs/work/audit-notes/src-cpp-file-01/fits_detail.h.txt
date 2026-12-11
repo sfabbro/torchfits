@@ -1,0 +1,7 @@
+sha256: f366ecac00479a8ad1c685620dc0d970a6b910e51084816bb3861b52c2f6671c
+first: #pragma once
+last: } // namespace torchfits
+
+found: A .fits.gz integer or unscaled float image whose compressed file is at least as long as the uncompressed data offset plus the pixel bytes is returned as gzip bytes at that offset. fits_get_diskfile_fd returns -1 unless the driver is file://, and the image read then opens the .gz path and preads the decompressed offset.
+found: On a big-endian host, an uncompressed SHORT_IMG with BSCALE 1 and BZERO 32768, or a LONG_IMG with BZERO 2147483648, read by the pread or mmap path, leaves a stored 0 as 0 instead of 32768 or 2147483648. The unsigned add sits only in the little-endian branch. SubsetReader::convert_pixels adds it on a big-endian host.
+

@@ -1,0 +1,5 @@
+sha256: 2537e54e338c84a347818f6d98a66eec731efcec199163fe257760ee8480bf36
+first: """One error type per lookup failure, on every public route.
+last:     assert not raised
+
+found: none

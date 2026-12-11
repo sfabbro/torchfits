@@ -1,0 +1,5 @@
+sha256: d8eadf23a33f2761864719a1995d905715f013fdd2af1d196c40fb2662c1e4ba
+first: """``os.PathLike`` must be accepted everywhere a FITS path is.
+last:             torchfits.read_nrows(bad)
+
+found: none

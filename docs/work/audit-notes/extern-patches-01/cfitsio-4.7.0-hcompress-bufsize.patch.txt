@@ -1,0 +1,5 @@
+sha256: f78f22051096c969d740a5894c32ac54b3e31bd423936f072e50de21e4c5aed0
+first: # torchfits: fix in imcompress.c, not (yet) upstream; report draft in
+last:              return( (int) (nx * 2.2 + 26));   /* will be compressing 16-bit int array */
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 7f2fcafc93434376d60eea89c79eca3ecd78498af26e6ae1d8ac82c6f77c59d1
+first: """Random-groups primary arrays (``GROUPS = T``, ``NAXIS1 = 0``; UVFITS).
+last:     assert not any(tmp_path.glob("[cbp].fits"))
+
+found: none

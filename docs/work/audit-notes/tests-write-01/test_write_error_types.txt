@@ -1,0 +1,5 @@
+sha256: f27efc7ed88ac513900937693cd2cf13a0a699e68842626315052db1310e957f
+first: """write() keeps the documented ValueError / TypeError for invalid input.
+last:         )
+
+found: none

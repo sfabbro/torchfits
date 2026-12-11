@@ -1,0 +1,8 @@
+path	evidence
+src/torchfits/cli/cmds_convert.py	docs/work/audit-notes/src-cli-02/cmds_convert.txt
+src/torchfits/cli/cmds_copy.py	docs/work/audit-notes/src-cli-02/cmds_copy.txt
+src/torchfits/cli/cmds_cutout.py	docs/work/audit-notes/src-cli-02/cmds_cutout.txt
+src/torchfits/cli/cmds_diff.py	docs/work/audit-notes/src-cli-02/cmds_diff.txt
+src/torchfits/cli/cmds_header.py	docs/work/audit-notes/src-cli-02/cmds_header.txt
+src/torchfits/cli/cmds_info.py	docs/work/audit-notes/src-cli-02/cmds_info.txt
+src/torchfits/cli/cmds_probe.py	docs/work/audit-notes/src-cli-02/cmds_probe.txt

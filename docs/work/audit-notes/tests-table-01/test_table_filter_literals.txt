@@ -1,0 +1,5 @@
+sha256: 28b57542db99b4bec53ee063e5467a5b35f057ef76f3b42fffba0d9a327827da
+first: """Literal types accepted by the native filtered-table binding.
+last:     assert result.column("U").to_pylist() == expected
+
+found: none

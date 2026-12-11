@@ -1,0 +1,5 @@
+sha256: 8e84572e2a6efc76061a8c51029c0ada6e5d0f089cbb893c56a0bbbbb5ac4747
+first: """The progress events long operations pass to their ``progress=`` callback.
+last: __all__ = ["Progress", "ProgressCallback", "StageProgress"]
+
+found: none

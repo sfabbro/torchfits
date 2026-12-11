@@ -1,0 +1,10 @@
+path	evidence
+tests/test_hdu_autodetect_and_chunks.py	docs/work/audit-notes/tests-hdu-01/test_hdu_autodetect_and_chunks.txt
+tests/test_hdu_edit_lookup.py	docs/work/audit-notes/tests-hdu-01/test_hdu_edit_lookup.txt
+tests/test_hdu_edit_readonly.py	docs/work/audit-notes/tests-hdu-01/test_hdu_edit_readonly.txt
+tests/test_hdu_edit_storage.py	docs/work/audit-notes/tests-hdu-01/test_hdu_edit_storage.txt
+tests/test_hdu_edit_structure.py	docs/work/audit-notes/tests-hdu-01/test_hdu_edit_structure.txt
+tests/test_hdu_lookup_errors.py	docs/work/audit-notes/tests-hdu-01/test_hdu_lookup_errors.txt
+tests/test_hdu_offset_cache.py	docs/work/audit-notes/tests-hdu-01/test_hdu_offset_cache.txt
+tests/test_hdu_splice_trailing_bytes.py	docs/work/audit-notes/tests-hdu-01/test_hdu_splice_trailing_bytes.txt
+tests/test_hdu_str.py	docs/work/audit-notes/tests-hdu-01/test_hdu_str.txt

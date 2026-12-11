@@ -1,0 +1,11 @@
+sha256: f187357d02edd963a630fdc53d297f275f5d1a2eadd97e52e585dedb0b744d85
+first: """
+last:     return cards
+
+found: SVALUE='This is a long string value &' continued by CONTINUE 'extending&   ' and CONTINUE ' over 3 lines.' makes read_header and read() return 'This is a long string value extending& over 3 lines.' instead of 'This is a long string value extending over 3 lines.'.
+found: HIERARCH TELESCOP X = 1.5 makes read_header return the string '1.5' instead of the float 1.5.
+found: A column-1 space in ' BSCALE = 99.0' before BSCALE=2.0 makes read_header return 99.0 instead of 2.0.
+found: CPLXD=(1.0D0, -2.5D-1) makes read_header return the string '(1.0D0, -2.5D-1)' instead of complex(1.0, -0.25).
+found: BSCALE=+inf makes read_header return infinity instead of the token '+inf'.
+found: BSCALE=2.0 followed by BSCALE=99.0 makes read(path, return_header=True) return 99.0 instead of 2.0.
+found: HIERARCH FOO=(1.0, 2.0) makes read(path, return_header=True) return the string '(1.0, 2.0)' instead of complex(1, 2).

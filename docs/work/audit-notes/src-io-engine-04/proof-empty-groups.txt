@@ -1,0 +1,39 @@
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python /tmp/proof_empty_groups.py
+
+script:
+import importlib.util
+import sys
+from pathlib import Path
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+load("torchfits._core", base + "/_core.cpython-312-x86_64-linux-gnu.so")
+load("torchfits._C", base + "/_C.cpython-312-x86_64-linux-gnu.so")
+
+import torch
+import torchfits
+from torchfits.hdu import RandomGroups
+
+path = Path("/tmp/io04-empty-groups.fits")
+if path.exists():
+    path.unlink()
+data = torch.zeros(0, 2, 2)
+par = torch.zeros(0, 1)
+print("input_shape", tuple(data.shape), "par", tuple(par.shape))
+try:
+    torchfits.write(path, RandomGroups(data, par, ("U",)))
+    print("wrote", path.exists(), path.stat().st_size if path.exists() else None)
+except Exception as exc:
+    print(type(exc).__name__ + ":", exc)
+    print("file_exists", path.exists())
+
+output:
+input_shape (0, 2, 2) par (0, 1)
+ValueError: cannot reshape array of size 0 into shape (0,newaxis)
+file_exists False

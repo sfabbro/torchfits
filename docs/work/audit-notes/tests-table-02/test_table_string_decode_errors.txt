@@ -1,0 +1,5 @@
+sha256: 72030537844ad8f7aa2fa3328099d12c463c49a4b69dac04cd988ae2d7bca488
+first: """String columns decode strictly by default, the same on every read path.
+last:     assert tbl["S"][0] == "caf�XX"
+
+found: none

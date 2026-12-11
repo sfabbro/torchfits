@@ -1,0 +1,59 @@
+re-run: the same script printed header length 399, keys ITPIX, AXIS, AXIS1 and ND, and pixels [1, 2, 3, 4].
+
+command:
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python - <<'PY'
+import importlib.util, sys
+from pathlib import Path
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+core = load("torchfits._core", base + "/_core.cpython-312-x86_64-linux-gnu.so")
+load("torchfits._C", base + "/_C.cpython-312-x86_64-linux-gnu.so")
+import numpy as np
+import torchfits
+
+def block(cards):
+    raw = []
+    for c in cards:
+        if isinstance(c, bytes):
+            if len(c) != 80:
+                raise SystemExit(f"card length {len(c)}")
+            raw.append(c)
+        else:
+            raw.append(c.encode("ascii").ljust(80))
+    raw.append(b"END".ljust(80))
+    text = b"".join(raw)
+    return text + b" " * (-len(text) % 2880)
+
+simple = b"SIMPLE  =                    T / ok".ljust(79) + bytes([0xFF])
+cards = [
+    simple,
+    "BITPIX  =                   16",
+    "NAXIS   =                    1",
+    "NAXIS1  =                    4",
+]
+data = np.array([1, 2, 3, 4], dtype=">i2").tobytes()
+data += b"\0" * (-len(data) % 2880)
+path = Path("/tmp/tf-proof/shift.fits")
+path.write_bytes(block(cards) + data)
+text = core.read_header_string(str(path), 0)
+header = torchfits.read_header(str(path))
+print("stored_cards", 5)  # SIMPLE BITPIX NAXIS NAXIS1 END
+print("header_string_len", len(text), "mod80", len(text) % 80)
+print("header_keys", list(header.keys()))
+print("has_BITPIX", "BITPIX" in header)
+print("pixels", torchfits.read(str(path)).numpy().tolist())
+PY
+
+output:
+stored_cards 5
+header_string_len 399 mod80 79
+header_keys ['SIMPLE', 'ITPIX  =', 'AXIS   =', 'AXIS1  =', 'ND']
+has_BITPIX False
+pixels [1, 2, 3, 4]

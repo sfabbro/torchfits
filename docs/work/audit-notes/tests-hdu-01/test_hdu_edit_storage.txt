@@ -1,0 +1,5 @@
+sha256: f334b9157af4299500c741bf987cd39abc988c04bf3aa05904dfdea2d7f5a094
+first: """HDU edits write untouched scaled images back with their stored codes.
+last:         )
+
+found: none

@@ -1,0 +1,8 @@
+sha256: 9e5c282f965c47527c94a07c734450ad562dc2dbeef0d6001ac14101c441c607
+first: """HTTP(S) source: torchfits' own SSRF-guarded stack (internal).
+last:     return err
+
+found: HttpSource.fetch_small on a 200 whose Content-Length is the latin-1 byte 0xB2 raises ValueError: invalid literal for int() with base 10: '²'.
+found: HttpSource.stat on a HEAD with Content-Length latin-1 0xB2 raises ValueError: invalid literal for int() with base 10: '²'.
+found: HttpSource.download of an HTTP 202 whose body is a 5760-byte FITS file returns that body with framed True, and ensure() caches it with fetched True.
+found: HttpSource.download writes <tmp>.meta through a symlink and replaces the target with {"etag": "\"bigetag\"", "last_modified": null}.

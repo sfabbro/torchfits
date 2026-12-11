@@ -1,0 +1,5 @@
+sha256: cb1f2e033059b8c7c087bb530e5c5da94ad364aaac701906314b1f009578c990
+first: """Portable low-level file I/O: POSIX calls, with a fallback where they are missing.
+last: ]
+
+found: none

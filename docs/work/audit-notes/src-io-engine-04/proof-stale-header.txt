@@ -1,0 +1,51 @@
+re-run: the same three scripts printed cached AAA then reread BBB, stale HDU count 3 then fresh 1, and the empty-groups ValueError with no file written.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python /tmp/proof_stale_header.py
+
+script:
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+load("torchfits._core", base + "/_core.cpython-312-x86_64-linux-gnu.so")
+load("torchfits._C", base + "/_C.cpython-312-x86_64-linux-gnu.so")
+
+import torch
+import torchfits
+from torchfits._io_engine import caches
+
+path = Path("/tmp/io04-stale-header.fits")
+torchfits.write(path, torch.ones(2, 2), header={"OBJECT": "AAA"}, overwrite=True)
+caches.header_cache.clear()
+print("first", torchfits.read_header(str(path), 0)["OBJECT"])
+st = path.stat()
+raw = bytearray(path.read_bytes())
+at = raw.find(b"OBJECT")
+raw[at : at + 80] = raw[at : at + 80].replace(b"AAA", b"BBB")
+path.write_bytes(raw)
+os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+now = path.stat()
+print(
+    "same_size", now.st_size == st.st_size,
+    "same_mtime_ns", now.st_mtime_ns == st.st_mtime_ns,
+    "same_ino", now.st_ino == st.st_ino,
+    "ctime_changed", now.st_ctime_ns != st.st_ctime_ns,
+)
+print("cached", torchfits.read_header(str(path), 0)["OBJECT"])
+caches.header_cache.clear()
+print("reread", torchfits.read_header(str(path), 0)["OBJECT"])
+
+output:
+first AAA
+same_size True same_mtime_ns True same_ino True ctime_changed True
+cached AAA
+reread BBB

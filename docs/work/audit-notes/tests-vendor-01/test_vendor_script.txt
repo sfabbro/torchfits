@@ -1,0 +1,6 @@
+sha256: 1886bcfc0666c5707484e2f2947be81cf25c0e66d7534841508751c79920becf
+first: """extern/vendor.sh must not be able to move the repository's own CFITSIO pin.
+last:     assert "from: \n" not in output, "the empty-spec message must be gone"
+
+found: none
+

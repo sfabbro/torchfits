@@ -1,0 +1,6 @@
+sha256: 48bd33daaa42c68da53bf274be26e75669f88280fb1911a7182b76d92c246282
+first: """Table write path: CFITSIO-backed table writes, header management, schema rewrite."""
+last:             _log.warning("table write: failed to close handle for %r: %s", path, exc)
+
+found: uint16 values [0, 1, 32768, 65535] written with header TZERO1=0 read back as [-32768, -32767, 0, 32767] with TZERO1 left at 0.
+found: insert_column on an ASCII table whose I6 column has TSCAL 2, TZERO 1 and TNULL 'NULL' raises ValueError: could not convert string to float: 'NULL'.

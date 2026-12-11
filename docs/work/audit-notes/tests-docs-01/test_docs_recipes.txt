@@ -1,0 +1,5 @@
+sha256: eabf4b216ad672f0662d59bce575f2d3b083363eba8cd42345b557cfc2c9200e
+first: """Run the code blocks of the tour-style docs pages, in order, as one script.
+last:     assert counts["fitsio"] >= 11, counts
+
+found: none

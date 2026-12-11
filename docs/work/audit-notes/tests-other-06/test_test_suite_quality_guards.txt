@@ -1,0 +1,5 @@
+sha256: bad9ff4d31f918becb81715161bcb8e8ea1cca33e4481b7b8642367cdadc4a5e
+first: """Guards against test classes that cannot fail (round-2 unit 9).
+last:     )
+
+found: none

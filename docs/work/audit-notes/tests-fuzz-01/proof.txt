@@ -1,0 +1,32 @@
+re-run: stored 5 with BZERO 32768 and BLANK 5 is uint16 32773 and the integer oracle accepts it. Astropy is NaN. The int32 and int64 unsigned cases are accepted the same way.
+
+An int16 pixel stored as 5 with BSCALE 1, BZERO 32768 and BLANK 5 reads back as uint16 32773. The integer oracle in tests/test_fuzz_images.py lines 133-140 accepts that sum. Astropy reads the blank pixel as NaN, and torchfits itself returns NaN for the same BLANK when BZERO is 0. The int32 unsigned convention (BZERO 2**31) accepts 2147483653, and the int64 convention (BZERO 2**63) accepts 9223372036854775813. BSCALE 2 keeps the blank pixel as NaN, so only the integer branch drops it.
+
+command:
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python docs/work/audit-notes/tests-fuzz-01/proof.py
+
+BSCALE=1.0 BZERO=32768.0 BLANK=5 stored=[0, 1, 5, 100, -1, -5, 7, 32767]
+  torchfits uint16 [32768, 32769, 32773, 32868, 32767, 32763, 32775, 65535]
+  astropy   float32 [32768.0, 32769.0, nan, 32868.0, 32767.0, 32763.0, 32775.0, 65535.0]
+  integer oracle accepts torchfits: True
+  stored pixels equal to BLANK: [2]
+BSCALE=1.0 BZERO=0.0 BLANK=5 stored=[0, 1, 5, 100, -1, -5, 7, 32767]
+  torchfits float32 [0.0, 1.0, nan, 100.0, -1.0, -5.0, 7.0, 32767.0]
+  astropy   float32 [0.0, 1.0, nan, 100.0, -1.0, -5.0, 7.0, 32767.0]
+  integer oracle accepts torchfits: False
+  stored pixels equal to BLANK: [2]
+BSCALE=1.0 BZERO=2147483648.0 BLANK=5 stored=[0, 1, 5, -2]
+  torchfits uint32 [2147483648, 2147483649, 2147483653, 2147483646]
+  astropy   float64 [2147483648.0, 2147483649.0, nan, 2147483646.0]
+  integer oracle accepts torchfits: True
+  stored pixels equal to BLANK: [2]
+BSCALE=1.0 BZERO=9.223372036854776e+18 BLANK=5 stored=[0, 1, 5, -1]
+  torchfits uint64 [9223372036854775808, 9223372036854775809, 9223372036854775813, 9223372036854775807]
+  astropy   float64 [9.223372036854776e+18, 9.223372036854776e+18, nan, 9.223372036854776e+18]
+  integer oracle accepts torchfits: True
+  stored pixels equal to BLANK: [2]
+BSCALE=2.0 BZERO=32768.0 BLANK=5 stored=[0, 1, 5, 100, -1, -5, 7, 32767]
+  torchfits float32 [32768.0, 32770.0, nan, 32968.0, 32766.0, 32758.0, 32782.0, 98302.0]
+  astropy   float32 [32768.0, 32770.0, nan, 32968.0, 32766.0, 32758.0, 32782.0, 98302.0]
+  integer oracle accepts torchfits: False
+  stored pixels equal to BLANK: [2]

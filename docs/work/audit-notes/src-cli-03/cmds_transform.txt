@@ -1,0 +1,6 @@
+sha256: f863f1de34c6b6fafbd2f20897bb3b2d8114c7bef2175c14dea934a589663b40
+first: """``torchfits transform`` — apply a named torchfits.transforms class."""
+last:     return EXIT_OK
+
+found: AffineTransform scale=1 offset=0 on int32 pixels [[16777217, -16777217], [3, -3]] writes float32 [[16777216.0, -16777216.0], [3.0, -3.0]].
+found: AffineTransform scale=1 offset=0 on the BITPIX 16, BZERO 32768, BLANK 0 image writes [0.0, 1.0, 32768.0, 65535.0] and the output header has neither BLANK nor BZERO.

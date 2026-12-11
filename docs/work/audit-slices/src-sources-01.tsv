@@ -1,0 +1,7 @@
+path	evidence
+src/torchfits/_sources/__init__.py	docs/work/audit-notes/src-sources-01/__init__.txt
+src/torchfits/_sources/base.py	docs/work/audit-notes/src-sources-01/base.txt
+src/torchfits/_sources/fs.py	docs/work/audit-notes/src-sources-01/fs.txt
+src/torchfits/_sources/http.py	docs/work/audit-notes/src-sources-01/http.txt
+src/torchfits/_sources/objstore.py	docs/work/audit-notes/src-sources-01/objstore.txt
+src/torchfits/_sources/vos.py	docs/work/audit-notes/src-sources-01/vos.txt

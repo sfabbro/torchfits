@@ -1,0 +1,5 @@
+sha256: 04833d376f78aae251df905b5d9d8149c0e9cef34b737cace46b2f789fbb451c
+first: """``table.read_torch`` takes ``row_slice=`` like every other table read.
+last:         torchfits.table.read_torch(table_path, row_slice=slice(0, 4, 2))
+
+found: none

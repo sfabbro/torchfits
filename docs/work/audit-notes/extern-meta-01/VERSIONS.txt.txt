@@ -1,0 +1,5 @@
+sha256: 23716246422057ada66c9f22dc7fbf6ac74ff0d589ef068164d5f52991af0f37
+first: cfitsio_repo=HEASARC/cfitsio
+last: cfitsio_sha256=f281ca292407d8682e83a37ea68fce6e1383d2449d923647ea62fa0570c59aee
+
+found: none

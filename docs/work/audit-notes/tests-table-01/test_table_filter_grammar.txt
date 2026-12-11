@@ -1,0 +1,5 @@
+sha256: a4dc119c3bdf70a2e52cfd78962def285425a52d8ead153bbc94da6af436e995
+first: """TableHDU.filter grammar, injection rejection, and Arrow WHERE masks."""
+last:         table.filter("NOPE > 1")
+
+found: none

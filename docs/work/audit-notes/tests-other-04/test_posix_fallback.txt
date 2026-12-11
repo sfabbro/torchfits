@@ -1,0 +1,5 @@
+sha256: f6c5441c4c50aed5b9163949d5c4240268224fabd8ee8458daf40ad37dbb0d11
+first: """The Windows fallbacks of torchfits._posix, exercised on POSIX.
+last:         os.close(fb)
+
+found: none

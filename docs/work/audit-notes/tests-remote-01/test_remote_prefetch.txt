@@ -1,0 +1,5 @@
+sha256: 06470b15a999953ff0157fa1156236b3549e3a9d7f005ad6cf44bbefd6dc3548
+first: """Prefetch bookkeeping in ``torchfits.data.remote``.
+last:     assert len(cached) == min(len(urls), 1 + remote.PREFETCH_AHEAD)
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 493a21514bb41d3354e9d7b4cf911900fb22b744ffdf0f9ebbe4dfe058b04c39
+first: """TS-012: the documented HTTP environment-variable contracts were untested.
+last:     assert http_timeout() == 9.0
+
+found: none

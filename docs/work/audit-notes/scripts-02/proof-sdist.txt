@@ -1,0 +1,36 @@
+re-run: the published 1.4.0 sdist is accepted. src/link -> ../README.md is rejected as an unsafe link. src/link -> torchfits/__init__.py is accepted. libcfitsio.so.10 is accepted and libcfitsio.so is rejected. extern/cfitsio/.git/HEAD is accepted and .git/HEAD is rejected.
+
+command: python3 -c <fixture using scripts/validate_release_sdist.py>
+published control: python3 validating /tmp/tf-release/torchfits-1.4.0.tar.gz --version 1.4.0
+published problems: []
+
+resolution of torchfits-1.4.0/src/link -> ../README.md
+normalized target: torchfits-1.4.0/README.md
+README.md is a regular required member of the same archive
+
+== control-valid
+result: ACCEPTED
+
+== symlink-dotdot-readme
+result: REJECTED
+torchfits-1.4.0.tar.gz: unsafe link torchfits-1.4.0/src/link
+
+== symlink-relative-without-dotdot
+result: ACCEPTED
+
+== soname-so-10
+member: extern/cfitsio/libcfitsio.so.10 (payload b"ELF\n")
+result: ACCEPTED
+
+== plain-so
+result: REJECTED
+torchfits-1.4.0.tar.gz: forbidden member torchfits-1.4.0/extern/cfitsio/libcfitsio.so
+
+== nested-git
+member: extern/cfitsio/.git/HEAD
+result: ACCEPTED
+
+== root-git
+result: REJECTED
+torchfits-1.4.0.tar.gz: forbidden member torchfits-1.4.0/.git/HEAD
+

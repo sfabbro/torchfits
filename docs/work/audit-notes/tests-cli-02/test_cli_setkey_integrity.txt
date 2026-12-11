@@ -1,0 +1,5 @@
+sha256: 1daee672f6fa2a137c5a7b768a9669b8b7930e3832e1f75bac15246581e302cd
+first: """``setkey`` integrity: no destructive edits, no partial edits, no card churn.
+last:     assert img.read_bytes() == before
+
+found: none

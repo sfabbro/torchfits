@@ -1,0 +1,5 @@
+sha256: 130a9acfb6cc71dfa17a233e4bd192206cacfecc0f0287ca9321105369be9dbe
+first: """uint64 images and table columns use the FITS 4.0 BZERO/TZERO = 2**63 convention.
+last:     assert str(table.schema(tab, hdu=1).field("U").type) == "uint64"
+
+found: none

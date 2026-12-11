@@ -1,0 +1,5 @@
+sha256: b58548b07dfecd35025bc5a5c9a02e7ed693267d328a7bc9e15778454cf7f962
+first: import torch
+last:         assert reader(0, 5, 10, 5).shape == (0, 10)
+
+found: none

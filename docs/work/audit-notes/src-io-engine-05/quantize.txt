@@ -1,0 +1,6 @@
+sha256: 0a05da48a0af62c0059c1818d949e72cf34840ba9c9c8aa6f599fb907c56a87f
+first: """Robust float → int16 linear quantization (images + table columns).
+last:     return out
+
+found: quantize_int16_minmax stores the NaN in [1.0, nan, 5.0] as the code for 1.0 with blank_code unset, so the value comes back as 1.0.
+

@@ -1,0 +1,4 @@
+path	evidence
+src/torchfits/transforms/fits_meta.py	docs/work/audit-notes/src-transforms-02/fits_meta.txt
+src/torchfits/transforms/helpers.py	docs/work/audit-notes/src-transforms-02/helpers.txt
+src/torchfits/transforms/mask.py	docs/work/audit-notes/src-transforms-02/mask.txt

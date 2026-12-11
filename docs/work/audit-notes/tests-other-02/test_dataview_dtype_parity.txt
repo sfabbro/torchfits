@@ -1,0 +1,5 @@
+sha256: 693a824eb13117a9397deba463f5390cc2ad25fadbdce710a3c87ee1899f0637
+first: """TensorHDU.data.dtype must equal the dtype the readers actually return.
+last:         assert view[0:2, 0:2].dtype == expected
+
+found: none

@@ -1,0 +1,8 @@
+re-run: the list, blank, and compress=NONE scripts printed the same values in this session.
+
+$ /tmp/tf-venv/bin/python /tmp/audit_src_io_engine_02_list.py
+autodetect 0 1
+single_a (2, 2) [1.0]
+single_b (2, 2) [9.0]
+list_0 (2, 2) [1.0]
+list_1 (0,) []

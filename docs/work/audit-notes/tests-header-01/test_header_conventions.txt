@@ -1,0 +1,5 @@
+sha256: f7c172d30ab378f8518452e3d644fb510620eb2ece54cb778dc16c0fb41a672f
+first: """HIERARCH / CONTINUE round trips, in-place header edits, big headers."""
+last:     assert parsed[3] == ("HISTORY", "indented history", "")
+
+found: none

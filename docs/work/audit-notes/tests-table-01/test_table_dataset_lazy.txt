@@ -1,0 +1,5 @@
+sha256: 6993240d559b859921eb26c78d4fe7ada9350f06f15ae889e0fb0a0e039748c8
+first: """``FitsTableDataset(lazy=True)``: on-demand blocks give the eager rows.
+last:     assert len(filtered) == N - 11 and int(filtered[0][0]["A"]) == 11
+
+found: none

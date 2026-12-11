@@ -1,0 +1,5 @@
+sha256: 502c55f969d5f333b58a7932feb64a2a716fa54b74a7ae24a0e1e81dfd9a3f78
+first: from __future__ import annotations
+last:     assert result.stdout.strip().endswith("ok")
+
+found: none

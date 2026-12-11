@@ -1,0 +1,5 @@
+sha256: 8dc1a6ff8bbe4398a6985c8cd1d9794513382ce0a76e1ce50e43b8732c8abae3
+first: """Unit tests for scripts/check_release_rc.py (no network, no tag creation)."""
+last:         gate.validate_source_tree("v1.2.0rc1")
+
+found: none

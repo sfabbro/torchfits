@@ -1,0 +1,5 @@
+sha256: 5d9d2210d8b975654fe36acb87763e187d6b7ca6992dbe59bf47d2e03bc50049
+first: # Contributing
+last: See [release.md](release.md) for the maintainer checklist.
+
+found: none

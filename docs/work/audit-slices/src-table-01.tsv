@@ -1,0 +1,4 @@
+path	evidence
+src/torchfits/_table/__init__.py	docs/work/audit-notes/src-table-01/__init__.txt
+src/torchfits/_table/_cell_shape.py	docs/work/audit-notes/src-table-01/_cell_shape.txt
+src/torchfits/_table/_mutation_coerce.py	docs/work/audit-notes/src-table-01/_mutation_coerce.txt

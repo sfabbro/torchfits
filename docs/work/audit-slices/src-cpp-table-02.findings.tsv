@@ -1,0 +1,6 @@
+path	line	class	evidence
+src/torchfits/cpp_src/table_reader_ascii.cpp	239	PROVEN	docs/work/audit-notes/src-cpp-table-02/proof.txt
+src/torchfits/cpp_src/table_reader_filter.cpp	585	PROVEN	docs/work/audit-notes/src-cpp-table-02/proof.txt
+src/torchfits/cpp_src/table_reader_filter.cpp	455	OPEN	docs/work/audit-notes/src-cpp-table-02/trace.txt
+src/torchfits/cpp_src/table_reader_layout.cpp	395	PROVEN	docs/work/audit-notes/src-cpp-table-02/proof.txt
+src/torchfits/cpp_src/table_reader_layout.cpp	388	PROVEN	docs/work/audit-notes/src-cpp-table-02/proof.txt

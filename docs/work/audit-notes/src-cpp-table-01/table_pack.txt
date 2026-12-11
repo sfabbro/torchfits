@@ -1,0 +1,5 @@
+sha256: d33dae49dcca4415733e0cd7a48c08e5b5dba9c1d5bdb9ff94d4010822c2ce1f
+first: #pragma once
+last: }  // namespace torchfits
+
+found: On a big-endian host, pack_column_rows always byte-swaps 2-, 4-, and 8-byte values, so an int16 value 1 is stored as bytes 01 00 and reads back as 256.

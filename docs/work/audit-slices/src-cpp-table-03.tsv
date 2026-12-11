@@ -1,0 +1,5 @@
+path	evidence
+src/torchfits/cpp_src/table_reader_mmap.cpp	docs/work/audit-notes/src-cpp-table-03/table_reader_mmap.txt
+src/torchfits/cpp_src/table_reader_read.cpp	docs/work/audit-notes/src-cpp-table-03/table_reader_read.txt
+src/torchfits/cpp_src/table_reader_vla.cpp	docs/work/audit-notes/src-cpp-table-03/table_reader_vla.txt
+src/torchfits/cpp_src/table_types.h	docs/work/audit-notes/src-cpp-table-03/table_types.txt

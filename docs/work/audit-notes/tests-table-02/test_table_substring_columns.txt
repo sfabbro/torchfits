@@ -1,0 +1,5 @@
+sha256: e2de3fac8ab0a4e429ee6ae878d9bb77c086b7b67862f64bbed1cbc960741e7d
+first: """String columns with sub-strings (TFORM rAw, e.g. 20A5) must keep one value per row.
+last:     assert C.read_fits_table(path, 1)["N"].tolist() == [0, 1, 2, 3, 4]
+
+found: none

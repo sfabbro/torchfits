@@ -1,0 +1,5 @@
+sha256: 5145a87a85c03e205894fe7b766726734b2dca752ed15fb41a2213a4e13f510c
+first: """overwrite=False must never clobber or delete a file that appears mid-write.
+last:     assert sorted(p.name for p in tmp_path.iterdir()) == ["x.fits"]
+
+found: none

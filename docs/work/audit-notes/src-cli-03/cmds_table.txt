@@ -1,0 +1,5 @@
+sha256: ce34866e84a00b9ef80aba149b41b2f950fc193d4e9dac32c7b8cae1033bb2f6
+first: """``torchfits table`` — table schema and preview."""
+last:     return EXIT_OK
+
+found: none

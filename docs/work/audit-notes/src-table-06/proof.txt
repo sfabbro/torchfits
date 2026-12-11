@@ -1,0 +1,129 @@
+re-run: the same script printed uint16 read [-32768, -32767, 0, 32767] with TZERO left at 0, the NULL float ValueError, and the quantized NaN read back as 0.0009847705666020112 with TNULL1 left at 0.
+
+command:
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -u /tmp/audit_src_table_06_proof.py
+
+program:
+"""Local proof for src-table-06. Load the built extension before torchfits."""
+import importlib.util
+import os
+import sys
+import traceback
+
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+
+
+def load_ext(name, filename):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(base, filename))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+
+
+load_ext("torchfits._core", "_core.cpython-312-x86_64-linux-gnu.so")
+load_ext("torchfits._C", "_C.cpython-312-x86_64-linux-gnu.so")
+
+import numpy as np
+import torchfits
+from torchfits import table
+
+OUT = "/tmp/audit-src-table-06"
+os.makedirs(OUT, exist_ok=True)
+
+
+def cards(path, hdu=1):
+    header = torchfits.read_header(path, hdu)
+    keep = ("TFORM1", "TSCAL1", "TZERO1", "TNULL1", "TTYPE1", "XTENSION")
+    return {key: header[key] for key in keep if key in header}
+
+
+print("CASE uint16-header-tzero")
+path = os.path.join(OUT, "uint16.fits")
+values = np.array([0, 1, 32768, 65535], dtype=np.uint16)
+table.write(path, {"U": values}, header={"TZERO1": 0}, overwrite=True)
+print("header", cards(path))
+print("read", table.read(path)["U"].to_pylist())
+
+print("CASE uint16-stream-same-header")
+path = os.path.join(OUT, "uint16-stream.fits")
+with table.writer(path, header={"TZERO1": 0}, overwrite=True) as writer:
+    writer.write({"U": values[:2]})
+    writer.write({"U": values[2:]})
+print("header", cards(path))
+print("read", table.read(path)["U"].to_pylist())
+
+print("CASE schema-scale-header-override")
+path = os.path.join(OUT, "scale.fits")
+table.write(
+    path,
+    {"A": np.array([0, 2, 4], dtype=np.int32)},
+    schema={"A": {"format": "J", "bscale": 0.5, "bzero": 10}},
+    header={"TSCAL1": 100.0, "TZERO1": 7},
+    overwrite=True,
+)
+print("header", cards(path))
+print("read", table.read(path)["A"].to_pylist())
+
+print("CASE quantize-stream-tnull")
+path = os.path.join(OUT, "quant.fits")
+with table.writer(path, quantize=True, header={"TNULL1": 0}, overwrite=True) as writer:
+    writer.write({"F": np.array([0.0, 1.0])})
+    writer.write({"F": np.array([np.nan])})
+print("header", cards(path))
+print("read", table.read(path)["F"].to_pylist())
+
+print("CASE quantize-stream-no-header")
+path = os.path.join(OUT, "quant-plain.fits")
+with table.writer(path, quantize=True, overwrite=True) as writer:
+    writer.write({"F": np.array([0.0, 1.0])})
+    writer.write({"F": np.array([np.nan])})
+print("header", cards(path))
+print("read", table.read(path)["F"].to_pylist())
+
+print("CASE ascii-tnull-text")
+path = os.path.join(OUT, "ascii.fits")
+table.write(
+    path,
+    {"s": np.array([1, 2, 3], dtype=np.int32), "x": np.arange(3)},
+    schema={"s": {"format": "I6", "bscale": 2.0, "bzero": 1.0, "tnull": -1}},
+    table_type="ascii",
+    overwrite=True,
+)
+torchfits.update_header(path, {"TNULL1": "NULL"}, hdu=1)
+print("before", cards(path), table.read(path).to_pydict())
+try:
+    table.insert_column(path, "N", np.array([4, 5, 6], dtype=np.int32), format="I5")
+    print("insert succeeded")
+except Exception:
+    traceback.print_exc()
+print("after", cards(path), table.read(path).to_pydict())
+
+output:
+CASE uint16-header-tzero
+header {'TFORM1': 'I', 'TSCAL1': 1.0, 'TZERO1': 0, 'TTYPE1': 'U', 'XTENSION': 'BINTABLE'}
+read [-32768, -32767, 0, 32767]
+CASE uint16-stream-same-header
+header {'TFORM1': 'I', 'TSCAL1': 1.0, 'TZERO1': 32768, 'TTYPE1': 'U', 'XTENSION': 'BINTABLE'}
+read [0, 1, 32768, 65535]
+CASE schema-scale-header-override
+header {'TFORM1': 'J', 'TSCAL1': 100.0, 'TZERO1': 7, 'TTYPE1': 'A', 'XTENSION': 'BINTABLE'}
+read [7.0, 207.0, 407.0]
+CASE quantize-stream-tnull
+header {'TFORM1': 'I', 'TSCAL1': 1.5229433397933804e-05, 'TZERO1': 0.500007614716699, 'TNULL1': 0, 'TTYPE1': 'F', 'XTENSION': 'BINTABLE'}
+read [0.0009999999999999454, 0.9990000000000001, 0.0009847705666020112]
+CASE quantize-stream-no-header
+header {'TFORM1': 'I', 'TSCAL1': 1.5229433397933804e-05, 'TZERO1': 0.500007614716699, 'TNULL1': -32767, 'TTYPE1': 'F', 'XTENSION': 'BINTABLE'}
+read [0.0009999999999999454, 0.9990000000000001, None]
+CASE ascii-tnull-text
+before {'TFORM1': 'I6', 'TSCAL1': 2.0, 'TZERO1': 1, 'TNULL1': 'NULL', 'TTYPE1': 's', 'XTENSION': 'TABLE'} {'s': [3.0, 5.0, 7.0], 'x': [0, 1, 2]}
+Traceback (most recent call last):
+  File "/tmp/audit_src_table_06_proof.py", line 89, in <module>
+    table.insert_column(path, "N", np.array([4, 5, 6], dtype=np.int32), format="I5")
+  File "/agent/repos/torchfits/src/torchfits/_table/mutation.py", line 127, in insert_column
+    existing_data.update(_scaled_columns_as_stored(path, target_hdu, header_map))
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/agent/repos/torchfits/src/torchfits/_table/write.py", line 791, in _scaled_columns_as_stored
+    stored = np.where(np.isnan(stored), float(col.tnull), stored)
+                                        ^^^^^^^^^^^^^^^^
+ValueError: could not convert string to float: 'NULL'
+after {'TFORM1': 'I6', 'TSCAL1': 2.0, 'TZERO1': 1, 'TNULL1': 'NULL', 'TTYPE1': 's', 'XTENSION': 'TABLE'} {'s': [3.0, 5.0, 7.0], 'x': [0, 1, 2]}

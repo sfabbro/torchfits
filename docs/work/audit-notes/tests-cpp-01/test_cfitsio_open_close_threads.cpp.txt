@@ -1,0 +1,5 @@
+sha256: dcc66cb9c157da6d2981e1fdf60514b38367eccbb4fd7e7024525072ff0b6e3a
+first: // Many threads opening, reading, creating and closing FITS files through
+last: }
+
+found: none

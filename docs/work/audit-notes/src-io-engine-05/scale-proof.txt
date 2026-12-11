@@ -1,0 +1,16 @@
+re-run: BSCALE=F meta was (16, 2, (2, 2), 0.0, 5.0, False) and the read was [[1, 2], [3, 4]]. The D-format dict parsed as scale 1.0 and zero 0.0. get_image_meta returned 2.5 and 10.0, and the pixels were 12.5, 15.0, 17.5, and NaN. The spaced .bz2 name published SIMPLE. guard_fits_path accepted '! !zz://host/a'. quantize codes were [-32766, -32766, 32765] with blank_code None and dequantized [1.0, 1.0, 5.0].
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -
+Both native modules were loaded from /tmp/torchfits-build/src/torchfits/cpp_src before import torchfits.
+The program wrote a BITPIX=16 image of stored pixels 1,2,3,4 with BSCALE = F and BZERO = 5.0,
+then parsed /tmp/audit-dscale.fits (BSCALE = 2.5D0, BZERO = 1.0D1, stored 1,2,3,-999) through
+Header(read_header_dict) and _parse_image_meta.
+
+output:
+BSCALE=F keys {'BSCALE': False, 'BZERO': 5.0}
+BSCALE=F meta (16, 2, (2, 2), 0.0, 5.0, False)
+BSCALE=F read [[1, 2], [3, 4]] torch.int16
+read_header_dict {'BSCALE': '2.5D0', 'BZERO': '1.0D1'}
+parse_image_meta (16, 2, (2, 2), 1.0, 0.0, False)
+get_image_meta (16, 2, (2, 2), 2.5, 10.0, False)
+read [[12.5, 15.0], [17.5, nan]]

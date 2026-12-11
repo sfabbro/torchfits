@@ -1,0 +1,5 @@
+sha256: e7301b9a1e0f0694e5fff02094644d861864d26c6c57481f15d1b2ee2cd2d6bd
+first: """VOSpace transfers borrow pooled ``vos.Client`` objects (#299).
+last:     assert os.read(read, 1) == b"1"
+
+found: none

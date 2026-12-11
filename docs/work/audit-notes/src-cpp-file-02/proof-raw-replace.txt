@@ -1,0 +1,4 @@
+$ pixi run python /tmp/audit_raw_replace.py
+raw mmap [9, 9, 9, 9]
+raw nommap [1, 1, 1, 1]
+read_full [1, 1, 1, 1]

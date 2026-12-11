@@ -1,0 +1,5 @@
+sha256: c6d889ff0960aeddb10dde4bf08be81dd95ef39b0dc94433a551f29bdd032c9f
+first: """read_torch(where=) runs the native windowed scan with the torch dialect.
+last:     assert len(table_api._WHERE_PLANS) <= table_api._WHERE_PLANS_MAX
+
+found: none

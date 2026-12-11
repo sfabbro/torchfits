@@ -1,0 +1,5 @@
+sha256: 02bd84d55401b30d6f7f9b0425c21bc1657f0150b5e0a26aca75cece077d19ef
+first: """Mask-convention and edge-input pins for :mod:`torchfits.transforms.mask`.
+last:         assert out[0] == 1.5 and torch.isnan(out[1])
+
+found: none

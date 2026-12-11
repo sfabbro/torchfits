@@ -1,0 +1,6 @@
+sha256: 1349918acce18a4f7650846b80da94ffe3460b1949b8e2bc52cbf2ec8c335c07
+first: """Seeded differential check of the table read/write paths.
+last:     assert _same(_rows(torchfits.table.read(out)), _rows(base))
+
+found: none
+

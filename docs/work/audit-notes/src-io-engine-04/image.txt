@@ -1,0 +1,6 @@
+sha256: a078fa4803133c21b7f85c490e19d7d16d784a51d5dc3c9b83a1a4d8baf3e5e8
+first: """Low-level deterministic FITS image reads."""
+last:     return data, headers
+
+
+found: none

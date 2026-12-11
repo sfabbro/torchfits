@@ -1,0 +1,8 @@
+$ pixi run python /tmp/audit_hdu_index.py
+plain SCI index 1 read [2, 2, 2, 2]
+filtered read 0 [2, 2, 2, 2]
+filtered SCI index 1
+filtered read SCI index [3, 3, 3, 3]
+EXTNAME [('EXTNAME', 'ERR', '')]
+filtered ERR index 2
+filtered read ERR RuntimeError Could not move to HDU

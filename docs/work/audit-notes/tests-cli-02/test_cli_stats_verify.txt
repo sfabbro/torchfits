@@ -1,0 +1,5 @@
+sha256: b8031ac1fd65ca87e3db19f642f1cd08063bc36fdae4ebaae24ef57ff954019f
+first: """CLI regression tests for ``torchfits stats`` / ``torchfits verify`` (R7-B).
+last:     assert "NOPE" in capsys.readouterr().err
+
+found: none

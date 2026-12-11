@@ -1,0 +1,5 @@
+sha256: 12e8e89a0f9c4f40366e202e623a09563f298576689bec23e904955016aee27a
+first: """The native extension's type stub must be current and truthful.
+last:     ast.parse(out)
+
+found: read_header_dict of a 3 by 4 float image returns eight (keyword, value, comment) string triples, the first ('SIMPLE', 'T', 'file does conform to FITS standard'), and test_declared_return_types_are_accurate still accepts declared list[tuple[str, Any]] because its predicate only checks that each item is a tuple, so the accurate list[tuple[str, str, str]] has no predicate and cannot replace that declaration.

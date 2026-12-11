@@ -1,0 +1,5 @@
+sha256: 123cb333261a9d4d38f6773d6e8802ad2d85b82cc60b3e7d70272df71e15ba92
+first: """``torchfits cutout`` — read a pixel subset and write FITS."""
+last:     return EXIT_OK
+
+found: cutout of a float32 image stored as [[1, 2], [3, 4]] with BSCALE=2 and BZERO=10 reads back [[34, 38], [42, 46]] instead of the source values [[12, 14], [16, 18]].

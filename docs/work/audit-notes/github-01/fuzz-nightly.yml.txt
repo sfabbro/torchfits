@@ -1,0 +1,5 @@
+sha256: fedbd6cb8a2ba472ce9081310c1de367701379e175d2cfb5b65fddbfb1963e4d
+first: name: Fuzz nightly
+last:           retention-days: 30
+
+found: none

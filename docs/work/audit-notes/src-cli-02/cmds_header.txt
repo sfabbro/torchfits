@@ -1,0 +1,5 @@
+sha256: 5348cf20fc931ff609d80863eb5c27b97d27326c8ffcec0d59943c614314d559
+first: """``torchfits header`` — dump FITS header cards or keyword tables."""
+last:     return EXIT_OK
+
+found: header text prints the quoted cards OBJECT = '123', EXTNAME = 'T', NOTE = 'nan' and OBSERVER = 'O''Brien' as unquoted 123, logical T, unquoted nan and 'O'Brien', and prints HIERARCH ESO DET DIT = 2.5 as ESO DET DIT=                  2.5.

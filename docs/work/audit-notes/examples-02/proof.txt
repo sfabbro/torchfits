@@ -1,0 +1,16 @@
+re-run: the same command printed the same numbers. X_IMAGE 51.6 is centered on pixel 50 and the stamp center is 0. The clip replaces all 96 transit samples and reports 108 spikes.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python docs/work/audit-notes/examples-02/proof.py
+
+output:
+megapipe
+X_IMAGE=51.2 Y_IMAGE=40.2 example_center=(50,39) containing=(50,39) box=(18,7,82,71) stamp=(64, 64) peak_offset=(32, 32) center_pixel=1.0 peak_value=1.0
+X_IMAGE=51.6 Y_IMAGE=80.7 example_center=(50,79) containing=(51,80) box=(18,47,82,111) stamp=(64, 64) peak_offset=(33, 33) center_pixel=0.0 peak_value=1.0
+lightcurve
+planted_spikes 10 transit_samples 96
+clipped 108 clipped_transit 96 clipped_spikes 10 clipped_neither 2
+raw_transit_min 0.977719262154628 clean_min 0.9969362201336877 clean_max 1.0029142446484154 clean_transit_min 0.9999508613802592
+
+SExtractor puts the center of the first pixel at (1.0, 1.0), so X_IMAGE=51.6 is inside 0-based pixel 51. int(51.6 - 1) is 50. read_subset of that box returns the source at offset (33, 33); the stamp center pixel is 0.
+
+The light-curve generator plants a 0.02 transit (96 samples) and 10 spikes on 0.001 noise. AsymmetricSigmaClip(n_low=3, n_high=3) clips all 96 transit samples. The example prints that count as outlier spikes, and the cleaned in-transit minimum is 0.99995.

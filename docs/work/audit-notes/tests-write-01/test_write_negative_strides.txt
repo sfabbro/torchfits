@@ -1,0 +1,5 @@
+sha256: b6f86b10be5cc72fd4e53886acf9612e0a9e2ba6b22b1a4aeede77bc2a8954f0
+first: """numpy images with negative strides (a[::-1]) can be written.
+last:     np.testing.assert_array_equal(got, A)
+
+found: none

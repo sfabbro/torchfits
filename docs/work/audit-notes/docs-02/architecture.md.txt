@@ -1,0 +1,5 @@
+sha256: 008f93c5006ea00eb136be95c5d792e013c927589855e2eca8c3bcbd02ab3d5a
+first: # Architecture
+last: floor into `pyproject.toml`, `pixi.toml` and the conda recipe.
+
+found: none

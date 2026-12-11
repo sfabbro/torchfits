@@ -1,0 +1,5 @@
+sha256: 80533c46ca3995e6c2d79c5d614c021abb545f8a9e0bd237dc0bc4fa8a38b997
+first: """insert/replace/delete_hdu refuse a read-only file like other in-place edits.
+last:     assert torch.equal(torchfits.read(str(readonly_mef)), torch.arange(3.0))
+
+found: none

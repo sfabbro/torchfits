@@ -1,0 +1,5 @@
+sha256: 0faea73f82c6bf0989e447f2482167030c5301b29c48566fd9d9dbba15ebc0eb
+first: """A corrupt tile-compressed image names the problem.
+last:     assert not path.exists()
+
+found: none

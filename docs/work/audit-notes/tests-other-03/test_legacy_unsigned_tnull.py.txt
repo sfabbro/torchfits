@@ -1,0 +1,5 @@
+sha256: d683e4c7af839534168a92cde302b5559a7cea32c9df567109e134dd00003f39
+first: """Unsigned-convention TNULL written by torchfits 1.3.1 in the value domain.
+last:     assert torchfits.read_header(path, hdu=1)["TNULL1"] == 32767
+
+found: none

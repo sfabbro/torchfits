@@ -1,0 +1,5 @@
+sha256: ada9547c2db9812364be2f50ce0e013632dd158ec0bbe25d454fa413dad98d58
+first: // Tiled table compression (FITS 4.0 section 10.3; fpack -table / funpack).
+last: }
+
+found: A GZIP_1 table of 85 rows by 4000 random bytes (ZTILELEN 80), cut so the file ends 40 bytes before the declared heap and inside the second tile block, makes a read of the first 80 rows raise ValueError "heap extends past the end of the file"; that tile's 320118-byte block is inside the file and gunzips to the original 320000 row bytes.

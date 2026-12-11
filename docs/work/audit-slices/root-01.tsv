@@ -1,0 +1,16 @@
+path	evidence
+.gitattributes	docs/work/audit-notes/root-01/.gitattributes.txt
+.gitignore	docs/work/audit-notes/root-01/.gitignore.txt
+.pre-commit-config.yaml	docs/work/audit-notes/root-01/.pre-commit-config.yaml.txt
+AGENTS.md	docs/work/audit-notes/root-01/AGENTS.md.txt
+CMakeLists.txt	docs/work/audit-notes/root-01/CMakeLists.txt.txt
+LICENSE	docs/work/audit-notes/root-01/LICENSE.txt
+README.md	docs/work/audit-notes/root-01/README.md.txt
+SDIST-README.txt	docs/work/audit-notes/root-01/SDIST-README.txt.txt
+overrides/home.html	docs/work/audit-notes/root-01/home.html.txt
+overrides/main.html	docs/work/audit-notes/root-01/main.html.txt
+overrides/partials/actions.html	docs/work/audit-notes/root-01/actions.html.txt
+packaging/conda/recipe.yaml	docs/work/audit-notes/root-01/recipe.yaml.txt
+pixi.toml	docs/work/audit-notes/root-01/pixi.toml.txt
+pyproject.toml	docs/work/audit-notes/root-01/pyproject.toml.txt
+zensical.toml	docs/work/audit-notes/root-01/zensical.toml.txt

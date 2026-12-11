@@ -1,0 +1,5 @@
+sha256: 4a8f4ac4753ec78be672e7e7b62b9cdf04edc862ba704dcf364de19f7585a106
+first: """Byte-range transport for partial remote reads.
+last:     return ObjectStoreRangeSource(url)
+
+found: A loopback object with no ETag and Last-Modified Tue, 15 Nov 1994 12:45:26 GMT returns file A's 300x300 primary plus OLD at 95040 on the first response and file B's 10x10 primary plus NEW at 5760 after that, and the cached walk returns only the 300x300 primary and stops at offset 95040.

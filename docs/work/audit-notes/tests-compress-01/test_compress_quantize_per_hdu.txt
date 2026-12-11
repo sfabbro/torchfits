@@ -1,0 +1,5 @@
+sha256: 41d74c0d8a784bb2224badec70e21b4b3de4e0f1b2eeb15700def36c66b9bf6a
+first: """Lossless quantization for one compressed HDU must not leak to the next.
+last:     assert torch.allclose(got, floats, atol=0.05)
+
+found: none

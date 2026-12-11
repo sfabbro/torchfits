@@ -1,0 +1,5 @@
+sha256: 045acda08fdf8627aca3621511e3f7f58acfff924b4639b109a32ff29aa31f70
+first: """Typed HDU-lookup and missing-file errors for every read/edit route.
+last:         raise_lookup_failure(path, hdu, exc)
+
+found: none

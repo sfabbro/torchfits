@@ -1,0 +1,6 @@
+sha256: 460c91670276dca7285c7a05c3576999964aac5d710f7a95353bec6cde2cc342
+first: """Python-side cache state for root FITS I/O dispatch."""
+last:         )
+
+
+found: read_header still returns OBJECT AAA after that card is rewritten in place to BBB when the size and mtime stay the same.

@@ -1,0 +1,5 @@
+sha256: d323c3cb8fcaf11db6bd337a3904dbfb576947e255e37e07d5184a28b2745333
+first: """A write whose final flush/close fails must raise, never publish.
+last:     assert "Failed to finish writing" in out
+
+found: none

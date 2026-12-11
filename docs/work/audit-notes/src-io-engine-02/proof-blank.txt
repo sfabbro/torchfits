@@ -1,0 +1,12 @@
+$ /tmp/tf-venv/bin/python /tmp/audit_src_io_engine_02_blank.py
+direct_int16 [nan, 24.0]
+direct_int8_blank_-1 [-1.0, 7.0]
+direct_int8_blank_127 [nan, 7.0]
+direct_uint8 [nan, 7.0]
+direct_int32 [nan, 7.0]
+coerced_dtype torch.int16 pixels [-32768, -32761, -32760, -32759] BLANK 0 BZERO 32768.0
+i16.fits in torch.int16 [-999, 7, 7, 7] BLANK -999 out [None, 24.0, 24.0, 24.0]
+i8.fits in torch.int8 [-1, 7, 7, 7] BLANK -1 out [-1.0, 7.0, 7.0, 7.0]
+u8.fits in torch.uint8 [0, 7, 7, 7] BLANK 0 out [None, 7.0, 7.0, 7.0]
+u16.fits in torch.uint16 [0, 7, 7, 7] BLANK 0 out [0.0, 7.0, 7.0, 7.0]
+i32.fits in torch.int32 [-5, 7, 7, 7] BLANK -5 out [None, 7.0, 7.0, 7.0]

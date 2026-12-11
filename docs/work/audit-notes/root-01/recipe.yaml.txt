@@ -1,0 +1,5 @@
+sha256: 4031d3d97e9917759c29b15316d244feb4de70309f9ee66ef4e40d246ebcae9b
+first: # torchfits conda recipe (rattler-build format).
+last:     - sfabbro
+
+found: none

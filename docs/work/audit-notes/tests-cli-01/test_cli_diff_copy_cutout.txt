@@ -1,0 +1,5 @@
+sha256: 3e63614658ae8f47154c6df16d99b9f53fa11acdcd88948c75be4ba373a209a1
+first: """CLI regression tests for ``torchfits diff`` / ``copy`` / ``cutout`` (R7-B).
+last:     assert main(["diff", str(a), str(b), "--ignore-fields", "ID"]) == 1
+
+found: none

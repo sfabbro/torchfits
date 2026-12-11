@@ -1,0 +1,6 @@
+sha256: 03e643ff85a4a5c3e6565324e3b7e710c7b52c2d5828a363c0f60543953b6684
+first: """CFITSIO-backed FITS I/O surface.
+last: ]
+
+found: read("vault:img.fits") returns the localized image of nines (sum 144) on the first call and the local file named vault:img.fits (sum 16) on the second and third calls.
+found: read(image, hdu="auto", row_slice=slice(0, 1)), read(image, hdu=None, row_slice=slice(1, 3)), and read(image, hdu="auto", row_slice=slice(5, 5)) each return the whole 4x4 image (sum 120), while read(image, row_slice=slice(0, 1)) raises ValueError.

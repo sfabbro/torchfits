@@ -1,0 +1,5 @@
+sha256: 37d0621b5bd0ce33424dee82c608a7933f2eda4d84b4f2f1384ab1ff06f4c658
+first: """``torchfits convert --row-slice`` and several input tables (CLI parity).
+last:     assert pq.read_table(str(tmp_path / "o.parquet")).num_rows == 2 * N
+
+found: none

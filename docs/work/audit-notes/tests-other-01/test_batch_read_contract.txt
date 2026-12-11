@@ -1,0 +1,5 @@
+sha256: 545a759df93ad4327c3236fe1108b9938e42bae2ce28ad581d6e2a6d5a87ef1b
+first: """A list of paths must obey exactly the same read contract as one path.
+last:     assert stored["v"][0] is host
+
+found: none

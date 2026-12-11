@@ -1,0 +1,5 @@
+sha256: 8e3507ae913d8bcd9dc1fc844f923bb1e2d4995546f80c848c51014f62efd72e
+first: # Keeps the pins honest. The repo drifted 1-4 majors behind on several GitHub
+last:       include: scope
+
+found: none

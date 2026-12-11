@@ -1,0 +1,4 @@
+path	evidence
+src/torchfits/_io_engine/remote_partial.py	docs/work/audit-notes/src-io-engine-07/remote_partial.txt
+src/torchfits/_io_engine/subset.py	docs/work/audit-notes/src-io-engine-07/subset.txt
+src/torchfits/_io_engine/subset_write.py	docs/work/audit-notes/src-io-engine-07/subset_write.txt

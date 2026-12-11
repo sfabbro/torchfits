@@ -1,0 +1,5 @@
+sha256: 72f712c0387716392ee334ec1b09369c42770897668066ab8c03bb1b5cce91d6
+first: """Benchmark: is the GPU ever idle waiting for torchfits? ("GPU never idle")
+last:     sys.exit(main())
+
+found: none

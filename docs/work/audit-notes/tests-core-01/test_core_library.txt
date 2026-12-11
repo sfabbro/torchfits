@@ -1,0 +1,5 @@
+sha256: 0270918d7fa108ad87bb1779080498594900f5cf7018aefd31e0fbb301e2c206
+first: """``libtorchfits_core`` is the real thing, not a wrapper.
+last:     )
+
+found: none

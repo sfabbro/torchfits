@@ -1,0 +1,5 @@
+sha256: e4184ea1e0ee4569e74cd344c7a44447e91b88936b30a0e403e761e1dc289af5
+first: """CLI regression tests for audit findings (diff, stats, cutout, setkey, arith,
+last:     assert record["median"] == np.median(finite)
+
+found: none

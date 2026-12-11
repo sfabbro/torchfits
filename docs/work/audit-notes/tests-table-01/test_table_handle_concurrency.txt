@@ -1,0 +1,5 @@
+sha256: a11072ec3cce526e76e973cf21cce7caab979a4faf4c8d3912b8199bbc34acd7
+first: """Table reads through one shared FITSFile handle are serialized.
+last:     np.testing.assert_array_equal(np.asarray(fresh["A"]), np.full(N_A, -7))
+
+found: none

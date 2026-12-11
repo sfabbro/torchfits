@@ -1,0 +1,5 @@
+sha256: 59ca4aa6af93703f13598ca30d2455f1c86b97ec1736c92af055302dea4fdbb5
+first: """Table mutation: row/column insert, replace, delete, update, rename."""
+last:     _restamp_checksums(path, target_hdu, header_map)
+
+found: none

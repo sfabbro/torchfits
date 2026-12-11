@@ -1,0 +1,5 @@
+sha256: d8e59c40930f46de529e049e7e382d56daffe093a7179328872d6b6d02b0da49
+first: """``HDUList.write`` follows the same path contract as ``torchfits.write``.
+last:     assert not target.exists()
+
+found: none

@@ -1,0 +1,12 @@
+path	line	class	evidence
+src/torchfits/cpp_src/fits_bindings.cpp	1760	PROVEN	docs/work/audit-notes/src-cpp-bindings-01/proof.txt
+src/torchfits/cpp_src/fits_bindings.cpp	955	PROVEN	docs/work/audit-notes/src-cpp-bindings-01/proof.txt
+src/torchfits/cpp_src/fits_bindings.cpp	2568	PROVEN	docs/work/audit-notes/src-cpp-bindings-01/proof.txt
+src/torchfits/cpp_src/fits_bindings.cpp	2456	PROVEN	docs/work/audit-notes/src-cpp-bindings-01/proof.txt
+src/torchfits/cpp_src/fits_bindings.cpp	2485	PROVEN	docs/work/audit-notes/src-cpp-bindings-01/proof.txt
+src/torchfits/cpp_src/fits_bindings.cpp	2520	PROVEN	docs/work/audit-notes/src-cpp-bindings-01/proof.txt
+src/torchfits/cpp_src/fits_bindings.cpp	2591	PROVEN	docs/work/audit-notes/src-cpp-bindings-01/proof.txt
+src/torchfits/cpp_src/fits_bindings.cpp	2377	PROVEN	docs/work/audit-notes/src-cpp-bindings-01/proof.txt
+src/torchfits/cpp_src/fits_bindings.cpp	2398	PROVEN	docs/work/audit-notes/src-cpp-bindings-01/proof.txt
+src/torchfits/cpp_src/fits_bindings.cpp	2871	PROVEN	docs/work/audit-notes/src-cpp-bindings-01/proof.txt
+src/torchfits/cpp_src/fits_bindings.cpp	1258	DESIGN	write_table_hdu parses the schema, creates the table, and writes the columns in one function, and the schema repeat is applied only on the bit branch

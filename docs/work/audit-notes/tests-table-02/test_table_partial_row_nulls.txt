@@ -1,0 +1,5 @@
+sha256: 362082b77584cc1da582d10d711ebbeb5899eed53cad8b9a9b5d04708258ee3d
+first: """Columns omitted from append_rows / insert_rows are stored as undefined.
+last:     assert not np.isnan(np.delete(f, row)).any()
+
+found: none

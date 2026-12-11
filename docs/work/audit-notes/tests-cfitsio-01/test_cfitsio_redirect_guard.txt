@@ -1,0 +1,5 @@
+sha256: 081b46f8838cf693ec6073a68d05daa07e1b6a8653ba93e017806ed82deda3bd
+first: """CFITSIO's http driver must not follow a redirect to a host the guard never saw.
+last:     assert "GET /data.fits" in log.read_text()
+
+found: none

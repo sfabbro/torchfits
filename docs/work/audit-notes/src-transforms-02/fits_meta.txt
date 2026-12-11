@@ -1,0 +1,9 @@
+sha256: 79a25de7db36e0ee68346fd48e9edcd85316c917ca9615f1bb0808fd286b3c5b
+first: from __future__ import annotations
+last:         )
+
+found: TNullToNan.from_header on TFORM I, TZERO 32768 and TNULL -32768 maps stored int16 [-32768, 0, 1, 100] to [-32768.0, nan, 1.0, 100.0].
+found: TNullToNan.from_header on TFORM J, TSCAL 0.01 and TNULL -999 stores NaN, so int32 [1, -999, 3] raises ValueError: cannot convert float NaN to integer, and float [-999.0, 1.0, 0.0] is returned unchanged.
+found: TNullToNan sentinel 32768 on int16 [-32768, 0, 1] returns [nan, 0.0, 1.0], and from_header for TFORM B, TZERO -128, TNULL 0 turns uint8 [0, 128, 255] into [0.0, nan, 255.0].
+found: FITSHeaderNormalize with BITPIX 16, BSCALE 0 and BZERO 5 maps [1.0, 2.0, 9.0] to [0.0, 0.0, 0.0], and inverse raises ZeroDivisionError: float division by zero.
+found: FITSHeaderNormalize with BITPIX -32 and scale_floats=True maps constant flux 5 and ivar 2 to flux 0 and ivar 2, and inverse returns flux 5 and ivar inf.

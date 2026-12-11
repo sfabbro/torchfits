@@ -1,0 +1,5 @@
+sha256: a16892df3ad51a23ed4f797682fa4eb9238eb842d70bc38cb5d0ce215b01d22b
+first: # torchfits: build change and fix in imcompress.c, not (yet) upstream; report draft in
+last:      } else {
+
+found: none

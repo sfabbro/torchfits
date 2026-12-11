@@ -1,0 +1,5 @@
+sha256: d0251578a7d9a63087d966ebb6b1d7591e0971848b32638e01a3c8dc7ac1db7d
+first: name: Comprehensive CI
+last:         run: python scripts/check_docs_links.py
+
+found: none

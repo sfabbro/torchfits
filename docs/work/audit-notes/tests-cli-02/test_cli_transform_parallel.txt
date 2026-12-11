@@ -1,0 +1,5 @@
+sha256: 5ef15365b78bfa93299454f38f494b6c74103b461f0c45534e7a0aca9fa7237b
+first: """``transform -J`` determinism (decision 5).
+last:         np.testing.assert_array_equal(serial, parallel)
+
+found: none

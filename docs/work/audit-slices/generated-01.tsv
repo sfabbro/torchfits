@@ -1,0 +1,5 @@
+path	evidence
+docs/changelog.md	docs/work/audit-notes/generated-01/changelog.md.txt
+pixi.lock	docs/work/audit-notes/generated-01/pixi.lock.txt
+src/torchfits/_C.pyi	docs/work/audit-notes/generated-01/_C.pyi.txt
+src/torchfits/_core.pyi	docs/work/audit-notes/generated-01/_core.pyi.txt

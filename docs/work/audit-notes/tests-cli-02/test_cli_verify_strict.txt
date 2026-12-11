@@ -1,0 +1,5 @@
+sha256: ed7de537e59ffcbe953a4eefb8bca5201362ca87aa3dbfad68d6aa395bbd07f0
+first: """``torchfits verify``: structure walk for compressed and remote files, and
+last:     assert main(["verify", f"{base}/missing.fits"]) == 3
+
+found: none

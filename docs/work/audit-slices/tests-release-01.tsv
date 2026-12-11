@@ -1,0 +1,6 @@
+path	evidence
+tests/test_release_lane.py	docs/work/audit-notes/tests-release-01/test_release_lane.txt
+tests/test_release_rc_gate.py	docs/work/audit-notes/tests-release-01/test_release_rc_gate.txt
+tests/test_release_sdist_validation.py	docs/work/audit-notes/tests-release-01/test_release_sdist_validation.txt
+tests/test_release_smoke.py	docs/work/audit-notes/tests-release-01/test_release_smoke.txt
+tests/test_release_wheel_validation.py	docs/work/audit-notes/tests-release-01/test_release_wheel_validation.txt

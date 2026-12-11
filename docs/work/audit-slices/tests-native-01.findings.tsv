@@ -1,0 +1,2 @@
+path	line	class	evidence
+tests/test_native_stub.py	203	PROVEN	docs/work/audit-notes/tests-native-01/proof.txt

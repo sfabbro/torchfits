@@ -1,0 +1,5 @@
+sha256: c673ec843ed7eb9aa54c6d60b3dd1cddaae3de576c4470299a7127ca59f16f17
+first: """``table.write_votable`` and ``torchfits convert ... out.vot`` (VOTable 1.4)."""
+last:     assert main(["convert", str(path), str(tmp_path / "c.vot"), "-c", "X"]) == 0
+
+found: none

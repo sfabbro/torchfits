@@ -1,0 +1,159 @@
+re-run: names ['COL2', 'COL2'], read only [10, 20, 30], where-ast compares CODE to 'hi', where-bare raises IndexError, gcount-1 reports 8628 extraneous bytes, and TFORM 1Jjunk returns no issues.
+
+command:
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python - <<'PY'
+"""Rerunnable evidence for src-facade-03."""
+# The built extension is loaded before torchfits is imported.
+# ruff: noqa: E402
+
+import importlib.util
+import sys
+import tempfile
+from pathlib import Path
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+load("torchfits._core", base + "/_core.cpython-312-x86_64-linux-gnu.so")
+load("torchfits._C", base + "/_C.cpython-312-x86_64-linux-gnu.so")
+
+import numpy as np
+import torchfits
+from torchfits import fits_schema
+from torchfits._fits_verify import check_standard, walk_structure
+from torchfits._where import parse_where_expression
+
+B = 2880
+
+
+def card(key, value):
+    value = str(value)
+    if value.startswith("'"):
+        text = f"{key:<8}= {value:<20}"
+    else:
+        text = f"{key:<8}= {value:>20}"
+    return text[:80].ljust(80)
+
+
+def fits_header(cards):
+    text = "".join(cards) + "END".ljust(80)
+    return (text + " " * (-len(text) % B)).encode("latin-1")
+
+
+def issues_of(data):
+    path = Path(tempfile.mkdtemp()) / "t.fits"
+    path.write_bytes(data)
+    try:
+        found = check_standard(path)
+        got = None if found is None else [(i.severity, i.hdu, i.message) for i in found]
+    except Exception as exc:
+        got = f"{type(exc).__name__}: {exc}"
+    try:
+        walked = walk_structure(path)
+    except Exception as exc:
+        walked = f"{type(exc).__name__}: {exc}"
+    return got, walked
+
+
+td = Path(tempfile.mkdtemp())
+path = td / "cols.fits"
+torchfits.table.write(
+    str(path),
+    {
+        "COL2": np.array([10, 20, 30], dtype=np.int32),
+        "B": np.array([1, 2, 3], dtype=np.int32),
+    },
+    overwrite=True,
+)
+raw = path.read_bytes()
+old = next(
+    raw[i : i + 80] for i in range(0, len(raw) - 80, 80) if raw[i : i + 8] == b"TTYPE2  "
+)
+new = old.replace(b"'B       '", b"'COL2    '", 1)
+assert len(new) == 80 and new != old
+dup = td / "dup.fits"
+dup.write_bytes(raw.replace(old, new, 1))
+hdr = torchfits.read_header(str(dup), hdu=1)
+print("names", fits_schema.table_column_names(hdr))
+print("colnames", torchfits.read_colnames(str(dup), hdu=1))
+print("arrow", torchfits.table.read(str(dup)).to_pydict())
+got = torchfits.read(str(dup), hdu=1)
+print("read", {k: (str(v.dtype), v.tolist()) for k, v in got.items()})
+
+expr = "CODE == __tf_where_lit0__ AND NAME == 'hi'"
+print("where-ast", parse_where_expression(expr))
+sp = td / "str.fits"
+torchfits.table.write(
+    str(sp),
+    {
+        "CODE": np.array(["__tf_where_lit0__", "hi", "zz"]),
+        "NAME": np.array(["a", "hi", "b"]),
+    },
+    overwrite=True,
+)
+print("where-rows", torchfits.table.read(str(sp), where=expr).to_pydict())
+try:
+    print("where-bare", parse_where_expression("A == __tf_where_lit0__"))
+except Exception as exc:
+    print("where-bare", type(exc).__name__, exc)
+
+primary = fits_header(
+    [card("SIMPLE", "T"), card("BITPIX", "8"), card("NAXIS", "0"), card("EXTEND", "T")]
+)
+pixels = b"\x00\x01" * 6
+
+
+def image_ext(gcount):
+    cards = [
+        card("XTENSION", "'IMAGE   '"),
+        card("BITPIX", "16"),
+        card("NAXIS", "1"),
+        card("NAXIS1", "6"),
+        card("PCOUNT", "0"),
+        card("GCOUNT", str(gcount)),
+    ]
+    data = pixels + b"\x00" * (-len(pixels) % B)
+    return fits_header(cards) + data
+
+
+print("gcount-1", issues_of(primary + image_ext(-1) + image_ext(1)))
+print("gcount+1", issues_of(primary + image_ext(1) + image_ext(1)))
+
+
+def bintable(tform, naxis1):
+    cards = [
+        card("XTENSION", "'BINTABLE'"),
+        card("BITPIX", "8"),
+        card("NAXIS", "2"),
+        card("NAXIS1", str(naxis1)),
+        card("NAXIS2", "1"),
+        card("PCOUNT", "0"),
+        card("GCOUNT", "1"),
+        card("TFIELDS", "1"),
+        card("TTYPE1", "'A'"),
+        card("TFORM1", "'" + tform + "'"),
+    ]
+    return fits_header(cards) + (b"\x00" * naxis1).ljust(B, b"\x00")
+
+
+print("tform-junk", issues_of(primary + bintable("1Jjunk", 4)))
+print("tform-ok", issues_of(primary + bintable("1J", 4)))
+PY
+
+output:
+names ['COL2', 'COL2']
+colnames ['COL2', 'COL2']
+arrow {'COL2': [10, 20, 30]}
+read {'COL2': ('torch.int32', [10, 20, 30])}
+where-ast ('and', ('cmp', 'CODE', '==', 'hi'), ('cmp', 'NAME', '==', 'hi'))
+where-rows {'CODE': ['hi'], 'NAME': ['hi']}
+where-bare IndexError list index out of range
+gcount-1 ([('error', 1, 'GCOUNT = -1 must be 1 in an IMAGE extension'), ('error', 1, 'data fill bytes after the data unit are not all zeros'), ('error', 1, '8628 extraneous bytes after the last HDU')], True)
+gcount+1 ([], True)
+tform-junk ([], True)
+tform-ok ([], True)

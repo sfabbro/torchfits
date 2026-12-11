@@ -1,0 +1,10 @@
+sha256: 049ec8f4d15efd6c225073a5fd811c2356647202deb46c3a2cd5d847139e8444
+first: """Object-store source through the optional ``obstore`` package (internal).
+last:             pool.shutdown(wait=True)
+
+found: ObjectStoreSource('s3://AKIAKEY:wJalrXUtnFEMI@mybucket/data.fits') uses bucket AKIAKEY:wJalrXUtnFEMI@mybucket, and stat() raises OSError containing wJalrXUtnFEMI.
+found: ObjectStoreSource('s3://bucket/data.fits?versionId=7').download writes b'LATE' and calls get on key data.fits with options {'range': (0, 33554432)} and no version id.
+found: _map_error(RuntimeError('read failed at offset 4012'), 's3://b/k') returns SourceAuthError.
+found: _map_error(RuntimeError('short body, got 1500 bytes'), 's3://b/k') returns TransientFetchError.
+found: ObjectStoreSource.read_range(50, 10) returns b'' when get_range raises RuntimeError('Requested range 50-60 is not valid').
+found: ObjectStoreSource.download writes <tmp>.meta through a symlink and replaces the target text OBJ-ORIGINAL with {"etag": "eee"}.

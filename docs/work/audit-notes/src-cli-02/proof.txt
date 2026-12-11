@@ -1,0 +1,67 @@
+re-run: cutout read [[34, 38], [42, 46]], convert read [[[34, 38], [42], [46, 50, 54]]], diff of FLAG T versus 1 exited 0 with empty output, and header text printed 123, T, 'O'Brien', nan, and ESO DET DIT= 2.5.
+
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src PYTHONNOUSERSITE=1
+
+== raw quoted cards ==
+"OBJECT  = '123     '                                                            "
+"EXTNAME = 'T       '                                                            "
+"OBSERVER= 'O''Brien'                                                            "
+"NOTE    = 'nan     '                                                            "
+'HIERARCH ESO DET DIT =     2.5                                                  '
+
+== header text ==
+$ /tmp/tf-venv/bin/python -m torchfits.cli header /tmp/cli02/proof-run/quoted.fits -k OBJECT -k EXTNAME -k OBSERVER -k NOTE -k 'ESO DET DIT'
+# HDU 0 (T) in /tmp/cli02/proof-run/quoted.fits:
+OBJECT  =                  123
+EXTNAME =                    T
+OBSERVER= 'O'Brien'
+NOTE    =                  nan
+ESO DET DIT=                  2.5
+
+== parsed values ==
+OBJECT str '123'
+EXTNAME str 'T'
+OBSERVER str "O'Brien"
+NOTE str 'nan'
+ESO DET DIT float 2.5
+float source [[12.0, 14.0], [16.0, 18.0]] torch.float32
+vla source {'a': [1.0, 2.0, 3.0], 'v': [[12.0, 14.0], [16.0], [18.0, 20.0, 22.0]]}
+vla cards 1PI(3) 2.0 10
+
+== cutout full box ==
+$ /tmp/tf-venv/bin/python -m torchfits.cli cutout /tmp/cli02/proof-run/float_bscale.fits -o /tmp/cli02/proof-run/float_cut.fits --box 0,0,2,2
+exit:0
+
+== cutout partial box 1,0,2,1 ==
+$ /tmp/tf-venv/bin/python -m torchfits.cli cutout /tmp/cli02/proof-run/float_bscale.fits -o /tmp/cli02/proof-run/float_part.fits --box 1,0,2,1
+exit:0
+
+== cutout section [2:2,2:2] ==
+$ /tmp/tf-venv/bin/python -m torchfits.cli cutout /tmp/cli02/proof-run/float_bscale.fits[2:2,2:2] -o /tmp/cli02/proof-run/float_sec.fits
+exit:0
+
+float_cut.fits BSCALE 2.0 BZERO 10.0 data [[34.0, 38.0], [42.0, 46.0]]
+float_part.fits BSCALE 2.0 BZERO 10.0 data [[38.0]]
+float_sec.fits BSCALE 2.0 BZERO 10.0 data [[46.0]]
+
+== convert vla scale ==
+$ /tmp/tf-venv/bin/python -m torchfits.cli convert /tmp/cli02/proof-run/vla_scale.fits /tmp/cli02/proof-run/vla_out.fits
+exit:0
+vla out {'a': [1.0, 2.0, 3.0], 'v': [[34.0, 38.0], [42.0], [46.0, 50.0, 54.0]]}
+vla out cards 1PI(3) 2.0 10
+
+== diff FLAG T vs 1 ==
+$ /tmp/tf-venv/bin/python -m torchfits.cli diff /tmp/cli02/proof-run/logt.fits /tmp/cli02/proof-run/int1.fits
+exit:0
+stdout:
+stderr:
+logt.fits 'FLAG    =                    T                                                  '
+int1.fits 'FLAG    =                    1                                                  '
+
+== diff EXPTIME 30 vs 30. ==
+$ /tmp/tf-venv/bin/python -m torchfits.cli diff /tmp/cli02/proof-run/i30.fits /tmp/cli02/proof-run/f30.fits
+exit:0
+stdout:
+stderr:
+i30.fits 'EXPTIME =                   30                                                  '
+f30.fits 'EXPTIME =                  30.                                                  '

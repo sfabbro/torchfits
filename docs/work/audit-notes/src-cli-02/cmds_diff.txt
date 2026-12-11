@@ -1,0 +1,5 @@
+sha256: 4a85effac06458cfb436425e7b53d84d4d391eef53d20d5ffb179b3959ff4ec0
+first: """``torchfits diff`` — compare FITS headers, image pixels, and table data."""
+last:     return EXIT_DIFF
+
+found: diff exits 0 and prints nothing when one file has FLAG = T and the other has FLAG = 1, and when EXPTIME is the integer 30 versus the real 30.

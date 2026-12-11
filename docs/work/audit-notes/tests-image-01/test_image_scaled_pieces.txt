@@ -1,0 +1,5 @@
+sha256: ccf07a04ebba6db28d70ef68c774d50fd57b10edf2eed89d2ffda756b6e203ec
+first: """Scaled integer images (BSCALE/BZERO, or a BLANK read as NaN) from 2 MiB
+last:     np.testing.assert_array_equal(got, want)
+
+found: none

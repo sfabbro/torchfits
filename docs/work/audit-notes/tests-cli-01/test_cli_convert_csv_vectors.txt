@@ -1,0 +1,5 @@
+sha256: 347b17c4dd40070e88d8861e87e743658e2b2448d983d03f4ee8ce42f5116eb4
+first: """``torchfits convert`` to CSV/TSV refuses array columns as a usage error.
+last:     assert main(["convert", vector_table, out]) == 0
+
+found: none

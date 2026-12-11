@@ -1,0 +1,5 @@
+sha256: 66bf12032c5606fd636f96fce3a95b270b447ce3f53e454df3d2d1ae7b59518a
+first: # Type stubs for transforms_reference — reference implementation for parity testing.
+last: ) -> tuple[float, float]: ...
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 13c01f53fdc407878cae59d6dfa28bc286f3479eec45fa1b9d4c058fbbcb3444
+first: """A 0-row numpy string column writes with its dtype width.
+last:     assert torchfits.table.read(path, hdu=1).column("s").to_pylist() == ["ab", "c"]
+
+found: none

@@ -1,0 +1,59 @@
+re-run: the same script printed the %20 miss, localhost and file: joined under the working directory, the signature-query cache hit, the latin-1 Content-Length crash, the HTTP 202 cache, the three symlink meta replacements, the secret in the OSError, the missing version id, offset 4012 as auth, and the short VOSpace range.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src PYTHONUNBUFFERED=1 /tmp/tf-venv/bin/python docs/work/audit-notes/src-sources-01/proof.py
+
+output:
+PERCENT_URI file:///tmp/src-sources-01-s8xzxpdx/my%20file.fits
+PERCENT_PATH /tmp/src-sources-01-s8xzxpdx/my%20file.fits
+PERCENT_PATH_EXISTS False
+PERCENT_FILE_EXISTS True
+PERCENT_READ FileNotFoundError 2
+LOCAL_URI file://localhost/tmp/src-sources-01-s8xzxpdx/plain.fits
+LOCAL_PATH /tmp/src-sources-01-s8xzxpdx/localhost/tmp/src-sources-01-s8xzxpdx/plain.fits
+LOCAL_EXISTS False
+LOCAL_IS_PLAIN False
+FOREIGN_URI file://not-a-host/tmp/src-sources-01-s8xzxpdx/plain.fits
+FOREIGN_PATH /tmp/src-sources-01-s8xzxpdx/not-a-host/tmp/src-sources-01-s8xzxpdx/plain.fits
+FOREIGN_EXISTS False
+ONESLASH_URI file:/tmp/src-sources-01-s8xzxpdx/plain.fits
+ONESLASH_PATH /tmp/src-sources-01-s8xzxpdx/file:/tmp/src-sources-01-s8xzxpdx/plain.fits
+ONESLASH_EXISTS False
+LEADSPACE UnsupportedURLSchemeError  https://example.com/a.fits: unsupported URL scheme 'https'; torchfits reads http, https, s3, gs, az, abfs, abfss, vos, file URLs and local paths. Download the file first, or check the URL's spelling
+FS_META {"size": 67108964, "tag": "65056:1197721:67108964:1796950096916738179"}
+FS_META_REPLACED True
+/agent/repos/torchfits/src/torchfits/http_util.py:763: RuntimeWarning: TORCHFITS_ALLOW_PRIVATE_HOSTS is set: the SSRF guard lets loopback and private addresses through. Use it only for tests and benchmarks against local servers.
+  addrs = _resolve_public_addrs(url)
+TORCHFITS_ALLOW_PRIVATE_HOSTS is set: private hosts are allowed
+UNI_GET ValueError invalid literal for int() with base 10: '²'
+UNI_HEAD ValueError invalid literal for int() with base 10: '²'
+HTTP202_BYTES b'SIMPLE  =' len 5760 framed True
+HTTP202_CACHED True b'SIMPLE  =' 5760
+HTTP_META {"etag": "\"bigetag\"", "last_modified": null}
+KEY_SAME True
+KEY ?file=a+b
+COLLIDE_P1 b'AAAAAAAA' fetched True
+COLLIDE_P2 b'AAAAAAAA' fetched False same True
+COLLIDE_NEW_REQUESTS 0
+MAP4012 SourceAuthError
+MAP1500 TransientFetchError
+MAP4012_IS_AUTH True
+MAP1500_IS_TRANSIENT True
+CRED_BUCKET AKIAKEY:wJalrXUtnFEMI@mybucket
+CRED_KEY data.fits
+CRED_CACHE s3://AKIAKEY:wJalrXUtnFEMI@mybucket/data.fits
+CRED_DISPLAY s3://AKIAKEY:wJalrXUtnFEMI@mybucket/data.fits
+CRED_STAT OSError s3://AKIAKEY:wJalrXUtnFEMI@mybucket/data.fits: boom
+CRED_LEAKS True
+VERSION_BYTES b'LATE'
+VERSION_CALLS [('data.fits', {'range': (0, 33554432)})]
+VERSION_CACHE s3://bucket/data.fits
+RANGE_READ b''
+OBJ_DL TransientFetchError s3://bucket/big.fits: short first part (1 bytes)
+OBJ_META {"etag": "eee"}
+VOS_SAME_CLIENT True
+VOS_CERT old-cert old-cert made 1
+VOS_REQUESTED bytes=100-109
+VOS_RANGE b'AA'
+VOS_STAT SourceVersion(size=-1, tag='abc')
+VOS_STAT_SIZE -1
+proof done

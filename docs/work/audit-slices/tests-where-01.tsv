@@ -1,0 +1,3 @@
+path	evidence
+tests/test_where_and_batch_errors.py	docs/work/audit-notes/tests-where-01/test_where_and_batch_errors.txt
+tests/test_where_backend_parity.py	docs/work/audit-notes/tests-where-01/test_where_backend_parity.txt

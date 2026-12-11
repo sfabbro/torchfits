@@ -1,0 +1,5 @@
+sha256: 209dbbaf98887e892d1173abea1bc970fb9c3814d44da7b3c61c6eef5e1bc727
+first: """``torchfits setkey`` — set, rename, or delete FITS header keywords."""
+last:     return EXIT_OK
+
+found: none

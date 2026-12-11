@@ -1,0 +1,5 @@
+sha256: 37b094bfa955b35503489616943fa58fd6305b49359522c001638b235ca95096
+first: """TableHDU (in memory) and TableHDURef (file-backed) row/column operations.
+last:     assert t.filter("a > 2")._raw_data["b"].tolist() == [30, 40]
+
+found: none

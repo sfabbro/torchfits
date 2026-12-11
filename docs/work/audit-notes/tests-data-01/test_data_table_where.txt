@@ -1,0 +1,5 @@
+sha256: f6321d4977663f57c57b59576ab34fe1cfdcf2e8a403b1d9464285e084759791
+first: """``where=`` on table datasets selects rows without changing their representation."""
+last:         FitsTableDataset(catalog, where="NOPE > 1", columns=["ID"])
+
+found: none

@@ -1,0 +1,5 @@
+sha256: a21efbef3e7534e6e49f5b83316c03d1b6e860bb309d01a78f4335956c92fe91
+first: """ASCII-table columns read from whole rows match fits_read_col exactly.
+last:     assert new["N"].tolist() == list(range(10, 1510))
+
+found: none

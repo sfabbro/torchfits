@@ -1,0 +1,24 @@
+re-run: setkey of a hard-link pair exited 0 and both names show the keyword. copy of a hard-link pair exited 2.
+
+PYTHONPATH=/agent/repos/torchfits/src
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src
+interpreter=/tmp/tf-venv/bin/python -m torchfits.cli
+
+===== setkey -o hardlink =====
++ /tmp/tf-venv/bin/python -m torchfits.cli setkey hl_in.fits -o hl_out.fits -k LINKED --value yes
+exit=0
+-- stdout --
+-- stderr --
+
+===== same file, keyword visible through both names =====
+samefile True
+in 'yes'
+out 'yes'
+
+===== copy hardlink =====
++ /tmp/tf-venv/bin/python -m torchfits.cli copy copy_in.fits copy_hl.fits
+exit=2
+-- stdout --
+-- stderr --
+refusing same-path rewrite in place: copy_in.fits
+

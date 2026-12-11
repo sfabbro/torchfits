@@ -1,0 +1,5 @@
+sha256: 931ff1b79f489ce490db813a78755db3428c4c74e9532a34347d39cfa0b947c3
+first: """table.read(rows=...) reads dense scatters through block reads.
+last:     ]
+
+found: none

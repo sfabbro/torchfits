@@ -1,0 +1,5 @@
+sha256: c2207df7c5d41059293d8a28716208e08986b2901e0c01f4bb1bfb1de2a22eb3
+first: """Shared engine of the fuzz lane.
+last:         raise SystemExit("usage: _fuzz.py child LISTING START | replay FILE")
+
+found: none

@@ -1,0 +1,4 @@
+path	line	class	evidence
+src/torchfits/cli/cmds_stats.py	81	PROVEN	docs/work/audit-notes/src-cli-03/proof.txt
+src/torchfits/cli/cmds_transform.py	169	PROVEN	docs/work/audit-notes/src-cli-03/proof.txt
+src/torchfits/cli/cmds_transform.py	183	PROVEN	docs/work/audit-notes/src-cli-03/proof.txt

@@ -1,0 +1,5 @@
+sha256: 55b4baa626bcaaf5c48bf40477b3da931dbcc0dadcf4db839d40bf617f081ab3
+first: #!/usr/bin/env bash
+last: ls -lh "$OUT_DIR"/torchfits-*.whl
+
+found: none

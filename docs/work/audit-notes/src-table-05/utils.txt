@@ -1,0 +1,5 @@
+sha256: 21e3a84a5e756a2c59c2466f245cac5228f0635cd642ac42ae6432c323d5b589
+first: """Private helpers for table I/O."""
+last:     return fits_schema.tform_is_bit(tform)
+
+found: a fixed-size int32 cell [1, None] converts to float64 [1.0, nan], and appending that cell onto a 2J column reads back as [1, -2147483648] with TNULL1 absent.

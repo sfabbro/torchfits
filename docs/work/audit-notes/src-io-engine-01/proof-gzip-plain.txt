@@ -1,0 +1,9 @@
+$ LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python /tmp/tf-proofs/gzip_slice.py
+named src.fits.gz before b'\x1f\x8b\x08\x08\x94\x15\x1bk' hdus 2
+named src.fits.gz after b'\x1f\x8b\x08\x08\x94\x15\x1bk' hdus 1 pixels [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+gzipped.fits before b'\x1f\x8b\x08\x08\x94\x15\x1bk'
+gzipped.fits after b'SIMPLE  ' hdus 1 pixels [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+link realpath /tmp/tmpsfbmbhq6/real_body.fits
+link.fits.gz before b'\x1f\x8b\x08\x08\x94\x15\x1bk'
+link.fits.gz after b'SIMPLE  '
+real_body.fits after b'SIMPLE  ' hdus 1 pixels [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]

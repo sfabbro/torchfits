@@ -1,0 +1,5 @@
+sha256: c24a56e19c331f5f06f1d3cf7021adf5b567ca3f609eb24fe76cd94d73ad5caa
+first: # torchfits: fix in fitsio2.h, not (yet) upstream (still present in upstream
+last:  #define ffstrtok(str, tok, save) strtok_r(str, tok, save)
+
+found: none

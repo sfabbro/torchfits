@@ -1,0 +1,5 @@
+sha256: 8d9701f3f229354afa2b8998d3eb1590aa4e387a0b9d34f4779f27b08308bb67
+first: """Lean public API for torchfits.
+last:     from .staging import stage as stage
+
+found: none

@@ -1,0 +1,17 @@
+re-run: eight cards, the first a 3-tuple of strings, and the pair predicate returns true. The three-string type is not in the predicate table.
+
+read_header_dict of a 3 by 4 float image returns eight string triples. The test predicate for list[tuple[str, Any]] accepts them. That declaration is a pair, and the three-string type the cards actually are has no predicate in the test.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src PYTHONNOUSERSITE=1 /tmp/tf-venv/bin/python docs/work/audit-notes/tests-native-01/proof.py
+
+output:
+ncards 8
+first ('SIMPLE', 'T', 'file does conform to FITS standard')
+lengths [3]
+all_str True
+declared list[tuple[str, Any]] args (<class 'str'>, typing.Any) nargs 2
+test_predicate True
+declared_type_holds False
+three_string_tuple_holds True
+predicate_block_has_pair True
+predicate_block_has_three_string False

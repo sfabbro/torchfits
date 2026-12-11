@@ -1,0 +1,5 @@
+sha256: 629bac1f90fc42599dd470448be83d082e7da227c83b82f68497e8fcf2d1dd64
+first: """A failing ``table.read`` releases its descriptors without a gc pass.
+last:             gc.enable()
+
+found: none

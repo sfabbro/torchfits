@@ -1,0 +1,217 @@
+re-run: the same script printed the wrapped int32 value -1294967295 marked valid, labels [[1.0, 0.0, 0.0], [4.0, 5.0, 6.0]], from_bands channels [1.0, 1.0], the two HDUNotFoundError messages, spectrum label 1, and the length-4 mask written as -1 down every row.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -u /tmp/audit_src_data_02_proof.py
+
+
+== pad=True casts a later sample into the first sample's dtype ==
+input [1, 2] torch.int32 [3000000001] torch.int64
+padded [[1, 2], [-1294967295, 0]] torch.int32
+mask [[True, True], [True, False]]
+equal shapes [[3000000001], [1]] torch.int64
+float32 then float64 [[1.0, 2.0], [16777216.0, 0.0]] torch.float32
+mask [[True, True], [True, False]]
+
+== a bare tensor after a (sample, label) pair is indexed as a pair ==
+payload [[10.0, 20.0, 30.0], [7.0, 8.0, 9.0]]
+labels [[1.0, 0.0, 0.0], [4.0, 5.0, 6.0]]
+scalar payload [5.0, 8.0] labels [1.0, 9.0]
+
+== from_bands repeats the first SCI and drops EXTVER 2 ==
+discover [('SCI', 1), ('SCI', 2)]
+dataset hdus ['SCI', 'SCI']
+from_bands channels [1.0, 1.0]
+hdu [1, 2] channels [1.0, 2.0]
+reversed file from_bands [20.0, 20.0] hdu1 20.0 hdu2 10.0
+
+== from_bands cannot read an unnamed image or a FILTER name ==
+plain bands [('HDU0', 0, (3, 4))]
+plain hdus ['HDU0']
+HDUNotFoundError HDU 'HDU0' not found in /tmp/audit-src-data-02-proof/plain.fits (1 HDU)
+filter bands [('g', 1)]
+filter hdus ['g']
+HDUNotFoundError HDU 'g' not found in /tmp/audit-src-data-02-proof/filt.fits (2 HDUs)
+
+== spectrum label_key on a named HDU reads the primary header ==
+spectrum label 1 tensor dataset label 7
+spectrum hdu 1 label 7
+B has no CLS, spectrum label 4
+B has no CLS, tensor dataset KeywordNotFoundError Keyword 'CLS' not found in HDU 1 of /tmp/audit-src-data-02-proof/lab_primary_only.fits; read the header (torchfits.read_header) and use header.get(key) for an optional keyword
+
+== a length-W mask is accepted for an HxW image and broadcasts down every row ==
+flux (1, 3, 4) mask (4,) [True, False, False, True]
+masked_fill [[[0.0, -1.0, -1.0, 3.0], [4.0, -1.0, -1.0, 7.0], [8.0, -1.0, -1.0, 11.0]]]
+shape (1, 4) raises mask companion [1] of /tmp/audit-src-data-02-proof/mask_row.fits has shape (1, 4) but the flux has (1, 3, 4); a companion must be pixel-aligned with its flux image (the same shape, or the same shape without a leading channel axis)
+
+script:
+"""Proofs for src-data-02. Load the built extension before importing torchfits."""
+import importlib.util
+import sys
+from pathlib import Path
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+load("torchfits._core", base + "/_core.cpython-312-x86_64-linux-gnu.so")
+load("torchfits._C", base + "/_C.cpython-312-x86_64-linux-gnu.so")
+
+import torch
+import torchfits
+from torchfits.data import FitsImageDataset, FitsSpectrumDataset, FitsTensorDataset, fits_collate_fn
+from torchfits.hdu import HDUList, TensorHDU
+
+root = Path("/tmp/audit-src-data-02-proof")
+root.mkdir(exist_ok=True)
+
+
+def section(title):
+    print("\n==", title, "==")
+
+
+section("pad=True casts a later sample into the first sample's dtype")
+a = torch.tensor([1, 2], dtype=torch.int32)
+b = torch.tensor([3000000001], dtype=torch.int64)
+print("input", a.tolist(), a.dtype, b.tolist(), b.dtype)
+out = fits_collate_fn([a, b], pad=True)
+print("padded", out["flux"].tolist(), out["flux"].dtype)
+print("mask", out["mask"].tolist())
+same = fits_collate_fn(
+    [torch.tensor([3000000001], dtype=torch.int64), torch.tensor([1], dtype=torch.int32)],
+    pad=True,
+)
+print("equal shapes", same["flux"].tolist(), same["flux"].dtype)
+fa = torch.tensor([1.0, 2.0], dtype=torch.float32)
+fb = torch.tensor([16777217.0], dtype=torch.float64)
+fout = fits_collate_fn([fa, fb], pad=True)
+print("float32 then float64", fout["flux"].tolist(), fout["flux"].dtype)
+print("mask", fout["mask"].tolist())
+
+section("a bare tensor after a (sample, label) pair is indexed as a pair")
+batch = [
+    (torch.tensor([10.0, 20.0, 30.0]), torch.tensor([1.0, 0.0, 0.0])),
+    torch.tensor([[7.0, 8.0, 9.0], [4.0, 5.0, 6.0]]),
+]
+payload, labels = fits_collate_fn(batch)
+print("payload", payload.tolist())
+print("labels", labels.tolist())
+scalar = fits_collate_fn(
+    [(torch.tensor(5.0), torch.tensor(1)), torch.tensor([8.0, 9.0])]
+)
+print("scalar payload", scalar[0].tolist(), "labels", scalar[1].tolist())
+
+section("from_bands repeats the first SCI and drops EXTVER 2")
+sci = root / "sci.fits"
+HDUList(
+    [
+        TensorHDU(torch.empty(0)),
+        TensorHDU(torch.full((2, 3), 1.0), {"EXTNAME": "SCI", "EXTVER": 1}),
+        TensorHDU(torch.full((2, 3), 2.0), {"EXTNAME": "SCI", "EXTVER": 2}),
+    ]
+).write(str(sci), overwrite=True)
+bands = torchfits.data.discover_bands(str(sci))
+print("discover", [(b.name, b.index) for b in bands])
+ds = FitsImageDataset.from_bands(str(sci), return_label=False)
+print("dataset hdus", ds.hdus)
+print("from_bands channels", ds[0][:, 0, 0].tolist())
+by_index = FitsImageDataset(str(sci), hdu=[1, 2], return_label=False)
+print("hdu [1, 2] channels", by_index[0][:, 0, 0].tolist())
+rev = root / "sci_rev.fits"
+HDUList(
+    [
+        TensorHDU(torch.empty(0)),
+        TensorHDU(torch.full((2, 2), 20.0), {"EXTNAME": "SCI", "EXTVER": 2}),
+        TensorHDU(torch.full((2, 2), 10.0), {"EXTNAME": "SCI", "EXTVER": 1}),
+    ]
+).write(str(rev), overwrite=True)
+rev_ds = FitsImageDataset.from_bands(str(rev), return_label=False)
+print(
+    "reversed file from_bands",
+    rev_ds[0][:, 0, 0].tolist(),
+    "hdu1",
+    float(torchfits.read(str(rev), 1)[0, 0]),
+    "hdu2",
+    float(torchfits.read(str(rev), 2)[0, 0]),
+)
+
+section("from_bands cannot read an unnamed image or a FILTER name")
+plain = root / "plain.fits"
+torchfits.write(str(plain), torch.arange(12.0).reshape(3, 4), overwrite=True)
+plain_bands = torchfits.data.discover_bands(str(plain))
+print("plain bands", [(b.name, b.index, b.shape) for b in plain_bands])
+plain_ds = FitsImageDataset.from_bands(str(plain), return_label=False)
+print("plain hdus", plain_ds.hdus)
+try:
+    print(plain_ds[0])
+except torchfits.HDUNotFoundError as exc:
+    print(type(exc).__name__, exc)
+filt = root / "filt.fits"
+HDUList(
+    [
+        TensorHDU(torch.empty(0)),
+        TensorHDU(torch.full((2, 2), 9.0), {"FILTER": "g"}),
+    ]
+).write(str(filt), overwrite=True)
+filt_bands = torchfits.data.discover_bands(str(filt))
+print("filter bands", [(b.name, b.index) for b in filt_bands])
+filt_ds = FitsImageDataset.from_bands(str(filt), return_label=False)
+print("filter hdus", filt_ds.hdus)
+try:
+    print(filt_ds[0])
+except torchfits.HDUNotFoundError as exc:
+    print(type(exc).__name__, exc)
+
+section("spectrum label_key on a named HDU reads the primary header")
+lab = root / "lab.fits"
+HDUList(
+    [
+        TensorHDU(torch.empty(0), {"CLS": 1}),
+        TensorHDU(torch.arange(6.0), {"EXTNAME": "B", "CLS": 7}),
+        TensorHDU(torch.arange(4.0), {"EXTNAME": "R", "CLS": 9}),
+    ]
+).write(str(lab), overwrite=True)
+spec = FitsSpectrumDataset([str(lab)], hdu="B", label_key="CLS")
+image = FitsTensorDataset([str(lab)], hdu="B", label_key="CLS")
+print("spectrum label", int(spec[0][1]), "tensor dataset label", int(image[0][1]))
+print("spectrum hdu 1 label", int(FitsSpectrumDataset([str(lab)], hdu=1, label_key="CLS")[0][1]))
+lab2 = root / "lab_primary_only.fits"
+HDUList(
+    [
+        TensorHDU(torch.empty(0), {"CLS": 4}),
+        TensorHDU(torch.arange(6.0), {"EXTNAME": "B"}),
+    ]
+).write(str(lab2), overwrite=True)
+spec2 = FitsSpectrumDataset([str(lab2)], hdu="B", label_key="CLS")
+print("B has no CLS, spectrum label", int(spec2[0][1]))
+try:
+    FitsTensorDataset([str(lab2)], hdu="B", label_key="CLS")
+except torchfits.KeywordNotFoundError as exc:
+    print("B has no CLS, tensor dataset", type(exc).__name__, exc)
+
+section("a length-W mask is accepted for an HxW image and broadcasts down every row")
+mask_path = root / "mask.fits"
+flux = torch.arange(12.0).reshape(3, 4)
+column = torch.tensor([1, 0, 0, 1], dtype=torch.uint8)
+HDUList(
+    [
+        TensorHDU(flux),
+        TensorHDU(column, {"EXTNAME": "DQ"}),
+    ]
+).write(str(mask_path), overwrite=True)
+item = FitsImageDataset(str(mask_path), hdu=0, mask_hdu=1, return_label=False)[0]
+print("flux", tuple(item["flux"].shape), "mask", tuple(item["mask"].shape), item["mask"].tolist())
+print("masked_fill", item["flux"].masked_fill(~item["mask"], -1).tolist())
+row = root / "mask_row.fits"
+HDUList(
+    [
+        TensorHDU(flux),
+        TensorHDU(torch.tensor([[1, 0, 0, 1]], dtype=torch.uint8), {"EXTNAME": "DQ"}),
+    ]
+).write(str(row), overwrite=True)
+try:
+    FitsImageDataset(str(row), hdu=0, mask_hdu=1, return_label=False)[0]
+except ValueError as exc:
+    print("shape (1, 4) raises", exc)

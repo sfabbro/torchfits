@@ -1,0 +1,5 @@
+sha256: 0bb89488ba3dfe798b0abfd7066384041f3239b9f32bfb236f3b04db0126da3e
+first: """Error leftovers from the usability audit.
+last:     assert torchfits.table.read(path).to_pydict()["A"] == [0, 1, 2, 7]
+
+found: none

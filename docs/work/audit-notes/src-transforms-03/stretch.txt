@@ -1,0 +1,7 @@
+sha256: 7b7751b9560bcce4a644f20903781d0dc7a3f177771971b03adedd6f352d0fc8
+first: from __future__ import annotations
+last:         return "SqrtStretch()"
+
+found: LogStretch() on float32 3.5e35 returns inf, while the same input in float64 returns 12.846.
+found: LogStretch().inverse(LogStretch()(float32 1e35)) returns 7.943e34 rather than 1e35, even though float32 can represent 10**38 and 10**38.5.
+found: ArcsinhStretch(a=10) on float32 -1e38 returns -inf, while the float64 result is -30.183.

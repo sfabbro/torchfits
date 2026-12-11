@@ -19,6 +19,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Docs
 - architecture: Describe the ASCII-table row read
+- work: Record the compressed-table heap check
+- work: Record the filename parser checks
+- work: Record the native helper slice
+- work: Record the scaled group-image read
+- work: Record the I/O engine read and write checks
+- work: Start the second audit wave
+- work: Record the ASCII and TFORM reads
+- work: Record the table binding and file-handle reads
+- work: Record the table pack and VLA reads
+- work: Record the bindings and fits_rw reads
+- work: Record the fits_detail.h read
+- work: Start the first audit wave
+- work: Record the audit checker commit in the decision log
+- work: Add the full-tree audit checker
+- work: Record the HDU splice and gzip publish checks
+- work: Record the unsigned write-helper checks
+- work: Record the header scan and subset checks
+- work: Record the header-byte and local-path checks
+- work: Record the range-cache checks
+- work: Record the cache identity and scale checks
+- work: Record the ASCII table schema dtype checks
+- work: Record the string pad and compressed-table checks
+- work: Record the grouping and interop checks
+- work: Record the table-stream mmap and file URL checks
+- work: Record the row update, time, and table-write checks
+- work: Let the table proof load the extension first
+- work: Record the cutout staging and pack checks
+- work: Record the whole-second cache stamp check
+- work: Record the collate, band, and ivar checks
+- work: Record the normalize, RGB, and stretch checks
+- work: Record the null, scale, and mask checks
+- work: Record the header-walk and error-string checks
+- work: Record the multiband dtype and EXTVER checks
+- work: List each proven defect and the change that fixes it
+- work: Record the table and image HDU view checks
+- work: Record the uint64 test slice
+- work: Record the arith, cache, and compress checks
+- work: Record the table-engine policy slice
+- work: Record the convert, cutout, diff, and header checks
+- work: Record the read, stage, and file-URL checks
+- work: Record the schema, where-literal, and standard checks
+- work: Record the spectrum-label test and eight clean slices
+- work: Record the fast header parser and short-range checks
+- work: Record the random-groups and header-insert checks
+- work: Record the stats, transform, and oracle checks
+- work: Record the source URL and cache-key checks
+- work: Record the second table-test slice
+- work: Record the read-test slice
+- work: Record the binary fixtures and generated files
+- work: Record the large-scale test
+- work: Record the error-message tests
+- work: Record the tensor-HDU geometry tests
+- work: Record the tile-parallel test
+- work: Record the HTTP contract tests
+- work: Record the repo root configs
+- changelog: List the first examples note
+- work: Record the data API page and two clean test slices
+- work: Record the where tests
+- work: Record the performance page and the Parquet recipe
+- work: Record the vendor warning and the CLI flag rows
+- work: Record the CFITSIO patches and four clean test slices
+- work: Record the public tests, workflows, and C++ checks
+- work: Record the table and transform page mismatches
+- work: Record the example and release-script mismatches
+- changelog: List the template and other-test notes
+- work: Record the remaining other-tests slice
+- work: Record the release-checker holes
 
 ## [1.4.0] — 2026-12-06
 

@@ -1,0 +1,7 @@
+sha256: e84bd4b56bd7450074be06d83bf98da7ad56dbc727dab56b0c9431b2d05f9e47
+first: """``torchfits stats`` — basic image statistics."""
+last:     return EXIT_OK
+
+found: stats on BITPIX 16, BZERO 32768, BLANK 0, stored int16 [-32768, -32767, 0, 32767] prints nbad 0, dtype uint16, and mean 24576.0, including the undefined raw value 0 as pixel 32768.
+found: stats on BITPIX 32, BZERO 2147483648, BLANK 0, stored int32 [-2147483648, -2147483647, 0, 2147483647] prints nbad 0, dtype uint32, and mean 1610612736.0, including the undefined raw value 0 as 2147483648.
+found: stats on BITPIX 8, BZERO -128, BLANK 0, stored bytes [0, 127, 128, 255] prints nbad 0, dtype int8, and min -128, including the undefined raw byte 0.

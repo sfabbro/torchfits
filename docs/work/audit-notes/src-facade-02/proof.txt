@@ -1,0 +1,123 @@
+re-run: the same script printed the trailing-X truncation, one HDU for a trailing Y, GCOUNT=-1 sizes [0, -12] and 2 HDUs, GCOUNT=1 sizes [0, 12, 12] and 3 HDUs, and both exception strings '2'.
+
+command:
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python - <<'PY'
+import importlib.util, sys, io, tempfile
+from pathlib import Path
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+load("torchfits._core", base + "/_core.cpython-312-x86_64-linux-gnu.so")
+C = load("torchfits._C", base + "/_C.cpython-312-x86_64-linux-gnu.so")
+import torchfits
+from torchfits._errors import FITSFormatError, UnsupportedURLSchemeError, FITSFileNotFoundError
+from torchfits._fits_structure import iter_fits_hdus, FitsStructureError
+from torchfits._fits_verify import _walk_raw, open_fits_stream
+
+def block(cards, data=b""):
+    raw = [c.encode("ascii").ljust(80) for c in cards]
+    raw.append(b"END".ljust(80))
+    text = b"".join(raw)
+    text += b" " * (-len(text) % 2880)
+    if data:
+        data += b"\0" * (-len(data) % 2880)
+    return text + data
+
+def walk(blob):
+    try:
+        exts = list(iter_fits_hdus(io.BytesIO(blob), len(blob)))
+    except FitsStructureError as exc:
+        return f"FitsStructureError: {exc}"
+    return "n=%d sizes=%s" % (len(exts), [e.data_size for e in exts])
+
+primary = block([
+    "SIMPLE  =                    T",
+    "BITPIX  =                    8",
+    "NAXIS   =                    0",
+    "EXTEND  =                    T",
+])
+print("primary only:", walk(primary))
+for tail in (b"X", b"XTENSION", b"Y", b" "):
+    blob = primary + tail
+    p = Path(tempfile.mkdtemp()) / "t.fits"
+    p.write_bytes(blob)
+    try:
+        with open_fits_stream(p) as (stream, size):
+            hdus, trailing = _walk_raw(stream, size)
+        raw = f"raw n={len(hdus)} trailing={trailing}"
+    except Exception as exc:
+        raw = f"raw ERR {exc}"
+    try:
+        got = C.read_full(str(p), 0, False)
+        read = f"C.read_full dtype={got.dtype} shape={tuple(got.shape)}"
+    except Exception as exc:
+        read = f"C.read_full ERR {type(exc).__name__}: {exc}"
+    try:
+        n = torchfits.read_num_hdus(str(p))
+        public = f"read_num_hdus={n}"
+    except Exception as exc:
+        public = f"read_num_hdus ERR {type(exc).__name__}: {exc}"
+    print(f"tail {tail!r}: iter {walk(blob)} | {raw} | {read} | {public}")
+
+import numpy as np
+img = np.arange(6, dtype=">i2").tobytes()
+
+def ext(gcount, name):
+    return block([
+        "XTENSION= 'IMAGE   '",
+        "BITPIX  =                   16",
+        "NAXIS   =                    1",
+        "NAXIS1  =                    6",
+        "PCOUNT  =                    0",
+        f"GCOUNT  = {gcount:20d}",
+        f"EXTNAME = '{name:<8}'",
+    ], img)
+
+nxt = ext(1, "NEXT")
+for gcount in (-1, 1):
+    blob = primary + ext(gcount, "NEG" if gcount < 0 else "OK") + nxt
+    first = blob.find(b"XTENSION=")
+    second = blob.find(b"XTENSION=", first + 1)
+    print(
+        f"GCOUNT={gcount}: bytes={len(blob)} xtension={first},{second} "
+        f"walk {walk(blob)}"
+    )
+p = Path(tempfile.mkdtemp()) / "neg.fits"
+p.write_bytes(primary + ext(-1, "NEG") + nxt)
+print("neg read_num_hdus", end=" ")
+try:
+    print(torchfits.read_num_hdus(str(p)))
+except Exception as exc:
+    print(f"ERR {type(exc).__name__}: {exc}")
+print("neg read hdu 2", end=" ")
+try:
+    print(tuple(torchfits.read(str(p), hdu=2).shape))
+except Exception as exc:
+    print(f"ERR {type(exc).__name__}: {exc}")
+
+print("OSError", repr(str(OSError(2, "the disk is full"))))
+print("FITSFileNotFoundError", repr(str(FITSFileNotFoundError(2, "the disk is full"))))
+print("FITSFormatError", repr(str(FITSFormatError(2, "the disk is full"))))
+print("UnsupportedURLSchemeError", repr(str(UnsupportedURLSchemeError(2, "real failure"))))
+PY
+
+output:
+primary only: n=1 sizes=[0]
+tail b'X': iter FitsStructureError: HDU 1: header ends before END card | raw n=1 trailing=1 | C.read_full dtype=torch.uint8 shape=(0,) | read_num_hdus ERR TruncatedFITSError: /tmp/tmpuyr0je5e/t.fits is truncated (HDU 1: header ends before END card; the file has 2881 bytes): it is shorter than its headers declare, usually an interrupted download or copy; fetch or copy it again
+tail b'XTENSION': iter FitsStructureError: HDU 1: header ends before END card | raw n=1 trailing=8 | C.read_full dtype=torch.uint8 shape=(0,) | read_num_hdus ERR TruncatedFITSError: /tmp/tmpre3rwlli/t.fits is truncated (HDU 1: header ends before END card; the file has 2888 bytes): it is shorter than its headers declare, usually an interrupted download or copy; fetch or copy it again
+tail b'Y': iter n=1 sizes=[0] | raw n=1 trailing=1 | C.read_full dtype=torch.uint8 shape=(0,) | read_num_hdus=1
+tail b' ': iter n=1 sizes=[0] | raw n=1 trailing=1 | C.read_full dtype=torch.uint8 shape=(0,) | read_num_hdus=1
+GCOUNT=-1: bytes=14400 xtension=2880,8640 walk n=2 sizes=[0, -12]
+GCOUNT=1: bytes=14400 xtension=2880,8640 walk n=3 sizes=[0, 12, 12]
+neg read_num_hdus 2
+neg read hdu 2 ERR HDUNotFoundError: HDU index 2 out of range for /tmp/tmpj6lz1bib/neg.fits (2 HDUs)
+OSError '[Errno 2] the disk is full'
+FITSFileNotFoundError '[Errno 2] the disk is full'
+FITSFormatError '2'
+UnsupportedURLSchemeError '2'

@@ -1,0 +1,5 @@
+sha256: d1e775e07ccee6365e4b7e48eed7502fcb45d94bb0a0b0319388dfaf2a895fc9
+first: """The FITS INHERIT convention (read_header / open / CLI ``--inherit``)."""
+last:     assert "TELESCOP" in {r["keyword"] for r in run("--inherit")}
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 758996e9c0d94484d85e0361c1958be80a51a876ee79c32721c3d01d2b40ed47
+first: """A repeated TTYPE must not make a column disappear from reads.
+last:     assert T.read(p).column_names == ["AA", "COL2", "S", "z"]
+
+found: none

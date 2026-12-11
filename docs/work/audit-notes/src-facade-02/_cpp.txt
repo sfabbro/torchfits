@@ -1,0 +1,5 @@
+sha256: f7eda767945c7be5f7cd4f55e3fd7cd1d9a9ca3a907b2c8cfd0ec25a64e10151
+first: """Explicit public surface for the native FITS extension.
+last:     return sorted(__all__)
+
+found: none

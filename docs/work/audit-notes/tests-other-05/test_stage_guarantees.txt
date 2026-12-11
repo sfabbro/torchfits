@@ -1,0 +1,5 @@
+sha256: f1ef3062925930c8f55cfe394619cbad2d77434a6c62b126a2ad2a415f3ac459
+first: """stage() guarantees the per-entry protocol gives every file.
+last:     )
+
+found: none

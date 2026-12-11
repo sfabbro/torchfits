@@ -1,0 +1,5 @@
+sha256: cb14538fe983f9a669c2ed6f159a4c3f79f8df2d046636a6f0f9f2719604a2bd
+first: """Tiered, budgeted remote cache (``torchfits._cache_store``).
+last:     assert store.fresh_sidecar(entry) is None
+
+found: none

@@ -1,0 +1,74 @@
+re-run: the same command printed serial_vs_formula 0, parallel_vs_formula 1237183, and parallel pixel 0 as 24.5.
+
+command:
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python - <<'PY'
+import importlib.util, sys
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+core = load("torchfits._core", base + "/_core.cpython-312-x86_64-linux-gnu.so")
+load("torchfits._C", base + "/_C.cpython-312-x86_64-linux-gnu.so")
+import torchfits
+import numpy as np
+from pathlib import Path
+
+def block(cards):
+    text = "".join(c.ljust(80) for c in [*cards, "END"]).encode("ascii")
+    return text + b" " * (-len(text) % 2880)
+
+W, R, pcount = 1031, 1200, 4
+scale, zero, blank = 2.5, -3.0, -32768
+rng = np.random.default_rng(1)
+raw = rng.integers(-30000, 30000, size=(R, W), dtype=np.int16)
+raw.flat[::977] = blank
+params = np.array([11, 22, 33, 44], dtype=">i2")
+data = params.tobytes() + raw.astype(">i2").tobytes()
+data += b"\0" * (-len(data) % 2880)
+head = [
+    "SIMPLE  =                    T",
+    "BITPIX  =                   16",
+    "NAXIS   =                    2",
+    f"NAXIS1  = {W:20d}",
+    f"NAXIS2  = {R:20d}",
+    f"PCOUNT  = {pcount:20d}",
+    "GCOUNT  =                    1",
+    f"BSCALE  = {scale:20.12G}",
+    f"BZERO   = {zero:20.12G}",
+    f"BLANK   = {blank:20d}",
+]
+path = Path("/tmp/pcount_scaled.fits")
+path.write_bytes(block(head) + data)
+print("stored_bytes", W * R * 2, "file_bytes", path.stat().st_size)
+core.set_thread_limit(1)
+serial = torchfits.read(str(path), mmap=False, use_cache=False).numpy()
+core.set_thread_limit(4)
+parallel = torchfits.read(str(path), mmap=False, use_cache=False).numpy()
+want = (raw.astype(np.float64) * scale + zero).astype(np.float32)
+want[raw == blank] = np.nan
+
+def ndiff(a, b):
+    both = np.isnan(a) & np.isnan(b)
+    return int(((a != b) & ~both).sum())
+
+print("serial_vs_formula", ndiff(serial, want))
+print("parallel_vs_formula", ndiff(parallel, want))
+print("serial_vs_parallel", ndiff(serial, parallel))
+print("serial_0_0_to_5", serial[0, :6])
+print("parallel_0_0_to_5", parallel[0, :6])
+print("formula_0_0_to_5", want[0, :6])
+print("param_scaled", params.astype(np.float64) * scale + zero)
+PY
+
+output:
+stored_bytes 2474400 file_bytes 2479680
+serial_vs_formula 0
+parallel_vs_formula 1237183
+serial_vs_parallel 1237183
+serial_0_0_to_5 [    nan -4028.  36294.5  1767.  23667.  38269.5]
+parallel_0_0_to_5 [   24.5    52.     79.5   107.      nan -4028. ]
+formula_0_0_to_5 [    nan -4028.  36294.5  1767.  23667.  38269.5]
+param_scaled [ 24.5  52.   79.5 107. ]

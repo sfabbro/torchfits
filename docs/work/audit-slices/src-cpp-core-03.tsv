@@ -1,0 +1,3 @@
+path	evidence
+src/torchfits/cpp_src/core/tile_parallel.cpp	docs/work/audit-notes/src-cpp-core-03/tile_parallel.cpp.txt
+src/torchfits/cpp_src/core/tile_parallel.h	docs/work/audit-notes/src-cpp-core-03/tile_parallel.h.txt

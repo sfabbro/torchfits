@@ -1,0 +1,6 @@
+path	line	class	evidence
+src/torchfits/cpp_src/fits_file.cpp	496	PROVEN	docs/work/audit-notes/src-cpp-file-02/proof-hdu-index.txt
+src/torchfits/cpp_src/fits_file.cpp	1531	PROVEN	docs/work/audit-notes/src-cpp-file-02/proof-raw-replace.txt
+src/torchfits/cpp_src/fits_file.cpp	1760	PROVEN	docs/work/audit-notes/src-cpp-file-02/proof-subset-truncate.txt
+src/torchfits/cpp_src/fits_file.cpp	691	PROVEN	docs/work/audit-notes/src-cpp-file-02/proof-uint16-bzero.txt
+src/torchfits/cpp_src/fits_file.cpp	1417	OPEN	docs/work/audit-notes/src-cpp-file-02/trace-stream.txt

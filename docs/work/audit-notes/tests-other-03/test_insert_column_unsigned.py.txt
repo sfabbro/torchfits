@@ -1,0 +1,5 @@
+sha256: 49f2bec354b345f8de95439253fd234ce23e665170abd12c6c68f46c2ec696ed
+first: """insert_column / replace_column infer the TZERO convention like table.write.
+last:         table.insert_column(path, "U", _values(dt))
+
+found: none

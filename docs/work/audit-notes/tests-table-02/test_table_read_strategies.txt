@@ -1,0 +1,5 @@
+sha256: 4d8b0e8780ae09b1213c1168bcfea55a7291e794e8f568537184d9cc9f4e1b59
+first: """Structure tests for the native read strategies behind ``table.read``.
+last:     assert table.column("A").to_pylist() == [5, 0, 3]
+
+found: none

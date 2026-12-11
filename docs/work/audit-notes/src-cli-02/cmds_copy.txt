@@ -1,0 +1,5 @@
+sha256: 98d5509f497c0f533cb5dfeda05a4d149175f80e366c0c0582d90085f81ac871
+first: """``torchfits copy`` — byte-identical FITS copy (not an HDU rewrite).
+last:     return EXIT_OK
+
+found: none

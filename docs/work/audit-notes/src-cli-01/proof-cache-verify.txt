@@ -1,0 +1,20 @@
+re-run: plain verify exited 4 with the DATASUM mismatch. The gzip of that file and the text entry both exited 0 and printed OK.
+
+command: PYTHONPATH=/agent/repos/torchfits/src LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python -m torchfits.cli cache verify --dir /tmp/tf-cli01-final/plain
+
+output:
+exit: 4
+stdout: FAIL  0123456789abcdef0123456789abcdef.fits: HDU 0: DATASUM mismatch (header 786448, data sums to 4278976528)
+
+command: PYTHONPATH=/agent/repos/torchfits/src LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python -m torchfits.cli cache verify --dir /tmp/tf-cli01-final/gzip
+
+output:
+exit: 0
+stdout: OK    0123456789abcdef0123456789abcdef.gz
+OK    0123456789abcdef0123456789abcdea.gz
+
+command: PYTHONPATH=/agent/repos/torchfits/src LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python -m torchfits.cli cache verify --dir /tmp/tf-cli01-final/junk
+
+output:
+exit: 0
+stdout: OK    0123456789abcdef0123456789abcdef.fits

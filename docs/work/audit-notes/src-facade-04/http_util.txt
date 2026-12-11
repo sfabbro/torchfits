@@ -1,0 +1,6 @@
+sha256: bc09d64c8431e9757724913056464a8021bf67d4632ffc3578d531791b690a34
+first: """Shared HTTP(S) helpers: SSRF-safe redirects, auth env, timeouts.
+last:         raise OSError(f"{_shown(url)}: {_scrub(exc)}") from exc
+
+found: Range bytes=0-99 answered with HTTP 206, Content-Range bytes 0-99/1000, and a 10-byte body makes http_read_range return those 10 bytes instead of raising HttpRangeNotSatisfied.
+found: http_open_keepalive('http://127.0.0.1:99999/x.fits') raises ValueError: Port out of range 0-65535.

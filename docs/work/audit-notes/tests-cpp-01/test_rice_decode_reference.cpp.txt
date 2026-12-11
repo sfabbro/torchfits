@@ -1,0 +1,5 @@
+sha256: 9948e22256220467fa42b15f051889f86c43ba2071d0b1074cc629b778d62bfe
+first: // The vendored RICE_1 decoders must behave exactly like CFITSIO's own.
+last: }
+
+found: none

@@ -1,0 +1,7 @@
+sha256: 6b211495b9028fc2515c35c0b551fd46962cc9dc72a21533ae306500735931aa
+first: # torchfits CLI
+last:   Python API — not GPUDirect).
+
+found: The shared `-e`/`--hdu` row says the flag is on every subcommand except `diff` and shows `-e 1,2` as its form, but `cache ls -e 0` is rejected as an unrecognized argument and `cutout`, `transform`, and `convert` reject a comma list as an invalid int.
+found: The `-o`/`--out` row calls that flag an alias of a positional OUTPUT, with that default, on `setkey`, but `setkey a.fits b.fits -k OBSERVER --value Hubble` exits 0 and writes the keyword into both files; help says `-o` is optional and the default is in place.
+found: The `--out-dir` row says the flag is required for multi-input batches on `setkey`, but that same two-input `setkey` command with no `--out-dir` exits 0 and edits both files in place.

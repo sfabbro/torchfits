@@ -1,0 +1,5 @@
+sha256: 29ddee3507e3734c661c86d7d96ab47239b45d31f4638480d9723f25e361ac27
+first: """Bad TNULL / TSCAL / TZERO schema values raise ValueError naming the field.
+last:             table.insert_column(p, "I", values, tnull=2**63)
+
+found: none

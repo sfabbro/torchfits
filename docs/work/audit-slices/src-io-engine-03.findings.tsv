@@ -1,0 +1,6 @@
+path	line	class	evidence
+src/torchfits/_io_engine/_write_helpers.py	1953	PROVEN	docs/work/audit-notes/src-io-engine-03/proof.txt
+src/torchfits/_io_engine/_write_helpers.py	1940	PROVEN	docs/work/audit-notes/src-io-engine-03/proof.txt
+src/torchfits/_io_engine/_write_helpers.py	1950	PROVEN	docs/work/audit-notes/src-io-engine-03/proof.txt
+src/torchfits/_io_engine/_write_helpers.py	904	PROVEN	docs/work/audit-notes/src-io-engine-03/proof.txt
+src/torchfits/_io_engine/_write_helpers.py	2132	PROVEN	docs/work/audit-notes/src-io-engine-03/proof.txt

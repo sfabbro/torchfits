@@ -1,0 +1,5 @@
+sha256: cd3cdd717e8f95c741a8b19990aa32890fd3b662d230514aecd413705564c118
+first: """Uncompressed images from 2 MiB up are pread in 512 KiB pieces on the core
+last:     assert done.returncode == 0, done.stderr
+
+found: none

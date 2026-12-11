@@ -1,0 +1,5 @@
+sha256: a2a89e257034b9e9c0435dfd806ecb73032f91f44771cfd903f38ac21b52e45d
+first: """Every non-FITS output and multi-step CLI output is published atomically.
+last:     assert src.read_bytes() == before
+
+found: none

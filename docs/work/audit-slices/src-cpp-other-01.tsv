@@ -1,0 +1,10 @@
+path	evidence
+src/torchfits/cpp_src/CMakeLists.txt	docs/work/audit-notes/src-cpp-other-01/CMakeLists.txt
+src/torchfits/cpp_src/check_core_link.cmake	docs/work/audit-notes/src-cpp-other-01/check_core_link.txt
+src/torchfits/cpp_src/checked_arithmetic.h	docs/work/audit-notes/src-cpp-other-01/checked_arithmetic.txt
+src/torchfits/cpp_src/hardware.cpp	docs/work/audit-notes/src-cpp-other-01/hardware.cpp.txt
+src/torchfits/cpp_src/hardware.h	docs/work/audit-notes/src-cpp-other-01/hardware.h.txt
+src/torchfits/cpp_src/internal_utils.h	docs/work/audit-notes/src-cpp-other-01/internal_utils.txt
+src/torchfits/cpp_src/logical_nulls.h	docs/work/audit-notes/src-cpp-other-01/logical_nulls.txt
+src/torchfits/cpp_src/native_py.h	docs/work/audit-notes/src-cpp-other-01/native_py.txt
+src/torchfits/cpp_src/native_tensor.h	docs/work/audit-notes/src-cpp-other-01/native_tensor.txt

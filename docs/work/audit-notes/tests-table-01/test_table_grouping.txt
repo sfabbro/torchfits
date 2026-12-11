@@ -1,0 +1,5 @@
+sha256: a3ba5bd893e3f421f89627928569979f447f2dab10107122fd5c3df85ad5091b
+first: """``torchfits.table.group_members``: the FITS grouping convention."""
+last:         torchfits.table.group_members(str(path))
+
+found: none

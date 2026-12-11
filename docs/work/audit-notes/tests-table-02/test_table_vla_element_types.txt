@@ -1,0 +1,5 @@
+sha256: 8e4c91318b1bfe60afac259644bd992d60b87c32032149d136e75255ba007f6e
+first: """Variable-length 'PA' columns read as bytes; 'PC'/'PM' raise instead of returning floats.
+last:         C.read_fits_table(path, 1)
+
+found: none

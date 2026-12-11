@@ -1,0 +1,4 @@
+path	line	class	evidence
+src/torchfits/_io_engine/_hdu_splice.py	251	PROVEN	docs/work/audit-notes/src-io-engine-01/proof-gcount.txt
+src/torchfits/_io_engine/_hdu_splice.py	234	PROVEN	docs/work/audit-notes/src-io-engine-01/proof-gcount.txt
+src/torchfits/_io_engine/_file_ops.py	238	PROVEN	docs/work/audit-notes/src-io-engine-01/proof-gzip-plain.txt

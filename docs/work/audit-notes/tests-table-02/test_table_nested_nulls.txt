@@ -1,0 +1,5 @@
+sha256: 14af01d6ba5c281cee39b22b8f700155613a4bd51ec4133b2b1091b98a118047
+first: """Nulls in vector / N-D Arrow cells keep the fixed TFORM on write."""
+last:     assert raw[start : start + 9] == b"TT\0\0\0\0FFT"
+
+found: none

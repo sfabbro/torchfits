@@ -1,0 +1,5 @@
+sha256: 5dabe601fbfa70de8f228048b7751ca17e3e00ddec6f72d598c527e88fb929e3
+first: """read_torch(where=) is evaluated in row windows, with unchanged results.
+last:     assert out["ID"].tolist() == [0, 1, 2, 3]
+
+found: none

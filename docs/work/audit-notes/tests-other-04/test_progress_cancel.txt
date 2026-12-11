@@ -1,0 +1,5 @@
+sha256: 3047303531b5256380300b9d292e46e8f36beb52283a03a094662bc279d08804
+first: """Progress callbacks and cancellation of long operations.
+last:             assert any(got == Path(s).read_bytes() for s in sources), name
+
+found: none

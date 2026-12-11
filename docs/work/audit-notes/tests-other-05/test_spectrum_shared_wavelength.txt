@@ -1,0 +1,5 @@
+sha256: 9e96488df5c34f20052cb23c3203f7fbe02fad45d1f2e18e3b21b7a26bebfbf5
+first: """``FitsSpectrumDataset(row=...)`` with one wavelength grid for every row.
+last:         ds[0]
+
+found: none

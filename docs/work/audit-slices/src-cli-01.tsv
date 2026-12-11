@@ -1,0 +1,6 @@
+path	evidence
+src/torchfits/cli/__init__.py	docs/work/audit-notes/src-cli-01/__init__.txt
+src/torchfits/cli/__main__.py	docs/work/audit-notes/src-cli-01/__main__.txt
+src/torchfits/cli/cmds_arith.py	docs/work/audit-notes/src-cli-01/cmds_arith.txt
+src/torchfits/cli/cmds_cache.py	docs/work/audit-notes/src-cli-01/cmds_cache.txt
+src/torchfits/cli/cmds_compress.py	docs/work/audit-notes/src-cli-01/cmds_compress.txt

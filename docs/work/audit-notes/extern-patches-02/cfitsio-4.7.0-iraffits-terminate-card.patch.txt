@@ -1,0 +1,5 @@
+sha256: cb585f858bf7d8e91f62ee545583687ee489455cd4c8c9e7d10ccb26c8f64736
+first: # torchfits: fix in iraffits.c, not (yet) upstream; report draft in
+last:  	    q1 = strchr (line,squot);
+
+found: none

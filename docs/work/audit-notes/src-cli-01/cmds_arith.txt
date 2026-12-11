@@ -1,0 +1,5 @@
+sha256: 862ce70e1eb7ee1756d137c61f76ff913e5c196f4410c823c6be4103766697be
+first: """``torchfits arith`` — CFITSIO-style image arithmetic (scalar or image–image)."""
+last:     return EXIT_OK
+
+found: Subtracting a float64 image of ±9007199254740992 from int64 pixels 9007199254740993 and -9007199254740993 writes 0 instead of the exact differences 1 and -1.

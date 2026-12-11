@@ -1,0 +1,5 @@
+sha256: afe154772419e6d7605a504d333dbadcb0b9b4ae8f62b4e77e013c050d3421c1
+first: """Astronomy-aware augmentation: flips/turns, crops, cutouts,
+last:         assert t(empty).shape[0] == 0
+
+found: none

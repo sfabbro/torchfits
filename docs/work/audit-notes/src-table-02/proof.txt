@@ -1,0 +1,22 @@
+re-run: the same script printed the same dtypes. ASCII I6 is int16 in the schema and int32 from table.read, including a zero-row table and the value 30000. ASCII E15.7 is float32 in the schema and float64 from table.read. ASCII I4, E10.3, D25.17, and binary 1J agree.
+
+command: LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python /tmp/audit_src_table_02_proof.py
+
+== table.write table_type='ascii' XTENSION='TABLE' TFORM={'TFORM1': 'I6', 'TFORM2': 'I11', 'TFORM3': 'E15.7', 'TFORM4': 'E25.15'}
+  I16: schema=int16 read=int32 row_slice(0,0)=int16 values=[30000, -3]
+  I32: schema=int16 read=int32 row_slice(0,0)=int16 values=[40000, -3]
+  F32: schema=float read=double row_slice(0,0)=float values=[1.25, -2.5]
+  F64: schema=float read=double row_slice(0,0)=float values=[1.25, -2.5]
+read_torch {'I16': ('torch.int32', [30000, -3]), 'I32': ('torch.int32', [40000, -3]), 'F32': ('torch.float64', [1.25, -2.5]), 'F64': ('torch.float64', [1.25, -2.5])}
+== hand ASCII widths XTENSION='TABLE' TFORM={'TFORM1': 'I4', 'TFORM2': 'I6', 'TFORM3': 'E10.3', 'TFORM4': 'E15.7', 'TFORM5': 'D25.17'}
+  I4: schema=int16 read=int16 row_slice(0,0)=int16 values=[12]
+  I6: schema=int16 read=int32 row_slice(0,0)=int16 values=[40000]
+  E103: schema=float read=float row_slice(0,0)=float values=[1.25]
+  E157: schema=float read=double row_slice(0,0)=float values=[1.25]
+  D2517: schema=double read=double row_slice(0,0)=double values=[1.25]
+== zero-row ASCII XTENSION='TABLE' TFORM={'TFORM1': 'I6', 'TFORM2': 'E15.7'}
+  I6: schema=int16 read=int32 row_slice(0,0)=int16 values=[]
+  E157: schema=float read=double row_slice(0,0)=float values=[]
+== binary 1J XTENSION='BINTABLE' TFORM={'TFORM1': '1J'}
+  J: schema=int32 read=int32 row_slice(0,0)=int32 values=[40000, -3]
+pyarrow spellings: int16 int16 int32 int32 float32 float float64 double

@@ -1,0 +1,5 @@
+sha256: f65aa0207acfb6f4afaf629b9c4d13bcc8ba4155b7a8d455a7b9192673d83a61
+first: """``torchfits.open`` is a header-only path and must not import PyTorch.
+last:     assert result["table_rows"] == 5
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 286ef39b5d683ae9736186965f043c7961414f07676ad63c95a495b5f2d9b93b
+first: """Long native file passes run without holding the GIL.
+last:     handles[0].close()
+
+found: none

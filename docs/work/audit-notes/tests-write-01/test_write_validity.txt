@@ -1,0 +1,5 @@
+sha256: aa7cd741d332d8f38af9d9108e4524f01a4ae5170f503127265451f1d87d8eba
+first: """Every write path produces valid FITS that other readers agree with.
+last:             assert got == text
+
+found: none

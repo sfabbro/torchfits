@@ -1,0 +1,6 @@
+sha256: 9ba2ea312f59532ae3760583f483a67e382a57aed11647ca0d5d6b89f14802ff
+first: """Members of a FITS grouping table (the HEASARC ``GROUPING`` convention).
+last:     return members
+
+found: MEMBER_LOCATION file:/tmp/proof-src-table-04/obs/flat.fits with MEMBER_URI_TYPE URL resolves to /tmp/proof-src-table-04/obs/file:/tmp/proof-src-table-04/obs/flat.fits, and reading that path raises FITSFileNotFoundError; the same file addressed as file:///tmp/proof-src-table-04/obs/flat.fits resolves to /tmp/proof-src-table-04/obs/flat.fits hdu 1 and reads as 9.0.
+found: MEMBER_LOCATION file://not-a-host/tmp/proof-src-table-04/decoy.fits with MEMBER_URI_TYPE URL resolves to local path /tmp/proof-src-table-04/decoy.fits hdu 1, which reads as 42.0, ignoring host not-a-host.

@@ -1,0 +1,6 @@
+path	evidence
+src/torchfits/cpp_src/table_gather.h	docs/work/audit-notes/src-cpp-table-01/table_gather.txt
+src/torchfits/cpp_src/table_ops.cpp	docs/work/audit-notes/src-cpp-table-01/table_ops.txt
+src/torchfits/cpp_src/table_ops.h	docs/work/audit-notes/src-cpp-table-01/table_ops_h.txt
+src/torchfits/cpp_src/table_pack.h	docs/work/audit-notes/src-cpp-table-01/table_pack.txt
+src/torchfits/cpp_src/table_reader.h	docs/work/audit-notes/src-cpp-table-01/table_reader.txt

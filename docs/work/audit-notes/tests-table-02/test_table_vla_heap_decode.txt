@@ -1,0 +1,5 @@
+sha256: cf06da88562b3297bec1ac84787eb7865f77058a47850acb0320ad7ad156fdbc
+first: """Bulk VLA heap decode: rows located by their own descriptors.
+last:     assert [r.tolist() for r in rows] == [cell.tolist()] * 3
+
+found: none

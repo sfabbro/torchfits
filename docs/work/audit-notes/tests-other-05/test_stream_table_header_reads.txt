@@ -1,0 +1,5 @@
+sha256: 4352fb2bd9eaa4d6c7ab760463a7167ba86060c786ccc0bdf0d718ec0ca6e7e8
+first: """``stream_table`` reads the HDU header at most once, and only when needed.
+last:     assert torch.isnan(torch.cat(rows)).tolist() == [False, False, True, False, False]
+
+found: none

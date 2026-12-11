@@ -1,0 +1,5 @@
+sha256: 3ddda6c6bdcafc09415caf5e120dd778eda5b388453b508b7d7e5df4d892579a
+first: """The CLI imports only the module of the command it runs.
+last:     assert cli_main.main([]) == EXIT_INTERRUPT
+
+found: none

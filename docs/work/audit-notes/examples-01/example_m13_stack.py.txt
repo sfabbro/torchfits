@@ -1,0 +1,5 @@
+sha256: 5886fca902220ca180a8785b019bc506b792cecfeed4592a2f6efa4d19d7f3bb
+first: """Example: stack multiple exposures (M13 blue frames) into a mean image.
+last:     raise SystemExit(main())
+
+found: none

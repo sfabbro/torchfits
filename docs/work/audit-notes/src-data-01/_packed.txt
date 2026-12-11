@@ -1,0 +1,5 @@
+sha256: c6461fcfff5609a775e2abaa45ca3dd3f60c0e89d1c59f0daa9098c0d22afee1
+first: """Small batch tensors carried from DataLoader workers in one shared buffer.
+last:         return f"PackingCollate({self.collate_fn!r})"
+
+found: pack_batch({"u": torch.zeros(4, dtype=torch.uint4), "v": torch.zeros(4, dtype=torch.int32)}) raises NotImplementedError: copy_kernel not implemented for UInt4, while ForkingPickler.dumps of that batch round-trips the uint4 tensor.

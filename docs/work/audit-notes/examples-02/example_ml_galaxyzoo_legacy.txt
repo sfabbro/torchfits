@@ -1,0 +1,5 @@
+sha256: 9d48694801bcc7cf0f7a8950cca40ceba756962323cbf05ac545cdcccab397d7
+first: """Example: Galaxy Zoo 1 labels + Legacy Survey grz cutouts -> tiny CNN.
+last:     raise SystemExit(main())
+
+found: none

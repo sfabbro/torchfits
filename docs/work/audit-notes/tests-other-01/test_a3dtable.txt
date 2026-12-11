@@ -1,0 +1,5 @@
+sha256: c825db3a2f2ac05d6863ffa47f931182647642a3892c4f5d6db0cae9174eaae2
+first: """Legacy XTENSION='A3DTABLE' (and '3DTABLE') HDUs read as BINTABLE."""
+last:     assert records[1]["type"] == "TABLE"
+
+found: none

@@ -1,0 +1,5 @@
+sha256: aefc9aabb32969058a22d2fe631b97e4d364e945811010ef5271a3f53ff36840
+first: """Tests for clear_all_caches() convenience function."""
+last:     assert tf_table.read(str(paths[0])).num_rows == 10
+
+found: none

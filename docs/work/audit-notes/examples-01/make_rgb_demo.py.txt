@@ -1,0 +1,5 @@
+sha256: 5ae493414fe1fd4458e613635b2b2c845f0b9c5be8e5208d4dae2e022ce6ed94
+first: #!/usr/bin/env python
+last:     raise SystemExit(main())
+
+found: none

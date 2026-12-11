@@ -1,0 +1,5 @@
+sha256: 845d6eb11f14f30741aeacbd137afb14461d837b78f37225e759ce812d5c6e0e
+first: """A CONTINUE card only extends the string card right before it.
+last:         assert sum(c.key == "CONTINUE" for c in rebuilt) == 2
+
+found: none

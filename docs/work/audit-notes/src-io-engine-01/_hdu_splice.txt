@@ -1,0 +1,6 @@
+sha256: 8420bf048309131254dde7bb9656093bede0b54b7f07ac1cf1450d52a93dcda6
+first: """Byte-level HDU splicing for in-place FITS edits.
+last:     return any(card[:8].rstrip() in wanted for card in _header_cards(raw_header))
+
+found: delete_hdu(path, 0) on a primary plus a 40 by 40 int16 image with GCOUNT=2 and an ERR image of nines drops GCOUNT from the new primary, so read_num_hdus falls from 3 to 1 and HDU 1 raises HDUNotFoundError, while the same delete with GCOUNT=1 still returns the nines.
+found: insert_hdu at index 0 on a primary whose header already contains GCOUNT=2 writes GCOUNT=1 and leaves the original GCOUNT=2, read_header returns 1, and a later delete_hdu raises ValueError because the byte scan finds 2 HDUs of a 3-HDU file.

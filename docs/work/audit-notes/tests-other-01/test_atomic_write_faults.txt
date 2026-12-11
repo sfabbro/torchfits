@@ -1,0 +1,5 @@
+sha256: 7b361d5666759705bf7c3c4ef986fa4d06a1feacb02d836b867a5a60f95a3bf3
+first: """A write that fails part-way leaves the original file byte-identical.
+last:     assert _scratch_dirs() == scratch_before
+
+found: none

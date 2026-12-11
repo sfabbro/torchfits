@@ -1,0 +1,5 @@
+sha256: 68e2371f20d1adccd6b3e11fed9cd76553d0a031bd137ef3ddf72ff80a87df2b
+first: """64-bit 'Q' heap descriptors on write and on every read path.
+last:     assert [t.shape[0] for t in data["v"]] == [len(r) for r in ROWS]
+
+found: none

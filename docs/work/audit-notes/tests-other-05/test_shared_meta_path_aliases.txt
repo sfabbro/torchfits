@@ -1,0 +1,5 @@
+sha256: ac0cc32ae39b10968a2d5b69efa797e05ea1a1f80abfe2219adb209b492ed988
+first: """Every spelling of a path shares one native metadata cache entry.
+last:     assert "OK" in proc.stdout
+
+found: none

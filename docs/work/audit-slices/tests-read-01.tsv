@@ -1,0 +1,12 @@
+path	evidence
+tests/test_read_cache_and_mode.py	docs/work/audit-notes/tests-read-01/test_read_cache_and_mode.txt
+tests/test_read_cache_file_version.py	docs/work/audit-notes/tests-read-01/test_read_cache_file_version.txt
+tests/test_read_cache_signature_race.py	docs/work/audit-notes/tests-read-01/test_read_cache_signature_race.txt
+tests/test_read_extname_no_overhead.py	docs/work/audit-notes/tests-read-01/test_read_extname_no_overhead.txt
+tests/test_read_hdu_list.py	docs/work/audit-notes/tests-read-01/test_read_hdu_list.txt
+tests/test_read_keys_typing.py	docs/work/audit-notes/tests-read-01/test_read_keys_typing.txt
+tests/test_read_policy.py	docs/work/audit-notes/tests-read-01/test_read_policy.txt
+tests/test_read_syscall_budget.py	docs/work/audit-notes/tests-read-01/test_read_syscall_budget.txt
+tests/test_read_torch_row_slice.py	docs/work/audit-notes/tests-read-01/test_read_torch_row_slice.txt
+tests/test_read_torch_where_native.py	docs/work/audit-notes/tests-read-01/test_read_torch_where_native.txt
+tests/test_read_torch_where_windowed.py	docs/work/audit-notes/tests-read-01/test_read_torch_where_windowed.txt

@@ -1,0 +1,5 @@
+sha256: df06e0e1aa1170f2eb41a8aefe3f76cbc52b6b3fb656183fa954b68faa0f93e3
+first: """Cached read metadata and cached reads belong to the file version they came from.
+last:     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+found: none

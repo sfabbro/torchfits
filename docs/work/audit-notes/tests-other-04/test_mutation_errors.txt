@@ -1,0 +1,5 @@
+sha256: 9f7662af84269a9f4f33771cb5eb2ea58d2ab8b17d2803b6cdbec28ddee3e456
+first: """Mutation-API error contracts (R5 review, slice r5b).
+last:     assert torchfits.table.read_torch(alias, hdu=1)["a"].tolist() == [9, 1, 2, 3, 5]
+
+found: none

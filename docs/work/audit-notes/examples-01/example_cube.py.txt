@@ -1,0 +1,5 @@
+sha256: 24ea5b9df5431a5a57a69b48f07a6476dfd3350cd0090e237f4743b3a933c37e
+first: """Example: Read, slice, and write multi-dimensional 3D and 4D FITS data cubes.
+last:     main()
+
+found: none

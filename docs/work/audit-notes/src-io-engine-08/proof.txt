@@ -1,0 +1,31 @@
+re-run: the same script printed the same scaled floats with mmap=False, the same mmap RuntimeError for TFORM J with TZERO 32768 and TFORM I with TZERO -32768, uint16 values for TFORM I with TZERO 32768, and FITSFileNotFoundError for a file:// URL that torchfits.read and table.scan return as [0, 1, 2, 3, 4]. The temp directory name differs between runs.
+
+$ LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python /tmp/tf-proof-src-io-engine-08.py
+tmpdir /tmp/io08-proof-k4w5sgwg
+== J_tzero_32768
+cards {'TFORM1': 'J', 'TSCAL1': 1.0, 'TZERO1': 32768, 'TTYPE1': 'C'}
+stored [0, 1, -1, 100] int32
+mmap False torch.float64 [32768.0, 32769.0, 32767.0, 32868.0]
+mmap True RuntimeError: Scaled columns not supported for mmap
+iter_rows RuntimeError: Scaled columns not supported for mmap
+== I_tzero_neg_32768
+cards {'TFORM1': 'I', 'TSCAL1': 1.0, 'TZERO1': -32768, 'TTYPE1': 'C'}
+stored [0, 1, -1, 100] int16
+mmap False torch.float64 [-32768.0, -32767.0, -32769.0, -32668.0]
+mmap True RuntimeError: Scaled columns not supported for mmap
+iter_rows RuntimeError: Scaled columns not supported for mmap
+== I_tzero_32768_control
+cards {'TFORM1': 'I', 'TSCAL1': 1.0, 'TZERO1': 32768, 'TTYPE1': 'C'}
+stored [0, 1, 32768, 65535] uint16
+mmap False torch.uint16 [0, 1, 32768, 65535]
+mmap True torch.uint16 [0, 1, 32768, 65535]
+iter_rows (torch.uint16, [0, 1, 32768, 65535])
+== file_url
+url file:///tmp/io08-proof-k4w5sgwg/rows.fits
+exists_url False
+exists_path True
+read [0, 1, 2, 3, 4]
+stream FITSFileNotFoundError: file:///tmp/io08-proof-k4w5sgwg/rows.fits
+scan [[0, 1, 2, 3, 4]]
+scan_torch FITSFileNotFoundError: file:///tmp/io08-proof-k4w5sgwg/rows.fits
+open_iter FITSFileNotFoundError: FITS file not found: file:///tmp/io08-proof-k4w5sgwg/rows.fits

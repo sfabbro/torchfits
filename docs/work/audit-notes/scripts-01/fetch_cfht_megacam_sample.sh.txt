@@ -1,0 +1,5 @@
+sha256: ab8a2090128ae1d74d632b7c0eedd727e8ace0ed543aab3216cf8a730505e66a
+first: #!/usr/bin/env bash
+last: echo "ready: ${count} file(s) under ${DEST}"
+
+found: none

@@ -1,0 +1,5 @@
+sha256: f621e3023c17b0f2d694adb4de3b7a27bb99cad585217a371611ac29ba5769af
+first: """Reference implementation of SigmaClip for parity testing.
+last:     return float(vmin), float(vmax)
+
+found: none

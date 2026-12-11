@@ -1,0 +1,5 @@
+sha256: 9c173c161154615bd9a56629366ee3603496e7768aae25ffa9edb398eb776bf4
+first: """The multi-worker `DataLoader` snippet in `docs/python-workflows.md` must run.
+last:     assert guarded >= 8, f"only {guarded} loader examples carry the guard"
+
+found: none

@@ -1,0 +1,42 @@
+re-run: extract still rejects the hyphen headings and the prerelease extracts still return Unreleased. The stable replace still rewrites the series comment. Heading lines moved by one after the changelog update.
+
+command: python3 docs/work/audit-notes/scripts-01/proof.py
+
+output:
+heading 1883: ## [0.9.1] - 2026-07-14
+section starts: '### Fixed'
+extract('0.9.1') -> SystemExit: release notes: final release 0.9.1 has no '## [0.9.1]' section in /agent/repos/torchfits/docs/changelog.md; stamp the changelog before tagging
+
+heading 1893: ## [0.9.0] - 2026-07-14
+section starts: '### Fixed'
+extract('0.9.0') -> SystemExit: release notes: final release 0.9.0 has no '## [0.9.0]' section in /agent/repos/torchfits/docs/changelog.md; stamp the changelog before tagging
+
+heading 1968: ## [0.7.0] - 2026-07-11
+section starts: '### Added'
+extract('0.7.0') -> SystemExit: release notes: final release 0.7.0 has no '## [0.7.0]' section in /agent/repos/torchfits/docs/changelog.md; stamp the changelog before tagging
+
+heading 2007: ## [0.6.0] - 2026-07-09
+section starts: '### Changed'
+extract('0.6.0') -> SystemExit: release notes: final release 0.6.0 has no '## [0.6.0]' section in /agent/repos/torchfits/docs/changelog.md; stamp the changelog before tagging
+
+heading 2015: ## [0.6.0b2] - 2026-07-09
+section starts: '### Added'
+extract('0.6.0b2') -> label 'Unreleased' body starts '### Performance'
+
+heading 2241: ## [0.5.0b4] - 2026-06-30
+section starts: '### Changed'
+extract('0.5.0b4') -> label 'Unreleased' body starts '### Performance'
+
+rc file:
+version = "1.2.0rc1"
+# series 1.2.0 notes
+stable file:
+version = "1.2.0"
+# series 1.2.0 notes
+after rc replace of 1.2.0rc1:
+version = "<VERSION>"
+# series 1.2.0 notes
+after stable replace of 1.2.0:
+version = "<VERSION>"
+# series <VERSION> notes
+validate_source_tree('v1.2.0rc1') -> ValueError: non-version content changed after v1.2.0rc1: pyproject.toml

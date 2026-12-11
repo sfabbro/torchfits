@@ -1,0 +1,5 @@
+sha256: 4b4ae8050705a16166044c2c8347cfc97109154d1425b09422212594baa0df96
+first: """FITS format coverage: one row per feature, each tied to the tests that prove it.
+last:     sys.exit(main())
+
+found: none

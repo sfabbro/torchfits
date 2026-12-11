@@ -1,0 +1,5 @@
+sha256: d6d15198e11e2cfa254cf0ae427891a603912b3f4df10938bc02a30a0f3ae0ab
+first: """Header survives pickle / copy.copy / copy.deepcopy with its card list intact."""
+last:     assert "X" not in original
+
+found: none

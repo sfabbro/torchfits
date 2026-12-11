@@ -1,0 +1,5 @@
+sha256: 0b3f9b9932422789d537f12966b72c7fda1c74d2695fc3f1dd46ea7b74d96c22
+first: """A TNULL next to identity TSCAL/TZERO cards reads as float64 everywhere.
+last:     assert "double" in str(read_type)
+
+found: none

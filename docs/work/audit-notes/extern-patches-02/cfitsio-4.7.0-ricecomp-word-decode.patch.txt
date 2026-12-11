@@ -1,0 +1,5 @@
+sha256: 876c91b4bdcb37fff2a8a50a20611796c36a42bb1cb8f6a6f171210b4035d5ac
+first: # torchfits: word-wise RICE_1 decoders. No upstream counterpart; written up
+last: +#endif /* RICE_WORD_DECODE */
+
+found: none

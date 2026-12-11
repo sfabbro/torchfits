@@ -1,0 +1,2 @@
+path	line	class	evidence
+tests/test_data_collate_nested.py	42	PROVEN	docs/work/audit-notes/tests-data-01/proof.txt

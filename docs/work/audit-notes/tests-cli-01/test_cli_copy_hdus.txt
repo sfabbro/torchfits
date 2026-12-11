@@ -1,0 +1,5 @@
+sha256: 8ec2a4761814fc41b99a5a6dd1ad8fb65fc795aed14eddac8f692cebb65d66e6
+first: """``torchfits copy -e``: extract HDUs into a new file (CLI parity).
+last:     assert not out.exists()
+
+found: none

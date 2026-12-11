@@ -1,0 +1,22 @@
+re-run: with a stub tarball, cfitsio-4.7.0-mark.patch applied (the file ends with `/* patched */`) and the script still warned that cfitsio-4.7.0 has no matching patch and that the tree is NOT patched, because cfitsio-4.6.2-other.patch was skipped. Exit 0.
+
+command: a temp copy of extern/vendor.sh, curl stubbed to a one-file tarball, VERSIONS.txt pinned to cfitsio-4.7.0 with that tarball's sha256, patches cfitsio-4.7.0-mark.patch (applies) and cfitsio-4.6.2-other.patch (other tag). From that root: bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
+
+output:
+exit 0
+stdout:
+Downloading HEASARC/cfitsio@cfitsio-4.7.0
+Verifying sha256 (d9d8cddafd60bd5dbd614b713c2f05b4ca3fa2a2039278faf4689b0d337244b2)
+Applying patch /tmp/vendor-warn/extern/patches/cfitsio-4.7.0-mark.patch to /tmp/vendor-warn/extern/cfitsio
+patching file imcompress.c
+Recorded versions in extern/VERSIONS.txt
+Stamped /tmp/vendor-warn/extern/cfitsio/.torchfits-vendor-stamp
+Vendored deps prepared in /tmp/vendor-warn/extern
+stderr:
+WARNING: cfitsio-4.7.0 has no matching patch; these are being skipped:
+  cfitsio-4.6.2-other.patch
+  -> /tmp/vendor-warn/extern/cfitsio is NOT patched. If this tag is meant to
+     replace cfitsio-4.7.0, add <tag>-<name>.patch copies first.
+imcompress.c after the run:
+/* stand-in */
+/* patched */

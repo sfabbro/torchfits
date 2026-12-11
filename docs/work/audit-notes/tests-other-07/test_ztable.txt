@@ -1,0 +1,5 @@
+sha256: 75755183d13205e66616d8968242b09cff94cfb66bdb5bcf2d20e289ad1727b3
+first: """Tile-compressed tables (ZTABLE, FITS 4.0 section 10.3; ``fpack -table``).
+last:         torchfits.table.writer(str(tmp_path / "a.fits"), compress=True, append=True)
+
+found: none

@@ -1,0 +1,4 @@
+path	evidence
+src/torchfits/_table_engine/__init__.py	docs/work/audit-notes/src-table-engine-01/__init__.txt
+src/torchfits/_table_engine/backend_policy.py	docs/work/audit-notes/src-table-engine-01/backend_policy.txt
+src/torchfits/_table_engine/read_policy.py	docs/work/audit-notes/src-table-engine-01/read_policy.txt

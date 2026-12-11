@@ -1,0 +1,6 @@
+path	evidence
+tests/test_image_meta_negative_cache.py	docs/work/audit-notes/tests-image-01/test_image_meta_negative_cache.txt
+tests/test_image_pread_pieces.py	docs/work/audit-notes/tests-image-01/test_image_pread_pieces.txt
+tests/test_image_scaled_pieces.py	docs/work/audit-notes/tests-image-01/test_image_scaled_pieces.txt
+tests/test_image_size_precheck.py	docs/work/audit-notes/tests-image-01/test_image_size_precheck.txt
+tests/test_image_writer.py	docs/work/audit-notes/tests-image-01/test_image_writer.txt

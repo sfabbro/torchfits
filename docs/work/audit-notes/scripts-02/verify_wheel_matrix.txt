@@ -1,0 +1,6 @@
+sha256: d20b56ee358150e0118756ce84cea8d8c38b92d0fcb7d8a38488a308c4e768e5
+first: #!/usr/bin/env bash
+last: printf '%s\n' "${cells[@]}" | xargs -P "$JOBS" -n2 bash -c 'verify_cell "$1" "$2"' _
+
+found: --python 3.13 installs the cp311 wheel on Python 3.13 and the script exits 123, while the same cp311 and cp312-abi3 wheels without --python exit 0.
+found: The published cp312-abi3 wheel in a directory path containing a space is split into the tags my and 2.12 and the script exits 123, while the same file in a path without a space exits 0.

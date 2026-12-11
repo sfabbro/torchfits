@@ -1,0 +1,5 @@
+sha256: ad3828a24be37e2045d5d2b36b99798641c79eee6d6e4e0f694ab5fa0d0eb217
+first: """BZIP2_1 tile compression (enabled by extern/patches/cfitsio-4.7.0-bzip2.patch).
+last:         torchfits.read(path, hdu=1)
+
+found: none

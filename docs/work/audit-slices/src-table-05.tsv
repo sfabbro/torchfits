@@ -1,0 +1,5 @@
+path	evidence
+src/torchfits/_table/read.py	docs/work/audit-notes/src-table-05/read.txt
+src/torchfits/_table/time_columns.py	docs/work/audit-notes/src-table-05/time_columns.txt
+src/torchfits/_table/utils.py	docs/work/audit-notes/src-table-05/utils.txt
+src/torchfits/_table/votable.py	docs/work/audit-notes/src-table-05/votable.txt

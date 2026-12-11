@@ -1,0 +1,5 @@
+sha256: 0134e67561eaf07e406c76e30dcfd61b3e5b0a214e04eb82dc816dce641dc7c1
+first: """``--progress`` inside one long native operation (compress tiles, verify bytes).
+last:     assert plain.read_bytes() == watched.read_bytes()
+
+found: none

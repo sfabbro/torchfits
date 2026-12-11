@@ -1,0 +1,5 @@
+sha256: c1e3087e735b772e9ef0a8e802c3460ab2fb19652afc54f830782a0223475af4
+first: """Lazy data accessor for image/cube HDUs and BITPIX-to-dtype mapping."""
+last:         return cast("Tensor", self._handle.read_subset(self._index, x1, y1, x2, y2))
+
+found: none

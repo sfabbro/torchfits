@@ -1,0 +1,6 @@
+sha256: eb6b0921bcb441922640900ab5f8f0beac45df1e99f086ce2cd037823daf3c87
+first: """Torch-free FITS checks behind ``torchfits verify``.
+last:         seen.setdefault(key, number)
+
+found: check_standard on a primary HDU, an IMAGE extension with GCOUNT=-1, and a following IMAGE extension reports non-zero data fill and 8628 extraneous bytes, which are that extension's pixels and the next HDU.
+found: check_standard on a one-column binary table with TFORM1='1Jjunk' and NAXIS1=4 returns no issues.

@@ -1,0 +1,5 @@
+sha256: 4aeca5a9a723a5a14794de67ccfded987ad1d52c719660c44275da4c650f4a7a
+first: """``torchfits setkey --template FILE``: fthedit-style batches of edits."""
+last:     assert f"{template}:1" in capsys.readouterr().err
+
+found: test_template_lines_apply_in_file_order requires the cards 'COMMENT first', 'HISTORY second' and 'COMMENT third' for the template lines 'COMMENT  first', 'HISTORY  second' and 'COMMENT  third'; torchfits stores those stripped cards, and CFITSIO ffgthd keeps the second space ('COMMENT  first', 'HISTORY  second', 'COMMENT  third').

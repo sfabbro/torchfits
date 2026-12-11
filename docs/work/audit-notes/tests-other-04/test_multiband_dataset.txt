@@ -1,0 +1,5 @@
+sha256: 8bc736803612923f1d196f1fbf86b415c98fa5236afb3536d7833ce4d2cdba3c
+first: """Multi-band / multi-HDU samples: FitsMultiBandDataset.
+last:     assert torch.equal(want["flux"], got["flux"])
+
+found: none

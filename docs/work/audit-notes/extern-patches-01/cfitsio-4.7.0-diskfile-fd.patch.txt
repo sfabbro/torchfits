@@ -1,0 +1,5 @@
+sha256: 1ce3068f89e988d58a3fd8bec043675759acafeaeef691abd962ce04707f5c8e
+first: # torchfits: API addition in cfileio.c and drvrfile.c, not (yet) upstream; report draft in
+last:  int file_flush(int driverhandle);
+
+found: none

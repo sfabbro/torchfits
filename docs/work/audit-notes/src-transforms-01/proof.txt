@@ -1,0 +1,32 @@
+re-run: the same script printed dict ivar [[4.0, 9.0, 4.0]] against payload [[4.0, 0.0, 4.0]], scale_ivar [0.0] against 1.52587890625e-05, and divide_ivar inf against 655.5.
+
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python -u /tmp/audit_src_transforms_01_proof.py
+
+torchfits /agent/repos/torchfits/src/torchfits/__init__.py
+
+== dict payload keeps ivar 9 on a NaN flux; Payload sets that ivar to 0
+input flux [[1.0, nan, 3.0]] ivar [[4.0, 9.0, 4.0]]
+dict flux [[-1.0, nan, 1.0]] ivar [[4.0, 9.0, 4.0]] same ivar object True
+payload flux [[-1.0, nan, 1.0]] ivar [[4.0, 0.0, 4.0]]
+
+== masked pixel: dict ivar stays 4 where flux is blanked to NaN
+/agent/repos/torchfits/src/torchfits/transforms/base.py:288: UserWarning: SigmaClip is nonlinear: companion 'ivar' is passed through unchanged and no longer strictly describes the transformed flux. Drop the ivar field or carry the transform in the model.
+  out = fn(self, x, *args, **kwargs)
+input flux [[1.0, 2.0, 100.0]] ivar [[4.0, 4.0, 4.0]] mask [[True, True, False]]
+dict flux [[1.0, 2.0, nan]] ivar [[4.0, 4.0, 4.0]] same ivar object True
+payload flux [[1.0, 2.0, nan]] ivar [[4.0, 4.0, 0.0]]
+
+== scale_ivar squares the factor in float16 and overflows to 0
+input ivar [1.0] dtype torch.float16 factor 256
+got [0.0]
+true_float16 [1.52587890625e-05] true_float64 1.52587890625e-05
+factor squared in float16 inf
+
+== divide_ivar squares the divisor in float16 and overflows to inf
+input ivar [0.01000213623046875] divisor 256
+got [inf] isfinite False
+true_float32 [655.5] true_float16 [655.5]
+
+== float32 scale_ivar overflows the same way
+input [1.0] dtype torch.float32 factor 1e+20
+got [0.0] true_float32 [9.99994610111476e-41]

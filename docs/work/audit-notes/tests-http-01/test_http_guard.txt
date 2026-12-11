@@ -1,0 +1,5 @@
+sha256: 2a78d6ab94e164efbdb570c45a3f3fac2fb6b6b4935584600231f6028f688e99
+first: """HTTP fetch guard: DNS-rebinding pinning, redirect re-guard, guarded migration.
+last:     assert http_util._is_blocked_ip(ipaddress.ip_address(ip))
+
+found: none

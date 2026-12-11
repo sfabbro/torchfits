@@ -1,0 +1,5 @@
+sha256: 7a417a0e945d9c3f5189bf387e34bd744e4da871f598ff4891562a0595da59b7
+first: """``torchfits probe`` — quick file/URL metadata probe."""
+last:     return info_run(args)
+
+found: none

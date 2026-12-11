@@ -1,0 +1,5 @@
+sha256: 38fafd666c1df22055a93ae494ab2aff2c50b2ebcbc026f1327b87d232828064
+first: """In-place header edits that never shift a file's bytes.
+last: __all__ = ["FITS_BLOCK", "cards_needed", "edit_header_safely", "header_free_cards"]
+
+found: none

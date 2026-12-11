@@ -1,0 +1,5 @@
+sha256: 36ce32ef4250fc72cc520936bd1a0df81640695768147f0b3c4e378d047c2978
+first: """A rewrite that lands during a read must not be pinned in the read cache.
+last:     assert new.shape == (5, 5) and int(header["NAXIS1"]) == 5
+
+found: none

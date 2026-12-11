@@ -1,0 +1,5 @@
+sha256: d3e9098f252119a8b6f137083b1f830f5b2909da7344b194cd4eaf887d8d0dfc
+first: """A compressed MEF whose primary is ``TensorHDU(torch.empty(0))`` writes.
+last:     assert torchfits.read(path).shape == (0,)
+
+found: none

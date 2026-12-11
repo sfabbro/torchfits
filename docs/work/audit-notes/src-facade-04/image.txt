@@ -1,0 +1,5 @@
+sha256: 3566a8147ce0800a00f184077c2e9a9ea2f4a1e9a7a2be621bdff3df12ff782e
+first: """Out-of-core image writes.
+last: __all__ = ["ImageWriter", "writer"]
+
+found: none

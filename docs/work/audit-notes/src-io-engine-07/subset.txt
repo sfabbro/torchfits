@@ -1,0 +1,6 @@
+sha256: 9d07d2fd9a52caf5fdcd2a6a6d9aa3ee9f3e7613c7061e1faf1915fd826701ed
+first: """Image subset/cutout readers for FITS I/O."""
+last:         return reader.read_subset(x1, y1, x2, y2)
+
+found: read_subset of gzip-stored store.fits.gz (48x64 uint8 arange, magic 1f 8b, 8663 bytes) at (3, 2)-(9, 6) returns [[116, 117, 118, 119, 120, 121], [180, 181, 182, 183, 184, 185], [244, 245, 246, 247, 248, 249], [52, 53, 54, 55, 56, 57]], the bytes of that file at offset 2880, while the decompressed window is [[131, 132, 133, 134, 135, 136], [195, 196, 197, 198, 199, 200], [3, 4, 5, 6, 7, 8], [67, 68, 69, 70, 71, 72]].
+

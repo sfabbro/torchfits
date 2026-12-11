@@ -1,0 +1,5 @@
+sha256: d18c998f6001181c414ac7edaa0cb13b224065d385ee522a36ddebad16a1fc5a
+first: """``torchfits compress`` / ``decompress`` -F, -D and -T (fpack / funpack parity)."""
+last:         server.server_close()
+
+found: none

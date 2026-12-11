@@ -1,0 +1,5 @@
+sha256: a0e734e31658e1ce76cc6822b5fe1eb252c4220d9bbae7152b53a744a4a4d346
+first: """Byte sources for the remote cache (internal; see ``base.Source``).
+last: ]
+
+found: open_source(" https://example.com/a.fits") raises UnsupportedURLSchemeError: unsupported URL scheme 'https'.

@@ -1,0 +1,5 @@
+sha256: 7af277d00b6c17eb02600f1e610d790fe75ef68d777593a301bae2055515b237
+first: from __future__ import annotations
+last:     assert not offenders, "\n".join(offenders)
+
+found: none

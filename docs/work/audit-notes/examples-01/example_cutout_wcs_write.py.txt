@@ -1,0 +1,5 @@
+sha256: 7ef28dcc96ced6d1b861cebf6d4c451c0fe524f4b644caf80d252cf2651a8cd2
+first: """Example: cutout + WCS-aware header write-back.
+last:     raise SystemExit(main())
+
+found: none

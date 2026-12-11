@@ -1,0 +1,5 @@
+sha256: 1fc1e5459aa0cee8ed0fe243b919a9783f772494b0e77bbff6498cba94f274df
+first: """Payload-HDU autodetection and TensorHDU.chunks()."""
+last:     assert torch.equal(torch.cat(chunks), data)
+
+found: none

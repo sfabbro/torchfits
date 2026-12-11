@@ -1,0 +1,10 @@
+sha256: b9f259097b72d75d9803918f12ae07795d6c68774e2ddbbbd4e35ff06b56e1fe
+first: #include <string>
+last: }
+
+found: A 1-d int32 array [1, 2, 3, 4, 5, 6] written with schema format 3J is returned as a (6, 3) column whose last four rows are 0.
+found: Schema null 1.9 on an int32 column is stored as TNULL1 = 1.
+found: On a two-image file opened as file.fits[1] with hdu 0, the header, checksum, datasum, verify, and delete calls act on the primary HDU, so PROBE and DATASUM 1 land there and verify returns (-1, -1).
+found: write_fits_file and write_fits_file_compressed_images replace an existing file when the path starts with ! and overwrite is false, so MARK=old becomes MARK=new or is gone.
+found: shared_meta_generation("|not-a-file") returns a generation id, while read_num_hdus on that path raises Security Error.
+found: write_table_hdu parses the schema, creates the table, and writes the columns in one function, and it applies a schema repeat only for bit columns.

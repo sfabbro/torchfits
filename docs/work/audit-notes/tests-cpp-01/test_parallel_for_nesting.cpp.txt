@@ -1,0 +1,5 @@
+sha256: 19f51ac15d9380ce87024dbb817aa3e4acfeed9df593a6113f86d8f31a25e8c9
+first: // Standalone self-check for core::parallel_for nesting and error propagation.
+last: }
+
+found: none

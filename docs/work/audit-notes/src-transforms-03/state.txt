@@ -1,0 +1,5 @@
+sha256: f3941dfd14fa5f6386a301c2e9abc84712c4ae381e2032eaf68793c9cb434198
+first: """Data-state contract for transforms (stored vs physical, normalized, …).
+last:     return x
+
+found: none

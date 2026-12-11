@@ -1,0 +1,210 @@
+re-run: stats printed nbad 0 and mean 24576.0 for the uint16 blank, mean 1610612736.0 for the uint32 blank, and min -128 for the int8 blank. AffineTransform wrote float32 16777216 and a uint16 file with no BLANK and no BZERO.
+
+command:
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src PYTHONNOUSERSITE=1 /tmp/tf-venv/bin/python - <<'PY'
+"""Proof commands for src-cli-03."""
+# The built extension is loaded before torchfits is imported.
+# ruff: noqa: E402
+
+import importlib.util
+import sys
+from pathlib import Path
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+load("torchfits._core", base + "/_core.cpython-312-x86_64-linux-gnu.so")
+load("torchfits._C", base + "/_C.cpython-312-x86_64-linux-gnu.so")
+
+import numpy as np
+
+import torchfits
+from torchfits.cli.main import main
+
+ROOT = Path("/tmp/tf-cli03-final")
+ROOT.mkdir(exist_ok=True)
+
+
+def fits_image(path, data_bytes, bitpix, naxis, axes, extra):
+    cards = [
+        "SIMPLE  =                    T",
+        f"BITPIX  = {bitpix:20d}",
+        f"NAXIS   = {naxis:20d}",
+    ]
+    for i, n in enumerate(axes, start=1):
+        cards.append(f"NAXIS{i:<3d}= {n:20d}")
+    cards.extend(extra)
+    blob = b"".join(c.encode("ascii").ljust(80) for c in cards) + b"END".ljust(80)
+    blob += b" " * (-len(blob) % 2880)
+    data = data_bytes + b"\0" * (-len(data_bytes) % 2880)
+    Path(path).write_bytes(blob + data)
+
+
+def run(argv):
+    print("CMD", " ".join(argv), flush=True)
+    code = main(list(argv))
+    print("EXIT", code, flush=True)
+    return code
+
+
+# BITPIX 16, BZERO 32768, BLANK 0. Raw int16 [-32768, -32767, 0, 32767]
+# is physical [0, 1, blank, 65535].
+p = ROOT / "u16_blank.fits"
+fits_image(
+    p,
+    np.array([-32768, -32767, 0, 32767], dtype=">i2").tobytes(),
+    16,
+    1,
+    [4],
+    ["BZERO   =                32768", "BSCALE  =                    1", "BLANK   =                    0"],
+)
+print("READ", "u16_blank", torchfits.read(str(p)).dtype, np.asarray(torchfits.read(str(p))).reshape(-1).tolist())
+run(["stats", str(p), "-f", "json"])
+
+# BITPIX 32 unsigned, BLANK 0. Raw 0 is the undefined pixel.
+p = ROOT / "u32_blank.fits"
+fits_image(
+    p,
+    np.array([-2147483648, -2147483647, 0, 2147483647], dtype=">i4").tobytes(),
+    32,
+    1,
+    [4],
+    ["BZERO   =           2147483648", "BLANK   =                    0"],
+)
+print("READ", "u32_blank", torchfits.read(str(p)).dtype, np.asarray(torchfits.read(str(p))).reshape(-1).tolist())
+run(["stats", str(p), "-f", "json"])
+
+# BITPIX 8, BZERO -128, BLANK 0. Stored [0, 127, 128, 255] is physical
+# [blank, -1, 0, 127].
+p = ROOT / "i8_blank.fits"
+fits_image(
+    p,
+    bytes([0, 127, 128, 255]),
+    8,
+    1,
+    [4],
+    ["BZERO   =                 -128", "BLANK   =                    0"],
+)
+print("READ", "i8_blank", torchfits.read(str(p)).dtype, np.asarray(torchfits.read(str(p))).reshape(-1).tolist())
+run(["stats", str(p), "-f", "json"])
+
+# Identity affine on int32 values that float32 cannot hold.
+p = ROOT / "i32.fits"
+fits_image(
+    p,
+    np.array([[16777217, -16777217], [3, -3]], dtype=">i4").tobytes(),
+    32,
+    2,
+    [2, 2],
+    [],
+)
+out = ROOT / "i32_out.fits"
+run(
+    [
+        "transform",
+        str(p),
+        "-o",
+        str(out),
+        "--name",
+        "AffineTransform:scale=1,offset=0",
+    ]
+)
+got = torchfits.read(str(out))
+print("TRANSFORM_I32", got.dtype, np.asarray(got).tolist())
+
+out = ROOT / "u16_out.fits"
+run(
+    [
+        "transform",
+        str(ROOT / "u16_blank.fits"),
+        "-o",
+        str(out),
+        "--name",
+        "AffineTransform:scale=1,offset=0",
+    ]
+)
+got = torchfits.read(str(out))
+hdr = torchfits.read_header(str(out))
+print(
+    "TRANSFORM_U16",
+    got.dtype,
+    np.asarray(got).reshape(-1).tolist(),
+    "BLANK",
+    hdr.get("BLANK"),
+    "BZERO",
+    hdr.get("BZERO"),
+)
+PY
+
+output:
+READ u16_blank torch.uint16 [0, 1, 32768, 65535]
+CMD stats /tmp/tf-cli03-final/u16_blank.fits -f json
+[
+  {
+    "file": "/tmp/tf-cli03-final/u16_blank.fits",
+    "hdu": 0,
+    "name": "PRIMARY",
+    "shape": [
+      4
+    ],
+    "dtype": "uint16",
+    "nbad": 0,
+    "min": 0,
+    "max": 65535,
+    "mean": 24576.0,
+    "std": 27169.187262411808,
+    "median": 16384.5
+  }
+]
+EXIT 0
+READ u32_blank torch.uint32 [0, 1, 2147483648, 4294967295]
+CMD stats /tmp/tf-cli03-final/u32_blank.fits -f json
+[
+  {
+    "file": "/tmp/tf-cli03-final/u32_blank.fits",
+    "hdu": 0,
+    "name": "PRIMARY",
+    "shape": [
+      4
+    ],
+    "dtype": "uint32",
+    "nbad": 0,
+    "min": 0,
+    "max": 4294967295,
+    "mean": 1610612736.0,
+    "std": 1780599375.3568897,
+    "median": 1073741824.5
+  }
+]
+EXIT 0
+READ i8_blank torch.int8 [-128, -1, 0, 127]
+CMD stats /tmp/tf-cli03-final/i8_blank.fits -f json
+[
+  {
+    "file": "/tmp/tf-cli03-final/i8_blank.fits",
+    "hdu": 0,
+    "name": "PRIMARY",
+    "shape": [
+      4
+    ],
+    "dtype": "int8",
+    "nbad": 0,
+    "min": -128,
+    "max": 127,
+    "mean": -0.5,
+    "std": 90.15680784056188,
+    "median": -0.5
+  }
+]
+EXIT 0
+CMD transform /tmp/tf-cli03-final/i32.fits -o /tmp/tf-cli03-final/i32_out.fits --name AffineTransform:scale=1,offset=0
+EXIT 0
+TRANSFORM_I32 torch.float32 [[16777216.0, -16777216.0], [3.0, -3.0]]
+CMD transform /tmp/tf-cli03-final/u16_blank.fits -o /tmp/tf-cli03-final/u16_out.fits --name AffineTransform:scale=1,offset=0
+EXIT 0
+TRANSFORM_U16 torch.float32 [0.0, 1.0, 32768.0, 65535.0] BLANK None BZERO None

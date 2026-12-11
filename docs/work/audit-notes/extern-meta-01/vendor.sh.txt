@@ -1,0 +1,5 @@
+sha256: bc806f854e85132a09c43ffd47bfc142336b206bfe72192bf4b507c77fa3ffbb
+first: #!/usr/bin/env bash
+last: echo "Vendored deps prepared in ${EXTERN_DIR}"
+
+found: A cfitsio-4.7.0 pin file with cfitsio-4.7.0-mark.patch and cfitsio-4.6.2-other.patch applies the 4.7.0 patch, then prints that cfitsio-4.7.0 has no matching patch and that extern/cfitsio is not patched.

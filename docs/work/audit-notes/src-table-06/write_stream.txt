@@ -1,0 +1,5 @@
+sha256: 7adcf74f8b308965762fe5136e66550e328f94ecc4728aaa841c8ec59baa1740
+first: """Incremental FITS table writes: ``table.writer()`` and ``table.write()`` of batches.
+last:     return rows
+
+found: a quantized stream that writes [0.0, 1.0] and then [nan] with header TNULL1=0 reads the NaN back as 0.0009847705666020112 and leaves TNULL1 at 0.

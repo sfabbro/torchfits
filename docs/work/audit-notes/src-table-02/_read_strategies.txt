@@ -1,0 +1,5 @@
+sha256: 4e2807c5b7f2e54f102afc24a0b60a44439326d27ae7e689b6f6a53fc608ab4b
+first: """Native read strategies behind ``table.read``'s C++ path.
+last:     return chunk
+
+found: none

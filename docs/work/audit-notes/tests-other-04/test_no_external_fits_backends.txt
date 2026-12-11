@@ -1,0 +1,5 @@
+sha256: e0a2cbe14b5d38e136858c54bde03413f09f3b05575479c7b226e32bb7ed03c9
+first: from __future__ import annotations
+last:     assert not violations, "Forbidden backend imports found:\n" + "\n".join(violations)
+
+found: none

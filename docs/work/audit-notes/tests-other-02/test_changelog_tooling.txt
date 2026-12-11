@@ -1,0 +1,5 @@
+sha256: 5aafdeb2e9965d070211fff70192f1ffa3cb8b3f505c906553dddd8daa43eb84
+first: """Unit tests for scripts/update_changelog.py and scripts/release_notes.py."""
+last:         changelog.curate_release(old, "1.4.0rc2", "## Another release")
+
+found: none

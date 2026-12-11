@@ -1,0 +1,5 @@
+sha256: a7dea6405fa1bc729e3668cd62e0af6801679312dff9d8cddd51f361da2587c3
+first: """Shared CLI helpers: paths, HDU selection, structured output, exit codes."""
+last:             raise IoError(f"{path}: {exc}") from exc
+
+found: none

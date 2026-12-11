@@ -1,0 +1,5 @@
+sha256: edce4a65cb63bda98ed1d77e57e2bcf4c320cc7bce356c4ee2c26da20d6b2810
+first: """The `tests/cpp` self-checks that pytest *can* build, plus guards on the rest.
+last:     assert "ffsrow" in output and "fflush" not in output.split("symbol(s):")[-1]
+
+found: none

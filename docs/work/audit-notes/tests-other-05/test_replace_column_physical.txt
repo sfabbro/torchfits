@@ -1,0 +1,5 @@
+sha256: eb6bb8997351eac0c06e61dfd2abf1faba5466c20165fcc78409d8a37b26b85e
+first: """replace_column takes physical values when the column keeps its TSCAL/TZERO.
+last:     assert _col(path) == [1.0, 2.0, 3.5]
+
+found: none

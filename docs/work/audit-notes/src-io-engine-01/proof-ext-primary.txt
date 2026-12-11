@@ -1,0 +1,4 @@
+$ LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python /tmp/tf-proofs/ext_primary.py
+[1] primary 8efp8eZm8efm8eZm sci None err None
+[SCI] primary 8efp8eZm8efm8eZm sci None err None
++1 primary 8efp8eZm8efm8eZm sci None err None

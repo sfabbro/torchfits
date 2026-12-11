@@ -1,0 +1,5 @@
+sha256: 332e4186453a9423ad90c0f4960739210f8bc2fe1e817202f3fe90459ff73a36
+first: """The dataset classes share their machinery instead of copying it.
+last:     assert issubclass(data.FitsTableIterableDataset, _EpochStream)
+
+found: none

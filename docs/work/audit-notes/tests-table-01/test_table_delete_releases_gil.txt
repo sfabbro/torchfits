@@ -1,0 +1,5 @@
+sha256: b9dcf091235d410fc8c7c08ade0d543efd7306b4047c7e77e8957c34d547b6e2
+first: """``delete_fits_table_rows`` runs its file rewrite without holding the GIL.
+last:     assert got.tolist() == [1, 2, 3]
+
+found: none

@@ -1,0 +1,5 @@
+sha256: dce6d14b6341336804a347846dd5eb37b6e77f68084085853259fd4335dea448
+first: # torchfits: backport of upstream CFITSIO develop commits
+last:          }       
+
+found: none

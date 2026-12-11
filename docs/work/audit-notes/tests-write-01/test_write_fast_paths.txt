@@ -1,0 +1,5 @@
+sha256: 1e4004019223b206e03c16cf3680ba58adc4c2ea13302f969e7198caf071b3f5
+first: """Regression tests for the write fast paths.
+last:     assert torch.equal(torchfits.read(str(real_dir / "a.fits")), torch.zeros(2, 2))
+
+found: none

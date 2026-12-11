@@ -1,0 +1,4 @@
+path	evidence
+src/torchfits/data/multiband.py	docs/work/audit-notes/src-data-03/multiband.txt
+src/torchfits/data/prefetch.py	docs/work/audit-notes/src-data-03/prefetch.txt
+src/torchfits/data/remote.py	docs/work/audit-notes/src-data-03/remote.txt

@@ -1,0 +1,5 @@
+sha256: f42425acec02735599df7b204982aa59a7afaa00f8b26564cdd94c2452420465
+first: """Batch C++ readers must attribute every failure to its path (r4a-01 C++ half).
+last:     assert len(out) == n
+
+found: none

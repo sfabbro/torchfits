@@ -1,0 +1,5 @@
+sha256: 72a717b2fabf36e523cacded676f19c729cee100b774b7e2640b3eb58c45d3ff
+first: """Tile-parallel decode and encode of tile-compressed images.
+last:     assert torch.equal(torchfits.read(str(path), hdu=1, use_cache=False), img)
+
+found: none

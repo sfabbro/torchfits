@@ -1,0 +1,5 @@
+sha256: 31a1fe5b39034330b98cc95759827f6db10082687603cddc8c5bc538f72eb6bd
+first: """Astronomy-aware data augmentation.
+last:         return f"IvarNoise(scale={self.scale}, propagate_ivar={self.propagate_ivar})"
+
+found: none

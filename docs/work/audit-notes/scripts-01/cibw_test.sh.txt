@@ -1,0 +1,5 @@
+sha256: 350496c8a2d76a61f5a36f23670f9ea37d8aba68e09855655f9229b3f01db06f
+first: #!/usr/bin/env bash
+last:   "${PROJECT}/tests/test_dlpack_boundary.py" -q
+
+found: none

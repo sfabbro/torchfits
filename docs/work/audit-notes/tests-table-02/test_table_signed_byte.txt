@@ -1,0 +1,5 @@
+sha256: 3c214d4edd2e61df9a563a36a34bae24656b23599505a71d7cdf94f0c1006ca0
+first: """int8 table columns use the FITS signed-byte convention (TFORM B, TZERO=-128).
+last:     assert got.tolist() == [-100, 0, 127, -128, -1, 1]
+
+found: none

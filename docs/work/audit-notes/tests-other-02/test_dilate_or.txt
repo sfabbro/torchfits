@@ -1,0 +1,5 @@
+sha256: 5799bbb0e7a792e5f6634ec36facf64e0b3b2e70ede4d49a6041a09ef10b892f
+first: """_dilate_or is the zscale bad-pixel dilation; it must equal numpy's
+last:         np.testing.assert_array_equal(got, _reference(row, w), err_msg=f"{pos=}")
+
+found: none

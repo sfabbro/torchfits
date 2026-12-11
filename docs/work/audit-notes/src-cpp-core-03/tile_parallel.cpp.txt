@@ -1,0 +1,6 @@
+sha256: eec8d45583368ae14875ad2cc09e5e0483799f6549dae1a1e3fc4351ecb245b5
+first: #include "core/tile_parallel.h"
+last: }  // namespace torchfits
+
+found: A 1200x1031 int16 image with PCOUNT=4, leading samples 11, 22, 33, 44, BSCALE=2.5, BZERO=-3 and BLANK=-32768 returns pixel [0, 0] as 24.5 on 4 threads and as NaN on 1 thread.
+

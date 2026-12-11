@@ -1,0 +1,5 @@
+path	evidence
+src/torchfits/transforms/normalize.py	docs/work/audit-notes/src-transforms-03/normalize.txt
+src/torchfits/transforms/rgb.py	docs/work/audit-notes/src-transforms-03/rgb.txt
+src/torchfits/transforms/state.py	docs/work/audit-notes/src-transforms-03/state.txt
+src/torchfits/transforms/stretch.py	docs/work/audit-notes/src-transforms-03/stretch.txt

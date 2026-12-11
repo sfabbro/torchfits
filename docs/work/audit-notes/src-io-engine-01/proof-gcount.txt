@@ -1,0 +1,15 @@
+re-run: gcount_slice.py and gzip_slice.py printed the same HDU counts and the same plain-FITS replacement. The gzip header time byte differs between runs.
+
+$ LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src /tmp/tf-venv/bin/python /tmp/tf-proofs/gcount_slice.py
+delete GCOUNT 2 before bytes 20160 hdus 3 hdu2 [9, 9, 9, 9]
+delete GCOUNT 2 after bytes 17280 hdus 1 GCOUNT None SIMPLE True EXTNAME SCI ERR card still in file True
+ hdu1 HDUNotFoundError HDU index 1 out of range for /tmp/tmpwkcvm5tf/g2.fits (1 HDU)
+delete GCOUNT 1 before bytes 17280 hdus 3 hdu2 [9, 9, 9, 9]
+delete GCOUNT 1 after bytes 14400 hdus 2 GCOUNT None SIMPLE True EXTNAME SCI ERR card still in file True
+ hdu1 [9, 9, 9, 9]
+insert0 primary GCOUNT 2 before hdus 2 scan 2
+insert0 primary GCOUNT 2 after cfitsio 3 scan 2 read_header GCOUNT 1 raw ['GCOUNT  =                    1', 'GCOUNT  =                    2']
+ delete_hdu 2 ValueError Could not locate the byte range of every HDU in '/tmp/tmptwge4reg/ins2.fits' (2 found, 3 expected); the file is left unchanged.
+insert0 primary GCOUNT 1 before hdus 2 scan 2
+insert0 primary GCOUNT 1 after cfitsio 3 scan 3 read_header GCOUNT 1 raw ['GCOUNT  =                    1', 'GCOUNT  =                    1']
+ delete_hdu 2 ok hdus 2

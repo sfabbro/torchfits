@@ -1,0 +1,5 @@
+sha256: 108ba0c9cff4bc54713bf65997b476a330823325a4bdeb1aeea3282a793e9d36
+first: #include "hardware.h"
+last: }  // namespace torchfits
+
+found: none

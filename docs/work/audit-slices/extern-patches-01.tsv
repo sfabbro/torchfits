@@ -1,0 +1,17 @@
+path	evidence
+extern/patches/UPSTREAM.md	docs/work/audit-notes/extern-patches-01/UPSTREAM.md.txt
+extern/patches/cfitsio-4.7.0-bzip2.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-bzip2.patch.txt
+extern/patches/cfitsio-4.7.0-copy-image-section-naxis.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-copy-image-section-naxis.patch.txt
+extern/patches/cfitsio-4.7.0-diskfile-fd.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-diskfile-fd.patch.txt
+extern/patches/cfitsio-4.7.0-drvrfile-outfile-tls.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-drvrfile-outfile-tls.patch.txt
+extern/patches/cfitsio-4.7.0-file-close-lock.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-file-close-lock.patch.txt
+extern/patches/cfitsio-4.7.0-flush-write-error.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-flush-write-error.patch.txt
+extern/patches/cfitsio-4.7.0-getcol-ndim.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-getcol-ndim.patch.txt
+extern/patches/cfitsio-4.7.0-getcols-vla-strings.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-getcols-vla-strings.patch.txt
+extern/patches/cfitsio-4.7.0-getkey-naxes-status.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-getkey-naxes-status.patch.txt
+extern/patches/cfitsio-4.7.0-getkey-tfields.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-getkey-tfields.patch.txt
+extern/patches/cfitsio-4.7.0-group-grplc-length.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-group-grplc-length.patch.txt
+extern/patches/cfitsio-4.7.0-hcompress-bounds.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-hcompress-bounds.patch.txt
+extern/patches/cfitsio-4.7.0-hcompress-bufsize.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-hcompress-bufsize.patch.txt
+extern/patches/cfitsio-4.7.0-hcompress-reentrant.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-hcompress-reentrant.patch.txt
+extern/patches/cfitsio-4.7.0-hdecompress-input-bounds.patch	docs/work/audit-notes/extern-patches-01/cfitsio-4.7.0-hdecompress-input-bounds.patch.txt

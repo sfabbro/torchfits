@@ -1,0 +1,5 @@
+sha256: e8bdf986cdc105396342f6806b12078e7e4512a6987d442a2fdd56fa6c93274e
+first: # torchfits: fix in drvrfile.c, not (yet) upstream; report draft in
+last:      }
+
+found: none

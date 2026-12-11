@@ -1,0 +1,5 @@
+sha256: f009e854f7125970adf8ffc2637cb8facc81d2bcd1e8d8a1d62a7e1a2cea6124
+first: """NaN pixels survive lossy (quantized) tile compression of float images.
+last:     assert (part - want)[~torch.isnan(want)].abs().max() < 10
+
+found: none

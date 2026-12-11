@@ -1,0 +1,5 @@
+path	line	class	evidence
+src/torchfits/_io_engine/_read_pipeline.py	519	PROVEN	docs/work/audit-notes/src-io-engine-02/proof-list-autodetect.txt
+src/torchfits/_io_engine/_tile_compression.py	393	PROVEN	docs/work/audit-notes/src-io-engine-02/proof-blank.txt
+src/torchfits/_io_engine/_tile_compression.py	325	PROVEN	docs/work/audit-notes/src-io-engine-02/proof-compress-none.txt
+src/torchfits/_io_engine/_write_coerce.py	73	PROVEN	docs/work/audit-notes/src-io-engine-02/proof-blank.txt

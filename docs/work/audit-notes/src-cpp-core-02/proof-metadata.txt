@@ -1,0 +1,185 @@
+re-run: the same script printed the same header length 479, the same XPTIME card, the same UnicodeDecodeError, num_hdus 1 for cut.fits[0], truncation for a trailing S or X, and colnames ['COL2', 'COL2'].
+
+command:
+LD_LIBRARY_PATH=/tmp/torchfits-build/src/torchfits/cpp_src PYTHONPATH=/agent/repos/torchfits/src /tmp/tf-venv/bin/python /tmp/tf-audit-core02/prove_metadata.py
+
+The script builds four files and reads them through torchfits._core, loaded from /tmp/torchfits-build before import torchfits.
+
+output:
+== object value byte 0xE9 then EXPTIME=12.5
+header_string_len 479 mod80 79
+read_header [('SIMPLE', True), ('BITPIX', 8), ('NAXIS', 0), ('OBJECT', 'Jos'), ('XPTIME =', '12.5                                                  E'), ('ND', '')]
+read_header_dict [('SIMPLE', 'T', ''), ('BITPIX', '8', ''), ('NAXIS', '0', ''), ('OBJECT', 'Jos', ''), ('EXPTIME', '12.5', '')]
+open_keys [('SIMPLE', True), ('BITPIX', 8), ('NAXIS', 0), ('OBJECT', 'Jos'), ('XPTIME =', '12.5                                                  E'), ('ND', '')]
+== object comment byte 0xE9 then EXPTIME=12.5
+header_string_len 479 mod80 79
+read_header [('SIMPLE', True), ('BITPIX', 8), ('NAXIS', 0), ('OBJECT', 'M31'), ('XPTIME =', '12.5                                                  E'), ('ND', '')]
+read_header_dict UnicodeDecodeError 'utf-8' codec can't decode byte 0xe9 in position 3: unexpected end of data
+open_keys [('SIMPLE', True), ('BITPIX', 8), ('NAXIS', 0), ('OBJECT', 'M31'), ('XPTIME =', '12.5                                                  E'), ('ND', '')]
+== truncated second header
+cut_bytes 5880
+/tmp/tf-audit-core02/cut.fits EXC FITS file appears truncated or corrupt: the HDU scan parsed 1 HDU(s) but another HDU header at byte 5760 could not be parsed: /tmp/tf-audit-core02/cut.fits
+/tmp/tf-audit-core02/cut.fits[0] num_hdus 1
+== one trailing byte
+b'S' EXC FITS file appears truncated or corrupt: the HDU scan parsed 1 HDU(s)
+b'X' EXC FITS file appears truncated or corrupt: the HDU scan parsed 1 HDU(s)
+b'Z' num_hdus 1
+== TTYPE1=COL2, TTYPE2 absent, rows (10,20) and (11,21)
+colnames ['COL2', 'COL2']
+table_info {'nrows': 2, 'colnames': ['COL2', 'COL2'], 'tforms': ['1J', '1J']}
+read {'COL2': tensor([10, 11], dtype=torch.int32)}
+
+script: /tmp/tf-audit-core02/prove_metadata.py
+
+import importlib.util
+import struct
+import sys
+from pathlib import Path
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+base = "/tmp/torchfits-build/src/torchfits/cpp_src"
+core = load("torchfits._core", base + "/_core.cpython-312-x86_64-linux-gnu.so")
+load("torchfits._C", base + "/_C.cpython-312-x86_64-linux-gnu.so")
+import torchfits
+
+root = Path("/tmp/tf-audit-core02")
+
+def card(text):
+    raw = text.encode("latin1") if isinstance(text, str) else bytes(text)
+    if len(raw) > 80:
+        raise SystemExit(f"card longer than 80: {len(raw)}")
+    return raw.ljust(80)
+
+def pack(cards, data=b""):
+    raw = b"".join(cards) + card("END")
+    raw += b" " * ((-len(raw)) % 2880)
+    raw += data
+    if data:
+        raw += b"\0" * ((-len(raw)) % 2880)
+    return raw
+
+def show_header(label, path):
+    print(f"== {label}")
+    text = core.read_header_string(str(path), 0)
+    print("header_string_len", len(text), "mod80", len(text) % 80)
+    header = torchfits.read_header(str(path))
+    print("read_header", [(k, header[k]) for k in header])
+    try:
+        print("read_header_dict", core.read_header_dict(str(path), 0))
+    except Exception as exc:
+        print("read_header_dict", type(exc).__name__, exc)
+    try:
+        opened = torchfits.open(str(path))
+        print("open_keys", [(k, opened[0].header[k]) for k in opened[0].header])
+    except Exception as exc:
+        print("open", type(exc).__name__, exc)
+
+# Byte 0xE9 is the last byte of OBJECT's value. EXPTIME follows it.
+cards = [
+    card("SIMPLE  =                    T"),
+    card("BITPIX  =                    8"),
+    card("NAXIS   =                    0"),
+]
+value = bytearray(card("OBJECT  = 'Jose'"))
+value[bytes(value).find(b"Jose") + 3] = 0xE9
+cards.append(bytes(value))
+cards.append(card("EXPTIME =                 12.5"))
+value_path = root / "object_e9.fits"
+value_path.write_bytes(pack(cards))
+show_header("object value byte 0xE9 then EXPTIME=12.5", value_path)
+
+# The same byte sits in OBJECT's comment. The value itself is ASCII.
+cards = [
+    card("SIMPLE  =                    T"),
+    card("BITPIX  =                    8"),
+    card("NAXIS   =                    0"),
+]
+comment = bytearray(card("OBJECT  = 'M31' / Jose"))
+comment[bytes(comment).find(b"Jose") + 3] = 0xE9
+cards.append(bytes(comment))
+cards.append(card("EXPTIME =                 12.5"))
+comment_path = root / "comment_e9.fits"
+comment_path.write_bytes(pack(cards))
+show_header("object comment byte 0xE9 then EXPTIME=12.5", comment_path)
+
+# Complete primary plus a second header cut off after XTENSION.
+primary = pack([
+    card("SIMPLE  =                    T"),
+    card("BITPIX  =                    8"),
+    card("NAXIS   =                    1"),
+    card("NAXIS1  =                    4"),
+    card("EXTEND  =                    T"),
+], b"\x01\x02\x03\x04")
+extension = b"".join(card(text) for text in [
+    "XTENSION= 'IMAGE   '",
+    "BITPIX  =                   16",
+    "NAXIS   =                    1",
+    "NAXIS1  =                    8",
+    "PCOUNT  =                    0",
+    "GCOUNT  =                    1",
+    "EXTNAME = 'SCI     '",
+]) + card("END")
+extension += b" " * ((-len(extension)) % 2880)
+cut_path = root / "cut.fits"
+cut_path.write_bytes(primary + extension[:120])
+print("== truncated second header")
+print("cut_bytes", cut_path.stat().st_size)
+for label in (str(cut_path), str(cut_path) + "[0]"):
+    try:
+        print(label, "num_hdus", core.read_num_hdus(label))
+    except Exception as exc:
+        print(label, "EXC", exc)
+
+# One trailing byte after a complete NAXIS=0 file.
+whole = pack([
+    card("SIMPLE  =                    T"),
+    card("BITPIX  =                    8"),
+    card("NAXIS   =                    0"),
+])
+print("== one trailing byte")
+for extra in (b"S", b"X", b"Z"):
+    trail = root / f"trail_{extra.decode()}.fits"
+    trail.write_bytes(whole + extra)
+    try:
+        print(extra, "num_hdus", core.read_num_hdus(str(trail)))
+    except Exception as exc:
+        print(extra, "EXC", str(exc).split(" but ", 1)[0])
+
+# TTYPE1 is the name the missing TTYPE2 would be given.
+primary = [card(text) for text in [
+    "SIMPLE  =                    T",
+    "BITPIX  =                    8",
+    "NAXIS   =                    0",
+    "EXTEND  =                    T",
+]]
+extension = [card(text) for text in [
+    "XTENSION= 'BINTABLE'",
+    "BITPIX  =                    8",
+    "NAXIS   =                    2",
+    "NAXIS1  =                    8",
+    "NAXIS2  =                    2",
+    "PCOUNT  =                    0",
+    "GCOUNT  =                    1",
+    "TFIELDS =                    2",
+    "TTYPE1  = 'COL2    '",
+    "TFORM1  = '1J      '",
+    "TFORM2  = '1J      '",
+]]
+raw = b"".join(primary) + card("END")
+raw += b" " * ((-len(raw)) % 2880)
+raw += b"".join(extension) + card("END")
+raw += b" " * ((-len(raw)) % 2880)
+raw += struct.pack(">ii", 10, 20) + struct.pack(">ii", 11, 21)
+raw += b"\0" * ((-len(raw)) % 2880)
+table_path = root / "col2.fits"
+table_path.write_bytes(raw)
+print("== TTYPE1=COL2, TTYPE2 absent, rows (10,20) and (11,21)")
+print("colnames", core.read_colnames(str(table_path), 1))
+print("table_info", core.read_table_info(str(table_path), 1))
+print("read", torchfits.read(str(table_path), hdu=1))

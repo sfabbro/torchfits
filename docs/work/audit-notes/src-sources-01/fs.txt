@@ -1,0 +1,9 @@
+sha256: b75dd01d7736a6d8b59daba62bce1869a26e93cf4e91a883b78aee858e160430
+first: """Filesystem source: local disks and shared filesystems (internal).
+last:         os.close(sfd)
+
+found: FileSource of Path('my file.fits').as_uri() keeps the %20 in the path, and read_range(0, 8) raises FileNotFoundError while that file exists.
+found: FileSource('file://localhost' + absolute) resolves under the working directory as localhost/<absolute>, and that path does not exist.
+found: FileSource('file://not-a-host' + absolute) resolves under the working directory as not-a-host/<absolute>.
+found: FileSource('file:' + absolute) resolves under the working directory as file:<absolute>, and that path does not exist.
+found: FileSource.download writes <tmp>.meta through a symlink and replaces the target text FS-ORIGINAL with a version JSON object.

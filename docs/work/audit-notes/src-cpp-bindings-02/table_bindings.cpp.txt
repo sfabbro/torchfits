@@ -1,0 +1,6 @@
+sha256: d03c9c6c6dddd32bbfa8abe3a9eee8d7537d402252820740a890a4abd3f75acc
+first: /**
+last: }
+
+found: read_fits_table_filtered on a table with TTYPE1=COL2 values 1,2,3 and a nameless second column 10,20,30 returns [20, 30] for filter COL2 > 1, while the raw filtered read returns [2, 3], and TableStreamWriter.close leaves read_nrows at 2 after the file contains rows [1, 2, 3, 4].
+

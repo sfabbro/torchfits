@@ -1,0 +1,7 @@
+sha256: 56eb5ede457dc4d685992eba03ec5e3f9a089de81ecf62af4d04fc6cae185843
+first: """Random groups primary HDUs (``GROUPS = T``, ``NAXIS1 = 0``; e.g. UVFITS).
+last:         )
+
+found: BITPIX=64 random groups with BSCALE=1 and BZERO=9223372036854775808 return one float64 for physical pixels 9223372036854775807, 9223372036854775808 and 9223372036854775809, while an image with those cards returns the three distinct uint64 values, and BITPIX=16 with BZERO=32768 returns float32 where that image returns uint16.
+found: BITPIX=16 random groups with BLANK=T return NaN where the stored pixel is 1, while an image with that card returns 1.0.
+found: torchfits.read of file:///tmp/audit-u16-groups.fits raises FileNotFoundError even though that random-groups file is on disk.

@@ -1,0 +1,6 @@
+sha256: d61b071bbdc8cfc986e3ee47550fd1eb5671aebf0c092d1c6f1d4048851328ba
+first: """FITS checksum helpers for the torchfits I/O engine."""
+last:     }
+
+
+found: none

@@ -1,0 +1,7 @@
+path	evidence
+src/torchfits/_hdu/_repr.py	docs/work/audit-notes/src-hdu-01/_repr.txt
+src/torchfits/_hdu/card.py	docs/work/audit-notes/src-hdu-01/card.txt
+src/torchfits/_hdu/dataview.py	docs/work/audit-notes/src-hdu-01/dataview.txt
+src/torchfits/_hdu/groups.py	docs/work/audit-notes/src-hdu-01/groups.txt
+src/torchfits/_hdu/hdu_list.py	docs/work/audit-notes/src-hdu-01/hdu_list.txt
+src/torchfits/_hdu/header.py	docs/work/audit-notes/src-hdu-01/header.txt

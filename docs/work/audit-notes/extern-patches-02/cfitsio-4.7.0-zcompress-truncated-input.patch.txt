@@ -1,0 +1,5 @@
+sha256: 8a83ea613298529616e1e771823f21ae793f10d7e5a0d48439b4854391ae625e
+first: # torchfits: fix in zcompress.c, not (yet) upstream.
+last:                  if (*buffptr == NULL){
+
+found: none
