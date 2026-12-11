@@ -745,6 +745,26 @@ def _table_column_spans(
     return out
 
 
+def _vla_cells_as_stored(path: str, hdu: int, col: Any) -> list[Any]:
+    """Stored codes of a scaled variable-length column, cell by cell."""
+    import numpy as np
+
+    import torchfits
+
+    cells = torchfits.table.read_torch(path, hdu=hdu, columns=[col.name])[col.name]
+    integer = col.tform_info.code in {"B", "I", "J", "K"}
+    out = []
+    for cell in cells:
+        phys = np.asarray(cell.numpy(), dtype=np.float64)
+        stored = (phys - (col.tzero or 0.0)) / (col.tscal or 1.0)
+        if integer:
+            if col.tnull is not None:
+                stored = np.where(np.isnan(stored), float(col.tnull), stored)
+            stored = np.rint(stored).astype(np.int64)
+        out.append(stored)
+    return out
+
+
 def _scaled_columns_as_stored(
     path: str, hdu: int, header_map: dict[str, Any]
 ) -> dict[str, Any]:
@@ -763,18 +783,23 @@ def _scaled_columns_as_stored(
     unsigned = fits_schema.unsigned_column_dtype_names_from_header(header_map)
     ascii_table = str(header_map.get("XTENSION", "")).strip().upper() == "TABLE"
     columns = list(fits_schema.iter_table_columns(header_map))
-    scaled = [
+    all_scaled = [
         col
         for col in columns
         if col.name not in unsigned
-        and not col.tform_info.vla
         and col.tform_info.code in {"B", "I", "J", "K", "E", "D", "F"}
         and ((col.tscal or 1.0) != 1.0 or (col.tzero or 0.0) != 0.0)
     ]
-    if not scaled:
-        return {}
-
+    scaled = [col for col in all_scaled if not col.tform_info.vla]
     out: dict[str, Any] = {}
+    # Variable-length cells live in the heap: recover their stored integers
+    # by inverting the scaling of the decoded cells, as for ASCII columns.
+    for col in all_scaled:
+        if col.tform_info.vla:
+            out[col.name] = _vla_cells_as_stored(path, hdu, col)
+    if not scaled:
+        return out
+
     if ascii_table:
         import torchfits
 

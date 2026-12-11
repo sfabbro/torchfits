@@ -257,3 +257,37 @@ def test_table_write_empty_vla_column_with_schema_tform(tmp_path):
     )
     assert torchfits.read_header(out, 1)["TFORM2"].startswith("1PE")
     assert torchfits.table.read(out).num_rows == 0
+
+
+def _scaled_vla_table(path) -> None:
+    """``1PI`` stored [[1, 2], [3], [4, 5, 6]], TSCAL=2, TZERO=10."""
+    stored = [np.array(cell, dtype=np.int16) for cell in ([1, 2], [3], [4, 5, 6])]
+    torchfits.table.write(
+        str(path),
+        {"a": np.array([1.0, 2.0, 3.0]), "v": stored},
+        schema={"v": {"format": "1PI", "bscale": 2.0, "bzero": 10.0}},
+        overwrite=True,
+    )
+
+
+_SCALED_VLA = [[12.0, 14.0], [16.0], [18.0, 20.0, 22.0]]
+
+
+def _vla(path) -> list:
+    return [c.tolist() for c in torchfits.table.read_torch(str(path), hdu=1)["v"]]
+
+
+def test_scaled_vla_column_is_not_scaled_twice(tmp_path):
+    src = tmp_path / "vla.fits"
+    _scaled_vla_table(src)
+    assert _vla(src) == _SCALED_VLA
+    out = tmp_path / "out.fits"
+    assert main(["convert", str(src), str(out)]) == 0
+    # The physical cells went back under TSCAL/TZERO: [[34, 38], [42], [46, 50, 54]].
+    assert _vla(out) == _SCALED_VLA
+    header = torchfits.read_header(str(out), 1)
+    assert (header["TSCAL2"], header["TZERO2"]) == (2.0, 10)
+
+    # Same stored-value helper under an in-place rewrite of the other columns.
+    torchfits.table.insert_column(str(src), "N", np.array([7, 8, 9]), hdu=1)
+    assert _vla(src) == _SCALED_VLA
