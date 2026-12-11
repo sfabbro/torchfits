@@ -328,6 +328,19 @@ def test_nested_arrow_strings_write(tmp_path):
     ]
 
 
+def test_none_string_element_is_written_blank(tmp_path):
+    # The None element was stored as the text 'None' (TFORM 8A, TDIM (4,2)).
+    out = str(tmp_path / "none.fits")
+    cells = np.array([["ab", None], ["cd", "ef"]], dtype=object)
+    T.write(out, {"s": cells}, overwrite=True)
+    hdr = torchfits.read_header(out, 1)
+    assert (hdr["TFORM1"], hdr["TDIM1"]) == ("4A", "(2,2)")
+    assert T.read(out, shape_cells=True)["s"].to_pylist() == [
+        ["ab", ""],
+        ["cd", "ef"],
+    ]
+
+
 def test_string_array_dim_is_checked(tmp_path):
     out = str(tmp_path / "d.fits")
     T.write(

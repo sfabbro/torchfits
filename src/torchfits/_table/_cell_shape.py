@@ -344,7 +344,9 @@ def flatten_string_cells(
         return value, None
     arr = np.asarray(value)
     if arr.dtype.kind == "O":
-        arr = arr.astype(str)
+        # A missing (None) element is a blank one, not the text 'None'.
+        blank = np.frompyfunc(lambda v: "" if v is None else v, 1, 1)
+        arr = blank(arr).astype(str)
     shape = tuple(int(d) for d in arr.shape[1:])
     width = _string_width(arr)
     if dim is not None:
