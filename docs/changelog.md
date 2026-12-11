@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the null, scale, and mask checks
 - work: Record the header-walk and error-string checks
 - work: Record the multiband dtype and EXTVER checks
+- work: List each proven defect and the change that fixes it
 
 ## [1.4.0] — 2026-12-06
 
