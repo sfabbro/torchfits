@@ -25,6 +25,7 @@ from ._read_scan import (
 )
 from ._read_schema import (
     _empty_table_with_schema,
+    _time_header,
     _validate_projection_columns,
     _validate_where_columns,
     schema,
@@ -272,13 +273,6 @@ def _wants_time_columns(spec: Any) -> bool:
     from .time_columns import check_spec
 
     return check_spec(spec)
-
-
-def _time_header(path: Any, hdu: Any) -> Any:
-    """The table header whose time keywords ``time_columns=`` interprets."""
-    import torchfits
-
-    return torchfits.read_header(path, hdu)
 
 
 def scan(

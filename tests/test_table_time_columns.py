@@ -143,6 +143,36 @@ def test_units_and_reference_spellings(tmp_path):
     assert named.schema.field("T_OBS").metadata[b"fits_timesys"] == b"TT"
 
 
+def test_a_name_takes_the_time_keywords_of_the_table_hdu(tmp_path):
+    # Image HDU 1 and table HDU 2 are both EVENTS: the rows come from the
+    # table, so must MJDREF/TIMEUNIT (1995-10-11 came from the image's).
+    path = str(tmp_path / "clash.fits")
+    torchfits.HDUList(
+        [
+            torchfits.TensorHDU(torch.empty(0)),
+            torchfits.TensorHDU(
+                torch.zeros(2, 2),
+                torchfits.Header(
+                    {"EXTNAME": "EVENTS", "MJDREF": 50000.0, "TIMEUNIT": "d"}
+                ),
+            ),
+            torchfits.TableHDU(
+                {"TIME": torch.tensor([1.0], dtype=torch.float64)},
+                header=torchfits.Header(
+                    {"EXTNAME": "EVENTS", "MJDREF": 59000.0, "TIMEUNIT": "s"}
+                ),
+            ),
+        ]
+    ).write(path, overwrite=True)
+    want = [_ns("2020-05-31T00:00:01")]
+    assert _ints(torchfits.table.read(path, hdu=2, time_columns=True), "TIME") == want
+    by_name = torchfits.table.read(path, hdu="EVENTS", time_columns=True)
+    assert _ints(by_name, "TIME") == want
+    assert by_name.schema.equals(
+        torchfits.table.schema(path, hdu="EVENTS", time_columns=True)
+    )
+
+
 def test_scan_pandas_and_polars_paths(tmp_path):
     path = _write(
         tmp_path / "ev.fits",

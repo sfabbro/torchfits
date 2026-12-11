@@ -589,6 +589,22 @@ def _schema_from_header(
     return pa.schema(fields, metadata=table_meta if include_fits_metadata else None)
 
 
+def _time_header(path: Any, hdu: Any) -> Any:
+    """The table header whose time keywords ``time_columns=`` interprets.
+
+    A name resolves as the table read resolves it, to the first *table* HDU
+    of that name: an image HDU of the same name must not lend its MJDREF or
+    TIMEUNIT to the rows.
+    """
+    import torchfits
+
+    from .._io_engine.paths import is_remote_read_url
+
+    if isinstance(hdu, str) and not is_remote_read_url(path):
+        hdu = _resolve_table_hdu_index_and_columns(path, hdu)[0]
+    return torchfits.read_header(path, hdu)
+
+
 def schema(
     path: str,
     hdu: int | str = 1,
@@ -610,8 +626,6 @@ def schema(
     if check_spec(time_columns):
         # The schema table.read(..., time_columns=) returns: convert an
         # empty table of the stored schema with the HDU's time keywords.
-        import torchfits
-
         from .time_columns import convert_time_columns
 
         stored = schema(
@@ -628,7 +642,7 @@ def schema(
             decode_errors=decode_errors,
             shape_cells=shape_cells,
         )
-        header = torchfits.read_header(path, hdu)
+        header = _time_header(path, hdu)
         return convert_time_columns(stored.empty_table(), header, time_columns).schema
     result = _schema_unshaped(
         path,
