@@ -1,0 +1,7 @@
+sha256: 6696d5ab812a93b5ba7429652d8f32f06c22a9dfe561e589188bcf6c35505968
+first: """Image/cube HDU with lazy data loading and C++ backend integration."""
+last:         )
+
+found: chunks((2,)) on a RICE-compressed int32 cube of shape (3, 4, 5), with NAXIS 2 and ZNAXIS 3, yields slabs of shape (3, 2, 5), and the first slab is rows 0:2 of every plane while to_tensor()[:2] has shape (2, 4, 5).
+found: chunks((3,)) on a file-backed 7-element float32 vector raises RuntimeError: SubsetReader requires at least 2D image HDU, and the in-memory TensorHDU of the same vector yields [0, 1, 2], [3, 4, 5], and [6].
+found: dtype_str, repr, and HDUList.info say int16 for a BLANK image whose pixels are float32 [1, 2, 3, NaN], int16 for BSCALE 2.5 and BZERO 10 pixels [[12.5, 15], [17.5, 20]], int16 for uint16 pixels [[0, 1], [65535, 2]], and uint8 for int8 pixels [[-128, -1], [0, 127]].

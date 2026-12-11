@@ -1,0 +1,5 @@
+sha256: dcf9138876b09d36a9d01bd00fb163f39b78c48cd03533ab4b5e140ffade3636
+first: """Lazy file-backed table handle: metadata-only view with out-of-core streaming."""
+last:         )
+
+found: materialize() of a 5-row table shares the ref header, so setting NAXIS2 to 0 on the materialized table makes the ref report 0 rows while read_nrows is 5.

@@ -1,0 +1,11 @@
+sha256: 9ca3b1dc7253da9ec5c6f0b134d05a014d45f5ddad1639352a89e0f2ec0fddd4
+first: """FITS table HDU with tensor columns and Arrow/Polars interchange."""
+last:         )
+
+found: filter("ID > 1") on a 4-row table whose TFORM2 is 2B and whose second V row is [255, 255] raises UnicodeDecodeError for ascii byte 0xff in a string column at row 1, and table.read(where="ID > 1") returns rows [2, 3, 4].
+found: filter("U > 10") on uint16 values [1, 65535, 3] stored as TFORM I with TZERO 32768 and TNULL 32767 returns [65535], and read_torch(where="U > 10") returns [].
+found: filter("X < 0") on int32 [1, -999, 5, -3] with TNULL -999 returns [-999, -3], and read_torch(where="X < 0") returns [-3].
+found: filter("ID > 1") on IDs [0, 1, 2, 3] with a complex64 column Z raises ArrowNotImplementedError for numpy type 14.
+found: head(2) on a 5-row ID column keeps [0, 1], then drop_columns(["ID"]) reports num_rows 5 with NAXIS2 still 5.
+found: filter("ID > 3") on IDs [0, 1, 2, 3, 4] keeps [4], then drop_columns(["ID"]) reports num_rows 5.
+found: select(["ID"]) on columns ID and NAME reports schema columns [ID, NAME] and string_columns [NAME], and TableHDURef.select(["ID"]).materialize() reports the same schema while .columns is [ID].

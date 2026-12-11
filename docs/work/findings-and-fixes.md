@@ -184,6 +184,18 @@ These are in the ledger as open because this host is little-endian, or because t
 - `table_reader_filter.cpp` line 455: integer cells are byte-swapped on every host. On a big-endian host the FITS bytes `00 00 00 01` would compare as 16777216. Swap only when the host is little-endian.
 - `ImageStreamWriter` (item 9) still needs `check_fits_filename_security` before `create_fits_file`.
 
+## 19. Table and image HDU views
+
+`TableHDU.filter` builds the predicate from the stored array. A 2-d uint8 column is decoded as ASCII, so byte 255 raises `UnicodeDecodeError` while `table.read(where="ID > 1")` returns rows `[2, 3, 4]`. Compare the column as bytes. uint16 `[1, 65535, 3]` with `TZERO 32768` and `TNULL 32767` makes `filter("U > 10")` return `[65535]` while `read_torch` returns `[]`. Apply `TZERO` and drop `TNULL` before the comparison. int32 `[1, -999, 5, -3]` with `TNULL -999` makes `filter("X < 0")` return `[-999, -3]` while `read_torch` returns `[-3]`. A complex64 column makes `filter("ID > 1")` raise `ArrowNotImplementedError` for numpy type 14. Skip columns the predicate does not name, or convert complex before building the Arrow array.
+
+`head(2)` keeps `[0, 1]` and then `drop_columns(["ID"])` reports `num_rows` 5 because the copied header still has `NAXIS2` 5. `filter("ID > 3")` keeps `[4]` and the same drop reports 5. Write `NAXIS2` from the rows actually kept. `select(["ID"])` still builds the schema from the original header, so the schema lists `ID` and `NAME` while `.columns` is `[ID]`. Build the schema from the columns that remain.
+
+`TableHDURef.materialize` passes `header=self.header`, the same object. Setting `NAXIS2` to 0 on the materialized table makes the ref report 0 rows while `read_nrows` is 5. Copy the header.
+
+`TensorHDU.chunks` reads `NAXIS` and, for a compressed cube, that is 2 while `ZNAXIS` is 3. `chunks((2,))` then yields `(3, 2, 5)` slabs. The uncompressed cube of shape `(3, 4, 5)` already yields `(2, 4, 5)` and `(1, 4, 5)`. Use the axis count `to_tensor()` uses. A file-backed 7-element vector raises `SubsetReader requires at least 2D image HDU`. The in-memory HDU of that vector yields `[0, 1, 2]`, `[3, 4, 5]`, and `[6]`. Take the in-memory path for a 1-d image.
+
+`dtype_str`, `repr`, and `HDUList.info` report the `BITPIX` storage kind. A `BLANK` image whose pixels are float32 `[1, 2, 3, NaN]` is labeled int16. `BSCALE 2.5` pixels `[[12.5, 15], [17.5, 20]]` are labeled int16. uint16 `[[0, 1], [65535, 2]]` is labeled int16. int8 `[[-128, -1], [0, 127]]` is labeled uint8. Report the dtype of `to_tensor()`.
+
 ## What this list does not cover
 
-Facade slices 03–05, the CLI, the HDU objects, `src/torchfits/_sources`, `src/torchfits/_table_engine`, the tests, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.
+Facade slices 03–05, the CLI, HDU slice 01, `src/torchfits/_sources`, `src/torchfits/_table_engine`, the tests, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.

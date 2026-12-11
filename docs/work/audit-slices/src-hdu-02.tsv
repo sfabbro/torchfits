@@ -1,0 +1,4 @@
+path	evidence
+src/torchfits/_hdu/table_hdu.py	docs/work/audit-notes/src-hdu-02/table_hdu.txt
+src/torchfits/_hdu/table_hdu_ref.py	docs/work/audit-notes/src-hdu-02/table_hdu_ref.txt
+src/torchfits/_hdu/tensor_hdu.py	docs/work/audit-notes/src-hdu-02/tensor_hdu.txt
