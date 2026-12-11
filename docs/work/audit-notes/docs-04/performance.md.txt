@@ -1,0 +1,9 @@
+sha256: 56dcc026f64984725ad9cbb9f57d5fd26fff9380d3be7243f99d695d622eca02
+first: # Performance guide
+last: loops. The harness times each command against the classic tool it replaces.
+
+found: The 7.2 GB table at 0.2-0.3 GB RSS, repeated at line 121, is absent from src/ and scripts. tests/test_scale_large.py::test_table_rows_beyond_4gib_offsets builds a sparse 600000000-row table and scans only row_slice=(n - 2, n), and it records no RSS.
+found: read_torch(where=) on a 1-byte column of 2100000000 rows, the 2.1 GB column at line 116, steps 4194304 rows (4194304 bytes) per window. The page calls that window ~64 MB, and 0.26 GB RSS is absent from src/ and scripts.
+found: The lazy FitsTableDataset figures of about 9 MB instead of 89-162 MB on a 2M-row table are absent from src/ and scripts.
+found: Warm block-cache epochs reading at about the speed of an in-memory list of tensors is absent from src/ and scripts. The 55 ms and 3.4 GiB/s figures behind that sentence are absent there too.
+found: A streaming table write across 2^31 rows peaking at 0.3 GB RSS is absent from src/ and scripts. tests/test_scale_large.py::test_stream_writer_and_append_cross_2_31_rows records no RSS; the module head expects up to ~2.5 GB RSS for the scale file as a whole.

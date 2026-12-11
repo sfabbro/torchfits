@@ -316,4 +316,12 @@ The same page says `ivar_hdu` and `mask_hdu` accept one shared HDU. `FitsSpectru
 
 `tests-cache-01` and `tests-remote-02` were read and have no defect. A same-second rewrite is not the expected cache result. A 2880-byte partial resumes with `Range: bytes=2880-`.
 
+## 32. Performance numbers and a reversed Parquet call
+
+`docs/performance.md` states RSS figures that are not in `src/` or `scripts`: a 7.2 GB table at 0.2–0.3 GB, a where-scan at 0.26 GB, a lazy table at about 9 MB instead of 89–162 MB, warm epochs at 55 ms and 3.4 GiB/s, and a 2^31-row stream peaking at 0.3 GB. The scale test builds a sparse 600000000-row table and scans the last two rows. It records no RSS, and the module expects up to about 2.5 GB for that file as a whole. Drop those figures or cite a measurement that is in the repo.
+
+The same page calls the `read_torch(where=)` window about 64 MB for a 1-byte column of 2100000000 rows. The step is 4194304 rows, which is 4 MiB. Say 4 MiB.
+
+`docs/python-workflows.md` says `torchfits.table.write_parquet("huge_catalog.parquet", "huge_catalog.fits")` converts Parquet to FITS without loading the Parquet file. That call reads the FITS path and writes a Parquet file (magic `PAR1`). Passing the Parquet path as the data argument raises `FITSFormatError` because it is opened as FITS. Delete that line. The batch loop already under it is the Parquet-to-FITS recipe.
+
 `examples-01` was read and has no defect. The scripts that check a number exited 0. The remaining test slices, the other docs, `examples-02`, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.

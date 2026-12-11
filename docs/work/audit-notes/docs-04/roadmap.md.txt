@@ -1,0 +1,5 @@
+sha256: a38d98e10464c2c1b320e26d0a5f2d3b38fc5dac5d347d8448d4505bab3fb141
+first: # Roadmap
+last: expressions are PyTorch code on the tensors torchfits returns.
+
+found: none

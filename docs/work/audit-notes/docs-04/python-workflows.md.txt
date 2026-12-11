@@ -1,0 +1,5 @@
+sha256: d028d5367e39b988739bbf765704f452a2cffc1cb6bcc1022124fb1fdda8cbfe
+first: # Python Workflows
+last: - [CLI Reference](cli.md): Fast command-line inspection and batch processing.
+
+found: write_parquet("huge_catalog.parquet", "huge_catalog.fits"), labeled Parquet to FITS without loading the Parquet file, calls table.read on the FITS path and writes a Parquet file (magic PAR1). Passing the Parquet path as the data argument raises FITSFormatError because that argument is opened as FITS.
