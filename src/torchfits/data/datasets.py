@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import threading
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence, TypeVar
 
@@ -708,6 +708,19 @@ class BandInfo:
     photflam: float | None = None
     photplam: float | None = None
     exptime: float | None = None
+    extname: str | None = None
+    extver: int = 1
+    # Another image extension of the file has the same EXTNAME.
+    extname_shared: bool = False
+
+    @property
+    def selector(self) -> HduRef:
+        """The HDU to read this band from: its ``EXTNAME`` when that names it
+        alone, else its index (no ``EXTNAME``, or several ``EXTVER`` share it).
+        """
+        if self.extname and not self.extname_shared:
+            return self.extname
+        return self.index
 
     def flux_scale(self, *, exptime_normalized: bool = True) -> float | None:
         """Factor turning counts into flux: ``10**(-0.4 * ZP)``.
@@ -844,9 +857,17 @@ def discover_bands(
                 photflam=_float("PHOTFLAM"),
                 photplam=_float("PHOTPLAM"),
                 exptime=_float("EXPTIME"),
+                extname=(str(extname).strip() or None) if extname else None,
+                extver=header.get("EXTVER", 1),
             )
         )
-    return bands
+    shared = Counter(b.extname.upper() for b in bands if b.extname)
+    return [
+        replace(b, extname_shared=True)
+        if b.extname and shared[b.extname.upper()] > 1
+        else b
+        for b in bands
+    ]
 
 
 def _slice_leading(
@@ -1247,34 +1268,14 @@ class FitsImageDataset(FitsTensorDataset):
         if not chosen:
             raise ValueError(f"no image bands found in {files[0]!r}")
 
-        # The HDU selector of each band: its EXTNAME when that names it
-        # alone, else its index (no EXTNAME, the name is a FILTER/BAND
-        # label or ``HDU<n>``; or several EXTVERs share the EXTNAME).
-        import torchfits
-
-        first = resolve_local_path(str(files[0]))
-        headers = {i.index: torchfits.read_header(first, i.index) for i in infos}
-        extnames = [
-            str(headers[i.index].get("EXTNAME") or "").strip().upper() for i in infos
-        ]
-
-        def _selector(info: BandInfo) -> HduRef:
-            extname = str(headers[info.index].get("EXTNAME") or "").strip()
-            if extname and extnames.count(extname.upper()) == 1:
-                return info.name
-            return info.index
-
-        def _extver(info: BandInfo) -> Any:
-            return headers[info.index].get("EXTVER", 1)
-
         def _companion(
             band: BandInfo, suffixes: Sequence[str]
         ) -> tuple[HduRef, str] | None:
             for suffix in suffixes:
                 hits = [i for i in infos if i.name == f"{band.name}{suffix}"]
                 if hits:
-                    same = [i for i in hits if _extver(i) == _extver(band)]
-                    return _selector((same or hits)[0]), suffix
+                    same = [i for i in hits if i.extver == band.extver]
+                    return (same or hits)[0].selector, suffix
             return None
 
         ivar_hits = [
@@ -1283,7 +1284,7 @@ class FitsImageDataset(FitsTensorDataset):
         mask_hits = [
             hit for hit in (_companion(b, mask_suffixes) for b in chosen) if hit
         ]
-        selected = [_selector(b) for b in chosen]
+        selected = [b.selector for b in chosen]
         attach_ivar = len(ivar_hits) == len(selected)
         attach_mask = len(mask_hits) == len(selected)
 

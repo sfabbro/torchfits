@@ -242,7 +242,9 @@ automatically attaches matching `G_IVAR` / `G_DQ` companions when *every*
 selected band has one. A `*_DQ` companion is a bitfield, so `from_bands`
 decodes it into a boolean validity mask by default (`mask_is_dq=False` to
 override, `bad_bits=` to name the fatal bits); mixing `*_DQ` and `*_MASK`
-companions across bands is rejected as ambiguous. Zeropoints come from
+companions across bands is rejected as ambiguous. Each band is read from
+`BandInfo.selector`: its `EXTNAME` when that names it alone, else its HDU index
+(companions are matched on `BandInfo.extver`). Zeropoints come from
 `PHOTZEROPOINT`, `PHOTZP`,
 `ZP`, `MAGZERO`, `MAGZP`, `ABMAGZERO` or `ZEROPOINT` (first present wins;
 `ZP` and friends are read as HIERARCH where needed):
