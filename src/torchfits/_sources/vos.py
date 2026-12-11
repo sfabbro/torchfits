@@ -120,6 +120,8 @@ class VosSource(Source):
             size = int(length) if length is not None else None
         except (TypeError, ValueError):
             size = None
+        if size is not None and size < 0:
+            size = None  # "-1": the service does not know it; not a size
         tag = props.get("MD5") or props.get("date")
         return SourceVersion(size, str(tag) if tag else None)
 

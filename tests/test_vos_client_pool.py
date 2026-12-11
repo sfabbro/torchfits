@@ -139,6 +139,20 @@ def test_a_short_range_body_raises(fake_vos, monkeypatch):
     assert requested == ["bytes=100-109"]
     size["length"] = "102"  # the object ends after those two bytes
     assert source.read_range(100, 10) == b"AA"
+def test_a_negative_node_length_is_no_size(fake_vos, monkeypatch):
+    """stat() of a node whose length is '-1' returned
+    SourceVersion(size=-1, tag='abc')."""
+
+    class Node:
+        props = {"length": "-1", "MD5": "abc"}
+
+    class StatClient:
+        def get_node(self, uri, force=False):
+            return Node()
+
+    monkeypatch.setattr(fake_vos, "Client", StatClient)
+    version = vos_source.VosSource("vos:alice/a.fits").stat()
+    assert (version.size, version.tag) == (None, "abc")
 
 
 def test_a_client_whose_transfer_failed_is_dropped(fake_vos, tmp_path, monkeypatch):
