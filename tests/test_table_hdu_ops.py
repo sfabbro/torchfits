@@ -252,3 +252,13 @@ def test_filter_compares_what_table_read_compares(tmp_path):
     )
     assert got["ID"] == want["ID"] == [2, 3]
     assert got["Z"] == want["Z"]
+def test_head_and_filter_then_drop_every_column_keep_the_row_count(path):
+    hdu = TableHDU.from_fits(path, 1).select(["ID"])
+    columns = ["ID"]
+    head = hdu.head(2)
+    assert head["ID"].tolist() == [0, 1]
+    # The copied header kept NAXIS2 = 5, which a columnless table reads.
+    assert head.drop_columns(columns).num_rows == 2
+    kept = hdu.filter("ID > 3")
+    assert kept["ID"].tolist() == [4]
+    assert kept.drop_columns(columns).num_rows == 1

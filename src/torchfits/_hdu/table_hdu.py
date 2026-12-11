@@ -166,14 +166,19 @@ class TableHDU:
         self._source_hdu = source_hdu
         self.header = header or Header()
 
-    def _derived_header(self) -> Header:
+    def _derived_header(self, num_rows: Optional[int] = None) -> Header:
         """Independent copy of this table's header for derived TableHDUs.
 
         select/filter/head/add_column/drop_columns/rename_column/append_rows
         hand their result a *copy* so mutating the derived table's header
         (e.g. setkey-style edits) never corrupts the source table's header.
+        ``num_rows`` (head/filter) rewrites a copied ``NAXIS2``: a later
+        drop of every column reads the row count from it.
         """
-        return Header(self.header)
+        header = Header(self.header)
+        if num_rows is not None and "NAXIS2" in header:
+            header["NAXIS2"] = int(num_rows)
+        return header
 
     def _get_string_columns(self, header: Optional[Header]) -> set[str]:
         if not header:
@@ -450,7 +455,7 @@ class TableHDU:
 
         return TableHDU(
             filtered,
-            header=self._derived_header(),
+            header=self._derived_header(int(mask.sum())),
             source_path=self._source_path,
             source_hdu=self._source_hdu,
         )
@@ -473,7 +478,7 @@ class TableHDU:
                     new_dict[k] = v[:keep]
                 else:
                     new_dict[k] = v
-            return TableHDU(new_dict, header=self._derived_header())
+            return TableHDU(new_dict, header=self._derived_header(keep))
         # A zero-column table has no column data to slice, but its row count
         # still comes from the header's NAXIS2 (see num_rows), so the only way
         # to honour head() is to narrow the derived header. Returning self
