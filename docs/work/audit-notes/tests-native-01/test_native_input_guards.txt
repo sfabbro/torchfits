@@ -1,0 +1,5 @@
+sha256: 87e0dd202ea1dcb60f934ae73be4a6e92392ce3d4feb4af953093270def46a56
+first: """The native module must reject or handle inputs the Python layer normally guards.
+last:     assert out["W"].tolist() == w[1:].tolist()
+
+found: none

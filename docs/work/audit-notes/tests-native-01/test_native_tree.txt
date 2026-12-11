@@ -1,0 +1,5 @@
+sha256: 4d44511705803b80f827ca985169c463f6e2590600f5b29d2b16080bf8c304ff
+first: """Contracts that read the torchfits source tree.
+last:     assert offenders == []
+
+found: none

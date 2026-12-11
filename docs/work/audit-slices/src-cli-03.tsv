@@ -1,0 +1,8 @@
+path	evidence
+src/torchfits/cli/cmds_setkey.py	docs/work/audit-notes/src-cli-03/cmds_setkey.txt
+src/torchfits/cli/cmds_stats.py	docs/work/audit-notes/src-cli-03/cmds_stats.txt
+src/torchfits/cli/cmds_table.py	docs/work/audit-notes/src-cli-03/cmds_table.txt
+src/torchfits/cli/cmds_transform.py	docs/work/audit-notes/src-cli-03/cmds_transform.txt
+src/torchfits/cli/cmds_verify.py	docs/work/audit-notes/src-cli-03/cmds_verify.txt
+src/torchfits/cli/common.py	docs/work/audit-notes/src-cli-03/common.txt
+src/torchfits/cli/main.py	docs/work/audit-notes/src-cli-03/main.txt

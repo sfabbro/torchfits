@@ -268,6 +268,22 @@ A card with a column-1 space, `' BSCALE = 99.0'`, before a real `BSCALE=2.0`, ma
 
 These test slices were read and have no locked-in wrong number: `tests-table-01`, `tests-table-03`, `tests-hdu-01`, `tests-header-01`, `tests-image-01`, `tests-write-01`, `tests-compress-01`, and `tests-transforms-01`. The transform tests do not expect the float32 stretch overflow.
 
+## 27. The integer image oracle drops BLANK
+
+`tests/test_fuzz_images.py` accepts `stored + BZERO` when `BSCALE` is 1. A stored int16 `5` with `BZERO 32768` and `BLANK 5` reads back as uint16 `32773`, and the oracle accepts that sum. Astropy reads that pixel as NaN. The same file with `BZERO 0` is NaN in torchfits too. The int32 case (`BZERO 2**31`) accepts `2147483653`. The int64 case (`BZERO 2**63`) accepts `9223372036854775813`. `BSCALE 2` stays on the float path and keeps the NaN. Apply `BLANK` before the unsigned offset, and change the oracle so a stored pixel equal to `BLANK` is not a count.
+
+## 28. The stub test accepts a pair for a triple
+
+`read_header_dict` of a 3×4 float image returns eight `(keyword, value, comment)` triples of strings. The first is `('SIMPLE', 'T', 'file does conform to FITS standard')`. `test_declared_return_types_are_accurate` still accepts the declared `list[tuple[str, Any]]`, which is a pair, because the predicate only checks that each item is a tuple. Declare `list[tuple[str, str, str]]` and check that each card has three strings.
+
+## 29. stats and AffineTransform drop a blank and a low bit
+
+`stats` on `BITPIX 16`, `BZERO 32768`, `BLANK 0`, stored `[-32768, -32767, 0, 32767]`, prints `nbad 0`, dtype uint16, and mean `24576.0`. The stored `0` is undefined and is counted as pixel `32768`. The uint32 case (`BZERO 2147483648`, `BLANK 0`) prints mean `1610612736.0` and counts stored `0` as `2147483648`. The int8 case (`BZERO -128`, `BLANK 0`, stored `[0, 127, 128, 255]`) prints `nbad 0` and min `-128`. Count the blank pixel as bad and leave it out of the mean.
+
+`AffineTransform scale=1 offset=0` on int32 `[[16777217, -16777217], [3, -3]]` writes float32 `[[16777216, -16777216], [3, -3]]`. Do the identity scale in a dtype that holds those integers. The same transform on the uint16 blank image writes `[0, 1, 32768, 65535]` and the output header has neither `BLANK` nor `BZERO`. Keep the blank pixel undefined.
+
+`cmds_setkey.py`, `cmds_table.py`, `cmds_verify.py`, `common.py`, and `main.py` had no defect.
+
 ## What this list does not cover
 
-CLI slice 03, `src/torchfits/_sources`, the remaining test slices, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.
+`src/torchfits/_sources`, the remaining test slices, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.

@@ -1,0 +1,5 @@
+sha256: 6d8a83d89188b6209db688f522b4f7923629469053a2963147fcbc770af4bbab
+first: """Handle-level calls must keep the HDU cursor honest and never touch a freed fitsfile.
+last:     del reader
+
+found: none

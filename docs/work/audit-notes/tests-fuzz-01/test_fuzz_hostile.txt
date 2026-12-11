@@ -1,0 +1,6 @@
+sha256: ccb18b2bdb3227013afcccf97d5d6340fde20fa74d8da5b6e753a1bb17069557
+first: """Hostile-input fuzzing of every read path.
+last:     assert len(out.records) == len(paths) * len(fuzz._ops(paths[0]))
+
+found: none
+

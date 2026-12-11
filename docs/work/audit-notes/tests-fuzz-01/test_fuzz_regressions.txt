@@ -1,0 +1,6 @@
+sha256: f509c21da441aca78bd7e4e35bdc1d87d73c879b7cc5209f61b1900a451562d1
+first: """Replay every input the fuzzers ever crashed or hung on.
+last:     assert any(r["i"] == 1 for r in out.records)
+
+found: none
+

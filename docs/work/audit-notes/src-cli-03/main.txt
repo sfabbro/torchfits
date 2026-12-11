@@ -1,0 +1,5 @@
+sha256: bdc36c20c912b6c6ae56600d7f1abeb8b02aa319278cee0a0dd60f5b3dfe4cf9
+first: """``torchfits`` argparse dispatch."""
+last:     raise SystemExit(main())
+
+found: none

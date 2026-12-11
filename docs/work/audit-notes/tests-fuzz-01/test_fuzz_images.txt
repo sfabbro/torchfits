@@ -1,0 +1,6 @@
+sha256: ffa86bd2c655f2309039fc2d6a9cb33685aea1e2f5d9199843ab7b0fa4ee6756
+first: """Seeded differential fuzzing of the image read/write paths.
+last:         raise
+
+found: An int16 pixel stored as 5 with BSCALE 1, BZERO 32768 and BLANK 5 reads back as uint16 32773, and the integer oracle accepts that sum; astropy and a BZERO 0 read are NaN there, and the same oracle accepts the int32 and int64 unsigned cases (2147483653 and 9223372036854775813).
+

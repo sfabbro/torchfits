@@ -1,0 +1,5 @@
+sha256: 5043403eb472be58d2fa5aad271247757f32469d2d1d493c60eabda1ce468ac4
+first: """Native, torch-free, windowed ``where=`` filtering.
+last:     assert proc.stdout.strip() == "False"
+
+found: none

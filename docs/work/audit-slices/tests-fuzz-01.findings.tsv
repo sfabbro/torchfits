@@ -1,0 +1,2 @@
+path	line	class	evidence
+tests/test_fuzz_images.py	137	PROVEN	docs/work/audit-notes/tests-fuzz-01/proof.txt
