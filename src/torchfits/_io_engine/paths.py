@@ -11,12 +11,14 @@ from torchfits._errors import UnsupportedURLSchemeError
 __all__ = [
     "cfitsio_base_path",
     "coerce_fits_path",
+    "file_url_local_path",
     "guard_fits_path",
     "guard_write_path",
     "has_bz2_support",
     "has_curl_support",
     "has_cfitsio_filter",
     "is_cfitsio_network_url",
+    "is_file_url",
 ]
 
 # Every CFITSIO driver that dials a remote host (cfileio.c fits_init_cfitsio):
@@ -198,6 +200,33 @@ def require_curl_support(path: str) -> None:
             "the file first, use an http:// URL, or install a build with "
             "libcurl."
         )
+
+
+def is_file_url(path: Any) -> bool:
+    """True for a ``file://`` URL (any letter case)."""
+    return isinstance(path, str) and path[:7].lower() == "file://"
+
+
+def file_url_local_path(url: str) -> str:
+    """The local path a ``file:`` URL names (RFC 8089).
+
+    ``file:///abs``, ``file://localhost/abs`` and ``file:/abs`` all name
+    ``/abs``, in any letter case of the scheme. A URL that names another
+    host is not a local file and raises ``ValueError``; anything that is not
+    a ``file:`` URL is returned unchanged.
+    """
+    if url[:5].lower() != "file:" or url[5:6] != "/":
+        return url
+    rest = url[5:]
+    if not rest.startswith("//"):
+        return rest
+    host, slash, tail = rest[2:].partition("/")
+    if host and host.lower() != "localhost":
+        raise ValueError(
+            f"{url}: a file URL for host {host!r} does not name a local file; "
+            "use file:///path or file://localhost/path"
+        )
+    return slash + tail
 
 
 def coerce_fits_path(path: Any) -> Any:

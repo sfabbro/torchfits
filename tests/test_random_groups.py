@@ -126,6 +126,16 @@ def test_read_returns_random_groups(uvfits):
     assert got.header["OBJECT"] == "SYNTH"
 
 
+def test_file_url_reads_random_groups(uvfits):
+    # read() and HDUList.fromfile() checked the URL itself on disk and raised
+    # FileNotFoundError / FITSFileNotFoundError for a file that exists.
+    url = "file://" + uvfits
+    got = torchfits.read(url, hdu=0)
+    assert isinstance(got, RandomGroups)
+    np.testing.assert_array_equal(got.data.numpy(), UV_DATA)
+    assert len(torchfits.HDUList.fromfile(url)) == 2
+
+
 def test_autodetect_header_and_metadata(uvfits):
     assert isinstance(torchfits.read(uvfits), RandomGroups)
     got, header = torchfits.read(uvfits, hdu=0, return_header=True)

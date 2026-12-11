@@ -21,7 +21,9 @@ def _grouping(path, rows, **kwargs):
         "MEMBER_NAME": np.array([r[1] for r in rows], dtype="S16"),
         "MEMBER_VERSION": np.array([r[2] for r in rows], dtype=np.int32),
         "MEMBER_POSITION": np.array([r[3] for r in rows], dtype=np.int32),
-        "MEMBER_LOCATION": np.array([r[4] for r in rows], dtype="S64"),
+        "MEMBER_LOCATION": np.array(
+            [r[4] for r in rows], dtype=f"S{max(64, *(len(r[4]) for r in rows))}"
+        ),
         "MEMBER_URI_TYPE": np.array([r[5] for r in rows], dtype="S3"),
     }
     with torchfits.table.writer(
@@ -111,3 +113,46 @@ def test_unknown_uri_type_is_refused(tmp_path):
     _grouping(path, [("IMAGE", "X", 1, 0, "x.fits", "ARK")])
     with pytest.raises(ValueError, match="only 'URL' locations"):
         torchfits.table.group_members(str(path))
+
+
+@pytest.mark.parametrize("spelling", ["file:{}", "file://{}", "file://localhost{}"])
+def test_file_url_locations_name_the_absolute_path(tmp_path, spelling):
+    # file:/abs was joined onto the grouping file's directory and could not
+    # be opened; file:///abs read as 9.0.
+    flat = tmp_path / "flat.fits"
+    torchfits.write(
+        str(flat),
+        torchfits.HDUList(
+            [
+                torchfits.TensorHDU(header=torchfits.Header({})),
+                _image(9.0, EXTNAME="FLAT"),
+            ]
+        ),
+    )
+    group = tmp_path / "obs" / "g.fits"
+    group.parent.mkdir()
+    torchfits.write(str(group), torchfits.HDUList([_image(0.0)]))
+    location = spelling.format(flat)
+    _grouping(group, [("IMAGE", "FLAT", 0, 0, location, "URL")])
+    (member,) = torchfits.table.group_members(str(group))
+    assert (member.path, member.hdu) == (str(flat), 1)
+    assert torchfits.read(member.path, hdu=member.hdu).flatten()[0] == 9.0
+
+
+def test_file_url_for_another_host_is_not_a_local_file(tmp_path):
+    # file://not-a-host/abs ignored the host and read the local decoy (42.0).
+    decoy = tmp_path / "decoy.fits"
+    torchfits.write(
+        str(decoy),
+        torchfits.HDUList(
+            [
+                torchfits.TensorHDU(header=torchfits.Header({})),
+                _image(42.0, EXTNAME="D"),
+            ]
+        ),
+    )
+    group = tmp_path / "g.fits"
+    torchfits.write(str(group), torchfits.HDUList([_image(0.0)]))
+    _grouping(group, [("IMAGE", "D", 0, 0, f"file://not-a-host{decoy}", "URL")])
+    with pytest.raises(ValueError, match="not-a-host"):
+        torchfits.table.group_members(str(group))

@@ -340,6 +340,17 @@ def test_stage_a_directory_stages_every_file_under_it(tmp_path, caches):
         assert Path(staged.mapping[str(src)]).read_bytes() == src.read_bytes()
 
 
+@pytest.mark.parametrize("scheme", ["file://", "file://localhost", "FILE://"])
+def test_stage_a_file_url_directory_stages_the_files_in_it(tmp_path, caches, scheme):
+    # file://localhost/<dir> raised FileNotFoundError for a path ending in
+    # localhost/<dir>, and FILE://<dir> raised IsADirectoryError.
+    project = tmp_path / "dir"
+    (source,) = _write_images(project, 1)
+    staged = torchfits.stage(scheme + str(project), to=tmp_path / "nvme")
+    assert list(staged.mapping) == [str(source)]
+    assert Path(staged.mapping[str(source)]).read_bytes() == source.read_bytes()
+
+
 def test_stage_reuses_keep_alive_connections_for_many_small_files(
     tmp_path, caches, monkeypatch
 ):

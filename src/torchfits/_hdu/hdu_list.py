@@ -12,8 +12,10 @@ from typing import TYPE_CHECKING, Any, List, Optional, Type, Union, cast
 
 from torchfits._io_engine.paths import (
     cfitsio_base_path,
+    file_url_local_path,
     guard_fits_path,
     is_cfitsio_network_url,
+    is_file_url,
 )
 
 from .._errors import FITSFileNotFoundError, HDUNotFoundError
@@ -126,6 +128,8 @@ class HDUList:
             )
 
         guard_fits_path(path)
+        if is_file_url(path):
+            path = file_url_local_path(path)
         # Network URLs are opened by CFITSIO; only local paths need exists().
         if (
             mode == "r"

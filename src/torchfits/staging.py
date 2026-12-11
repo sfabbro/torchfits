@@ -122,12 +122,14 @@ def _files_under(directory: str, sizes: dict[str, int]) -> list[str]:
 def _expand_directories(items: list[str], sizes: dict[str, int]) -> list[str]:
     """A filesystem directory stands for every regular file under it;
     *sizes* receives the size of each file found or named."""
+    from torchfits._io_engine.paths import file_url_local_path
     from torchfits._sources import is_fetchable_url
 
     out: list[str] = []
     for item in items:
         if not is_fetchable_url(item):
-            path = os.path.expanduser(item.removeprefix("file://"))
+            # file:///dir, file://localhost/dir and FILE:///dir name /dir.
+            path = os.path.expanduser(file_url_local_path(item))
             try:
                 st = os.stat(path)
             except OSError:
