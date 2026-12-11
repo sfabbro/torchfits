@@ -38,3 +38,22 @@ def test_bit_column_roundtrip(tmp_path, tform, values):
     # The mmap path decodes raw bytes and must agree.
     via_mmap = torchfits._C.read_fits_table_rows(str(path), 1, ["F"], 1, -1, True)["F"]
     assert via_mmap.numpy().reshape(expected.shape).tolist() == expected.tolist()
+
+
+@pytest.mark.parametrize("cards", [{"TNULL1": 0}, {"TSCAL1": 1.0, "TNULL1": 0}])
+def test_bit_column_ignores_tnull(tmp_path, cards):
+    # TNULL is for integer columns. On byte 0xAC it NaN'd the zero bits:
+    # eight True values from the native reader (with TSCAL), nulls in Arrow.
+    path = str(tmp_path / "bits.fits")
+    bits = [True, False, True, False, True, True, False, False]  # 0xAC
+    write_table(
+        path,
+        {"F": np.array([bits], dtype=bool)},
+        schema={"F": {"format": "8X"}},
+        overwrite=True,
+    )
+    torchfits.update_header(path, cards, hdu=1)
+    torchfits.clear_all_caches()
+    assert torchfits.read(path, hdu=1)["F"].tolist() == [bits]
+    assert torchfits.table.read(path).column("F").to_pylist() == [bits]
+    assert torchfits.table.read_torch(path)["F"].tolist() == [bits]

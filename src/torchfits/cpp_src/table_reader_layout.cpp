@@ -546,7 +546,9 @@ void TableReader::ensure_column_scale(int col_idx) {
     long long tnull_val = 0;
     int tnull_status = 0;
     fits_read_key(fptr_, TLONGLONG, scale_key, &tnull_val, nullptr, &tnull_status);
-    if (tnull_status == 0) {
+    // TNULLn applies to integer columns (B/I/J/K); a bit column has no
+    // undefined value, so a TNULL there must not turn bits into NaN (true).
+    if (tnull_status == 0 && col.type != FITSColumnType::BIT) {
         col.has_tnull = true;
         col.tnull = tnull_val;
     }

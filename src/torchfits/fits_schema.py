@@ -454,7 +454,8 @@ def decoded_tnull(tnull: Any, tform: Any, tscal: Any, tzero: Any) -> Any:
     ``TZEROn`` (FITS standard, CFITSIO). Unscaled columns decode to the stored
     value; unsigned-convention columns decode to ``raw + TZERO``; other scaled
     columns decode a TNULL cell to NaN, so the sentinel is NaN. A non-integer
-    TNULL (ASCII-table null strings) is returned unchanged.
+    TNULL (ASCII-table null strings) is returned unchanged. A bit (``X``)
+    column has no undefined value, so its TNULL is ignored (None).
 
     torchfits 1.3.1 wrote an unsigned-convention TNULL as the decoded value
     (``TNULL1 = 65535`` on ``I`` / ``TZERO = 32768``). Such a TNULL lies
@@ -464,6 +465,9 @@ def decoded_tnull(tnull: Any, tform: Any, tscal: Any, tzero: Any) -> Any:
     """
     if tnull is None:
         return None
+    code = parse_tform(str(tform or "")).code or ""
+    if code == "X":
+        return None  # bit columns have no undefined value
     try:
         raw = int(str(tnull).strip())
     except (TypeError, ValueError):
@@ -472,7 +476,6 @@ def decoded_tnull(tnull: Any, tform: Any, tscal: Any, tzero: Any) -> Any:
     zero = float(tzero) if tzero not in (None, "") else 0.0
     if scal == 1.0 and zero == 0.0:
         return raw
-    code = parse_tform(str(tform or "")).code or ""
     offset = _UNSIGNED_TZERO.get(code)
     if scal == 1.0 and offset is not None and zero == float(offset):
         lo, hi = _STORED_INT_RANGE[code]
