@@ -1,0 +1,5 @@
+sha256: 25a65483252196e1bbc53141ca92d9ee99735d1cc0cc6ff8d60b2ac3972a5ce0
+first: """Tiny DESI-shaped multi-arm spectrum Dataset demo (synthetic MEF).
+last:     main()
+
+found: none

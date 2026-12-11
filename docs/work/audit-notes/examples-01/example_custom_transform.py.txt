@@ -1,0 +1,5 @@
+sha256: 29b617ff955a5c815c1295bace230db5483a58e436948171247e04821a26f8e0
+first: """Example: write a custom reversible ``FITSTransform`` and compose it.
+last:     raise SystemExit(main())
+
+found: none

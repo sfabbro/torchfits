@@ -1,0 +1,5 @@
+sha256: d52e8b1f2b77cc75711fd8c763e50b6607c2c819024ea21feeba9ec45eb16498
+first: """Example: inspect a multi-extension FITS header (astropy FITS-Header tutorial file).
+last:     raise SystemExit(main())
+
+found: none

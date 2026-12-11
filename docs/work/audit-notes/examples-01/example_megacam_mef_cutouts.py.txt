@@ -1,0 +1,5 @@
+sha256: 5e555aeb179e977a31408b9da7267ddbafaa80855d93bfd950b85bbd1172e952
+first: """Example: cutouts from a real multi-extension CFHT MegaCam exposure.
+last:     raise SystemExit(main())
+
+found: none

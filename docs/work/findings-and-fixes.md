@@ -308,4 +308,4 @@ After `VOSPACE_CERTFILE` changes from `old-cert` to `new-cert`, `_client()` must
 
 ## What this list does not cover
 
-The remaining test slices, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.
+`examples-01` was read and has no defect. The scripts that check a number exited 0. The remaining test slices, the docs, `examples-02`, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.

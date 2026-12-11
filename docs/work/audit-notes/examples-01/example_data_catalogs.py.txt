@@ -1,0 +1,5 @@
+sha256: f98b55390dcdcb1edb080220a827d1eb164e7a90086d8d7bfde832339d7f0e31
+first: """Example: torchfits.data table and cutout datasets."""
+last:     main()
+
+found: none

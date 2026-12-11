@@ -1,0 +1,5 @@
+sha256: 3de0b66e615ab1dfaf6cb390a64561dedb5974a8c7396380415f766e6f440c42
+first: """Example: ``make_loader`` vs a plain ``torch.utils.data.DataLoader``.
+last:     raise SystemExit(main())
+
+found: none

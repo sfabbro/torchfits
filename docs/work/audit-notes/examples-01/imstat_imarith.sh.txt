@@ -1,0 +1,5 @@
+sha256: 65649a317cfab09c533f768d7fad3b75cdbdbfc04295a9147ac1f6618189ded8
+first: #!/usr/bin/env bash
+last: echo "CLI recipes OK → $OUT"
+
+found: none

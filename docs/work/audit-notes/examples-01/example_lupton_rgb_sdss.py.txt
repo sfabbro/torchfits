@@ -1,0 +1,5 @@
+sha256: 5c2763c461000aff92040d1d1546e025d085f63f68ded41e2e5891b0a41497b1
+first: """Example: Lupton+ (2004) asinh RGB from reprojected SDSS g/r/i cutouts.
+last:     raise SystemExit(main())
+
+found: none

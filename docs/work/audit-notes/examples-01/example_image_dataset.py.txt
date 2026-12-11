@@ -1,0 +1,5 @@
+sha256: ee2055305558436f33cd887e3c08b57999ba39d73841078c8b39639466152764
+first: """Example: FitsImageDataset + make_loader.
+last:     main()
+
+found: none
