@@ -82,6 +82,15 @@ def _parse_cat(path: Path) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     return x, y, mag
 
 
+def _center_pixel(coord: float) -> int:
+    """The 0-based pixel that contains a 0-based coordinate.
+
+    Pixel ``k`` spans ``[k - 0.5, k + 0.5)``, so ``50.6`` (SExtractor
+    ``X_IMAGE`` 51.6) is pixel 51; ``int`` would truncate it to 50.
+    """
+    return math.floor(coord + 0.5)
+
+
 def _select_boxes(
     x: torch.Tensor,
     y: torch.Tensor,
@@ -124,7 +133,10 @@ def _select_boxes(
     half = size // 2
     return [
         (cx - half, cy - half, cx - half + size, cy - half + size)
-        for cx, cy in ((int(x[i]), int(y[i])) for i in chosen.tolist())
+        for cx, cy in (
+            (_center_pixel(float(x[i])), _center_pixel(float(y[i])))
+            for i in chosen.tolist()
+        )
     ]
 
 
