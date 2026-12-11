@@ -1,0 +1,5 @@
+sha256: 22c5f573d70abc2a12528416e5b4e52396145a005fa0fa829f5b358e8a13f1f0
+first: """``read_keys`` returns the same typed values as ``read_header``.
+last:         torchfits.read_keys(header_file, [key])
+
+found: none

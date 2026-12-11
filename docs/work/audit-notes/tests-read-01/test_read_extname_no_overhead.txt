@@ -1,0 +1,5 @@
+sha256: 99929fe646a7990a2dcd5f2c97c8119fc16c106b77197bfb4859650b372436e9
+first: """read_extname on an HDU without EXTNAME must not take the error path.
+last:         torchfits.read_extname(str(tmp_path / "missing.fits"), 0)
+
+found: none

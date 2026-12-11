@@ -1,0 +1,5 @@
+sha256: 234649682a9de5232e0c501bc857bc782e6301e4547d1e55216107084c03229c
+first: """Read-path regressions: cache identity, explicit mode, HDU lists, EXTNAME scan.
+last:     assert torch.equal(torchfits.read(str(out)), image[0:2, 0:3])
+
+found: none

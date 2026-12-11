@@ -1,0 +1,5 @@
+sha256: 6e57de4e100d7750b1e4424babd2ceda276fa52324bdc46f9d49a85c7f858dd2
+first: """Read-policy unit tests."""
+last:         list(torchfits.table.scan(path, hdu=1, backend={"a": 1}))
+
+found: none

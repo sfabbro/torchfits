@@ -1,0 +1,5 @@
+sha256: 0f0d604ddaafa3de5e782173da6ba525f22b93786bc092d71cc874c2ec24b949
+first: """A list of HDUs reads as one open and returns what one-HDU reads return.
+last:     _same(torchfits.read(path, hdu=[1, 1]), primary_and_image)
+
+found: none
