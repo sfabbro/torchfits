@@ -166,7 +166,9 @@ def _transform_one(
         if not isinstance(tensor, torch.Tensor):
             raise IoError(f"{input_path}:{hdu} read_tensor did not return a tensor")
         if not tensor.is_floating_point():
-            tensor = tensor.float()
+            # float32 holds every 8- and 16-bit integer, not int32 16777217.
+            wide = tensor.element_size() > 2
+            tensor = tensor.to(torch.float64 if wide else torch.float32)
         header = torchfits.read_header(input_path, hdu)
         result = transform(tensor)
         if not isinstance(result, torch.Tensor):
