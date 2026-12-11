@@ -351,6 +351,8 @@ def _verify_one(path: Path) -> str | None:
         if store.looks_like_fits_payload(path):
             store.verify_fits_payload(path, framed=True)
             store.check_datasums(path)
+        elif path.suffix.lower() in (".fits", ".fit", ".fts"):
+            return "not a FITS file (no 'SIMPLE  =' header)"
     except FitsStructureError as exc:
         return f"incomplete: {exc}"
     except OSError as exc:

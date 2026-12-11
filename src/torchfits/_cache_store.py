@@ -743,12 +743,27 @@ def check_datasums(path: Path) -> str:
     """``"ok"`` / ``"absent"`` / ``"not-fits"``; raise IntegrityError on mismatch.
 
     Every HDU whose header carries a non-blank ``DATASUM`` has its data unit
-    (with its fill to the 2880-byte record) summed and compared.
+    (with its fill to the 2880-byte record) summed and compared. A gzip or
+    bzip2 body is decompressed first; one that holds no FITS raises
+    :class:`FitsStructureError`.
     """
     with open(path, "rb") as handle:
-        if not handle.read(9).startswith(b"SIMPLE  ="):
-            return "not-fits"
-        return _check_datasums_handle(handle, os.fstat(handle.fileno()).st_size)
+        head = handle.read(9)
+        if head.startswith(b"SIMPLE  ="):
+            return _check_datasums_handle(handle, os.fstat(handle.fileno()).st_size)
+    if not head.startswith((b"\x1f\x8b", b"BZh")):
+        return "not-fits"
+    opener: Any = gzip.open if head.startswith(b"\x1f\x8b") else bz2.open
+    try:
+        with opener(path, "rb") as stream:
+            if not stream.read(9).startswith(b"SIMPLE  ="):
+                raise _FitsStructureError("decompressed body is not a FITS file")
+            # Unknown decompressed size: the walk stops at the last HDU.
+            return _check_datasums_handle(stream, 1 << 62)
+    except (EOFError, zlib.error) as exc:
+        raise _FitsStructureError(
+            f"compressed stream is incomplete or corrupt ({exc})"
+        ) from exc
 
 
 def _check_datasums_handle(handle: Any, size: int) -> str:
