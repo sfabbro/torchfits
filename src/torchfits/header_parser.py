@@ -501,8 +501,11 @@ def _split_longstr(field: str) -> tuple[str, bool]:
 
 
 def _complex_part(text: str) -> float:
-    """One part of a complex pair; a Fortran D exponent (``-2.5D-1``) is an E."""
-    return float(text.replace("D", "E").replace("d", "e"))
+    """One part of a complex pair, a FITS number (``-2.5D-1`` included)."""
+    number = _parse_fits_number(text)
+    if number is None:
+        raise ValueError(f"not a FITS number: {text!r}")
+    return float(number)
 
 
 def fast_parse_header(header_string: str) -> Dict[str, Any]:
