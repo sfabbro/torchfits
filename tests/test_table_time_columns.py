@@ -65,6 +65,17 @@ def test_relative_tt_times_use_the_split_reference_and_timezero(tmp_path):
     assert table.schema.field("PHA").type == pa.int32()  # untouched
 
 
+def test_timeoffs_is_added_like_timezero(tmp_path):
+    # TIMEOFFS=12.5 was ignored: TIME=0 read 2000-01-01T00:00:00.
+    path = _write(
+        tmp_path / "offs.fits",
+        {"TIME": torch.tensor([0.0], dtype=torch.float64)},
+        {"TIMESYS": "TT", "MJDREF": 51544.0, "TIMEUNIT": "s", "TIMEOFFS": 12.5},
+    )
+    table = torchfits.table.read(path, time_columns=True)
+    assert _ints(table, "TIME") == [_ns("2000-01-01T00:00:12.5")]
+
+
 def test_mjd_and_jd_columns_are_absolute_days(tmp_path):
     path = _write(
         tmp_path / "lc.fits",

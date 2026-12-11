@@ -264,9 +264,9 @@ only (no WCS); the default `None` leaves every column as stored.
 - A column named `MJD` (or `JD`) holds absolute Modified (or plain) Julian
   Dates in days. Any other time column is an offset from the reference
   time: `MJDREFI` + `MJDREFF`, else `MJDREF`, else `JDREFI` + `JDREFF`, else
-  `JDREF`, else `DATEREF`, else MJD 0, plus `TIMEZERO`, in the unit of the
-  column's `TUNITn`, else `TIMEUNIT`, else seconds (`s`, `min`, `h`, `d`,
-  `a` = 365.25 d, `cy`).
+  `JDREF`, else `DATEREF`, else MJD 0, plus `TIMEZERO` and `TIMEOFFS`, in
+  the unit of the column's `TUNITn`, else `TIMEUNIT`, else seconds (`s`,
+  `min`, `h`, `d`, `a` = 365.25 d, `cy`).
 - The time scale is the column's `TCTYPn` when it names one, else
   `TIMESYS` (default `UTC`). Arrow timestamps carry no time scale, so:
   `UTC` (and `GMT`) becomes a `tz="UTC"` timestamp, and offsets from a UTC

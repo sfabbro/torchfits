@@ -15,13 +15,13 @@ Metadata interpretation only: a numeric column is mapped to an Arrow
   standard's default).
 - The unit: the column's ``TUNITn``, else ``TIMEUNIT``, else seconds
   (``s``, ``min``, ``h``, ``d``, ``a`` = 365.25 d, ``cy`` = 36525 d).
-- ``TIMEZERO`` is added to relative times, in that unit.
+- ``TIMEZERO`` and ``TIMEOFFS`` are added to relative times, in that unit.
 
 A column named ``MJD`` (or ``JD``) holds absolute Modified (or plain) Julian
-Dates in days and ignores the reference and ``TIMEZERO``; any other time
-column is relative to the reference. ``time_columns=True`` converts the
-columns named ``TIME``, ``MJD`` or ``JD`` and those whose ``TCTYPn`` is a
-time scale or ``TIME``. Like astropy's FITS time reader, offsets are added to
+Dates in days and ignores the reference, ``TIMEZERO`` and ``TIMEOFFS``; any
+other time column is relative to the reference. ``time_columns=True``
+converts the columns named ``TIME``, ``MJD`` or ``JD`` and those whose
+``TCTYPn`` is a time scale or ``TIME``. Like astropy's FITS time reader, offsets are added to
 the reference with 86400-second days: for ``UTC`` a leap second between the
 reference and the value is not counted (POSIX time).
 """
@@ -328,7 +328,9 @@ def _convert_column(
     else:
         unit_ns = _unit_ns(tunit or _text(header.get("TIMEUNIT")), name)
         ref_days, ref_frac, ref_key = _reference_mjd(header)
-        shifted = clean + (_number(header, "TIMEZERO") or 0.0)
+        shifted = clean + (
+            (_number(header, "TIMEZERO") or 0.0) + (_number(header, "TIMEOFFS") or 0.0)
+        )
         days = np.floor(shifted)  # whole units, not days, in this branch
         frac = shifted - days
         base_days = ref_days
