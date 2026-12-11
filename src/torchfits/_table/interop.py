@@ -514,24 +514,33 @@ def to_pandas(
     # stream=True is checked first: a Table/RecordBatch has `.to_pandas` too, and
     # taking that shortcut would return one DataFrame instead of the documented
     # iterator of per-batch DataFrames.
+    # Converted time columns keep their scales in DataFrame.attrs, as for a
+    # path (read(..., time_columns=) returns such a table).
     if stream:
         return (
-            pa.Table.from_batches([batch]).to_pandas(**pandas_kwargs)
+            _pandas_with_time_scales(pa.Table.from_batches([batch]), pandas_kwargs)
             for batch in _as_batch_iter(data)
         )
+
+    if isinstance(data, (pa.Table, pa.RecordBatch)):
+        return _pandas_with_time_scales(data, pandas_kwargs)
 
     if hasattr(data, "to_pandas"):
         return data.to_pandas(**pandas_kwargs)
 
     frames = [
-        pa.Table.from_batches([batch]).to_pandas(**pandas_kwargs) for batch in data
+        _pandas_with_time_scales(pa.Table.from_batches([batch]), pandas_kwargs)
+        for batch in data
     ]
     if not frames:
         schema = getattr(data, "schema", None)
         if schema is not None:
             return pa.Table.from_batches([], schema=schema).to_pandas(**pandas_kwargs)
         return pd.DataFrame()
-    return pd.concat(frames, ignore_index=True)
+    out = pd.concat(frames, ignore_index=True)
+    if frames[0].attrs:
+        out.attrs = dict(frames[0].attrs)
+    return out
 
 
 def to_polars(

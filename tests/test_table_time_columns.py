@@ -238,6 +238,15 @@ def test_scan_pandas_and_polars_paths(tmp_path):
     assert str(frame["TIME"].dtype) == "datetime64[ns]"
     assert frame.attrs["fits_time_scales"] == {"TIME": "TT"}
     assert frame["TIME"].iloc[0] == pd.Timestamp("2001-01-01T00:01:04.184")
+    # An in-memory converted table keeps the scales too (attrs were {}).
+    table = torchfits.table.read(path, time_columns=True)
+    for memory in (
+        torchfits.table.to_pandas(table),
+        torchfits.table.to_pandas(table.to_batches()),
+        next(torchfits.table.to_pandas(table, stream=True)),
+    ):
+        assert memory.attrs["fits_time_scales"] == {"TIME": "TT"}
+        assert memory["TIME"].iloc[0] == frame["TIME"].iloc[0]
     pl = pytest.importorskip("polars")
     polars_frame = torchfits.table.to_polars(path, time_columns=True)
     assert polars_frame.schema["TIME"] == pl.Datetime("ns")
