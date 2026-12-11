@@ -221,13 +221,15 @@ std::vector<HeaderCard> header_cards(fitsfile* fptr) {
             char record[FLEN_CARD];
             fits_read_record(fptr, i, record, &status);
             if (status == 0 && std::strlen(record) > 8) {
-                header.emplace_back("", record + 8, "");
+                header.emplace_back("", d::sanitize_fits_string(record + 8), "");
             }
             continue;
         }
         std::string val_str = d::sanitize_fits_string(std::string(value));
         unquote_fits_string(val_str);
-        std::string com_str(comment);
+        // Sanitized like the value: a stray byte >= 0x80 is not UTF-8, and
+        // nanobind's str conversion raised UnicodeDecodeError on it.
+        std::string com_str = d::sanitize_fits_string(std::string(comment));
         if (std::string(keyname) == "HISTORY" || std::string(keyname) == "COMMENT") {
             if (val_str.empty() && !com_str.empty()) {
                 val_str = com_str;
