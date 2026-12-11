@@ -660,6 +660,27 @@ def looks_like_fits_payload(path: Path) -> bool:
     return any(head.startswith(magic) for magic in FITS_PAYLOAD_MAGIC)
 
 
+@contextmanager
+def _open_fits_body(path: Path, head: bytes) -> Iterator[Any]:
+    """Yield the decompressed stream of a gzip/bzip2/pkzip *path*, else ``None``.
+
+    *head* is the file's leading bytes; a zip yields its first member.
+    """
+    if head.startswith((b"\x1f\x8b", b"BZh")):
+        opener: Any = gzip.open if head.startswith(b"\x1f\x8b") else bz2.open
+        with opener(path, "rb") as stream:
+            yield stream
+    elif head.startswith(b"PK\x03\x04"):
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+            if not members:
+                raise _FitsStructureError("empty zip archive")
+            with archive.open(members[0]) as stream:
+                yield stream
+    else:
+        yield None
+
+
 def verify_fits_payload(path: Path, *, framed: bool) -> None:
     """Raise :class:`_FitsStructureError` unless *path* is a complete payload.
 
@@ -678,23 +699,12 @@ def verify_fits_payload(path: Path, *, framed: bool) -> None:
     if framed:
         return
     try:
-        if head.startswith(b"\x1f\x8b") or head.startswith(b"BZh"):
-            opener: Any = gzip.open if head.startswith(b"\x1f\x8b") else bz2.open
-            with opener(path, "rb") as stream:
+        with _open_fits_body(path, head) as stream:
+            if stream is not None:
                 _walk_fits_hdus(stream, None)
                 while stream.read(1 << 20):
                     pass
-            return
-        if head.startswith(b"PK\x03\x04"):
-            with zipfile.ZipFile(path) as archive:
-                members = archive.infolist()
-                if not members:
-                    raise _FitsStructureError("empty zip archive")
-                with archive.open(members[0]) as stream:
-                    _walk_fits_hdus(stream, None)
-                    while stream.read(1 << 20):
-                        pass
-            return
+                return
     except (EOFError, OSError, zlib.error, zipfile.BadZipFile) as exc:
         raise _FitsStructureError(
             f"compressed stream is incomplete or corrupt ({exc})"
@@ -749,24 +759,23 @@ def check_datasums(path: Path) -> str:
     """``"ok"`` / ``"absent"`` / ``"not-fits"``; raise IntegrityError on mismatch.
 
     Every HDU whose header carries a non-blank ``DATASUM`` has its data unit
-    (with its fill to the 2880-byte record) summed and compared. A gzip or
-    bzip2 body is decompressed first; one that holds no FITS raises
+    (with its fill to the 2880-byte record) summed and compared. A gzip,
+    bzip2 or pkzip body is decompressed first; one that holds no FITS raises
     :class:`FitsStructureError`.
     """
     with open(path, "rb") as handle:
         head = handle.read(9)
         if head.startswith(b"SIMPLE  ="):
             return _check_datasums_handle(handle, os.fstat(handle.fileno()).st_size)
-    if not head.startswith((b"\x1f\x8b", b"BZh")):
-        return "not-fits"
-    opener: Any = gzip.open if head.startswith(b"\x1f\x8b") else bz2.open
     try:
-        with opener(path, "rb") as stream:
+        with _open_fits_body(path, head) as stream:
+            if stream is None:
+                return "not-fits"
             if not stream.read(9).startswith(b"SIMPLE  ="):
                 raise _FitsStructureError("decompressed body is not a FITS file")
             # Unknown decompressed size: the walk stops at the last HDU.
             return _check_datasums_handle(stream, 1 << 62)
-    except (EOFError, zlib.error) as exc:
+    except (EOFError, zlib.error, zipfile.BadZipFile) as exc:
         raise _FitsStructureError(
             f"compressed stream is incomplete or corrupt ({exc})"
         ) from exc

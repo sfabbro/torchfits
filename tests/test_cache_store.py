@@ -624,6 +624,29 @@ def test_cli_verify_checks_gzip_datasum_and_rejects_non_fits(
     assert "FAIL" in capsys.readouterr().out
 
 
+def test_cli_verify_checks_zip_datasum(shared, checksummed, capsys):
+    # A pkzip entry skipped the DATASUM check (only gzip/bzip2 were opened),
+    # so a corrupt zipped body verified OK.
+    import io
+    import zipfile
+
+    def zipped(body: bytes) -> bytes:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("sum.fits", body)
+        return buffer.getvalue()
+
+    corrupt = bytearray(checksummed)
+    corrupt[2880 + 100] ^= 0xFF
+    shared.mkdir(parents=True)
+    packed = shared / "0123456789abcdef0123456789abcdef.zip"
+    packed.write_bytes(zipped(bytes(corrupt)))
+    assert _cli("cache", "verify") == 4
+    assert "DATASUM mismatch" in capsys.readouterr().out
+    packed.write_bytes(zipped(checksummed))
+    assert _cli("cache", "verify") == 0
+
+
 def test_filesystem_source_entry_layout(tmp_path):
     src = tmp_path / "a.fits"
     src.write_bytes(_fits_bytes(100))
