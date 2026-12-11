@@ -68,15 +68,23 @@ def main() -> None:
         )
         print(f"  FLUX column shape: {flux.shape}, dtype: {flux.dtype}")
 
-        clipper = AsymmetricSigmaClip(n_low=3.0, n_high=3.0, dim=(-1,))
+        # The transit sits about 20 noise sigmas below the continuum, so the
+        # low side needs a wider limit than that; the high side keeps 3 sigma
+        # and still catches the upward spikes.
+        clipper = AsymmetricSigmaClip(n_low=25.0, n_high=3.0, dim=(-1,))
         clean_flux = clipper(flux)
 
         clipped_mask = clean_flux != flux
         n_clipped = clipped_mask.sum().item()
+        phase = torch.from_numpy((time_np / 5.0) % 1.0)
+        in_transit = (phase < 0.02) | (phase > 0.98)
         print("\nOutlier Rejection (AsymmetricSigmaClip):")
         print(f"  Clipped {n_clipped} outlier spike(s).")
         print(f"  Min flux after clip: {clean_flux.min().item():.4f}")
         print(f"  Max flux after clip: {clean_flux.max().item():.4f}")
+        print(f"  In-transit min flux: {clean_flux[in_transit].min().item():.4f}")
+        if bool(clipped_mask[in_transit].any()):
+            raise RuntimeError("sigma clipping removed in-transit samples")
 
     finally:
         if os.path.exists(path):

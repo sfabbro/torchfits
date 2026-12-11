@@ -756,3 +756,18 @@ def test_declined_requires_a_line_to_begin_with_the_marker() -> None:
     assert not runner._declined("reading /tmp/skipping/data.fits")
     assert not runner._declined("scipy not installed; then it crashed")
     assert not runner._declined("")
+
+
+def test_time_series_example_keeps_the_transit() -> None:
+    """n_low=3 clipped all 96 in-transit samples (depth 0.02, about 20 noise
+    sigmas); the example must keep them and clip only the spikes."""
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "examples" / "example_time_series.py")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Clipped 11 outlier spike(s)." in result.stdout
+    assert "In-transit min flux: 0.977" in result.stdout
