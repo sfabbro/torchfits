@@ -8,7 +8,7 @@ import threading
 from dataclasses import dataclass
 from collections.abc import Iterator
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, List, Optional, Type, Union
+from typing import TYPE_CHECKING, Any, List, Optional, Type, Union, cast
 
 from torchfits._io_engine.paths import (
     cfitsio_base_path,
@@ -378,6 +378,16 @@ class HDUList:
                         # check skipped, so nothing about a table was ever
                         # validated.
                         hdu.read(row_slice=slice(0, 1))
+                elif type(hdu).__name__ == "GroupsHDU":
+                    from .groups import GroupsHDU
+
+                    groups = cast(GroupsHDU, hdu)
+                    if groups._data is not None or not groups._source_path:
+                        continue
+                    # Unread random groups: the data is decoded from the
+                    # source file on first use, so the file must still open.
+                    with open(cfitsio_base_path(groups._source_path), "rb"):
+                        pass
 
             return True
         except Exception:

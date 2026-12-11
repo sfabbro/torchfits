@@ -374,3 +374,14 @@ def test_logical_blank_is_not_a_pixel_code(tmp_path):
     assert got.dtype == image.dtype
     assert got.reshape(-1).tolist() == image.reshape(-1).tolist()
     assert got.reshape(-1).tolist() == [0.0, 1.0, 2.0, -32768.0]
+def test_validate_notices_a_deleted_groups_source(tmp_path):
+    path = tmp_path / "groups_only.fits"
+    path.write_bytes(groups_file(UV_PARAMS, UV_DATA, UV_NAMES))
+    hdul = torchfits.HDUList.fromfile(str(path))
+    try:
+        assert isinstance(hdul[0], GroupsHDU) and len(hdul) == 1
+        assert hdul.validate() is True
+        path.unlink()
+        assert hdul.validate() is False
+    finally:
+        hdul.close()
