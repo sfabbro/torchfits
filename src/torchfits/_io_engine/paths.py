@@ -128,7 +128,7 @@ def reject_unknown_url_scheme(
     """Refuse a ``scheme://`` no torchfits route or CFITSIO driver handles."""
     if not isinstance(path, str):
         return
-    match = _URL_SCHEME.match(path.lstrip().lstrip("!").lstrip())
+    match = _URL_SCHEME.match(_strip_leading_cfitsio_bang(path))
     if match is None or match.group(1).lower() in known:
         return
     raise UnsupportedURLSchemeError(
@@ -189,7 +189,7 @@ _TLS_URL_PREFIXES = ("https", "ftps")
 
 def require_curl_support(path: str) -> None:
     """Raise the actionable error for TLS URLs on builds without libcurl."""
-    lowered = str(path).lstrip().lstrip("!").lstrip().lower()
+    lowered = _strip_leading_cfitsio_bang(str(path)).lower()
     scheme, sep, _ = lowered.partition("://")
     if sep and scheme.startswith(_TLS_URL_PREFIXES) and not has_curl_support():
         raise ValueError(
