@@ -213,12 +213,23 @@ def _mandatory_axes(cards: Sequence[str], what: str) -> int:
     return 1 + len(expected)
 
 
+def _sizing_counts(cards: Sequence[str]) -> tuple[int, int]:
+    """``(PCOUNT, GCOUNT)`` that size the data unit, defaults 0 and 1.
+
+    CFITSIO reads both in any HDU and the last copy wins, so a converted
+    header must carry exactly these values to describe the same bytes.
+    """
+    last = list(reversed(cards))
+    return _int_card(last, "PCOUNT", 0), _int_card(last, "GCOUNT", 1)
+
+
 def primary_as_image_extension(raw_header: bytes) -> bytes:
     """Header of a primary HDU rewritten as an IMAGE extension header.
 
-    SIMPLE becomes XTENSION = 'IMAGE', PCOUNT = 0 / GCOUNT = 1 follow the
-    axes, EXTEND is dropped; every other card is kept verbatim. The data unit
-    is unchanged.
+    SIMPLE becomes XTENSION = 'IMAGE', PCOUNT / GCOUNT follow the axes with
+    the values that size the data (0 / 1 unless the primary sets others, one
+    copy each), EXTEND is dropped; every other card is kept verbatim. The
+    data unit is unchanged.
     """
     cards = _header_cards(raw_header)
     if _logical_card(cards, "GROUPS"):
@@ -227,11 +238,15 @@ def primary_as_image_extension(raw_header: bytes) -> bytes:
             "extension; insert the new HDU at index >= 1."
         )
     head = _mandatory_axes(cards, "primary header")
+    pcount, gcount = _sizing_counts(cards)
     out = [_fixed_card("XTENSION", "'IMAGE   '", "IMAGE extension")]
     out += cards[1:head]
-    out.append(_fixed_card("PCOUNT", "0", "required keyword; must = 0"))
-    out.append(_fixed_card("GCOUNT", "1", "required keyword; must = 1"))
-    out += [c for c in cards[head:] if c[:8].rstrip() != "EXTEND"]
+    for key, value, default in (("PCOUNT", pcount, 0), ("GCOUNT", gcount, 1)):
+        note = f"required keyword; must = {default}" if value == default else ""
+        out.append(_fixed_card(key, str(value), note))
+    out += [
+        c for c in cards[head:] if c[:8].rstrip() not in {"PCOUNT", "GCOUNT", "EXTEND"}
+    ]
     return _pad_header(out)
 
 
@@ -239,14 +254,21 @@ def image_extension_as_primary(raw_header: bytes) -> bytes:
     """Header of an IMAGE extension rewritten as a primary header.
 
     XTENSION becomes SIMPLE = T, EXTEND = T follows the axes, PCOUNT/GCOUNT
-    are dropped; every other card is kept verbatim. The data unit is
-    unchanged.
+    are dropped unless they differ from 0 / 1 (then one copy each stays, as
+    they still size the data); every other card is kept verbatim. The data
+    unit is unchanged.
     """
     cards = _header_cards(raw_header)
     head = _mandatory_axes(cards, "image extension header")
+    pcount, gcount = _sizing_counts(cards)
     out = [_fixed_card("SIMPLE", "T", "file does conform to FITS standard")]
     out += cards[1:head]
     out.append(_fixed_card("EXTEND", "T", "FITS dataset may contain extensions"))
+    # A non-default count still sizes the data unit: keep one copy of it.
+    if pcount != 0:
+        out.append(_fixed_card("PCOUNT", str(pcount)))
+    if gcount != 1:
+        out.append(_fixed_card("GCOUNT", str(gcount)))
     out += [
         c for c in cards[head:] if c[:8].rstrip() not in {"PCOUNT", "GCOUNT", "EXTEND"}
     ]
