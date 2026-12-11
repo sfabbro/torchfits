@@ -1,0 +1,5 @@
+sha256: 4fc6c836e4a0f0e754e8bf01aa46974d0d2845324c035f21b6f9eb6f6afb943d
+first: """Torch-free FITS structure walk: does a byte stream hold every declared HDU?
+last:     return count
+
+found: A valid primary header plus a trailing X raises "HDU 1: header ends before END card", and GCOUNT=-1 before another IMAGE HDU returns data size -12 and omits that HDU.

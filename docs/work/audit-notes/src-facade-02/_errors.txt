@@ -1,0 +1,5 @@
+sha256: 0472193fd76e21636385e4ca030b8c9f26050fd4e132f1fcf798945a5ac636c9
+first: """Public exception types shared by every torchfits route.
+last: ]
+
+found: str(FITSFormatError(2, "the disk is full")) and str(UnsupportedURLSchemeError(2, "real failure")) are "2", so the failure text is dropped.
