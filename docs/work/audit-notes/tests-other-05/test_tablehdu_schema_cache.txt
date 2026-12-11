@@ -1,0 +1,5 @@
+sha256: a0c526d29f1481dc5a884201bceadd15ea2ebf52d677f61ab5fd6318a3f6c3d8
+first: """TableHDU schema and string_columns refresh when the header mutates."""
+last:     assert [c["name"] for c in hdu.schema["columns"]] == ["x", "COL2"]
+
+found: none

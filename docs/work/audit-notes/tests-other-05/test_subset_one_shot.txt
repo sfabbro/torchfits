@@ -1,0 +1,5 @@
+sha256: d1a9231183f66257fd3cf8ea917d50dfc5f6c06d23620b6411f3fe4e487a693c
+first: """read_subset maps the image on its read; a subset reader maps it when opened.
+last:             torch.testing.assert_close(reader(*box), part, rtol=0, atol=0)
+
+found: none

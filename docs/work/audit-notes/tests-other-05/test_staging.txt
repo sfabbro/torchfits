@@ -1,0 +1,5 @@
+sha256: 8a16c369eb8f2f760fbea8d9769c120070d21d8e20dae0265ba98483c3335d32
+first: """``torchfits.stage`` and ``make_loader(stage=...)``."""
+last:     assert Path(staged.mapping[url]).read_bytes() == sources[0].read_bytes()
+
+found: none

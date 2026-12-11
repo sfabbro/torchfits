@@ -1,0 +1,5 @@
+sha256: a990956b3aaaefae8f56675dc34e63034cb0df1d872990f44420869c295b1bca
+first: """A handle opened before its file was replaced must keep reading the file it opened.
+last:     assert out == "ok"
+
+found: none

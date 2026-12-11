@@ -1,0 +1,5 @@
+sha256: 9f6d7389ec0dd54616bc5877236b97f820017c461d3a21e9d62df06bda7355fd
+first: """The x86 byte-swap shuffle tables, verified without x86 hardware.
+last:     assert not re.search(r"n\s*-\s*i\s*>=", _function_body(name))
+
+found: none

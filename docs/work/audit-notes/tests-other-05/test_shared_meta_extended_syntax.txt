@@ -1,0 +1,5 @@
+sha256: 2f7f97ada5ad8dbb2189c75aee8144b6e276ec6681911f47e85aa717f6604da2
+first: """Path-level caches re-validate extended-syntax names and never cache URLs.
+last:     assert "OK" in proc.stdout
+
+found: none

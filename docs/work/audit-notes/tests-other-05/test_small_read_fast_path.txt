@@ -1,0 +1,5 @@
+sha256: 15e1a8812ec4715dd0ebd23b5bbccda4866d54d7673eb616278d2cddfbf2c878
+first: """Repeated small reads replay a resolved plan instead of full dispatch."""
+last:     assert (path, 0, "auto", "auto") in caches.small_read_plans
+
+found: none

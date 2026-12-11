@@ -1,0 +1,5 @@
+sha256: 8f4d17b2160b0a6a163ecb12b9658024885ea17004fb1ee19f8f50507c502ad3
+first: """``FitsStagedCutoutIterableDataset`` refuses spatially mismatched HDUs.
+last:     assert out["ivar"].shape == (1, 8, 8)
+
+found: none

@@ -1,0 +1,5 @@
+sha256: 5b97c2020c15e749cf654b40bf98db144eef96700ff57b1d5d19f7655853679d
+first: """replace_column with TZERO-convention dtypes replaces the column layout.
+last:     assert path.read_bytes() == before
+
+found: none

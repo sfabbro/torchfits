@@ -1,0 +1,5 @@
+sha256: c21b1faace70b00f759f65352a1f869e0ca823f7c6a2ea73ca5058ebc9311d3a
+first: """Fixed-width byte-column decode: correctness anchor for windowed views."""
+last:         assert out.to_pylist() == ["ab", "c", "  d", "e", "", "wxyz"]
+
+found: none
