@@ -1967,6 +1967,16 @@ class TestEmptyInputContracts:
         out = MeshBackgroundSubtract(mesh=(2, 2))(x)
         assert out.shape == (0, 4, 4)
 
+    def test_mesh_dict_ivar_is_zero_on_a_nan_pixel_like_payload(self) -> None:
+        flux = torch.tensor([[1.0, float("nan"), 3.0]])
+        ivar = torch.tensor([[4.0, 9.0, 4.0]])
+        t = MeshBackgroundSubtract()
+        from_dict = t({"flux": flux, "ivar": ivar})["ivar"]
+        from_payload = t(Payload(flux=flux, ivar=ivar)).ivar
+        assert from_payload.tolist() == [[4.0, 0.0, 4.0]]
+        assert from_dict.tolist() == [[4.0, 0.0, 4.0]]  # was 9.0
+        assert ivar.tolist() == [[4.0, 9.0, 4.0]]  # the caller's ivar is kept
+
 
 class TestWeightedStatsContracts:
     def test_true_mask_means_valid(self) -> None:

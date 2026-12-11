@@ -186,6 +186,10 @@ class PayloadView:
                     out.pop("ivar", None)
                 else:
                     out["ivar"] = new_ivar
+            elif new_ivar is not None:
+                # The caller's ivar, blanked where the flux is: a NaN pixel
+                # carries no information here as it does in a Payload.
+                out["ivar"] = new_ivar
             if state is not _UNSET:
                 if state is None:
                     out.pop("state", None)
