@@ -906,9 +906,11 @@ def _check_companion_shape(
     ``(3, 4)`` flux with a ``(1, 4)`` mask silently applies the mask to all
     three rows. Name both shapes and both HDUs instead.
     """
-    if (
-        companion.shape == flux.shape
-        or companion.shape == flux.shape[-companion.ndim :]
+    # The same shape, or the flux's without its leading channel axis -- not
+    # any trailing slice of it: a (4,) mask on a (3, 4) image broadcast
+    # over its rows.
+    if companion.shape == flux.shape or (
+        companion.ndim == flux.ndim - 1 and companion.shape == flux.shape[1:]
     ):
         return
     where = "" if path is None else f" of {path}"

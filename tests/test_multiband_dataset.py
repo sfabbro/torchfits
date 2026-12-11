@@ -213,6 +213,19 @@ def test_existing_dataset_shape_errors_name_the_file(tmp_path: Path) -> None:
         FitsImageDataset(str(path), hdu=0, ivar_hdu="B", return_label=False)[0]
 
 
+def test_a_mask_must_have_the_image_shape(tmp_path: Path) -> None:
+    # A (4,) mask on a (3, 4) image was accepted and broadcast over the rows.
+    path = tmp_path / "mask.fits"
+    HDUList(
+        [
+            TensorHDU(torch.zeros(3, 4)),
+            TensorHDU(torch.tensor([1, 0, 0, 1], dtype=torch.int16)),
+        ]
+    ).write(str(path), overwrite=True)
+    with pytest.raises(ValueError, match=r"mask companion \[1\] .* shape \(4,\)"):
+        FitsImageDataset(str(path), hdu=0, mask_hdu=1, return_label=False)[0]
+
+
 @pytest.mark.parametrize("layout", ["blocks", "fits"])
 def test_cache_layout_items_match_plain_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
