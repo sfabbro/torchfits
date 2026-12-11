@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the fast header parser and short-range checks
 - work: Record the random-groups and header-insert checks
 - work: Record the stats, transform, and oracle checks
+- work: Record the source URL and cache-key checks
 
 ## [1.4.0] — 2026-12-06
 
