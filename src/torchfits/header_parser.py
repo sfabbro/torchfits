@@ -118,7 +118,8 @@ class FastHeaderParser:
             if startswith(card, "END     "):
                 break
 
-            if not card or isspace(card):
+            if not card or isspace(card) or card[0] == " ":
+                # Blank, or not a keyword: a keyword starts in column 1.
                 continue
 
             if len(card) < 80:
@@ -306,7 +307,9 @@ class FastHeaderParser:
         # Skip empty cards
         if card.isspace() or not card:
             return None, None, None
-        if card.startswith(" " * 8):
+        if card.startswith(" "):
+            # A keyword starts in column 1 (FITS 4.0 §4.1.2.1): `` BSCALE =``
+            # is commentary with a blank name, as CFITSIO reads it.
             return "", card[8:].rstrip(), None
 
         # Handle comment-only cards (COMMENT, HISTORY, etc.)
