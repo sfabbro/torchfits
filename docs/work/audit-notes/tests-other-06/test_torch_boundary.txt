@@ -1,0 +1,5 @@
+sha256: bf50ffa1647224d641daa81aba0f5117d723d175015c1965f68c7ee1d8d8e6f0
+first: """Contract tests for the torch import boundary.
+last:     assert probe.torch_loaded, f"torch was not loaded by: torchfits {command}"
+
+found: none

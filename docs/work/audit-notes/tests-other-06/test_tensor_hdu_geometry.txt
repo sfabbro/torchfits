@@ -1,0 +1,5 @@
+sha256: acb583973c3807d916da437c46bfae5b0fd0f8f2afbaa6aa894d4167a6d7decf
+first: """A file-backed TensorHDU reports the image it holds, compressed or not.
+last:         _decompressed_hdu(tmp_path / "unused.fits", 1, cards)
+
+found: none

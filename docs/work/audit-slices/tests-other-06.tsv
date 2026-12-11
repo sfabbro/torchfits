@@ -1,0 +1,6 @@
+path	evidence
+tests/test_tensor_hdu_geometry.py	docs/work/audit-notes/tests-other-06/test_tensor_hdu_geometry.txt
+tests/test_test_suite_quality_guards.py	docs/work/audit-notes/tests-other-06/test_test_suite_quality_guards.txt
+tests/test_torch_boundary.py	docs/work/audit-notes/tests-other-06/test_torch_boundary.txt
+tests/test_torch_free_open.py	docs/work/audit-notes/tests-other-06/test_torch_free_open.txt
+tests/test_transforms.py	docs/work/audit-notes/tests-other-06/test_transforms.txt
