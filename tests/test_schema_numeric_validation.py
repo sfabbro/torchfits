@@ -95,3 +95,26 @@ def test_int64_tnull_above_int64_is_still_rejected(tmp_path, op):
         else:
             table.write(p, {"X": np.arange(3)})
             table.insert_column(p, "I", values, tnull=2**63)
+
+
+@pytest.mark.parametrize("key", ["null", "tnull"])
+@pytest.mark.parametrize("bad", [1.9, float("nan"), 1e30])
+def test_native_writer_rejects_fractional_tnull(tmp_path, key, bad):
+    # The native writer truncated the float: null=1.9 became TNULL1 = 1.
+    from torchfits import _C
+
+    p = str(tmp_path / "n.fits")
+    with pytest.raises(ValueError, match="whole number"):
+        _C.write_fits_table(
+            p, {"a": np.array([1, 2, 3], np.int32)}, {}, True, {"a": {key: bad}}
+        )
+
+
+def test_native_writer_accepts_whole_float_tnull(tmp_path):
+    from torchfits import _C
+
+    p = str(tmp_path / "w.fits")
+    _C.write_fits_table(
+        p, {"a": np.array([1, 2, 3], np.int32)}, {}, True, {"a": {"null": 2.0}}
+    )
+    assert torchfits.read_header(p, 1)["TNULL1"] == 2

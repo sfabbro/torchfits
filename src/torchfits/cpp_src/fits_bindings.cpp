@@ -952,7 +952,16 @@ long long table_schema_to_ll(const nb::object& obj) {
         return nb::cast<long long>(obj);
     }
     if (PyFloat_Check(obj.ptr())) {
-        return static_cast<long long>(nb::cast<double>(obj));
+        // An integral float names that integer; any other (1.9, NaN, out
+        // of range) has none, and truncating it stored TNULL = 1 for 1.9.
+        const double v = nb::cast<double>(obj);
+        if (!(v >= -9223372036854775808.0 && v < 9223372036854775808.0) ||
+            v != std::trunc(v)) {
+            throw std::invalid_argument(
+                "schema integer value must be a whole number, got " +
+                nb::cast<std::string>(nb::repr(obj)));
+        }
+        return static_cast<long long>(v);
     }
     if (PyUnicode_Check(obj.ptr())) {
         try {
