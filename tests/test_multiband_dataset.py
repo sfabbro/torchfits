@@ -325,3 +325,13 @@ def test_int32_band_beside_a_float32_band_is_not_truncated(tmp_path: Path) -> No
     item = FitsMultiBandDataset(str(path), [Band("i", sci="I"), Band("f", sci="F")])[0]
     assert item["flux"].dtype == torch.float64
     assert item["flux"][0].tolist() == [[16777217.0, 16777219.0], [3001.0, -16777217.0]]
+def test_string_sample_among_mapping_samples_reads_its_path(tmp_path: Path) -> None:
+    # files is empty when one sample is a mapping; a string sample used to
+    # index it and raise IndexError.
+    import torchfits
+
+    path = str(tmp_path / "one.fits")
+    torchfits.write(path, torch.full((2, 2), 4.0), overwrite=True)
+    ds = FitsMultiBandDataset([path, {"only": path}], [Band("a", sci=0)])
+    assert ds[0]["flux"][0, 0, 0] == 4.0
+    assert ds[1]["flux"][0, 0, 0] == 4.0

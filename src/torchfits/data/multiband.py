@@ -316,11 +316,19 @@ class FitsMultiBandDataset(Dataset[Any]):
         a read served by a decoded cache entry never needs the raw file.
         """
         sample = self.samples[idx]
-        if isinstance(sample, str):
+        if isinstance(sample, str) and self._single_file:
+            # ``files`` (which make_loader(stage=) rewrites) holds the path.
             source = sample
 
             def fetch() -> str:
                 return _item_read_path(self, idx)
+        elif isinstance(sample, str):
+            # A string among mapping samples: ``files`` is empty, the
+            # string is the path.
+            source = sample
+
+            def fetch() -> str:
+                return _local_read_path(source, cache_dir=self.cache_dir)
         else:
             source = sample[key] if key is not None else next(iter(sample.values()))
 
