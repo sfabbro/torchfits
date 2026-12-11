@@ -261,6 +261,23 @@ def test_transient_classification():
     assert parse_retry_after("Thu, 01 Jan 1970 00:00:00 GMT") == 0.0
 
 
+def test_object_store_errors_match_status_codes_as_numbers():
+    """ "read failed at offset 4012" mapped to SourceAuthError (it contains
+    401) and "short body, got 1500 bytes" to TransientFetchError (500)."""
+    from torchfits._sources.base import SourceAuthError
+    from torchfits._sources.objstore import _map_error
+
+    def kind(text):
+        return type(_map_error(RuntimeError(text), "s3://b/k"))
+
+    assert kind("read failed at offset 4012") is OSError
+    assert kind("short body, got 1500 bytes") is OSError
+    assert kind("HTTP status 401 Unauthorized") is SourceAuthError
+    assert kind("Client error with status 403: nope") is SourceAuthError
+    assert kind("Server error with status 503") is TransientFetchError
+    assert kind("status: 429") is TransientFetchError
+
+
 def test_file_source_stat_and_read_range(tmp_path):
     payload = _fits_bytes(5000)
     src_path = tmp_path / "src.fits"

@@ -21,6 +21,7 @@ import hashlib
 import importlib
 import json
 import os
+import re
 import threading
 import urllib.parse
 from datetime import timedelta
@@ -216,6 +217,18 @@ def _store_for(scheme: str, bucket: str) -> Any:
     return store
 
 
+_AUTH_STATUSES = ("401", "403")
+_TRANSIENT_STATUSES = ("429", "500", "502", "503", "504")
+
+
+def _has_status(text: str, codes: tuple[str, ...]) -> bool:
+    """*text* names one of the HTTP status *codes* as a number of its own:
+    "offset 4012" or "got 1500 bytes" name none."""
+    return any(
+        re.search(rf"(?<![0-9]){code}(?![0-9])", text) is not None for code in codes
+    )
+
+
 def _map_error(exc: BaseException, shown: str) -> OSError:
     """Typed, secret-free error for an obstore failure."""
     obx: Any
@@ -254,10 +267,8 @@ def _map_error(exc: BaseException, shown: str) -> OSError:
             "accessdenied",
             "access denied",
             "forbidden",
-            "403",
-            "401",
         )
-    ):
+    ) or _has_status(text, _AUTH_STATUSES):
         return SourceAuthError(message)
     if any(
         marker in text
@@ -271,17 +282,12 @@ def _map_error(exc: BaseException, shown: str) -> OSError:
             "slow down",
             "throttl",
             "too many requests",
-            "429",
-            "500",
-            "502",
-            "503",
-            "504",
             "server error",
             "incomplete",
             "unexpected eof",
             "error decoding response body",
         )
-    ):
+    ) or _has_status(text, _TRANSIENT_STATUSES):
         return TransientFetchError(message)
     return OSError(message)
 
