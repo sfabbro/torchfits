@@ -1,0 +1,5 @@
+sha256: e3931e8926aa5a2a1d2cd777cb2e0381a369a4ab2439f10dcf52efe350b5b297
+first: """Numpy-free string decode for 2-D uint8 FITS byte columns.
+last:     return result
+
+found: none

@@ -1,0 +1,5 @@
+path	line	class	evidence
+src/torchfits/_fits_verify.py	176	PROVEN	docs/work/audit-notes/src-facade-03/proof.txt
+src/torchfits/_fits_verify.py	543	PROVEN	docs/work/audit-notes/src-facade-03/proof.txt
+src/torchfits/_where.py	229	PROVEN	docs/work/audit-notes/src-facade-03/proof.txt
+src/torchfits/fits_schema.py	195	PROVEN	docs/work/audit-notes/src-facade-03/proof.txt

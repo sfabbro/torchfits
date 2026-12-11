@@ -1,0 +1,5 @@
+sha256: 2f3522f6143115e6ea3fb2268b32721ad4e33954624e773bc2daf314699c4c80
+first: """Shared FITS binary-table header parsing (TFORM, VLA, string, bit, unsigned)."""
+last:     }
+
+found: A table written as COL2=[10, 20, 30] and B=[1, 2, 3], with TTYPE2 then set to COL2, is named ['COL2', 'COL2'] and table.read returns only {'COL2': [10, 20, 30]}.

@@ -1,0 +1,5 @@
+sha256: 916e841b2fe83ba8e1c6e218281c998fe7736f3b99b3d96475cbaa93458ab2c0
+first: """Torch-free pixel plumbing: numpy results and tensor/array duck typing.
+last:         return getattr(importlib.import_module(self._name), attr)
+
+found: none

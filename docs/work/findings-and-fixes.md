@@ -208,6 +208,34 @@ These are in the ledger as open because this host is little-endian, or because t
 
 `tests-other-07` was read and has no defect. The uint64 edges, the where filters, the big-endian uint16 `[0, 1, 2]`, and compressed `u1`/`u2`/`u4` come back as written. `TZERO`/`BZERO` for those uint64 writes is `9223372036854775808`.
 
+## 21. Names, where-literals, and the standard check
+
+A table written as `COL2=[10, 20, 30]` and `B=[1, 2, 3]`, after `TTYPE2` is set to `COL2`, is named `['COL2', 'COL2']` and `table.read` returns only `[10, 20, 30]`. Give the second column a name that is not already used, and return both columns.
+
+`parse_where_expression("CODE == __tf_where_lit0__ AND NAME == 'hi'")` compares `CODE` to `'hi'`, and `table.read` returns that row. `parse_where_expression("A == __tf_where_lit0__")` raises `IndexError`. Bind each placeholder to its own literal. A missing literal must be a parse error.
+
+`check_standard` on a primary, an IMAGE with `GCOUNT=-1`, and a following IMAGE reports non-zero data fill and 8628 extraneous bytes. Those bytes are the first extension's pixels and the next HDU. Report `GCOUNT=-1` and keep walking. A one-column table with `TFORM1='1Jjunk'` and `NAXIS1=4` returns no issues. Reject a `TFORM` with trailing junk. `GCOUNT=1` on the same bytes already returns no issues.
+
+## 22. read, stage, and a file URL
+
+`read("vault:img.fits")` returns the localized image of nines (sum 144) on the first call and the local file named `vault:img.fits` (sum 16) on the second and third. The second call must return the same image as the first. Do not let the localized path become the cache key for the original URI.
+
+`read(image, hdu="auto", row_slice=slice(0, 1))`, `read(image, hdu=None, row_slice=slice(1, 3))`, and `read(image, hdu="auto", row_slice=slice(5, 5))` each return the whole 4×4 image (sum 120). `read(image, row_slice=slice(0, 1))` already raises `ValueError` because `row_slice` selects table rows. `hdu="auto"` and `hdu=None` must raise that same error on an image.
+
+`stage("file://" + directory)` copies the one FITS file inside it. `stage("file://localhost" + directory)` raises `FileNotFoundError` for a path ending in `localhost/tmp/.../dir`. `stage("FILE://" + directory)` raises `IsADirectoryError`. Treat `localhost` and any case of `file` as the local directory, and stage the FITS file inside it.
+
+## 23. convert, cutout, diff, and header text
+
+`convert` of a variable-length column stored as `1PI` with `TSCAL=2` and `TZERO=10` reads back `[[34, 38], [42], [46, 50, 54]]`. The source values are `[[12, 14], [16], [18, 20, 22]]`. The output keeps `TSCAL` and `TZERO`, so the physical values are scaled again. Write `TSCAL=1` and `TZERO=0` when the stored numbers are already physical.
+
+`cutout` of float32 `[[1, 2], [3, 4]]` with `BSCALE=2` and `BZERO=10` reads back `[[34, 38], [42, 46]]`. The source values are `[[12, 14], [16, 18]]`. A one-pixel box reads `38` and the section `[2:2,2:2]` reads `46`. Clear `BSCALE` and `BZERO` on the cutout, or store the raw codes.
+
+`diff` of `FLAG = T` against `FLAG = 1` exits 0 and prints nothing. `diff` of integer `EXPTIME = 30` against real `EXPTIME = 30.` does the same. Print both cards and exit non-zero. The integer and the real are the same number. The cards are not the same text, and `T` is not the integer `1`.
+
+`header` text prints `OBJECT = '123'` as unquoted `123`, `EXTNAME = 'T'` as logical `T`, `NOTE = 'nan'` as unquoted `nan`, and `OBSERVER = 'O''Brien'` as `'O'Brien'`. `HIERARCH ESO DET DIT = 2.5` prints as `ESO DET DIT= 2.5`. Quote strings, escape an embedded quote as `''`, and keep the `HIERARCH` keyword.
+
+`src-table-engine-01` was read and has no defect. Unsigned `TZERO`, `TSCAL`, `TNULL`, and ASCII tables matched across `auto`, `cpp`, and `torch`.
+
 ## What this list does not cover
 
-Facade slices 03–05, CLI slices 02 and 03, HDU slice 01, `src/torchfits/_sources`, `src/torchfits/_table_engine`, the other test slices, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.
+Facade slice 04, CLI slice 03, HDU slice 01, `src/torchfits/_sources`, the other test slices, the docs, the examples, the scripts, and the vendored patches are not recorded yet. Do not treat this file as the whole tree.

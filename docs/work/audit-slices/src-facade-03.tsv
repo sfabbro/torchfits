@@ -1,0 +1,11 @@
+path	evidence
+src/torchfits/_fits_verify.py	docs/work/audit-notes/src-facade-03/_fits_verify.txt
+src/torchfits/_native_arrays.py	docs/work/audit-notes/src-facade-03/_native_arrays.txt
+src/torchfits/_posix.py	docs/work/audit-notes/src-facade-03/_posix.txt
+src/torchfits/_progress.py	docs/work/audit-notes/src-facade-03/_progress.txt
+src/torchfits/_string_decode.py	docs/work/audit-notes/src-facade-03/_string_decode.txt
+src/torchfits/_tensor_buffer.py	docs/work/audit-notes/src-facade-03/_tensor_buffer.txt
+src/torchfits/_where.py	docs/work/audit-notes/src-facade-03/_where.txt
+src/torchfits/_worker_threads.py	docs/work/audit-notes/src-facade-03/_worker_threads.txt
+src/torchfits/cache.py	docs/work/audit-notes/src-facade-03/cache.txt
+src/torchfits/fits_schema.py	docs/work/audit-notes/src-facade-03/fits_schema.txt

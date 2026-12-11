@@ -1,0 +1,5 @@
+sha256: be7fd6b7f96e6feebf7d3c388f21e70ca338e01ceba320f3b352d6a6e6a265e2
+first: """Cap a DataLoader worker's native threads at its share of the CPUs."""
+last:     _core.set_thread_limit(max(1, _core.usable_cpus() // max(1, info.num_workers)))
+
+found: none
