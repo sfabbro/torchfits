@@ -181,7 +181,9 @@ class FastHeaderParser:
                         if value is None:
                             value = value_str
 
-                if keyword:
+                # A repeated keyword keeps its first value, as read_header
+                # and CFITSIO's keyword reads do.
+                if keyword and keyword not in header:
                     header[keyword] = value
                     if isinstance(value, str):
                         last_string_keyword = keyword
@@ -282,7 +284,7 @@ class FastHeaderParser:
                                 value2 = cls._parse_card("HIERARCH= " + vstr)[1]
                             else:
                                 value2 = vstr
-                    if hier_key:
+                    if hier_key and hier_key not in header:
                         header[hier_key] = value2 if value2 is not None else vstr
                         if isinstance(value2, str):
                             last_string_keyword = hier_key
