@@ -227,6 +227,27 @@ def test_file_source_stat_and_read_range(tmp_path):
     assert FileSource("file://" + str(src_path)).path == str(src_path)
 
 
+def test_file_source_decodes_a_file_url(tmp_path, monkeypatch):
+    """``Path.as_uri()`` keeps ``%20``: the path was looked up with it
+    (FileNotFoundError while the file exists); ``file://localhost/abs`` and
+    ``file:/abs`` resolved under the working directory, as did a URL naming
+    another host."""
+    monkeypatch.chdir(tmp_path)
+    spaced = tmp_path / "my file.fits"
+    spaced.write_bytes(b"SIMPLE  =")
+    assert spaced.as_uri().endswith("my%20file.fits")
+    source = FileSource(spaced.as_uri())
+    assert source.path == str(spaced)
+    assert source.read_range(0, 8) == b"SIMPLE  "
+    plain = tmp_path / "plain.fits"
+    plain.write_bytes(b"HELLOFIT")
+    for uri in ("file://localhost" + str(plain), "file:" + str(plain)):
+        assert FileSource(uri).path == str(plain), uri
+        assert FileSource(uri).read_range(0, 8) == b"HELLOFIT"
+    with pytest.raises(ValueError, match="not-a-host"):
+        FileSource("file://not-a-host" + str(plain))
+
+
 @pytest.mark.parametrize("parallel", [False, True])
 def test_file_source_copies_exactly(tmp_path, monkeypatch, parallel):
     payload = _fits_bytes(300_000)
