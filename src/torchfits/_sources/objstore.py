@@ -377,13 +377,9 @@ class ObjectStoreSource(Source):
         if length <= 0:
             return b""
         obs = obstore_module()
+        options = self._options(None, (offset, offset + length))
         try:
-            if self.version is not None:
-                options = self._options(None, (offset, offset + length))
-                return bytes(obs.get(self._store(), self.key, options=options).bytes())
-            return bytes(
-                obs.get_range(self._store(), self.key, start=offset, length=length)
-            )
+            return bytes(obs.get(self._store(), self.key, options=options).bytes())
         except Exception as exc:
             if "range" in str(exc).lower() and offset > 0 and self._at_end(offset):
                 return b""  # start at/after EOF

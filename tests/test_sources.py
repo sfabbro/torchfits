@@ -578,19 +578,20 @@ def test_object_store_url_userinfo_is_not_the_bucket(monkeypatch):
 
 
 def test_object_store_range_error_inside_the_object_raises(monkeypatch):
-    """read_range(50, 10) returned b'' when get_range raised "Requested range
-    50-60 is not valid" on an object of 100 bytes: only a start at or past
-    the end reads as empty."""
+    """read_range(50, 10) returned b'' when the ranged get raised "Requested
+    range 50-60 is not valid" on an object of 100 bytes: only a start at or
+    past the end reads as empty."""
     import sys
     import types
 
     size = {"n": 100}
 
-    def get_range(store, key, start=0, length=0):
-        raise RuntimeError(f"Requested range {start}-{start + length} is not valid")
+    def get(store, key, options=None):
+        start, end = options["range"]
+        raise RuntimeError(f"Requested range {start}-{end} is not valid")
 
     fake = types.ModuleType("obstore")
-    fake.get_range = get_range  # type: ignore[attr-defined]
+    fake.get = get  # type: ignore[attr-defined]
     fake.head = lambda store, key: {"size": size["n"], "e_tag": "e"}  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "obstore", fake)
     monkeypatch.setattr(ObjectStoreSource, "_store", lambda self: object())

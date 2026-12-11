@@ -565,15 +565,14 @@ class ObjectStoreRangeSource:
     def display(self) -> str:
         return self._source.display
 
-    def _call(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+    def _call(self, fn: Any) -> Any:
+        """``fn(obstore)``, with obstore errors mapped (412: changed)."""
         from torchfits._sources.objstore import _map_error, obstore_module
 
         _refuse_when_offline(self.display)
         obs = obstore_module()
         try:
-            return getattr(obs, fn)(
-                self._source._store(), self._source.key, *args, **kwargs
-            )
+            return fn(obs)
         except Exception as exc:
             PreconditionError: Any
             try:
@@ -588,12 +587,16 @@ class ObjectStoreRangeSource:
                 ) from None
             raise _map_error(exc, self.display) from None
 
+    def _get(self, etag: str | None, rng: Any) -> Any:
+        options = self._source._options(etag, rng)
+        return self._call(
+            lambda obs: obs.get(
+                self._source._store(), self._source.key, options=options
+            )
+        )
+
     def stat(self) -> SourceStat:
-        version = self._source.version
-        if version is None:
-            return _object_stat(self._call("head"))
-        options = {"head": True, "version": version}
-        return _object_stat(self._call("get", options=options).meta)
+        return _object_stat(self._call(self._source._head_meta))
 
     def read_range(
         self, start: int, end: int, *, expect: SourceStat | None = None
@@ -606,12 +609,7 @@ class ObjectStoreRangeSource:
                 raise HttpRangeNotSatisfied(
                     f"{self.display}: range starts at {start}, past the end"
                 )
-        options: dict[str, Any] = {"range": (start, end)}
-        if expect is not None and expect.etag:
-            options["if_match"] = expect.etag
-        if self._source.version is not None:
-            options["version"] = self._source.version
-        result = self._call("get", options=options)
+        result = self._get(expect.etag if expect is not None else None, (start, end))
         st = _object_stat(result.meta)
         if expect is not None and not expect.same_version(st):
             raise RangeSourceChanged(
@@ -634,10 +632,7 @@ class ObjectStoreRangeSource:
 
     def open_stream(self, start: int = 0) -> tuple[Any, SourceStat]:
         """An open-ended GET from *start*, unread (see HttpRangeSource)."""
-        options: dict[str, Any] = {"range": {"offset": start}}
-        if self._source.version is not None:
-            options["version"] = self._source.version
-        result = self._call("get", options=options)
+        result = self._get(None, {"offset": start})
         return _ObjectStream(result, self.display), _object_stat(result.meta)
 
 
