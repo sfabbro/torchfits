@@ -1017,7 +1017,7 @@ opened with `fits_open_file(&f, "bad.fits[1]", READONLY, &status)` in a
 `-fsanitize=address` build:
 
 - 4.7.0: `AddressSanitizer: requested allocation size 0x35b5b9c08f1a00 ... in calloc ... in ffbinit` (the size varies with the stack).
-- patched: `fits_open_file` fails with `BAD_NAXES` (212).
+- patched: `fits_open_file` fails with `BAD_NAXES` (213).
 
 **Suggested fix.** `return(*status = BAD_NAXES);` on both lines.
 
