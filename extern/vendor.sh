@@ -268,10 +268,12 @@ fetch_and_extract "${CFITSIO_REPO}" "${CFITSIO_VERSION}" "${EXTERN_DIR}/cfitsio"
 PATCH_DIR="${EXTERN_DIR}/patches"
 if [[ -d "${PATCH_DIR}" ]]; then
   require_cmd patch
+  applied=0
   for p in "${PATCH_DIR}"/"${CFITSIO_VERSION}"-*.patch; do
     [[ -f "${p}" ]] || continue
     echo "Applying patch ${p} to ${EXTERN_DIR}/cfitsio"
     ( cd "${EXTERN_DIR}/cfitsio" && patch -p1 < "${p}" )
+    applied=$((applied + 1))
   done
   # A patch is named "<tag>-<name>.patch" and is applied only to that exact
   # tag, so vendoring any other tag silently yields an UNPATCHED tree. Some of
@@ -285,12 +287,16 @@ if [[ -d "${PATCH_DIR}" ]]; then
       "${CFITSIO_VERSION}"-*) continue ;;
     esac
     if [[ "${skipped}" -eq 0 ]]; then
-      echo "WARNING: ${CFITSIO_VERSION} has no matching patch; these are being skipped:" >&2
+      if [[ "${applied}" -gt 0 ]]; then
+        echo "Skipped patches written for other tags (${applied} ${CFITSIO_VERSION} patches applied):" >&2
+      else
+        echo "WARNING: ${CFITSIO_VERSION} has no matching patch; these are being skipped:" >&2
+      fi
     fi
     skipped=$((skipped + 1))
     echo "  $(basename "${p}")" >&2
   done
-  if [[ "${skipped}" -gt 0 ]]; then
+  if [[ "${skipped}" -gt 0 && "${applied}" -eq 0 ]]; then
     echo "  -> ${EXTERN_DIR}/cfitsio is NOT patched. If this tag is meant to" >&2
     echo "     replace ${CFITSIO_VERSION}, add <tag>-<name>.patch copies first." >&2
   fi

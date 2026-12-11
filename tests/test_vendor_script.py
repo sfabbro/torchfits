@@ -194,6 +194,45 @@ def test_patches_for_another_tag_are_announced(tree: Path) -> None:
     )
 
 
+@pytest.mark.skipif(shutil.which("patch") is None, reason="needs patch(1)")
+def test_applied_patch_is_not_reported_as_unpatched(tree: Path) -> None:
+    """A tree whose own patch applied must not be called "NOT patched".
+
+    With `cfitsio-4.7.0-mark.patch` (applies) and `cfitsio-4.6.2-other.patch`
+    (another tag) the 4.7.0 patch was applied, and the trailing warning still
+    said `cfitsio-4.7.0` had no matching patch and the tree was NOT patched.
+    """
+    tag = "cfitsio-4.7.0"
+    archive, digest = _archive_for(tree, tag)
+    (tree / "extern" / "VERSIONS.txt").write_text(
+        f"cfitsio_repo=HEASARC/cfitsio\ncfitsio_tag={tag}\ncfitsio_sha256={digest}\n",
+        encoding="utf-8",
+    )
+    patches = tree / "extern" / "patches"
+    patches.mkdir()
+    (patches / f"{tag}-mark.patch").write_text(
+        "--- a/imcompress.c\n"
+        "+++ b/imcompress.c\n"
+        "@@ -1 +1,2 @@\n"
+        " /* stand-in for cfitsio-4.x/imcompress.c */\n"
+        "+/* patched */\n",
+        encoding="utf-8",
+    )
+    shutil.copy(patches / f"{tag}-mark.patch", patches / "cfitsio-4.6.2-other.patch")
+
+    result = _run_vendor(
+        tree, "extern/VERSIONS.txt", tag, archive, allow_unpinned=False
+    )
+
+    assert result.returncode == 0, result.stderr
+    vendored = (tree / "extern" / "cfitsio" / "imcompress.c").read_text()
+    assert vendored.endswith("/* patched */\n")
+    output = result.stdout + result.stderr
+    assert "cfitsio-4.6.2-other.patch" in output
+    assert "NOT patched" not in output, output
+    assert "has no matching patch" not in output, output
+
+
 def test_pin_file_run_verifies_and_records(tree: Path) -> None:
     """The control: the pin-file path still vendors and still records.
 
