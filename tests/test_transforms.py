@@ -2502,3 +2502,15 @@ def test_weighted_interquantile_centers_on_the_weighted_median() -> None:
     )
     out = t({"flux": flux, "ivar": ivar})["flux"]
     assert out.tolist() == [[-2.0, -1.5, -1.0, -0.5, 0.0]]
+def test_stretches_compute_float32_input_in_float64() -> None:
+    # a * x overflowed float32: LogStretch(3.5e35) was inf, ArcsinhStretch
+    # (a=10) of -1e38 was -inf; and the inverse exponent cap of 37.9 turned
+    # 1e35 into 7.943e34.
+    log = LogStretch()
+    out = log(torch.tensor([3.5e35]))
+    assert out.dtype == torch.float32
+    assert out.item() == pytest.approx(12.846164, rel=1e-6)
+    back = log.inverse(log(torch.tensor([1e35])))
+    assert back.item() == pytest.approx(1e35, rel=1e-5)
+    asinh = ArcsinhStretch(a=10)(torch.tensor([-1e38]))
+    assert asinh.item() == pytest.approx(-30.183, rel=1e-4)

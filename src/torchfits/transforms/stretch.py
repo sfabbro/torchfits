@@ -6,7 +6,7 @@ from typing import cast
 import torch
 
 from .base import FITSTransform
-from .helpers import _stretch_dtype, _upcast_for_precision, safe_arcsinh
+from .helpers import _stretch_dtype, _upcast_for_precision
 
 
 class ArcsinhStretch(FITSTransform):
@@ -45,7 +45,10 @@ class ArcsinhStretch(FITSTransform):
         self, x: torch.Tensor, mask: torch.Tensor | None = None
     ) -> torch.Tensor:
         view = self.view(x, mask=mask)
-        out = safe_arcsinh(view.flux, self.a).div_(self._norm)
+        # In float64: a * x overflows float32 for large |x| (-1e38 * 10).
+        wide = _upcast_for_precision(view.flux, precision="float64")
+        out = torch.arcsinh(wide * self.a).div_(self._norm)
+        out = out.to(_stretch_dtype(view.flux))
         if view.ivar is None:
             return cast(torch.Tensor, view.replace(out))
         if not self.propagate_ivar:
@@ -123,10 +126,10 @@ class LogStretch(FITSTransform):
     ) -> torch.Tensor:
         view = self.view(x, mask=mask)
         flux = view.flux
-        # Upcast BEFORE 1 + a*x: in float16, a*x overflows to inf for x > ~65
-        # (a=1000) before safe_log's internal upcast could take effect.
+        # Upcast to float64 BEFORE 1 + a*x: a*x overflows float32 for
+        # x > ~3.4e35 (a=1000), and float16 for x > ~65.
         orig_dtype = _stretch_dtype(flux)
-        xu = torch.clamp_min(_upcast_for_precision(flux), 0.0)
+        xu = torch.clamp_min(_upcast_for_precision(flux, precision="float64"), 0.0)
         out = torch.log10(torch.clamp_min(1.0 + self.a * xu, self.eps))
         out = out.div_(self._norm).to(orig_dtype)
         if view.ivar is None:
@@ -152,13 +155,15 @@ class LogStretch(FITSTransform):
         view = self.view(x, mask=mask)
         flux = view.flux
         orig_dtype = _stretch_dtype(flux)
-        x_up = _upcast_for_precision(flux)
-        # Clamp the exponent to avoid overflow: 10^37.9 leaves headroom for
-        # float32 (max ~3.4e38), 10^308 for float64.
-        max_safe_exp = 37.9 if x_up.dtype == torch.float32 else 308.0
+        x_up = _upcast_for_precision(flux, precision="float64")
+        # In float64 (float32 on MPS), then clamped at the output dtype's
+        # largest finite value: float32 holds 1e35, which an exponent cap of
+        # 37.9 turned into 7.943e34.
+        max_safe_exp = math.log10(torch.finfo(x_up.dtype).max)
         exponent = (x_up * self._norm).clamp_max(max_safe_exp)
-        val = torch.pow(10.0, exponent).sub_(1.0)
-        return cast(torch.Tensor, view.replace(val.div_(self.a).to(orig_dtype)))
+        val = torch.pow(10.0, exponent).sub_(1.0).div_(self.a)
+        val = val.clamp_max(torch.finfo(orig_dtype).max)
+        return cast(torch.Tensor, view.replace(val.to(orig_dtype)))
 
     def __repr__(self) -> str:
         return f"LogStretch(a={self.a}, eps={self.eps})"
