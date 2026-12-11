@@ -841,8 +841,9 @@ class TestFITSHeaderScale:
         assert len(calls) == 1
         calls.clear()
         t.inverse(out)
-        # The inverse wrapper owns the state rule; at most the view() checks.
-        assert len(calls) <= 1
+        # The inverse wrapper owns the state rule: the identity inverse returns
+        # without a check, a real inverse checks once in view().
+        assert len(calls) == (0 if scale == (1.0, 0.0) else 1)
         calls.clear()
         t.forward(torch.tensor([1.0]))
         assert len(calls) == 1

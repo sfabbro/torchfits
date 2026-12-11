@@ -193,12 +193,9 @@ class FITSHeaderScale(FITSTransform):
         if identity:
             # The view() path below validates the state once itself.
             check_state(x, self.expects, type(self).__name__, state=self.state)
-        # Stamp here, not only in FITSTransform.__call__: this class exists to
-        # catch a payload that was scaled twice, and forward() is a public
-        # entry point (every transform test calls it directly). Stamping only
-        # on the __call__ path meant `scaler.forward(p)` returned a PHYSICAL
-        # payload still labelled STORED, so a second forward() scaled it again
-        # with no error -- the exact silent double-scaling this class guards.
+        # The FITSTransform wrapper also stamps the produced state; stamping
+        # here as well keeps a scaled payload from passing as STORED to a
+        # second forward(), the silent double-scaling this class guards.
         if identity:
             return stamp_state(x, self.produces)
         # Bare tensors take the same path: a mask (or a non-finite value)
