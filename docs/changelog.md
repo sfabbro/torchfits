@@ -83,6 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - work: Record the public tests, workflows, and C++ checks
 - work: Record the table and transform page mismatches
 - work: Record the example and release-script mismatches
+- changelog: List the template and other-test notes
 
 ## [1.4.0] — 2026-12-06
 
