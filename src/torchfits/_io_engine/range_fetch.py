@@ -584,7 +584,11 @@ class ObjectStoreRangeSource:
             raise _map_error(exc, self.display) from None
 
     def stat(self) -> SourceStat:
-        return _object_stat(self._call("head"))
+        version = self._source.version
+        if version is None:
+            return _object_stat(self._call("head"))
+        options = {"head": True, "version": version}
+        return _object_stat(self._call("get", options=options).meta)
 
     def read_range(
         self, start: int, end: int, *, expect: SourceStat | None = None
@@ -600,6 +604,8 @@ class ObjectStoreRangeSource:
         options: dict[str, Any] = {"range": (start, end)}
         if expect is not None and expect.etag:
             options["if_match"] = expect.etag
+        if self._source.version is not None:
+            options["version"] = self._source.version
         result = self._call("get", options=options)
         st = _object_stat(result.meta)
         if expect is not None and not expect.same_version(st):
@@ -623,7 +629,10 @@ class ObjectStoreRangeSource:
 
     def open_stream(self, start: int = 0) -> tuple[Any, SourceStat]:
         """An open-ended GET from *start*, unread (see HttpRangeSource)."""
-        result = self._call("get", options={"range": {"offset": start}})
+        options: dict[str, Any] = {"range": {"offset": start}}
+        if self._source.version is not None:
+            options["version"] = self._source.version
+        result = self._call("get", options=options)
         return _ObjectStream(result, self.display), _object_stat(result.meta)
 
 

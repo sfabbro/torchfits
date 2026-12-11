@@ -88,6 +88,54 @@ def test_s3a_and_s3_share_one_cache_key():
     assert open_source("s3://b/k.fits").cache_key == "s3://b/k.fits"
 
 
+def test_object_store_version_id_selects_the_version(tmp_path, monkeypatch):
+    """``s3://bucket/data.fits?versionId=7`` downloaded the latest object
+    (b'LATE'): get was called on data.fits with ``{'range': (0, 33554432)}``
+    and no version id, under the cache key of the unversioned URL."""
+    import sys
+    import types
+
+    calls: list[tuple[str, dict]] = []
+
+    class Result:
+        def __init__(self, options):
+            body = b"SEVN" if options.get("version") == "7" else b"LATE"
+            self.meta = {"size": 4, "e_tag": "etag-" + body.decode()}
+            self.body = b"" if options.get("head") else body
+
+        def bytes(self):
+            return self.body
+
+        def stream(self, min_chunk_size=1):
+            yield self.body
+
+    def get(store, key, options=None):
+        calls.append((key, dict(options or {})))
+        return Result(options or {})
+
+    def latest_only(*args, **kwargs):
+        raise AssertionError("head/get_range cannot select a version")
+
+    fake = types.ModuleType("obstore")
+    fake.get = get  # type: ignore[attr-defined]
+    fake.head = latest_only  # type: ignore[attr-defined]
+    fake.get_range = latest_only  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "obstore", fake)
+    monkeypatch.setattr(ObjectStoreSource, "_store", lambda self: object())
+    source = ObjectStoreSource("s3://bucket/data.fits?versionId=7")
+    assert source.key == "data.fits"
+    assert source.cache_key == "s3://bucket/data.fits?versionId=7"
+    assert source.cache_key != ObjectStoreSource("s3://bucket/data.fits").cache_key
+    tmp = tmp_path / "ver.partial"
+    source.download(tmp)
+    assert tmp.read_bytes() == b"SEVN"
+    assert calls[-1] == ("data.fits", {"range": (0, 33554432), "version": "7"})
+    assert source.stat().tag == "etag-SEVN"
+    assert calls[-1][1] == {"head": True, "version": "7"}
+    assert source.read_range(1, 2) == b"SEVN"  # the fake ignores the range
+    assert calls[-1][1] == {"range": (1, 3), "version": "7"}
+
+
 def test_plain_urls_keep_their_cache_key():
     """Existing cache entries keep their names: no secret, no change."""
     for url in (

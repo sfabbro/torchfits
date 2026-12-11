@@ -154,6 +154,16 @@ def _split_url(uri: str) -> tuple[str, str, str]:
     return scheme, bucket, key
 
 
+def _version_param(uri: str) -> str | None:
+    """The object version a URL selects (S3 ``versionId``, Azure
+    ``versionid``), or ``None`` for the latest."""
+    query = urllib.parse.urlsplit(uri).query
+    for name, value in urllib.parse.parse_qsl(query, keep_blank_values=True):
+        if name.lower() == "versionid" and value:
+            return value
+    return None
+
+
 _ALLOW_HTTP_ENV = {
     "s3": "AWS_ALLOW_HTTP",
     "s3a": "AWS_ALLOW_HTTP",
@@ -292,11 +302,15 @@ class ObjectStoreSource(Source):
     def __init__(self, uri: str) -> None:
         super().__init__(uri)
         self.scheme, self.bucket, self.key = _split_url(uri)
+        self.version = _version_param(uri)
 
     @property
     def cache_key(self) -> str:
         scheme = "s3" if self.scheme == "s3a" else self.scheme
-        return f"{scheme}://{self.bucket}/{self.key}"
+        key = f"{scheme}://{self.bucket}/{self.key}"
+        if self.version is not None:
+            key += "?versionId=" + urllib.parse.quote(self.version, safe="")
+        return key
 
     @property
     def display(self) -> str:
@@ -342,15 +356,25 @@ class ObjectStoreSource(Source):
     def stat(self) -> SourceVersion:
         obs = obstore_module()
         try:
-            return _version_from_meta(obs.head(self._store(), self.key))
+            return _version_from_meta(self._head_meta(obs))
         except Exception as exc:
             raise _map_error(exc, self.display) from None
+
+    def _head_meta(self, obs: Any) -> Any:
+        """The object's metadata (of the version the URL selects)."""
+        if self.version is None:
+            return obs.head(self._store(), self.key)
+        options = {"head": True, "version": self.version}
+        return obs.get(self._store(), self.key, options=options).meta
 
     def read_range(self, offset: int, length: int) -> bytes:
         if length <= 0:
             return b""
         obs = obstore_module()
         try:
+            if self.version is not None:
+                options = self._options(None, (offset, offset + length))
+                return bytes(obs.get(self._store(), self.key, options=options).bytes())
             return bytes(
                 obs.get_range(self._store(), self.key, start=offset, length=length)
             )
@@ -446,6 +470,8 @@ class ObjectStoreSource(Source):
         options: dict[str, Any] = {"range": rng}
         if etag:
             options["if_match"] = etag
+        if self.version is not None:
+            options["version"] = self.version
         return options
 
     def _write(
