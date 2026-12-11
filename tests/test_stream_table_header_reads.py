@@ -100,3 +100,35 @@ def test_identity_scaled_tnull_column_streams_buffered(tmp_path: Path) -> None:
     assert [v for b in batches for v in b.column("S").to_pylist()] == expected
     rows = [r["S"] for r in torchfits.open(path)[1].iter_rows()]
     assert torch.isnan(torch.cat(rows)).tolist() == [False, False, True, False, False]
+
+
+@pytest.mark.parametrize(
+    ("tform_dtype", "tzero", "expected"),
+    [
+        # TZERO 32768 is the uint16 convention only on TFORM I; on J it is
+        # an ordinary scale. -32768 is no unsigned convention at all.
+        (np.int32, 32768, [32768.0, 32769.0, 32767.0, 32868.0]),
+        (np.int16, -32768, [-32768.0, -32767.0, -32769.0, -32668.0]),
+    ],
+)
+def test_offset_of_another_tform_streams_scaled(
+    tmp_path: Path, tform_dtype, tzero, expected
+) -> None:
+    path = str(tmp_path / "z.fits")
+    torchfits.table.write(
+        path, {"C": np.array([0, 1, -1, 100], dtype=tform_dtype)}, overwrite=True
+    )
+    torchfits.update_header(path, {"TSCAL1": 1.0, "TZERO1": tzero}, hdu=1)
+    torchfits.clear_all_caches()
+    for mmap in (False, True):
+        chunks = stream_table(torchfits.read_header, path, 1, mmap=mmap)
+        assert torch.cat([c["C"] for c in chunks]).tolist() == expected
+
+
+def test_uint16_convention_streams_through_mmap(tmp_path: Path) -> None:
+    path = str(tmp_path / "u.fits")
+    values = np.array([0, 1, 32768, 65535], dtype=np.uint16)
+    torchfits.table.write(path, {"C": values}, overwrite=True)
+    chunks = list(stream_table(torchfits.read_header, path, 1, mmap=True))
+    assert chunks[0]["C"].dtype == torch.uint16
+    assert torch.cat([c["C"] for c in chunks]).tolist() == values.tolist()
