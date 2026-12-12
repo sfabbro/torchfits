@@ -20,7 +20,7 @@ import _range_http_server as range_server
 import torchfits
 from torchfits import http_util
 from torchfits._errors import HDUNotFoundError
-from torchfits._io_engine import range_fetch
+from torchfits._io_engine import range_cache, range_fetch
 
 
 def _card(key: str, value: object = None) -> str:
@@ -298,18 +298,26 @@ def test_lists_of_urls_are_read_partially(server, images):
     # read([urls], mmap=True) and read_batch([urls]) took CFITSIO's batch
     # reader, which downloads every file whole; they now read each URL
     # partially, like a single read.
+    # The bytes are counted where they are received. The server logs a
+    # streamed body (``bytes=0-``) the reader closes early only when the
+    # kernel took all of it: never on a host with small loopback socket
+    # buffers, and as the whole file on one with large ones.
     base, log = server
-    urls = [f"{base}/images.fits?k=list{i}" for i in range(2)]
     local = torchfits.read(str(images), hdu=1)
-    for call in (
-        lambda: torchfits.read(urls, hdu=1, mmap=True),
-        lambda: torchfits.read_batch(urls, hdu=1),
+    for tag, call in (
+        ("list", lambda urls: torchfits.read(urls, hdu=1, mmap=True)),
+        ("batch", lambda urls: torchfits.read_batch(urls, hdu=1)),
     ):
+        # URLs of their own: the range cache holds what the other call read.
+        urls = [f"{base}/images.fits?k={tag}{i}" for i in range(2)]
         since = _mark(log)
-        for got in call():
+        before = range_cache.range_cache_stats()["bytes_fetched"]
+        for got in call(urls):
             _same(got, local)
-        fetched = sum(h[2] for h in range_server.read_log(log)[since:])
-        assert fetched < 2 * images.stat().st_size // 3
+        fetched = range_cache.range_cache_stats()["bytes_fetched"] - before
+        hits = range_server.settled_log(log)[since:]
+        assert all(h[4] != "-" for h in hits)  # no whole-file GET
+        assert 0 < fetched < 2 * images.stat().st_size // 3
 
 
 def test_range_read_when_tcp_nodelay_is_refused(server, images, monkeypatch):
