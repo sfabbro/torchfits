@@ -108,7 +108,9 @@ def _gz_member(data: bytes, comment: bytes = b"") -> bytes:
     return head + body + struct.pack("<II", zlib.crc32(data), len(data))
 
 
-def test_same_size_rewrite_with_mtime_restored_is_not_served_stale(tmp_path):
+def test_same_size_rewrite_with_mtime_restored_is_not_served_stale(
+    tmp_path, next_timestamp_tick
+):
     """A cached 3-HDU ``.fits.gz`` rewritten in place by a same-size 1-HDU
     gzip with its mtime restored still answered 3 HDUs."""
     three, one = tmp_path / "three.fits", tmp_path / "one.fits"
@@ -129,6 +131,7 @@ def test_same_size_rewrite_with_mtime_restored_is_not_served_stale(tmp_path):
     gz_index.invalidate(None)
     assert torchfits.read_num_hdus(path) == 3
     st = os.stat(path)
+    next_timestamp_tick(path)
     with open(path, "r+b") as handle:  # in place: same inode
         handle.write(new)
     os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))

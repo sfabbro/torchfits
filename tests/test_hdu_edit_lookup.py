@@ -166,7 +166,9 @@ def test_name_lookup_on_a_filtered_open_uses_the_filtered_numbering(tmp_path):
     assert torchfits.read(filtered, hdu="ERR").flatten()[0] == 3.0
 
 
-def test_hdu_zero_of_a_filtered_name_is_the_hdu_it_opened(tmp_path):
+def test_hdu_zero_of_a_filtered_name_is_the_hdu_it_opened(
+    tmp_path, next_timestamp_tick
+):
     # Header, checksum, datasum, verify and delete calls on mef.fits[1] with
     # hdu 0 acted on the primary HDU (PROBE and DATASUM landed there).
     import torchfits._C as cpp
@@ -180,5 +182,8 @@ def test_hdu_zero_of_a_filtered_name_is_the_hdu_it_opened(tmp_path):
     primary, sci = torchfits.read_header(path, 0), torchfits.read_header(path, 1)
     assert "PROBE" not in primary and "CHECKSUM" not in primary
     assert sci["PROBE"] == "from-filter" and sci["DATASUM"] == "1"
+    # The native call skips the Python cache invalidation, so the read below
+    # relies on the file's signature: let the timestamp clock tick first.
+    next_timestamp_tick(path)
     cpp.delete_hdu_header_key(filtered, 0, "PROBE")
     assert "PROBE" not in torchfits.read_header(path, 1)

@@ -99,7 +99,9 @@ def test_same_size_inplace_rewrite_inside_window_is_read_as_new_file(
     assert "OK" in out
 
 
-def test_header_rewritten_with_size_and_mtime_kept_is_read_again(tmp_path) -> None:
+def test_header_rewritten_with_size_and_mtime_kept_is_read_again(
+    tmp_path, next_timestamp_tick
+) -> None:
     """read_header kept returning OBJECT 'AAA' after the card was rewritten
     in place to 'BBB' with the size, mtime and inode unchanged (only the
     ctime moved)."""
@@ -111,6 +113,7 @@ def test_header_rewritten_with_size_and_mtime_kept_is_read_again(tmp_path) -> No
     torchfits.write(path, torch.ones(2, 2), header={"OBJECT": "AAA"}, overwrite=True)
     assert torchfits.read_header(str(path), 0)["OBJECT"] == "AAA"
     st = path.stat()
+    next_timestamp_tick(path)
     raw = bytearray(path.read_bytes())
     at = raw.find(b"OBJECT")
     raw[at : at + 80] = raw[at : at + 80].replace(b"AAA", b"BBB")

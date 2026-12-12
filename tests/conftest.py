@@ -1,5 +1,7 @@
 from pathlib import Path
+import os
 import sys
+import time
 
 import pytest
 
@@ -49,6 +51,34 @@ def _clear_env_profile(monkeypatch, tmp_path_factory):
         _cache_store, "_CANFAR_ARC", tmp_path_factory.getbasetemp() / "no-arc"
     )
     yield
+
+
+@pytest.fixture
+def next_timestamp_tick():
+    """Wait until the filesystem clock has moved past ``path``'s ctime.
+
+    Some kernels stamp file times once per clock tick (CANFAR's does), so an
+    in-place rewrite in the same tick as the last write keeps the very same
+    size, mtime and ctime, and no file signature can see it. A test that
+    rewrites a file in place to check the change is noticed waits a tick first,
+    as any real rewrite (rsync -t, cp -p, an editor) does.
+    """
+
+    def wait(path):
+        target = Path(path)
+        ref = os.stat(target).st_ctime_ns
+        probe = target.with_name(target.name + ".tick")
+        deadline = time.monotonic() + 5.0
+        try:
+            while time.monotonic() < deadline:
+                probe.write_bytes(b"")
+                if os.stat(probe).st_ctime_ns > ref:
+                    return
+                time.sleep(0.001)
+        finally:
+            probe.unlink(missing_ok=True)
+
+    return wait
 
 
 # ``performance`` tests are the large-scale probes (multi-GB sparse files,
