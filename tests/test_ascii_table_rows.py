@@ -269,3 +269,55 @@ def test_ascii_schema_types_agree_with_the_read(tmp_path):
     ):
         assert {f.name: str(f.type) for f in schema} == want
     assert torchfits.table.read(path, hdu=1)["I6"].to_pylist() == [40000]
+
+
+def test_ascii_integers_with_tzero_32768_are_not_read_as_uint16(tmp_path):
+    # TZERO = 32768 is the unsigned convention of a binary 1I column only. On
+    # an ASCII Iw field the Arrow reader took it as one and cast the scaled
+    # values to uint16: 1000000 read back as 16960 and -7232 as 58304.
+    columns = [("X", "I10", 10), ("Y", "I6", 6)]
+    rows = [["967232", "0"], ["-40000", "1"], ["0", "-32768"]]
+    path = _ascii_file(
+        tmp_path / "tzero.fits",
+        columns,
+        rows,
+        extra=[("TZERO1", 32768), ("TZERO2", 32768)],
+    )
+    want = {"X": [1000000.0, -7232.0, 32768.0], "Y": [32768.0, 32769.0, 0.0]}
+    got = torchfits.table.read_torch(path, hdu=1)
+    assert {k: v.tolist() for k, v in got.items()} == want
+    table = torchfits.table.read(path, hdu=1)
+    assert {f.name: str(f.type) for f in table.schema} == {"X": "double", "Y": "double"}
+    assert table.to_pydict() == want
+    assert torchfits.table.read(path, hdu=1, row_slice=(1, 2)).to_pydict() == {
+        "X": [-7232.0],
+        "Y": [32769.0],
+    }
+    assert torchfits.table.read(path, hdu=1, columns=["X"]).to_pydict() == {
+        "X": want["X"]
+    }
+    assert torchfits.table.read(path, hdu=1, where="Y > 30000").to_pydict() == {
+        "X": [1000000.0, -7232.0],
+        "Y": [32768.0, 32769.0],
+    }
+
+
+def test_ascii_tnull_next_to_tzero_32768_nulls_only_its_own_cells(tmp_path):
+    # The Arrow reader took TNULL1 = '40000' on an I10 field with TZERO = 32768
+    # for a "legacy decoded" unsigned TNULL: the cell that decodes to 40000
+    # (stored 7232) read as null too, and a where filter dropped it.
+    path = _ascii_file(
+        tmp_path / "tnull.fits",
+        [("X", "I10", 10)],
+        [["40000"], ["7232"], ["1"]],
+        extra=[("TZERO1", 32768), ("TNULL1", "40000")],
+    )
+    got = torchfits.table.read_torch(path, hdu=1)["X"]
+    assert got.isnan().tolist() == [True, False, False]
+    assert got[1:].tolist() == [40000.0, 32769.0]
+    assert torchfits.table.read(path, hdu=1).to_pydict() == {
+        "X": [None, 40000.0, 32769.0]
+    }
+    assert torchfits.table.read(path, hdu=1, where="X > 0").to_pydict() == {
+        "X": [40000.0, 32769.0]
+    }

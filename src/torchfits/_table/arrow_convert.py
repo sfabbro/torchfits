@@ -226,9 +226,16 @@ def _coerce_null_sentinel(value: "np.ndarray", sentinel: Any) -> Any:
 
 
 def _column_tnull_from_meta(
-    null_meta: Optional[dict[str, dict[str, str]]], name: str
+    null_meta: Optional[dict[str, dict[str, str]]],
+    name: str,
+    unsigned_dtypes: Optional[dict[str, str]] = None,
 ) -> Any:
-    """The column's TNULL in the decoded domain (raw TNULL, before TSCAL/TZERO)."""
+    """The column's TNULL in the decoded domain (raw TNULL, before TSCAL/TZERO).
+
+    *unsigned_dtypes* (the header's unsigned-convention columns, none for an
+    ASCII table) settles whether TZERO is a convention; without it the TFORM
+    and TZERO decide, as for a binary table.
+    """
     if not null_meta:
         return None
     field = null_meta.get(name)
@@ -241,6 +248,7 @@ def _column_tnull_from_meta(
         field.get("fits_tform"),
         field.get("fits_tscal"),
         field.get("fits_tzero"),
+        unsigned=None if unsigned_dtypes is None else name in unsigned_dtypes,
     )
 
 
@@ -737,7 +745,7 @@ def _chunk_to_record_batch(
             for name in ordered_names:
                 value = chunk[name]
                 null_sentinel = (
-                    _column_tnull_from_meta(null_meta, name)
+                    _column_tnull_from_meta(null_meta, name, unsigned_dtypes)
                     if apply_fits_nulls
                     else None
                 )
@@ -813,7 +821,9 @@ def _chunk_to_record_batch(
         for name in ordered_names:
             value = chunk[name]
             null_sentinel = (
-                _column_tnull_from_meta(null_meta, name) if apply_fits_nulls else None
+                _column_tnull_from_meta(null_meta, name, unsigned_dtypes)
+                if apply_fits_nulls
+                else None
             )
             if _is_raw_column(value):
                 arr = _raw_column_to_arrow_array(

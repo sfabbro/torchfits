@@ -361,12 +361,19 @@ def bit_column_names(header: Mapping[str, Any]) -> set[str]:
 def unsigned_column_dtype_names_from_header(
     header: Mapping[str, Any],
 ) -> dict[str, str]:
-    """Map standard unsigned FITS conventions to dtype names without torch."""
+    """Map standard unsigned FITS conventions to dtype names without torch.
+
+    The conventions belong to binary-table integer columns: an ASCII table's
+    ``Iw`` field is a decimal number, and ``TZERO = 32768`` on it is a plain
+    offset (its values read as float64, like any other scaled field).
+    """
     out: dict[str, str] = {}
     # Runs on every table read over every column, so it reads only the cards
     # it needs (no TableColumnMeta, no TNULL) -- but still validates TSCAL /
     # TZERO exactly like iter_table_columns.
     get = _kw_lookup(header)
+    if str(get("XTENSION") or "").strip().upper() == "TABLE":
+        return out
     for idx, name, tform, _tdim in _iter_tfields_indexed(header):
         tscal = _scale_card(f"TSCAL{idx}", get(f"TSCAL{idx}"), 1.0)
         tzero = _scale_card(f"TZERO{idx}", get(f"TZERO{idx}"), 0.0)
@@ -461,7 +468,14 @@ def remap_table_column_cards(
     return out
 
 
-def decoded_tnull(tnull: Any, tform: Any, tscal: Any, tzero: Any) -> Any:
+def decoded_tnull(
+    tnull: Any,
+    tform: Any,
+    tscal: Any,
+    tzero: Any,
+    *,
+    unsigned: bool | None = None,
+) -> Any:
     """TNULL in the domain of the decoded column values.
 
     ``TNULLn`` is the raw stored integer, compared before ``TSCALn`` /
@@ -470,6 +484,10 @@ def decoded_tnull(tnull: Any, tform: Any, tscal: Any, tzero: Any) -> Any:
     columns decode a TNULL cell to NaN, so the sentinel is NaN. A non-integer
     TNULL (ASCII-table null strings) is returned unchanged. A bit (``X``)
     column has no undefined value, so its TNULL is ignored (None).
+
+    *unsigned* says whether the column follows an unsigned convention; None
+    works it out from TFORM and TZERO, which is right for a binary table only
+    (an ASCII ``I10`` field with ``TZERO = 32768`` is a scaled field).
 
     torchfits 1.3.1 wrote an unsigned-convention TNULL as the decoded value
     (``TNULL1 = 65535`` on ``I`` / ``TZERO = 32768``). Such a TNULL lies
@@ -491,7 +509,9 @@ def decoded_tnull(tnull: Any, tform: Any, tscal: Any, tzero: Any) -> Any:
     if scal == 1.0 and zero == 0.0:
         return raw
     offset = _UNSIGNED_TZERO.get(code)
-    if scal == 1.0 and offset is not None and zero == float(offset):
+    if unsigned is None:
+        unsigned = scal == 1.0 and offset is not None and zero == float(offset)
+    if unsigned and offset is not None:
         lo, hi = _STORED_INT_RANGE[code]
         if not lo <= raw <= hi and lo <= raw - offset <= hi:
             return raw  # legacy (1.3.1) TNULL written in the decoded domain
@@ -505,9 +525,16 @@ def column_null_sentinel_map(header_map: Mapping[str, Any]) -> dict[str, Any]:
     See :func:`decoded_tnull`; :func:`column_tnull_map` keeps the raw cards.
     """
     out: dict[str, Any] = {}
+    unsigned = unsigned_column_dtype_names_from_header(header_map)
     for col in iter_table_columns(header_map):
         if col.tnull is not None:
-            out[col.name] = decoded_tnull(col.tnull, col.tform, col.tscal, col.tzero)
+            out[col.name] = decoded_tnull(
+                col.tnull,
+                col.tform,
+                col.tscal,
+                col.tzero,
+                unsigned=col.name in unsigned,
+            )
     return out
 
 

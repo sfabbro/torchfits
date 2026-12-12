@@ -372,7 +372,8 @@ def test_ascii_integer_field_range_holds_at_float_precision_and_tzero(tmp_path):
         torchfits.table.append_rows(
             path, {"w": np.array([2.0**63]), "u": np.array([1], dtype=np.int32)}
         )
-    with pytest.raises(ValueError, match=r"outside \[-67231, 1032767\] \(uint16\)"):
+    # (an ASCII field has no unsigned convention: TZERO only scales it)
+    with pytest.raises(ValueError, match=r"outside the stored range of 'I6'"):
         torchfits.table.update_rows(
             path, {"u": np.array([-70000], dtype=np.int64)}, slice(0, 1)
         )
