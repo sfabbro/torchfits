@@ -184,6 +184,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - hdu: Decode random groups with the image dtype rules
 - write: Apply the filename policy before the clobber check in the image writers
 - transforms: Refuse a storage-transform inverse of a payload it did not produce
+- table: Read ASCII integer fields with TZERO = 32768 as scaled, not uint16
 
 ## [1.4.0] — 2026-12-06
 
