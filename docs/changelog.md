@@ -182,6 +182,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - cli: Report an unparsable cache prune --max-bytes as a usage error
 - cli: Check DATASUM of gzip cache entries and fail non-FITS entries
 - hdu: Decode random groups with the image dtype rules
+- write: Apply the filename policy before the clobber check in the image writers
+- transforms: Refuse a storage-transform inverse of a payload it did not produce
 
 ## [1.4.0] — 2026-12-06
 
