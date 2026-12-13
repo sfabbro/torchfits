@@ -66,10 +66,13 @@ and Arrow path attacks that cost directly: selective reads avoid moving
 bytes that will be discarded, native decoding avoids per-file Python
 overhead, correct dtype and scaling are applied once in tested code, and
 remote byte-range reads let a job start from a cutout instead of a
-whole-file download. `torchfits` is aimed at astronomers and engineers
-who train models on survey data, and at pipeline developers who want
-CFITSIO's data-type rules behind an interface returning the objects
-their code already uses.
+whole-file download. PyTorch is the primary tensor target because most survey deep-learning
+pipelines already use it; DLPack keeps the door open to runtimes such as
+JAX, while CuPy remains a NumPy-API GPU array library rather than a
+training stack. `torchfits` is aimed at astronomers and engineers who
+train models on survey data, and at pipeline developers who want
+CFITSIO's data-type rules behind an interface returning the objects their
+code already uses.
 
 # State of the field
 
@@ -146,32 +149,34 @@ main development driver; its parity and performance results motivated
 mosaic FITS support and the streaming image writer in particular.
 
 The 1.4.x series is CFITSIO-based and decodes on the host before copying
-to CUDA or MPS. Version 2.0 is planned to be more hardware-native:
-storage straight into GPU memory without a host copy, and GPU tile
-decode. Those capabilities are planned, not shipped; the 1.x interface
-will be retained. Deliberate limits remain: world coordinates, units,
-frames, cross-matching, and source finding are out of scope (header
-cards are preserved for tools such as `astropy`); CFITSIO row-filter and
-binning-specification expressions are unsupported (`where=` is the
-filter language); Windows needs WSL2; and `torchfits` is not a full
-replacement for `astropy`'s broader toolkit.
+to CUDA or MPS; release scorecards measure that host-side I/O, with
+separate harness cases for disk-to-GPU placement. Version 2.0 is planned
+to be more hardware-native: storage straight into GPU memory without a
+host copy, and GPU tile decode. Those capabilities are planned, not
+shipped; the 1.x interface will be retained. On the format side, `torchfits` covers the FITS 4.0 data structures and
+I/O conventions needed for survey images and catalogues. Evaluating
+world coordinates, units, and frames is left to companion tools such as
+`astropy` and `torchsky` [@torchsky]: header cards are preserved, not
+interpreted. CFITSIO row-filter and binspec expressions are unsupported
+(`where=` is the filter); Windows needs WSL2; and `torchfits` is not a
+full `astropy` replacement.
 
 # Research impact statement
 
 The 1.4.0 release was scored against the other libraries on five hosts:
 GitHub Linux x86_64 and aarch64 runners, an Apple M2 laptop, and two
 CANFAR sessions; the bug-fix-only 1.4.1 release inherits those
-scorecards [@harness]. On the 25 image and table cases compared with
+scorecards [@harness]. The comparisons are CPU/host decode timings; the
+harness also times disk-to-GPU placement (host decode plus the device
+copy 1.x still needs). On the 25 image and table cases compared with
 `fitsio`, `torchfits` is faster in 23 to 25 cases, with the remainder
 ties, and its geometric-mean time ratio is 0.25 to 0.29. Against
 `astropy` it is faster in 25 or 26 of 26 cases, with a ratio of 0.11 to
-0.13. Against CFITSIO called directly from C it is faster in 21 to 24
-of 25 cases and slower in none. Its only losses are single command-line
-invocations against the C tools, where Python start-up time dominates.
-The practical significance is accelerator economics: every second shaved
-from decoding, filtering, and fetching is a second a rented or allocated
-GPU spends computing rather than waiting on input, so faster selective
-reads lower training cost and improve utilisation of scarce allocations.
+0.13. Against CFITSIO called directly from C it is faster in 21 to 24 of
+25 cases and slower in none. Its only losses are single command-line
+invocations against the C tools, where Python start-up dominates. Every
+second shaved from decoding, filtering, and fetching is a second a rented
+or allocated GPU spends computing rather than waiting on input.
 
 Adoption so far is concentrated in the AstroAI software stack.
 `torchsky` [@torchsky], a differentiable sky, geometry, and mapmaking
