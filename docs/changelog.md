@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - paper: Expand memory, caching, and release-line notes
 - paper: Rewrite JOSS paper for torchfits 1.4.1
 - paper: Note PyTorch target, host/GPU timings, and FITS scope
+- paper: Tighten prose voice for the JOSS draft
 
 ## [1.4.1rc1] — 2026-12-12
 
