@@ -10,153 +10,211 @@ tags:
   - machine learning
 authors:
   - name: Sébastien Fabbro
-    orcid: 0000-0000-0000-0000  # TODO(author): your ORCID
+    orcid: 0000-0003-2239-7988
     affiliation: 1
     corresponding: true
 affiliations:
-  - name: TODO(author) institution
+  - name: Canadian Astronomy Data Centre, NRC Herzberg Astronomy and Astrophysics Research Centre, National Research Council of Canada, Victoria, BC, Canada
     index: 1
-date: 12 December 2026
+date: 13 December 2026
 bibliography: paper.bib
 ---
 
 # Summary
 
-Astronomical images and catalogues are stored and exchanged in the Flexible
-Image Transport System (FITS) [@wells1981; @pence2010]. Machine-learning
-work on these data mostly happens in PyTorch [@paszke2019], which knows
-nothing about FITS. `torchfits` reads and writes FITS files directly as
-PyTorch tensors and as Apache Arrow [@arrow] tables. It reads cutouts of
-large images without loading the rest of the file, and filters table rows
-with `where=` expressions evaluated in native code. It reads only the needed
-byte ranges of files on HTTP servers and object stores. It also provides
-datasets, data loaders, image transforms for training, and a command-line
-tool for everyday FITS tasks.
-The package is a C++ extension over the CFITSIO library [@pence1999], which
-is bundled in prebuilt wheels for Linux and macOS, for Python 3.11 to 3.15
-and PyTorch 2.12 or newer.
+Survey images and catalogues still arrive as Flexible Image Transport
+System (FITS) files [@wells1981; @pence2010]. The code that learns from
+them works in another currency: PyTorch tensors [@paszke2019] for
+pixels, Apache Arrow tables [@arrow] for rows. Neither reads FITS, so
+each project usually builds its own bridge. `torchfits` is that bridge,
+written once. It reads and writes FITS as tensors and Arrow tables,
+without an intermediate NumPy step. This paper describes version 1.4.1.
+
+One call can return a cutout while the rest of the file stays unread, a
+table filtered by a `where=` expression, or a tensor already scaled and
+placed on CPU, CUDA, or Apple MPS. Remote files are not downloaded
+whole: HTTP and object-store reads fetch only the needed byte ranges.
+The package also supplies PyTorch datasets and data loaders,
+astronomy-oriented transforms, a streaming writer for mosaics and cubes
+too large to hold in memory, and a command-line tool. Prebuilt Linux and
+macOS wheels bundle a patched copy of CFITSIO [@pence1999].
 
 # Statement of need
 
-Deep learning is now a standard tool for the analysis of imaging surveys
-[@huertas2023], and training sets are built from millions of FITS image
-cutouts and catalogue rows. The usual route is to read each file with
+Deep learning is now routine for analysing imaging surveys
+[@huertas2023]; training sets are assembled from millions of FITS
+cutouts and catalogue rows. The familiar route opens each file with
 `astropy.io.fits` [@astropy2013; @astropy2018; @astropy2022] or `fitsio`
-[@fitsio] into a NumPy array [@harris2020], convert it to a tensor, and
-select rows and columns in Python. This route copies every pixel at least
-once more than necessary. It pays Python overhead per file inside data
-loaders, reads whole files when a cutout or a few rows would do, and needs
-separate tools for data that live on remote servers. Each project also
-re-implements the FITS conventions that turn stored integers into physical
-values (`BSCALE`/`BZERO`, `BLANK`, the unsigned-integer offsets, `TNULL`),
-and getting one wrong silently changes the training data.
+[@fitsio], lands in a NumPy array [@harris2020], converts the array to
+a tensor, then selects rows and columns in Python. That route works.
+It was built around NumPy, though, and the friction shows up where a
+training job can least afford it.
 
-`torchfits` is for astronomers and engineers who train models on survey
-data, and for pipeline developers who want FITS I/O with the performance
-and the data-type rules of CFITSIO behind a Python interface. A single call
-returns a tensor with the correct dtype and scaling, on the CPU or placed on
-a CUDA or Apple MPS device; a catalogue query returns an Arrow table that
-Polars, pandas or DuckDB can use without a copy.
+Pixels get copied at least once more than they need to be. Python
+overhead is paid file by file inside data-loader workers. A whole file
+is read to obtain a small cutout, and remote data wait for separate
+download tooling. Each project also re-derives
+the rules that turn stored integers into physical values — `BSCALE` and
+`BZERO` scaling, `BLANK` and `TNULL` nulls, the unsigned-integer
+offsets. Get one of those wrong and nothing raises. The training data
+simply change.
+
+An idle accelerator is the expensive end of that chain. A graphics
+processing unit (GPU) billed by the hour, or drawn from a shared
+facility, earns nothing while it waits for host-side decoding. Reading
+only needed bytes, decoding natively, and applying dtype and scaling
+once in tested code all bear on that wait. PyTorch is the
+primary tensor target because most survey deep-learning pipelines
+already use it; DLPack leaves the way open to runtimes such as JAX,
+while CuPy remains a NumPy-API GPU array library rather than a training
+framework. `torchfits` is for astronomers and engineers training models
+on survey data, and for pipeline developers who want CFITSIO's
+data-type rules behind objects their code already handles.
 
 # State of the field
 
-`astropy.io.fits` is the reference FITS implementation in Python, with
-complete header and table semantics; it returns NumPy arrays, and much of its
-header and table handling runs in Python. `fitsio` is a thin, fast Python
-wrapper around CFITSIO that also returns NumPy arrays. CFITSIO itself and
-its tools (`fpack`, `funpack`, `imcopy`, `fitsverify`) are the reference C
-implementation. None of these returns tensors or Arrow tables, offers
-PyTorch datasets, or reads partial byte ranges of remote files.
+In Python, `astropy.io.fits` is the reference implementation, with
+complete header and table semantics. It
+returns NumPy arrays, and much of its header and table work runs in
+Python. `fitsio` is a thin, fast wrapper over CFITSIO that also returns
+NumPy arrays. Underneath both sits CFITSIO, with tools such as
+`fpack`, `funpack`, and `fitsverify`, still the reference C
+implementation. These tools are mature. `torchfits` treats them as the
+standard to match, not as obstacles to route around.
 
-We built a new package rather than extend one of these because the features
-above need control of the native layer: of who owns a decoded buffer and how
-it crosses into PyTorch or Arrow, of the threads that decode compressed
-tiles, and of which bytes are fetched from a remote file. Those choices sit
-below the NumPy-centred interfaces of `astropy` and `fitsio`. `torchfits`
-does not re-implement FITS: CFITSIO stays the semantic reference, and the
-package interoperates with the existing tools. `torchfits` objects convert
-to `astropy` ones on request, and the documentation's cookbook shows every
-common task in `torchfits`, the CLI, `astropy` and `fitsio` side by side.
+What they do not provide is the combination this package was built for.
+`torchfits` returns PyTorch tensors directly, through DLPack [@dlpack],
+and Arrow tables from the same source. It reads remote files in parts —
+byte ranges over HTTP, and from S3, Google Cloud Storage, and Azure
+stores. Its `where=` filter runs natively, so a row that fails the
+predicate is never decoded. Datasets, loaders, and astronomy-oriented
+transforms sit on the reading path. A streaming
+writer lays down mosaics and cubes that exceed memory. The wheels carry
+the patched CFITSIO described below, and header and Arrow paths never
+import PyTorch.
+
+Extending one of the existing tools would not have reached the native
+layer where these choices are made: who owns a decoded buffer and how
+it crosses into PyTorch or Arrow, which threads decode compressed
+tiles, which bytes leave a remote server. Those decisions sit below
+the NumPy-centred interfaces of `astropy` and `fitsio`, so `torchfits`
+is a separate package on the same foundation. It does not re-implement
+FITS. CFITSIO remains the semantic reference, every fast path must
+match it or fall back to it, and conversion to `astropy` objects is
+offered on request.
 
 # Software design
 
-The Python API calls an internal engine that dispatches each request to a
-nanobind [@nanobind] extension, which drives a vendored copy of CFITSIO. The
-extension targets the CPython stable ABI and links no PyTorch library:
-decoded buffers reach PyTorch through DLPack [@dlpack] capsules, so one
-wheel serves every PyTorch release from a floor version up. PyTorch is
-imported only by calls that return tensors; header reads and the Arrow table
-path never load it, because importing PyTorch costs about a second while a
-header read takes microseconds.
+A Python call enters a nanobind [@nanobind] extension layered over a
+vendored copy of CFITSIO. The extension targets the CPython stable
+application binary interface and links no PyTorch library, so one wheel
+serves many PyTorch versions. Memory management favours ownership and
+reuse over defensive copies. Decoded buffers reach PyTorch as DLPack
+capsules; Arrow columns are zero-copy views of the same buffers; a call
+that only needs a header or an Arrow table never imports PyTorch.
 
-Images are read on one of two paths. An uncompressed image whose pixels need
-at most a byte swap and an integer offset is read with `pread` or a memory
-map straight into the output buffer. Every other image goes through CFITSIO.
-Tile-compressed images [@pence2009] are decoded in bands of whole tiles by
-several threads. Each band is read through its own CFITSIO handle on the same
-file, so every pixel comes from the same CFITSIO code as a serial read.
-Table columns are decoded natively, and Arrow columns are zero-copy views of
-the decoded buffers. `where=` predicates that are conjunctions of numeric
-comparisons are evaluated in a native scan, so rows that fail are never
+The fast paths stay narrow. If an uncompressed image needs no more
+than a byte swap and an integer offset, `pread` or a memory map fills
+the output buffer directly; anything more involved goes through
+CFITSIO. Tile-compressed images [@pence2009] are decoded in bands of
+whole tiles, several threads at once, each band through its own
+CFITSIO handle on the same file, still matching a serial read. Table
+columns are decoded natively, and a
+`where=` predicate runs as a native scan, so rejected rows are never
 decoded.
 
-Remote reads fetch only the byte ranges a call needs over HTTPS or from S3,
-Google Cloud Storage and Azure object stores. They keep those ranges in a
-cache pinned to the object's version, so a file rewritten on the server is
-never mixed with stale bytes. On batch systems the cache uses node-local
-storage when it detects some (`SLURM_TMPDIR`, a job's `TMPDIR`, or the
-`/scratch` volume of a CANFAR [@gaudet2010] session) ahead of shared
-storage. For training, `FitsImageDataset` and `make_loader` feed PyTorch data
-loaders and can stage remote files to local disk once per node. Transforms
-include display stretches such as the arcsinh stretch [@lupton2004]. They also
-include storage transforms that apply or invert the FITS scaling cards.
+Remote reads are cached by byte range, pinned to the object's version:
+rewrite the file on the server and stale ranges cannot mix into a
+later read. On batch systems the cache prefers node-local storage when
+detected — `SLURM_TMPDIR`, a job's `TMPDIR`, or CANFAR `/scratch`
+[@fabbro2024canfar] — ahead of shared storage, and entries can be
+pinned against eviction under a least-recently-used disk budget.
+`stage`, `FitsImageDataset`, and `make_loader` can fetch a working set
+once per node under a file lock, and lay out a decoded cache beside the
+raw download: an uncompressed FITS copy, or native-endian, page-aligned
+blocks that later epochs map without decoding again. Transforms cover
+display stretches such as arcsinh [@lupton2004] and storage transforms
+that apply or invert scaling cards.
 
-The main trade-off is that every fast path must give the same answer as
-CFITSIO, or the read falls back to CFITSIO. About 6,700 tests and a
-fixed-seed fuzz lane pin these rules: the integer conventions, null values,
-truncated and malformed files, and the security checks on file names, which
-CFITSIO would otherwise interpret as commands, URLs or filters. A separate
-repository, `torchfits-harness` [@harness], holds about 3,000 more tests:
-benchmarks, upstream parity tests against `astropy`, `fitsio` and CFITSIO,
-and release scorecards. It runs on GitHub-hosted runners, on macOS, and in
-CANFAR sessions, where a job sees all CPUs of a shared node but may use only
-a few.
+Two bodies of work hold this up. The vendored CFITSIO 4.7.0 carries 43
+patches, each with a reproducer in `extern/patches/`, for defects found
+while building `torchfits`: heap overflows, hangs on truncated tiles,
+silent data loss when a flush failed, HTTP requests sent to the wrong
+host, reentrancy races. Drafted as upstream reports, they record
+adversarial testing, not an argument against the library being patched.
+Roughly 6,700 tests in this
+repository, a fixed-seed fuzz lane among them, hold the fast paths to
+CFITSIO's answers. `torchfits-harness` [@harness] adds roughly 3,000
+more: wide correctness tests, parity against `astropy`, `fitsio`, and
+CFITSIO, benchmarks, and release scorecards, run across GitHub runners,
+macOS, and CANFAR. The harness has been the main development driver. Its parity and
+performance results are what pushed mosaic FITS support, and the
+streaming image writer with it.
+
+The 1.4.x series decodes on the host, then copies to CUDA or MPS, so
+its scorecards measure host-side input and output; the harness keeps
+separate cases for disk-to-GPU placement. Version 2.0 is planned to be
+more hardware-native: reads from storage straight into GPU memory with
+no host copy, and tile decoding on the GPU. None of that has shipped,
+and the 1.x interface will be retained. `torchfits` covers the FITS 4.0
+data structures and input/output conventions that survey images and
+catalogues need. Evaluating world coordinates, units, and frames is left
+to companion tools such as `astropy` and `torchsky` [@torchsky]: header
+cards are preserved, not interpreted. CFITSIO's row-filter and binspec
+expressions are not supported; `where=` is the filter. Windows requires
+WSL2. And `torchfits` is not a full `astropy` replacement.
 
 # Research impact statement
 
-The 1.4.0 release was scored against the other libraries on five hosts:
-GitHub Linux x86_64 and aarch64 runners, an Apple M2 laptop, and two CANFAR
-sessions. On the 25 image and table cases compared with `fitsio`, `torchfits`
-is faster in 23 to 25, with the rest ties, and its geometric-mean time ratio
-is 0.25 to 0.29. Against `astropy` it is faster in 25 or 26 of 26 cases, with
-a ratio of 0.11 to 0.13. Against CFITSIO called directly from C it is faster
-in 21 to 24 of 25 cases and slower in none [@harness]. Its only losses are
-single command-line invocations against the C tools, where the Python start-up
-time dominates.
+Version 1.4.0 was scored on five hosts: GitHub Linux x86_64 and
+aarch64 runners, an Apple M2 laptop, and two CANFAR sessions. The
+bug-fix-only 1.4.1 inherits those scorecards [@harness]. The figures
+are CPU and host decode timings; disk-to-GPU placement, with the device
+copy 1.x still requires, is timed separately in the harness.
 
-TODO(author): name the projects, surveys or publications that use
-`torchfits`, for example training sets built from CANFAR-hosted survey
-data. JOSS asks for realized impact or credible near-term significance,
-stated specifically.
+Against `fitsio`, `torchfits` is faster in 23 to 25 of 25 cases, tied
+in the rest, with a geometric-mean time ratio of 0.25 to 0.29. Against
+`astropy` it is faster in 25 or 26 of 26 cases, ratio 0.11 to 0.13.
+Against CFITSIO called from C it is faster in 21 to 24 of 25, and
+slower in none. The only losses are command-line invocations against
+the C tools, where Python start-up dominates.
+
+Use so far is concentrated in the AstroAI stack. `torchsky`
+[@torchsky], for differentiable sky, geometry, and mapmaking work,
+takes `torchfits` tensors directly. `weightmask` and related survey
+and machine-learning tools in the same organisation use it for
+weighted images and catalogues, and `torchfits-harness` builds its
+parity tests, benchmarks, and scorecards on it across GitHub runners,
+macOS, and CANFAR. The canonical repository is `astroai/torchfits`;
+the 1.4.1 release line is prepared on the author's maintainer fork,
+`sfabbro/torchfits`, and published from there to the organisation
+repository. Published use outside that circle is still emerging. What
+has changed is narrower and more checkable: projects that
+each maintained a private FITS-to-tensor conversion now have one
+maintained path to use, with scorecards another machine can reproduce.
 
 # AI usage disclosure
 
-Generative AI coding assistants were used throughout the development of
-`torchfits`. These were Anthropic's Claude models through Claude Code,
-Cursor, Google Jules and Codebuff. Of the 2,424 commits in the repository
-at the time of writing, 1,461 (60%) either were made by an AI agent or
-carry an AI co-author trailer.
-TODO(author): add the model versions if you want them named.
-The assistants wrote code, tests and documentation and carried out code
-audits. Claude Code also produced the first draft of this paper from
-the repository's code, documentation and benchmark records.
-TODO(author): confirm or edit this sentence: "The author reviewed, edited
-and validated all AI-assisted contributions and made the design decisions
-described in this paper."
+The core library and its early design were begun without generative
+AI. The direction that later produced mosaic FITS support and the
+streaming writer also came earlier, from the harness's parity and
+performance programme, before AI-assisted coding became routine here.
+
+Heavier use came later, through Anthropic's Claude models in Claude
+Code, Cursor, Google Jules, and Codebuff. Of 2,424 commits at the
+time of writing, 1,461, or
+60%, were made by an AI agent or carry an AI co-author trailer. The
+assistants wrote code, tests, and documentation, and carried out
+audits; Claude Code also produced a first draft of this paper, drawn
+from the repository's code, documentation, and benchmark records. The
+author reviewed, edited, and validated the AI-assisted contributions,
+and the design decisions are the author's.
 
 # Acknowledgements
 
-Testing and benchmarking used the Canadian Advanced Network for Astronomical
-Research (CANFAR) [@gaudet2010]. TODO(author): funding sources.
+Testing and benchmarking used the Canadian Advanced Network for
+Astronomical Research (CANFAR) science platform [@fabbro2024canfar].
+The author thanks the CFITSIO, Astropy, and fitsio projects, whose
+implementations provided the semantic reference and parity targets.
 
 # References
