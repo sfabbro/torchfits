@@ -166,14 +166,12 @@ full `astropy` replacement.
 The 1.4.0 release was scored against the other libraries on five hosts:
 GitHub Linux x86_64 and aarch64 runners, an Apple M2 laptop, and two
 CANFAR sessions; the bug-fix-only 1.4.1 release inherits those
-scorecards [@harness]. The comparisons are CPU/host decode timings; the
-harness also times disk-to-GPU placement (host decode plus the device
-copy 1.x still needs). On the 25 image and table cases compared with
-`fitsio`, `torchfits` is faster in 23 to 25 cases, with the remainder
-ties, and its geometric-mean time ratio is 0.25 to 0.29. Against
-`astropy` it is faster in 25 or 26 of 26 cases, with a ratio of 0.11 to
-0.13. Against CFITSIO called directly from C it is faster in 21 to 24 of
-25 cases and slower in none. Its only losses are single command-line
+scorecards [@harness]. The comparisons are CPU/host decode timings; the harness also times
+disk-to-GPU placement (host decode plus the device copy 1.x still needs).
+Versus `fitsio`, `torchfits` is faster in 23 to 25 of 25 cases (ties
+otherwise), geometric-mean time ratio 0.25 to 0.29; versus `astropy`,
+faster in 25 or 26 of 26 (ratio 0.11 to 0.13); versus CFITSIO from C,
+faster in 21 to 24 of 25 and slower in none. The only losses are CLI
 invocations against the C tools, where Python start-up dominates. Every
 second shaved from decoding, filtering, and fetching is a second a rented
 or allocated GPU spends computing rather than waiting on input.
