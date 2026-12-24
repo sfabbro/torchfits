@@ -264,6 +264,31 @@ def test_offline_blocks_every_network_path(monkeypatch):
     hu.guard_cfitsio_remote_path("/local/file.fits")  # local paths unaffected
 
 
+def test_cleanup_keeps_pinned_entries(shared):
+    url = "https://example.test/a.fits"
+    with _serve({"a.fits": _fits_bytes(1000)}):
+        entry = Path(remote.resolve_local_path(url))
+    store.set_pinned(entry, True)
+    assert not remote.cleanup_downloaded_file(entry) and entry.exists()
+    store.set_pinned(entry, False)
+    assert remote.cleanup_downloaded_file(entry) and not entry.exists()
+
+
+def test_offline_cleanup_removes_only_what_the_shared_tier_holds(tmp_path, monkeypatch):
+    monkeypatch.setenv("TORCHFITS_REMOTE_CACHE", str(tmp_path / "shared"))
+    monkeypatch.setenv("TORCHFITS_LOCAL_CACHE", str(tmp_path / "local"))
+    url = "https://example.test/a.fits"
+    with _serve({"a.fits": _fits_bytes(1000)}):
+        local = Path(remote.resolve_local_path(url))
+    shared_copy = store.entry_path(url, tmp_path / "shared")
+    monkeypatch.setenv("TORCHFITS_OFFLINE", "1")
+    assert not remote.cleanup_downloaded_file(shared_copy) and shared_copy.exists()
+    assert remote.cleanup_downloaded_file(local) and not local.exists()
+    local = Path(remote.resolve_local_path(url))  # copied from the shared tier again
+    shared_copy.unlink()
+    assert not remote.cleanup_downloaded_file(local) and local.exists()
+
+
 # ---------------------------------------------------------------- retries
 
 

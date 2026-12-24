@@ -198,9 +198,15 @@ def ephemeral_scratch_dir() -> Path:
 
 
 def cleanup_downloaded_file(path: str | Path) -> bool:
-    """Safely unlink a staged/downloaded temporary file."""
+    """Unlink a downloaded copy; ``True`` if it was removed.
+
+    A pinned cache entry is kept, and so is one that ``TORCHFITS_OFFLINE``
+    would not let anyone fetch again.
+    """
+    p = Path(path)
+    if _store.read_sidecar(p).get("pinned") or not _store.can_refill(p):
+        return False
     try:
-        p = Path(path)
         if p.is_file():
             p.unlink(missing_ok=True)
             return True

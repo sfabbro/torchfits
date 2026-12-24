@@ -1205,6 +1205,19 @@ def evict(
     return removed
 
 
+def can_refill(entry: Path) -> bool:
+    """Whether *entry*, once removed, can be filled again: offline, only a
+    local-tier copy that the shared tier still holds."""
+    if not offline():
+        return True
+    managed = tiers()
+    return (
+        len(managed) == 2
+        and _same_dir(entry.parent, managed[0].root)
+        and (managed[1].root / entry.name).is_file()
+    )
+
+
 def enforce_budget(entry: Path) -> None:
     tier = tier_of(entry)
     if tier is None or tier.max_bytes is None:
