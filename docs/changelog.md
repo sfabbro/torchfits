@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+- cache: Keep pinned and offline entries in cleanup_downloaded_file
+
 ## [1.4.1] — 2026-12-15
 
 Final release of 1.4.1rc1, with no code changes. The full wheel matrix was
