@@ -24,6 +24,10 @@ pure-Python checks do not exercise native changes.
   `--run-performance` (`pixi run test-scale`), and CI deselects the marker.
   Slow numbers on a loaded machine are not regressions; compare on the same
   quiet host.
+- Where to test (seb, 2026-12-24): CANFAR or narval first, the maintainer's Mac
+  if really needed, GitHub last. A push to `main` starts no GitHub test; the
+  workflows run on a pull request, on a release tag, or by hand
+  (`workflow_dispatch`), and the nightly ones only upstream.
 - Tests marked `fuzz` (engine and knobs in `tests/_fuzz.py`) run in every
   suite at fixed seeds; `pixi run test-fuzz` runs ten times the cases, and
   `.github/workflows/fuzz-nightly.yml` runs them nightly from a date seed.

@@ -37,6 +37,8 @@ env:
 jobs:
   fuzz:
     name: Fuzz (${{ matrix.os }})
+    # Only upstream, or by hand on a fork.
+    if: github.repository == 'astroai/torchfits' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     # Eight fuzz test functions x the budget, plus build and setup.
     timeout-minutes: 120

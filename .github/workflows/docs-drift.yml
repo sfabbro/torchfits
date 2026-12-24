@@ -27,6 +27,8 @@ concurrency:
 jobs:
   docs-drift:
     name: Docs claims vs the code (nightly)
+    # Only upstream, or by hand on a fork.
+    if: github.repository == 'astroai/torchfits' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

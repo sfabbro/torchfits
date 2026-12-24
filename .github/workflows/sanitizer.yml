@@ -4,9 +4,9 @@ name: Sanitizers
 # self-checks (tests/cpp), the native-heavy pytest modules, the tests of every
 # patched CFITSIO path (extern/patches) and the PR seeds of the fuzz lane.
 
+# Never at a push to main (seb, 2026-12-24): tests run on CANFAR or narval first,
+# GitHub comes last, on a pull request or by hand.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main, develop]
   workflow_dispatch:

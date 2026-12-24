@@ -1,14 +1,14 @@
 name: Comprehensive CI
 
+# Never at a push to main (seb, 2026-12-24): tests run on CANFAR or narval first,
+# GitHub comes last, on a pull request or by hand.
 on:
-  push:
-    branches: [main, develop]
   pull_request:
     branches: [main, develop]
   release:
     types: [published]
-  # Forks do not fire push-triggered workflows, so the full gate must be
-  # startable by hand to verify a commit that only exists on a fork's main.
+  # The full gate must be startable by hand, to verify a commit that only
+  # exists on a fork's main.
   workflow_dispatch:
 
 concurrency:

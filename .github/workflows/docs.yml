@@ -24,6 +24,8 @@ concurrency:
 jobs:
   build:
     name: Build docs (stable + edge)
+    # Only upstream, or by hand on a fork.
+    if: github.repository == 'astroai/torchfits' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
