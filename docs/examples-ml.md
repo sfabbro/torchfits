@@ -231,9 +231,13 @@ cores. All three give the same pixels:
 
 | Objects per second | One process | 4 workers |
 |---|---:|---:|
-| This recipe | 5,000 to 8,000 | 5,000 to 10,000 |
+| This recipe | 2,000 to 8,000 | 2,000 to 10,000 |
 | fitsio, one section at a time of files that stay open | 220 | 530 to 600 |
 | astropy, `section` of files that stay open | 190 | 470 |
+
+The lower numbers of the recipe are with `OMP_NUM_THREADS=1` and three times as many
+busy programs as cores. With the threads that PyTorch starts by default it was down to
+500 there: see the tip at the end of [Survey recipes](#survey-recipes).
 
 ### A mosaic of a whole field (CFHT MegaPipe) {#survey-mosaic-cutouts-cfht-megapipe}
 
