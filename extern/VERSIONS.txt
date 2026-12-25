@@ -1,5 +1,5 @@
 # The commit of rawlight that torchfits is built with. To move it, take both hashes from a copy of its repository:
 #   git rev-parse HEAD HEAD^{tree}
 rawlight_repo=astroai/rawlight
-rawlight_commit=6b3f0ee70391bef8fd1c8a9eb7b5ff5ffd9c4d4c
-rawlight_tree=8656e3940d24ccd203d46d9f1e209158b49f7f13
+rawlight_commit=56cdf8e1bede1b8956ec026380d4e2351546f8fb
+rawlight_tree=3a4236c7b4934c181df42d6adb9a7696106462f0
