@@ -655,6 +655,7 @@ def update_rows(
     *,
     mmap: bool | str = "auto",
 ) -> None:
+    """Write ``rows`` over those of ``row_slice``. ``mmap`` has no effect."""
     path = edit_path(path)
     rows = _coerce_rows_from_arrow(rows)
     if not isinstance(rows, dict) or not rows:
@@ -693,23 +694,8 @@ def update_rows(
             f"row_slice expects {num_rows} rows, but update payload has {expected_rows}"
         )
 
-    # update_rows updates existing rows; it never creates them. Checked up
-    # front, before the cache barrier and either writer, because the two
-    # writers disagree here: the mmap writer refuses a window that runs past
-    # the end ("Row range exceeds table length") while the CFITSIO writer
-    # grows NAXIS2 and writes the payload past the last row. Before this
-    # check the refusal below was caught by the layout fallback and retried
-    # through the writer that grows, so on a 6-row table
-    # update_rows(..., slice(4, 10)) with 6 rows of payload silently produced
-    # 10 rows and overwrote the last real value. insert_rows and
-    # delete_rows already refuse the same mistake.
+    # The native writer would append rows past the end of the table.
     total_rows = _naxis2_row_count(header_map, path)
-    # Two branches, one condition: for every reachable window num_rows >= 1
-    # here (num_rows == 0 returned earlier), so `start_row > total_rows`
-    # implies `start_row - 1 + num_rows > total_rows`. The start check is
-    # therefore *subsumed* by the end check and is kept only to name the
-    # mistake; break-it BI-51a confirms dropping it changes nothing, while
-    # BI-51b (dropping the end check) turns 8 guards red.
     if start_row > total_rows:
         raise ValueError(
             "row_slice start is out of range for update "
@@ -724,87 +710,14 @@ def update_rows(
             "use append_rows to add rows"
         )
 
-    _write_row_update(
-        path,
-        target_hdu,
-        header_map,
-        normalized,
-        start_row,
-        num_rows,
-        mmap=mmap,
-        vla_names=set(codes.vla),
-        stored=stored,
-    )
-
-
-def _write_row_update(
-    path: str,
-    target_hdu: int,
-    header_map: dict[str, Any],
-    normalized: dict[str, Any],
-    start_row: int,
-    num_rows: int,
-    *,
-    mmap: bool | str,
-    vla_names: set[str],
-    stored: list[str] | None = None,
-) -> None:
-    """Write a validated, normalized update window (mmap writer, then CFITSIO).
-
-    ``stored`` names columns that already hold stored codes (see
-    ``_check_numeric_coercion``).
-    """
     import torchfits._C as cpp
 
     _mutation_cache_barrier(path)
     normalized, nulls = split_logical_nulls(normalized)
-
-    use_mmap = mmap in (True, "auto", "mmap")
-    forced_mmap = mmap in (True, "mmap")
-    unsupported_mmap = sorted(name for name in normalized if name in vla_names)
-    if forced_mmap and unsupported_mmap:
-        raise ValueError(
-            "mmap table updates do not support variable-length-array columns; "
-            f"unsupported columns={unsupported_mmap}"
-        )
-    if use_mmap:
-        has_string = any(isinstance(v, (list, tuple)) for v in normalized.values())
-        if not has_string:
-            try:
-                cpp.update_fits_table_rows_mmap(
-                    path, target_hdu, normalized, start_row, num_rows, nulls
-                )
-                _mutation_cache_barrier(path)
-                _restamp_checksums(path, target_hdu, header_map)
-                return
-            except RuntimeError as exc:
-                # The mmap writer raises RuntimeError for both column layouts
-                # it cannot write and genuine failures.  Only the decode/layout
-                # condition warrants a non-mmap fallback; IO and other
-                # non-RuntimeError exceptions are re-raised above this handler,
-                # and truncation is re-raised below rather than masked by a
-                # fallback that could corrupt the file. A row range past the end
-                # is re-raised for the same reason: the fallback writer does not
-                # refuse it, it grows the table.
-                lowered = str(exc).lower()
-                if (
-                    forced_mmap
-                    or "truncat" in lowered
-                    or "exceeds table length" in lowered
-                ):
-                    raise
-
     _commit_rows(
         path,
         lambda target, widen: cpp.update_fits_table_rows(
-            target,
-            target_hdu,
-            normalized,
-            start_row,
-            num_rows,
-            widen,
-            nulls,
-            stored or [],
+            target, target_hdu, normalized, start_row, num_rows, widen, nulls, stored
         ),
     )
     _mutation_cache_barrier(path)

@@ -109,7 +109,7 @@ void rollback_inserted_rows(fitsfile* fptr, long start_row, long num_rows) {
 // or throw. Touches no Python object, so it runs without the GIL.
 fitsfile* open_table_hdu_for_write(const char* filename, int hdu_num) {
     fitsfile* fptr = nullptr;
-    int status = torchfits::open_fits_for_write(&fptr, filename ? filename : "", /*wait_for_readers=*/true);
+    int status = torchfits::open_fits_for_write(&fptr, filename ? filename : "");
     if (status != 0) {
         char err_msg[FLEN_STATUS];
         fits_get_errstatus(status, err_msg);
@@ -137,26 +137,8 @@ fitsfile* open_table_hdu_for_write(const char* filename, int hdu_num) {
 // CFITSIO's case-INsensitive match, which is what the FITS standard asks of a
 // TTYPE reference.
 //
-// Every torchfits READ path is exact-match instead: TableReader::read_columns
-// compares `columns_[i].name == name`, and TableReader::update_rows_mmap
-// builds its column_map from the same exact strings. So a name these four
-// functions accept can be invisible to read_fits_table_rows and to the mmap
-// writer. Measured on a legal table with TTYPE 'FLUX': _C.update_fits_table_rows
-// and _C.append_fits_table_rows both accept {'flux': ...} and write it into
-// FLUX, while _C.read_fits_table_rows(path, hdu, ['flux']) raises
-// "Column not found: flux. Available columns: FLUX, MAG".
-//
-// This is contained, not user-visible: all five Python entry points
-// (table.update_rows / append_rows / insert_rows / rename_columns /
-// drop_columns) validate the caller's names against the header first and
-// raise KeyError on a case mismatch -- _table/mutation.py:407 (update),
-// :575 (rename), :610 (drop), _table/_mutation_coerce.py:201 (append/insert)
-// -- so the supported API is case-sensitive on both sides and cannot reach
-// the mismatch.
-//
-// Do not "fix" this by switching these four to EXACT: the policies would still
-// disagree, only in the other direction. Any new name resolution here has to
-// pick a policy deliberately and say which one it picked.
+// TableReader::resolve_columns, for reads, takes exact names only. So does the
+// Python layer before it calls these functions, so users see one policy.
 
 // The names the readers give the columns of the current table HDU: TTYPEn,
 // or COL<n> when TTYPEn is missing, empty or repeats an earlier column's name
@@ -517,10 +499,7 @@ std::vector<PlannedColumn> plan_rows(fitsfile* fptr, nb::dict tensor_dict, long 
         col.stored = std::find(stored_columns.begin(), stored_columns.end(), col_name) !=
                      stored_columns.end();
         int colnum = 0;
-        // CASEINSEN: see the name-resolution policy note above. Note that the
-        // mmap writer this function falls back FROM (update_rows_mmap) is
-        // exact-match, so the two writers of the same API disagree on a
-        // case-mismatched name; the Python layer rejects those first.
+        // CASEINSEN: see the name-resolution policy note above.
         colnum = resolve_column_number(fptr, reader_names, col_name, &status);
         if (status != 0) {
             throw std::runtime_error("Column not found for " + op + ": " + col_name);
@@ -661,10 +640,8 @@ std::vector<PlannedColumn> plan_rows(fitsfile* fptr, nb::dict tensor_dict, long 
                 // Python's update_rows materialises fixed-width CHAR columns
                 // as a (num_rows, width) uint8 ndarray (see the
                 // has_string / dtype / string_widths branch in
-                // torchfits.table.update_rows). Mirror the mmap-path's
-                // STRING case: copy bytes left-to-right per row and
-                // right-pad with ASCII spaces (0x20) so short user
-                // payloads land the same bytes as the mmap writer.
+                // torchfits.table.update_rows). Shorter ones are padded
+                // with blanks on the right.
                 nb::ndarray<> t_str = nb::cast<nb::ndarray<>>(obj);
                 require_cpu_ndarray(t_str, "column " + col_name);
                 nb::dlpack::dtype dt_str = t_str.dtype();
@@ -749,102 +726,6 @@ std::vector<PlannedColumn> plan_rows(fitsfile* fptr, nb::dict tensor_dict, long 
             continue;
         }
 
-        if (typecode == TBIT) {
-            // BIT ('X') columns: fits_write_col counts elements in *bits*,
-            // each input byte holding one bit value (0/1). This is the same
-            // convention proven by write_table_hdu (fits_bindings.cpp), whose
-            // round-trip is pinned against CFITSIO by
-            // test_fitsio_bit_column_read_write_workflows_match_torchfits,
-            // and by the mmap writer, which packs MSB-first into file bytes
-            // directly. Expand the boolean payload to one byte per bit. A
-            // partial-width payload cannot be expressed as one flat element
-            // run across rows, so reject it exactly like every other
-            // fixed-width column below.
-            nb::ndarray<> t = nb::cast<nb::ndarray<>>(item.second);
-            require_cpu_ndarray(t, "column " + col_name);
-            int ndim_t = t.ndim();
-            long rows_t = 1;
-            long user_repeat = 1;
-            if (ndim_t == 0) {
-                rows_t = 1;
-                user_repeat = 1;
-            } else if (ndim_t == 1) {
-                rows_t = static_cast<long>(t.shape(0));
-                user_repeat = 1;
-            } else if (ndim_t == 2) {
-                rows_t = static_cast<long>(t.shape(0));
-                user_repeat = static_cast<long>(t.shape(1));
-            } else {
-                throw std::runtime_error(
-                    op + " BIT only supports 1D/2D columns for " + col_name
-                );
-            }
-            if (rows_t != num_rows) {
-                throw std::runtime_error(
-                    op + " column length mismatch for " + col_name
-                );
-            }
-            if (repeat > 0 && user_repeat != repeat) {
-                throw std::runtime_error(
-                    op + " repeat mismatch for " + col_name +
-                    ": column repeat=" + std::to_string(repeat) +
-                    " payload width=" + std::to_string(user_repeat));
-            }
-            if (user_repeat <= 0 || user_repeat > repeat) {
-                throw std::runtime_error(
-                    op + " BIT repeat must be 1.." + std::to_string(repeat) +
-                    " for " + col_name
-                );
-            }
-
-            nb::dlpack::dtype dt_b = t.dtype();
-            const bool is_bool =
-                dt_b.code == (uint8_t)nb::dlpack::dtype_code::Bool && dt_b.bits == 8;
-            const bool is_u8 =
-                dt_b.code == (uint8_t)nb::dlpack::dtype_code::UInt && dt_b.bits == 8;
-            if (!is_bool && !is_u8) {
-                throw std::runtime_error(
-                    op + " BIT dtype must be bool or uint8 for " + col_name
-                );
-            }
-            // Bool payloads are read as bytes: a null travels as
-            // kLogicalNull, and a bit has no undefined state (null -> 0).
-            const uint8_t* src_u8_b = static_cast<const uint8_t*>(t.data());
-
-            const long nelements_bits = num_rows * repeat;
-            std::vector<unsigned char> logical(
-                static_cast<size_t>(nelements_bits), 0
-            );
-            // A 0-d payload is one element and has no stride(0) to read.
-            const long row_stride_t = ndim_t == 0 ? 0 : static_cast<long>(t.stride(0));
-            for (long i = 0; i < num_rows; ++i) {
-                for (long j = 0; j < repeat; ++j) {
-                    long byte_off = (ndim_t == 2)
-                        ? i * row_stride_t + j * t.stride(1)
-                        : i * row_stride_t + j;
-                    torchfits::table_pack::logical_codes(
-                        src_u8_b + byte_off, 1, is_bool,
-                        torchfits::table_pack::LogicalTarget::kBit, col_name,
-                        &logical[static_cast<size_t>(i * repeat + j)]);
-                }
-            }
-
-            // fits_write_col(TBIT) maps a flat element run onto raw data-unit
-            // bits and ignores per-row byte padding when repeat % 8 != 0
-            // (verified against astropy ground truth), so keep every call
-            // within a single row.
-            col.owned.push_back(std::move(logical));
-            const unsigned char* logical_base = col.owned.back().data();
-            for (long r = 0; r < num_rows; ++r) {
-                col.writes.push_back({
-                    TBIT, colnum, start_row + r, repeat,
-                    const_cast<unsigned char*>(
-                        logical_base + static_cast<size_t>(r * repeat))});
-            }
-            plan.push_back(std::move(col));
-            continue;
-        }
-
         nb::ndarray<> tensor = nb::cast<nb::ndarray<>>(item.second);
         require_cpu_ndarray(tensor, "column " + col_name);
         int ndim = tensor.ndim();
@@ -888,15 +769,27 @@ std::vector<PlannedColumn> plan_rows(fitsfile* fptr, nb::dict tensor_dict, long 
         std::vector<unsigned char> logical_buffer;
 
         nb::dlpack::dtype dt = tensor.dtype();
-        if (dt.code == (uint8_t)nb::dlpack::dtype_code::Bool && dt.bits == 8) {
+        const bool is_bool = dt.code == (uint8_t)nb::dlpack::dtype_code::Bool && dt.bits == 8;
+        const bool is_uint8 = dt.code == (uint8_t)nb::dlpack::dtype_code::UInt && dt.bits == 8;
+        if (typecode == TBIT) {
+            if (!is_bool && !is_uint8) {
+                throw std::runtime_error(op + " BIT dtype must be bool or uint8 for " + col_name);
+            }
+            // The bytes of a bit column are written as they are.
+            fits_type = TBYTE;
+            col.stored = true;
+            logical_buffer = torchfits::table_pack::packed_bits(
+                static_cast<const uint8_t*>(data_ptr), static_cast<size_t>(num_rows),
+                static_cast<size_t>(repeat_vals), is_bool, col_name);
+            nelements = static_cast<long>(logical_buffer.size());
+        } else if (is_bool) {
             fits_type = TLOGICAL;
             logical_buffer.resize(static_cast<size_t>(nelements));
             torchfits::table_pack::logical_codes(
                 static_cast<const uint8_t*>(data_ptr), static_cast<size_t>(nelements),
                 true, torchfits::table_pack::LogicalTarget::kNullable, col_name,
                 logical_buffer.data());
-            data_ptr = logical_buffer.data();
-        } else if (dt.code == (uint8_t)nb::dlpack::dtype_code::UInt && dt.bits == 8) {
+        } else if (is_uint8) {
             fits_type = TBYTE;
         } else if (dt.code == (uint8_t)nb::dlpack::dtype_code::Int && dt.bits == 8) {
             // Int8 payloads keep their bit pattern on a plain 'B' column; on a
@@ -926,7 +819,7 @@ std::vector<PlannedColumn> plan_rows(fitsfile* fptr, nb::dict tensor_dict, long 
         }
 
         void* planned_ptr = data_ptr;
-        if (fits_type == TLOGICAL) {
+        if (!logical_buffer.empty()) {
             col.owned.push_back(std::move(logical_buffer));
             planned_ptr = col.owned.back().data();
         } else if (!contig_buf.empty()) {
@@ -1041,7 +934,7 @@ bool commit_planned_rows_packed(fitsfile* fptr, const std::vector<PlannedColumn>
         LONGLONG rows = 0;
         torchfits::table_pack::PackedColumn pc;
         pc.offset = tc.tbcol;
-        pc.repeat = tc.trepeat;
+        pc.repeat = tc.tdatatype == TBIT ? (tc.trepeat + 7) / 8 : tc.trepeat;
         if (col.is_string) {
             if (tc.tdatatype != TSTRING || tc.twidth != tc.trepeat) return false;
             rows = static_cast<LONGLONG>(col.strings.size());
@@ -1051,7 +944,7 @@ bool commit_planned_rows_packed(fitsfile* fptr, const std::vector<PlannedColumn>
             int esize = 0, unit = 0;
             switch (w.typecode) {
                 case TLOGICAL: if (tc.tdatatype == TLOGICAL) { esize = unit = 1; pc.logical = true; } break;
-                case TBYTE: if (tc.tdatatype == TBYTE) esize = unit = 1; break;
+                case TBYTE: if (tc.tdatatype == TBYTE || tc.tdatatype == TBIT) esize = unit = 1; break;
                 case TSHORT: if (tc.tdatatype == TSHORT) esize = unit = 2; break;
                 case TINT: if (tc.tdatatype == TLONG && sizeof(int) == 4) esize = unit = 4; break;
                 case TLONGLONG: if (tc.tdatatype == TLONGLONG) esize = unit = 8; break;
@@ -1064,8 +957,8 @@ bool commit_planned_rows_packed(fitsfile* fptr, const std::vector<PlannedColumn>
             if (esize == 0 || w.data == nullptr) return false;
             if (!col.stored && !pc.logical &&
                 (tc.tscale != 1.0 || tc.tzero != 0.0)) return false;
-            if (w.nelements % tc.trepeat != 0) return false;
-            rows = w.nelements / tc.trepeat;
+            if (w.nelements % pc.repeat != 0) return false;
+            rows = w.nelements / pc.repeat;
             pc.src = static_cast<const uint8_t*>(w.data);
             pc.elem_size = esize;
             pc.swap_unit = unit;
@@ -1134,9 +1027,6 @@ void commit_planned_rows(fitsfile* fptr, const std::vector<PlannedColumn>& plan,
             } else {
                 fits_write_col(fptr, w.typecode, w.colnum, w.first_row, 1,
                                w.nelements, w.data, &commit_status);
-            }
-            if (commit_status != 0 && w.typecode == TBIT) {
-                throw std::runtime_error("Failed to " + op + " BIT column rows");
             }
             if (commit_status != 0) {
                 break;
@@ -1308,7 +1198,7 @@ void delete_rows(const char* filename, int hdu_num, long start_row, long num_row
 
     constexpr int kFitsReadWrite = 1;
     torchfits::check_fits_filename_security(filename ? filename : "");
-    status = torchfits::open_fits_for_write(&fptr, filename, /*wait_for_readers=*/true);
+    status = torchfits::open_fits_for_write(&fptr, filename);
     if (status != 0) {
         char err_msg[FLEN_STATUS];
         fits_get_errstatus(status, err_msg);
@@ -1397,11 +1287,6 @@ bool update_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long s
     return true;
 }
 
-void update_rows_mmap(const char* filename, int hdu_num, nb::dict tensor_dict, long start_row, long num_rows) {
-    torchfits::TableReader reader(filename ? filename : "", hdu_num);
-    reader.update_rows_mmap(tensor_dict, start_row, num_rows);
-}
-
 void rename_columns(const char* filename, int hdu_num,
                     const std::vector<std::pair<std::string, std::string>>& mapping) {
     // Takes plain strings (converted by the binding), so it runs without the GIL.
@@ -1410,7 +1295,7 @@ void rename_columns(const char* filename, int hdu_num,
 
     constexpr int kFitsReadWrite = 1;
     torchfits::check_fits_filename_security(filename ? filename : "");
-    status = torchfits::open_fits_for_write(&fptr, filename, /*wait_for_readers=*/true);
+    status = torchfits::open_fits_for_write(&fptr, filename);
     if (status != 0) {
         char err_msg[FLEN_STATUS];
         fits_get_errstatus(status, err_msg);
@@ -1513,7 +1398,7 @@ void drop_columns(const char* filename, int hdu_num, const std::vector<std::stri
 
     constexpr int kFitsReadWrite = 1;
     torchfits::check_fits_filename_security(filename ? filename : "");
-    status = torchfits::open_fits_for_write(&fptr, filename, /*wait_for_readers=*/true);
+    status = torchfits::open_fits_for_write(&fptr, filename);
     if (status != 0) {
         char err_msg[FLEN_STATUS];
         fits_get_errstatus(status, err_msg);
@@ -1568,7 +1453,7 @@ void drop_columns(const char* filename, int hdu_num, const std::vector<std::stri
 TableStreamWriter::TableStreamWriter(const std::string& filename, int hdu_num)
     : filename_(filename) {
     torchfits::check_fits_filename_security(filename_);
-    int status = torchfits::open_fits_for_write(&fptr_, filename_, /*wait_for_readers=*/true);
+    int status = torchfits::open_fits_for_write(&fptr_, filename_);
     if (status != 0 || fptr_ == nullptr) {
         char err_msg[FLEN_STATUS];
         fits_get_errstatus(status, err_msg);

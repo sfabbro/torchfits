@@ -332,8 +332,8 @@ def _encode_text_vla_cells(
             continue
         if info.code == "X" and _has_bool_cells(cells):
             raise ValueError(
-                f"column {name!r} has format {fmt!r}: CFITSIO writes no bool "
-                "cells to a variable-length bit column; drop the format to "
+                f"column {name!r} has format {fmt!r}: bool cells cannot be "
+                "written to a variable-length bit column; drop the format to "
                 "write them as variable-length logicals ('PL'), which every "
                 "torchfits reader reads back"
             )

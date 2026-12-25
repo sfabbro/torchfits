@@ -46,7 +46,7 @@ The floor and the newest tested minor live in `scripts/torch_support.json`.
 
 ### Known limitations
 
-- **Windows is unsupported in 1.4; use WSL2.**
+- **Windows is unsupported; use WSL2.**
 - **Python 3.15 on macOS needs PyTorch 2.15+:** PyTorch 2.14's cp315 macOS wheels were built against CPython 3.15.0b3 headers and segfault on the first tensor operation outside the main thread ([pytorch/pytorch#200779](https://github.com/pytorch/pytorch/issues/200779)). torchfits requires `torch>=2.15` there, so `pip` installs a working pair.
 - **Runtime env knobs:** every `TORCHFITS_*` variable the library reads, with its default and effect, is listed under [Environment variables](architecture.md#environment-variables). Those knobs are not a stable public API and may change without notice.
 - **`KMP_DUPLICATE_LIB_OK`:** on macOS, importing `torchfits` runs `os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")` before PyTorch loads; other platforms leave the variable alone. macOS otherwise aborts when PyTorch's `libomp` and a second OpenMP runtime (Homebrew or conda) are both mapped. An existing value is left alone. See [Install](install.md) if you import `torch` first.
@@ -753,7 +753,7 @@ show. Tests marked `performance` (`test_scale_large.py`) run with
 | In-place image section updates | Supported | `write_subset()` on uncompressed images: inverse scaling, checksum refresh, `atomic=True` for a published copy | `test_write_subset.py::test_box_update_matches_rewrite`<br>`test_write_subset.py::test_checksums_stay_valid_without_full_recompute`<br>`test_write_subset.py::test_atomic_copy_on_write` |
 | Random groups (`GROUPS = T`, UVFITS) | Supported | `read(path, hdu=0)` returns `RandomGroups`; `open()`, `read_shape()`, `read_hdu_type()` and `torchfits info` describe it; `write()` writes a `RandomGroups` (or an opened UVFITS `HDUList`) that passes fitsverify. See [Random groups](api-core-io.md#random-groups) | `test_random_groups.py::test_read_returns_random_groups`<br>`test_random_groups.py::test_scaled_integer_groups_and_blank`<br>`test_random_groups.py::test_open_lists_a_groups_hdu`<br>`test_random_groups.py::test_write_round_trips_a_read_uvfits`<br>`test_random_groups.py::test_write_an_opened_uvfits_with_its_extensions` |
 | Binary tables, every `TFORM` type (`L X B I J K A E D C M`) | Supported | Scalar, vector and N-D (`TDIMn`) cells; scaled columns (`TSCAL`/`TZERO`) and `TNULL` | `test_table_bit_read.py::test_bit_column_roundtrip`<br>`test_table_vla_heap_decode.py::test_logical_cells_and_theap_gap`<br>`test_fits_schema.py::test_complex_tform_schema_and_bignum_repeat`<br>`test_table_tdim_cells.py::test_write_nd_cells_emits_tform_and_tdim`<br>`test_identity_scaled_tnull.py::test_schema_matches_read_for_identity_scaled_tnull` |
-| ASCII tables | Supported | Read on every path and written with `table_type="ascii"` (scalars; a null is its column's `TNULLn` text) | `test_cli_convert_fits.py::test_convert_fits_ascii_table`<br>`test_ascii_table_null_write.py::test_read_then_write_under_the_source_header_keeps_nulls`<br>`test_write_header_conformance.py::test_ascii_table_of_finite_scalars_still_writes`<br>`test_cfitsio_backports.py::test_ascii_string_column_ignores_narrower_tdisp` |
+| ASCII tables | Supported | Read on every path and written with `table_type="ascii"` (scalars; a null is its column's `TNULLn` text) | `test_cli_convert_fits.py::test_convert_fits_ascii_table`<br>`test_ascii_table_null_write.py::test_read_then_write_under_the_source_header_keeps_nulls`<br>`test_write_header_conformance.py::test_ascii_table_of_finite_scalars_still_writes`<br>`test_damaged_files.py::test_ascii_string_column_ignores_narrower_tdisp` |
 | `XTENSION = 'A3DTABLE'` / `'3DTABLE'` | Supported | Read as a binary table on every path | `test_a3dtable.py::test_type_and_metadata`<br>`test_a3dtable.py::test_table_reads_match_bintable` |
 | Variable-length arrays (`P` and `Q` descriptors) | Supported | Read on every path; writers switch to 64-bit `Q` when a heap passes 2 GiB (or on request with `1QJ`) | `test_table_vla_q_descriptors.py::test_q_column_reads_on_every_path`<br>`test_table_vla_q_descriptors.py::test_write_keeps_schema_q_descriptor`<br>`test_table_vla_q_descriptors.py::test_append_and_insert_rows_on_q_column`<br>`test_scale_large.py::test_vla_heap_past_2_gib_writes_q_descriptors` |
 | String arrays (`TFORM = 'nA'` with `TDIM`) | Supported | `shape_cells=True` reads nested lists of strings / `uint8` cells; written from `(N, ...)` string arrays; `TDIM` survives an Arrow round trip. See [N-D cells](api-tables.md#n-d-cells-tdim) | `test_table_tdim_cells.py::test_tnull_and_string_tdim_columns`<br>`test_table_tdim_cells.py::test_fits_arrow_fits_round_trip_keeps_tdim` |
@@ -823,11 +823,11 @@ materialized:
   shares the table), ~80 MB lazy.
 - `torchfits stats` peaks at about twice the image; `compress` /
   `decompress` hold the decoded image once.
-- `mmap=True` reads count mapped file pages in RSS; the kernel reclaims them
-  like page cache.
+- Mapped reads of tables count the pages of the file in RSS; the kernel
+  reclaims them like page cache.
 
-Open descriptors are bounded by `TORCHFITS_MAX_CACHED_FDS` (default 32 raw
-descriptors, see [Environment variables](architecture.md#environment-variables))
+Open descriptors are bounded by `TORCHFITS_MAX_CACHED_FDS` (default 32 open
+images, see [Environment variables](architecture.md#environment-variables))
 plus up to 8 cached table readers per thread (two descriptors each).
 `clear_all_caches()` closes all of them.
 
@@ -835,7 +835,7 @@ Threads: reads, cutouts, table reads, checksums, file opens and writes run
 without the GIL. A write (`write`, `write(compress=...)`, `insert_hdu` /
 `replace_hdu`, `table.write`, `append_rows` and the other table mutations,
 `table.writer()`) converts its input with the GIL held and releases it for
-CFITSIO's create, data write (including tile compression) and close; four
+the create, the data (including tile compression) and the close; four
 threads writing separate images run in parallel. Header cards are still
 written with the GIL, and calls on headers or tiny images are bound by
 Python overhead and do not speed up with more threads. Because the payload is
@@ -857,13 +857,13 @@ variables are listed with their effect under
 
 | Setting | Default | Why |
 |---|---|---|
-| `mmap=` on image reads | `"auto"` | Reads an uncompressed image with one `pread` into the output tensor and converts it in place (byte swap, unsigned offset). Tile-compressed images are decoded from CFITSIO reads and never mapped. `True` maps an uncompressed image and converts while copying; `False` is the same as `"auto"`. |
-| `mmap=` on table reads | `"auto"` (on) / `True` | Tables are read by column runs over the mapped file with a parallel byte swap; `mmap=False` reads the projection in parallel tiles instead (for filesystems where mapping is slow). |
+| `mmap=` on image reads | `"auto"` | Has no effect. The pixels are read, converted and decoded piece by piece into the memory of the tensor. |
+| `mmap=` on table reads | `"auto"` (on) / `True` | Tables are read in pieces of rows, in parallel. With `mmap=False` they are never mapped, also when a read wants few of the bytes in each row (for filesystems where mapping is slow). |
 | `decode_errors=` | `"strict"` | A byte the encoding cannot decode raises `UnicodeDecodeError` naming the column instead of changing string values silently; `"replace"` / `"ignore"` opt into a lossy decode. |
 | `shape_cells=` | `False` (through 1.x) | A `TDIMn` column reads as `(N, prod(cell))`; `shape_cells=True` gives each cell its `TDIM` shape. |
 | `apply_fits_nulls=` | `True` | `TNULL` cells read as nulls (Arrow) or NaN (scaled columns), never as the sentinel value. `where=` follows SQL three-valued logic, `NOT (...)` included: a null row is never selected by a negated predicate, so `NOT (A == 1)` and `A != 1` agree (see [How null rows are filtered](api-tables.md#row-filters-where)). |
 | `cache_capacity=` (read cache) | `10` results | Repeated reads of the same small HDU are served from memory; entries are dropped when the file changes, and `0` turns the cache off. |
-| `TORCHFITS_MAX_CACHED_FDS` | `32` descriptors | Raw descriptors kept open across reads. Unbounded retention starved every other library in the process (measured: 90 reads at `RLIMIT_NOFILE=64` held all 64 descriptors). Up to 8 table readers per thread are cached on top. |
+| `TORCHFITS_MAX_CACHED_FDS` | `32` images | Images that stay open after a read, so that the next cutout does not start from the header again. Each one takes a descriptor, and other libraries in the process need some too. Up to 8 table readers per thread are cached on top. |
 | `TORCHFITS_HDU_OFFSET_CACHE_MAX_BYTES` | 64 MiB | Header offsets of visited HDUs (8 bytes each), so reaching HDU *n* of a 10,000-HDU file does not walk *n* - 1 headers again. |
 | `where=` window (`read_torch`) | 64 MiB of rows, clamped to 65,536-4,194,304 rows | Bounds peak memory of a filtered read to the matching rows plus one window (4 MiB for a 1-byte column). |
 

@@ -63,12 +63,12 @@ def test_uint64_update_rejects_negative_values(tmp_path):
     assert open(path, "rb").read() == before
 
 
-def test_native_mmap_update_int64_payload_on_uint64_column(tmp_path):
+def test_native_update_int64_payload_on_uint64_column(tmp_path):
     import torchfits._C as cpp
 
     path = str(tmp_path / "u64native.fits")
     torchfits.write(path, {"U": np.zeros(2, dtype=np.uint64)}, overwrite=True)
-    cpp.update_fits_table_rows_mmap(path, 1, {"U": np.array([5, 6])}, 1, 2)
+    cpp.update_fits_table_rows(path, 1, {"U": np.array([5, 6])}, 1, 2)
     torchfits.clear_all_caches()
     assert torchfits.read(path, hdu=1)["U"].tolist() == [5, 6]
 

@@ -42,8 +42,8 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         help="set, rename, or delete a FITS header keyword (MEF / multi-file)",
         description=(
             "Set (--key/--value), rename (--rename OLD=NEW), or delete (--delete KEY) "
-            "header keywords in place via CFITSIO card update/delete (preserves "
-            "tile-compressed HDUs). Paths may include @list files. "
+            "header keywords in place (compressed images stay as they are). "
+            "Paths may include @list files. "
             "-J fans out across files; copies use a binary file copy then edit."
         ),
     )
@@ -86,9 +86,9 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         "--template",
         metavar="FILE",
         help=(
-            "apply the edits listed in FILE, one per line (fthedit / CFITSIO "
-            "template syntax): 'KEY = value / comment' sets, '-KEY' deletes, "
-            "'-OLD NEW' renames, 'HISTORY text' / 'COMMENT text' append; "
+            "apply the edits listed in FILE, one per line (the syntax of "
+            "fthedit and of CFITSIO templates): 'KEY = value / comment' sets, "
+            "'-KEY' deletes, '-OLD NEW' renames, 'HISTORY text' / 'COMMENT text' append; "
             "blank lines and lines starting with '#' are skipped"
         ),
     )

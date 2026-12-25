@@ -249,8 +249,7 @@ def _assert_tensor(t, expected: np.ndarray) -> None:
 @pytest.mark.parametrize("hdu", sorted(IMAGES))
 def test_image_dtypes_cross_the_boundary(files, hdu) -> None:
     expected = IMAGES[hdu]
-    _assert_tensor(cpp.read_full(files["images"], hdu, False), expected)
-    _assert_tensor(cpp.read_full_cached(files["images"], hdu, True), expected)
+    _assert_tensor(cpp.read_full(files["images"], hdu), expected)
     _assert_tensor(torchfits.read(files["images"], hdu=hdu), expected)
 
 
@@ -302,7 +301,7 @@ def test_vla_rows_including_empty_row(files) -> None:
 
 
 def test_torch_result_adopts_the_native_buffer(files) -> None:
-    t = cpp.read_full(files["images"], 5, False)
+    t = cpp.read_full(files["images"], 5)
     storage = t.untyped_storage()
     # Adopted as-is: the storage is exactly the decoded buffer, not a larger
     # torch allocation the data was copied into.
@@ -351,7 +350,7 @@ def test_raw_view_is_stable_and_read_only(files) -> None:
 def _churn(files) -> None:
     """Free and reallocate native buffers so a dangling pointer gets reused."""
     for _ in range(5):
-        cpp.read_full(files["images"], 5, False)
+        cpp.read_full(files["images"], 5)
         cpp.read_fits_table(files["tables"], 1, [], False)
         bytearray(1 << 16)
     gc.collect()
@@ -369,7 +368,7 @@ def test_results_outlive_their_containers(files) -> None:
     )["V"]
     raw = cpp.read_fits_table_rows_raw(files["tables"], 1, ["U32"], 1, -1, False)
     kept_view = raw["U32"]["data"]
-    image = cpp.read_full(files["images"], 5, False)
+    image = cpp.read_full(files["images"], 5)
     image_slice = image[10:20, 5]
 
     del table, rows, numpy_cols, _offsets, raw, image
@@ -386,7 +385,7 @@ def test_results_outlive_their_containers(files) -> None:
 def test_tensor_freed_on_another_thread(files) -> None:
     import threading
 
-    tensors = [cpp.read_full(files["images"], 5, False) for _ in range(8)]
+    tensors = [cpp.read_full(files["images"], 5) for _ in range(8)]
     keep = tensors[0][:2, :2].clone()
 
     def drop(t) -> None:
@@ -434,7 +433,7 @@ def work(i):
         barrier.wait()
         kind = i % 4
         if kind == 0:
-            results[i] = ("image", cpp.read_full(images, 3, False))
+            results[i] = ("image", cpp.read_full(images, 3))
         elif kind == 1:
             results[i] = ("table", cpp.read_fits_table(tables, 1, ["U64", "C"], False))
         elif kind == 2:
@@ -490,7 +489,7 @@ def seam(capsule):
     return "sentinel"
 
 tud.from_dlpack = seam
-first = cpp.read_full(images, 3, False)
+first = cpp.read_full(images, 3)
 if not held:
     print("SEAM_UNUSED")
     sys.exit(0)
@@ -519,11 +518,11 @@ def rss_mb():
 
 # Unconsumed capsules: dropping them must free the native buffer (16 MiB each).
 for _ in range(3):
-    cpp.read_full(big, 1, False)
+    cpp.read_full(big, 1)
     held.clear()
 base = rss_mb()
 for _ in range(60):
-    cpp.read_full(big, 1, False)
+    cpp.read_full(big, 1)
     held.clear()
 gc.collect()
 after = rss_mb()
@@ -534,7 +533,7 @@ if base is not None:
 mode[0] = "raise"
 for _ in range(60):
     try:
-        cpp.read_full(big, 1, False)
+        cpp.read_full(big, 1)
     except RuntimeError as exc:
         assert "consumer refused" in str(exc)
     else:
@@ -578,11 +577,11 @@ def test_adopted_buffers_are_released(tmp_path) -> None:
             return int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2**20
 
     for _ in range(3):
-        cpp.read_full(big, 1, False)
+        cpp.read_full(big, 1)
     gc.collect()
     base = rss_mb()
     for _ in range(60):
-        t = cpp.read_full(big, 1, False)
+        t = cpp.read_full(big, 1)
         del t
     gc.collect()
     assert rss_mb() - base < 256

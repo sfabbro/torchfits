@@ -1,3 +1,5 @@
-cfitsio_repo=HEASARC/cfitsio
-cfitsio_tag=cfitsio-4.7.0
-cfitsio_sha256=f281ca292407d8682e83a37ea68fce6e1383d2449d923647ea62fa0570c59aee
+# The commit of bolide that torchfits is built with. To move it, take both hashes from a copy of its repository:
+#   git rev-parse HEAD HEAD^{tree}
+bolide_repo=astroai/bolide
+bolide_commit=17b724e85c5b8940f1e0f9c23152cb0c849f9a63
+bolide_tree=8656e3940d24ccd203d46d9f1e209158b49f7f13

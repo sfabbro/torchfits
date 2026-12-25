@@ -46,7 +46,7 @@ def test_unknown_url_scheme_names_the_scheme(call):
 def test_unknown_url_scheme_behind_clobber_prefixes(prefix):
     # CFITSIO's prefix (spaces, one '!', spaces) is stripped before the
     # scheme check: '! zz://host/a' reached CFITSIO's driver lookup. A second
-    # '!' is part of the name (tests/test_cfitsio_name_prefix.py).
+    # '!' is part of the name (tests/test_name_prefix.py).
     from torchfits._io_engine.paths import guard_fits_path
 
     with pytest.raises(UnsupportedURLSchemeError, match="'zz'"):

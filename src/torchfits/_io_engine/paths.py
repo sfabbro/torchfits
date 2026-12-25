@@ -1,4 +1,4 @@
-"""Path helpers for CFITSIO extended filenames."""
+"""File names: what a path, a URL or a name with a ``[...]`` section opens."""
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ __all__ = [
     "guard_edit_path",
     "guard_fits_path",
     "guard_write_path",
-    "has_bz2_support",
     "has_cfitsio_filter",
     "local_read_path",
     "refuse_clobber_prefix",
@@ -119,32 +118,6 @@ def is_remote_read_url(path: Any) -> bool:
     return isinstance(path, str) and path.lstrip(" ")[:8].lower().startswith(
         _REMOTE_READ_PREFIXES
     )
-
-
-def has_bz2_support() -> bool:
-    """True when this build can read bzip2-wrapped (``.bz2``) FITS files.
-
-    CFITSIO decompresses whole-file ``.bz2`` transparently on open, but only
-    when compiled with ``HAVE_BZIP2`` (libbz2 linked). The vendored build
-    enables this whenever libbz2 is found; the flag mirrors the compiled-in
-    capability so input guards can be honest instead of blanket-rejecting.
-    """
-    try:
-        import torchfits._C as _C
-
-        return bool(getattr(_C, "HAS_BZIP2", False))
-    except ImportError:
-        return False
-
-
-def require_bz2_support(path: str) -> None:
-    """Raise the actionable error for ``.bz2`` inputs on incapable builds."""
-    if path.lower().endswith(".bz2") and not has_bz2_support():
-        raise ValueError(
-            "This torchfits build was compiled without bzip2 support, so "
-            "'.bz2' FITS files cannot be opened. Decompress the file first, "
-            "or install a bzip2-enabled wheel/build."
-        )
 
 
 def file_url_local_path(url: str) -> str:
@@ -286,8 +259,8 @@ def refuse_clobber_prefix(path: str, hint: str = "") -> None:
     """
     if split_clobber_prefix(str(path))[0]:
         raise ValueError(
-            f"Write path {path!r} starts with '!': CFITSIO clobber syntax is not "
-            f"supported{hint}"
+            f"Write path {path!r} starts with '!', which asks CFITSIO to clobber "
+            f"an existing file; torchfits does not support it{hint}"
         )
 
 
@@ -296,8 +269,8 @@ def _refuse_write_sections(path: str) -> None:
     for open_, close in (("[", "]"), ("(", ")")):
         if name.endswith(close) and open_ in name:
             raise ValueError(
-                f"Write path {path!r} ends with a CFITSIO extended-syntax "
-                f"'{open_}...{close}' section, which writes do not support; "
+                f"Write path {path!r} ends with a '{open_}...{close}' "
+                "section, which writes do not support; "
                 "pass compress= (e.g. compress='RICE') for tile compression "
                 "and name the file plainly. A '[' in a directory name is fine."
             )

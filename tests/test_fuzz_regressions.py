@@ -13,12 +13,10 @@ wave-6 bug hunt (CFITSIO aborts in RICE/PLIO/HCOMPRESS/GZIP tile decoding,
 table and ASCII-table parsing, a ``read_table_info`` and a dataset hang), all
 fixed before 1.4.0. The ``fuzz-*`` inputs come from this lane's own runs
 (``fuzz-hostile-s1060-15-comp_rice-num_hdus-sigfpe``: ZNAXIS1 = 0 with
-ZTILE1 = 1 divided by zero in CFITSIO, extern/patches/
-cfitsio-4.7.0-znaxis-zero-tiles.patch;
+ZTILE1 = 1 divided by zero in CFITSIO;
 ``fuzz-hostile-s2026113000117-10-comp_gz2-read1-segv``: ZDITHER0 = 2**31 - 1
-read before CFITSIO's dither table, intermittently, extern/patches/
-cfitsio-4.7.0-zdither0-range.patch -- test_cfitsio_backports pins it
-deterministically;
+read before CFITSIO's dither table, intermittently -- test_damaged_files pins
+it deterministically;
 ``fuzz-hostile-s2026120200092-12-comp_plio-open-hang``: ZNAXIS = 2**31
 behind an unparsable XTENSION, which ``repr()`` and ``torchfits info``
 looped over, ``_fits_structure.axis_count``).

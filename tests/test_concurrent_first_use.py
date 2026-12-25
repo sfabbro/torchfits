@@ -1,12 +1,8 @@
-"""A process's first CFITSIO calls may start on many threads at once.
+"""A process's first calls into the native library may start on many threads at once.
 
-CFITSIO made its global lock recursive lazily, inside the first open, by
-re-running ``pthread_mutex_init`` on a mutex other entry points (the error
-stack, the open-file table) were already locking. When the first reads of a
-process started concurrently, one thread could re-initialise the lock while
-another held it, leaving it locked for good: every thread then hung in
-``ffxmsg`` / ``fits_clear_Fptr``. libtorchfits_core now initialises CFITSIO
-while it loads.
+CFITSIO made its global lock recursive lazily, inside the first open, on a
+mutex that other entry points were already locking. When the first reads of a
+process started concurrently, every thread could hang for good.
 
 Each attempt is a fresh interpreter (the race only exists before the first
 open) that never imports torch, so a run costs a fraction of a second.
@@ -58,7 +54,7 @@ SCRIPT = textwrap.dedent(
 )
 
 
-def test_concurrent_first_cfitsio_use_does_not_deadlock(tmp_path) -> None:
+def test_concurrent_first_use_does_not_deadlock(tmp_path) -> None:
     path = str(tmp_path / "t.fits")
     torchfits.write(path, {"a": np.arange(5, dtype=np.int32)}, overwrite=True)
     for attempt in range(8):

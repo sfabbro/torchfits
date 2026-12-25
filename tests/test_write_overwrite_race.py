@@ -79,7 +79,7 @@ def test_new_file_written_and_failed_write_leaves_nothing(tmp_path):
     torchfits.write(path, torch.ones(2, 2))
     assert torchfits.read(path).tolist() == [[1.0, 1.0], [1.0, 1.0]]
     bad = str(tmp_path / "bad.fits")
-    with pytest.raises(ValueError, match="CFITSIO-native column types"):
+    with pytest.raises(ValueError, match="a table column holds"):
         torchfits.write(bad, {"bad": object()})
     assert sorted(p.name for p in tmp_path.iterdir()) == ["new.fits"]
 
@@ -129,8 +129,8 @@ def test_every_output_writer_refuses_the_clobber_prefix(tmp_path, monkeypatch, w
     [
         ("!x.fits", ValueError, "starts with '!'"),
         (" ! x.fits", ValueError, "starts with '!'"),
-        ("c.fits[compress]", ValueError, "extended-syntax"),
-        ("c.fits(template.fits)", ValueError, "extended-syntax"),
+        ("c.fits[compress]", ValueError, "which writes do not support"),
+        ("c.fits(template.fits)", ValueError, "which writes do not support"),
         ("http://127.0.0.1/c.fits", OSError, "internal or private"),
         ("http://169.254.169.254/c.fits", OSError, "internal or private"),
         ("zz://host/c.fits", ValueError, "unsupported URL scheme"),

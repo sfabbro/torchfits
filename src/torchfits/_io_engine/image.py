@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Sequence, Tuple, Union, cast
+from typing import TYPE_CHECKING, Any, Callable, Sequence, Tuple, Union
 
 import torchfits._C as _cpp
 
@@ -32,7 +32,6 @@ from .paths import (
     coerce_fits_path,
     guard_fits_path,
     is_remote_read_url,
-    require_bz2_support,
 )
 
 
@@ -42,7 +41,6 @@ def validate_read_image_args(
     """Validate arguments for low-level read_image."""
     if not isinstance(path, str) or not path:
         raise ValueError("path must be a non-empty string")
-    require_bz2_support(path)
     if not isinstance(hdu, (int, str)):
         raise ValueError("hdu must be an integer or string")
     if isinstance(hdu, int) and hdu < 0:
@@ -57,17 +55,6 @@ def validate_read_image_args(
     if not isinstance(mmap, bool):
         raise ValueError("read_image requires explicit mmap=True/False")
     validate_device(device)
-
-
-def dispatch_read_image_cpp(
-    cpp: Any, path: str, hdu: int, mmap: bool, raw_scale: bool
-) -> Tensor:
-    """Dispatch the correct C++ function for low-level image reading."""
-    if raw_scale:
-        if not mmap:
-            return cast("Tensor", cpp.read_full_unmapped_raw(path, hdu))
-        return cast("Tensor", cpp.read_full_raw(path, hdu, mmap))
-    return cast("Tensor", cpp.read_full(path, hdu, mmap))
 
 
 def read_image(
@@ -93,9 +80,7 @@ def read_image(
     if isinstance(hdu, str):
         hdu = resolve_hdu_name(path, hdu)
 
-    data = call_with_lookup(
-        path, hdu, dispatch_read_image_cpp, _cpp, path, hdu, mmap, raw_scale
-    )
+    data = call_with_lookup(path, hdu, lambda: _cpp.read_full(path, hdu, raw=raw_scale))
 
     if fp16:
         data = data.to(torch.float16)
@@ -125,14 +110,10 @@ def read_hdus(
     return_header: bool = False,
     fallback_get_header: Callable[[str, int], Header] | None = None,
 ) -> Any:
-    """Read multiple image HDUs from one file using a direct one-handle path.
-
-    ``mmap="auto"`` resolves as for ``read()`` (:func:`resolve_image_mmap`).
-    """
+    """Read multiple image HDUs from one file in one native call."""
     path = coerce_fits_path(path)
     if not isinstance(path, str):
         raise ValueError("path must be a string")
-    require_bz2_support(path)
     guard_fits_path(path)
     if not isinstance(hdus, (list, tuple)) or len(hdus) == 0:
         raise ValueError("hdus must be a non-empty list/tuple of HDU indices or names")
@@ -161,11 +142,8 @@ def read_hdus(
             continue
         raise ValueError("each item in hdus must be an int or str")
 
-    from .image_meta import resolve_image_mmap
-
-    use_mmap = resolve_image_mmap(path, resolved_hdus[0], mmap, 0)
     try:
-        data = _cpp.read_hdus_batch(path, resolved_hdus, use_mmap)
+        data = _cpp.read_hdus_batch(path, resolved_hdus)
     except Exception as exc:
         raise_lookup_failures(path, resolved_hdus, exc)
         raise

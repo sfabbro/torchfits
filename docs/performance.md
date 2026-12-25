@@ -40,7 +40,7 @@ torchfits.table.write(
 |---|---|---|---|
 | A whole image | `read()` / `read_tensor()` | `open()` then `.data` | harness: image `read_full` cases, [highlights](https://github.com/astroai/torchfits-harness/blob/main/docs/benchmarks.md#performance-highlights) |
 | A few cutouts | `read_subset()` | `read()` then slicing | harness: `cutout_*` cases |
-| Many cutouts of one file | `open_subset_reader()` | `read_subset()` in a loop | harness: "Repeated cutouts (50x 100x100)" |
+| Many cutouts of one size | `read_cutouts()` | `read_subset()` in a loop | harness: "Repeated cutouts (50x 100x100)" |
 | A table that fits in memory | `table.read()` (Arrow) / `table.read_torch()` | `scan()` | harness: table `read_full` cases |
 | Some columns or rows | `columns=`, `row_slice=` / `rows=`, `where=` | reading all, then selecting | harness: `projection`, `row_slice`, `predicate_filter` cases |
 | A table larger than memory | `table.scan()` / `scan_torch()` | `read()` | [Scale limits](compatibility.md#scale-limits) |
@@ -62,46 +62,41 @@ full = torchfits.read("mosaic.fits")
 also_full = torchfits.read_tensor("mosaic.fits", hdu=0)
 ```
 
-**mmap or not.** Leave `read()` at `mmap="auto"`: it `pread`s an uncompressed image
-into the output tensor and converts each piece as it arrives (on the core
-thread pool from 2 MiB up), which is as fast as a mapping or faster (on
-Linux at every size; on macOS a map, its page faults and its unmap cost
-5-15 µs a file below 1 MB)
-([Defaults → Reading](compatibility.md#reading)). `mmap=True` maps the file
-instead. `read_tensor()` maps by default (`mmap=True`); its `mmap=False` is
-the `pread` path. The scorecard runs every case with mmap on and off
-([transport matrix](https://github.com/astroai/torchfits-harness/blob/main/docs/benchmarks.md#io-transport-and-backend)).
-A mapped read counts the file's pages in RSS; the kernel reclaims them like
-page cache ([Scale limits](compatibility.md#scale-limits)).
+`mmap=` has no effect on images. They are read into the memory of the tensor
+([Defaults → Reading](compatibility.md#reading)).
 
 **Cutouts.** `read_subset()` reads only the rows a box covers (only the
-tiles it intersects on a compressed image); for many boxes from one file,
-`open_subset_reader()` keeps the file open between them. Evidence: harness
+tiles it intersects on a compressed image). `read_cutouts()` reads many boxes of
+one size in one call, on all threads. Evidence: harness
 "Repeated cutouts (50x 100x100)" in the
 [highlights](https://github.com/astroai/torchfits-harness/blob/main/docs/benchmarks.md#performance-highlights).
 
 ```python
 stamp = torchfits.read_subset("mosaic.fits", 0, 100, 100, 164, 164)
 
-with torchfits.open_subset_reader("mosaic.fits", hdu=0) as reader:
-    stamps = [reader(x, x, x + 64, x + 64) for x in range(0, 1024, 64)]
+corners = [(x, x) for x in range(0, 1024, 64)]
+stamps = torchfits.read_cutouts("mosaic.fits", 0, corners, 64)
 ```
+
+To cut something out of a tile that is compressed with `RICE_1`, all pixels before
+it in that tile must be decoded. An image that stays open remembers places from
+which decoding can start: the first 64 × 64 cutout of an image of the Legacy
+Surveys takes 1.3 ms, and later ones take 0.06 ms. The last 32 images stay open on
+their own
+([`TORCHFITS_MAX_CACHED_FDS`](architecture.md#environment-variables)), so this
+helps a loop of `read_subset()` calls as well. A loop over more files than that
+gains nothing from it: sort the cutouts by file, or keep them in blocks of files.
 
 **Compressed images.** Tiles are decoded and encoded on all cores
 (`TORCHFITS_NUM_THREADS`, default: every CPU the process may use, up to 64;
 [Defaults → Threads](compatibility.md#threads)), and output is
 byte-identical to a one-thread run. Evidence: harness compressed-image cases
 ([scorecard](https://github.com/astroai/torchfits-harness/blob/main/docs/benchmarks.md#scorecard)).
-On Lustre, CephFS and NFS, read-only files are read through read-ahead
-windows of up to the file system's block (4 MiB on Lustre) rather than
-stdio's 8 KiB buffer, and read the same bytes: on the Lustre file system of
-the narval cluster, a Hyper Suprime-Cam (HSC) coadd (three 4100² planes)
-took 13,500 read calls through stdio and 78 through the windows on one
-thread (255 on four), at the same wall and system time in a quiet 12-CPU job
-([File-system reads](api-core-io.md#file-system-reads)).
+Tiles that lie close together in the file are read in one request, and on
+network file systems several requests are made at the same time.
 
 **On the GPU.** `device="cuda"` reads into host memory and copies once;
-there is no GPU decode in 1.4. For training, prefer a loader that copies
+there is no GPU decode. For training, prefer a loader that copies
 batches ahead of the model (below). Evidence: harness
 [Disk to GPU](https://github.com/astroai/torchfits-harness/blob/main/docs/benchmarks.md#disk-to-gpu).
 
@@ -226,7 +221,7 @@ decompression ([Decoded cache layouts](api-remote.md#decoded-cache-layouts)).
   one section or batch at a time; memory stays at one batch
   ([Scale limits](compatibility.md#scale-limits)).
 - **Compression** encodes tiles on all cores, like reads.
-- **Threads.** Writes release the GIL for CFITSIO's work, so threads
+- **Threads.** Writes release the GIL while files are written, so threads
   writing separate files run in parallel
   ([Scale limits](compatibility.md#scale-limits)).
 - **Durability costs.** `checksum=True` is one more pass over the data;

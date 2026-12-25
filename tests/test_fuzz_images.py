@@ -13,8 +13,6 @@ NaN mask, and -- when astropy is importable -- decode the same as astropy.
 
 from __future__ import annotations
 
-import importlib
-
 import _fuzz as fuzz
 import numpy as np
 import pytest
@@ -26,9 +24,7 @@ pytestmark = pytest.mark.fuzz
 
 DTYPES = ["uint8", "int8", "int16", "uint16", "int32", "uint32", "int64", "uint64"]
 DTYPES += ["float32", "float64"]
-CODECS = ["RICE_1", "GZIP_1", "GZIP_2", "PLIO_1", "HCOMPRESS_1"]
-if getattr(importlib.import_module("torchfits._C"), "HAS_BZIP2", False):
-    CODECS.append("BZIP2_1")
+CODECS = ["RICE_1", "GZIP_1", "GZIP_2", "PLIO_1", "HCOMPRESS_1", "BZIP2_1"]
 
 try:  # an optional oracle; never a dependency of the lane
     from astropy.io import fits as afits

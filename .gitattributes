@@ -1,7 +1,5 @@
 # SCM syntax highlighting & preventing 3-way merges
 pixi.lock merge=binary linguist-language=YAML linguist-generated=true
-# Shell scripts and the CFITSIO vendoring inputs (VERSIONS.txt, patches) keep
-# LF line endings on every checkout: a Windows checkout with the runners'
-# default core.autocrlf=true would break bash ('pipefail\r') and patch.
+# Shell scripts and what they read keep LF line endings on every checkout.
 *.sh text eol=lf
 extern/** text eol=lf

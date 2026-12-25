@@ -1,7 +1,7 @@
 # torchfits CLI
 
 After installing `torchfits`, the `torchfits` command line interface lets you
-inspect, manipulate, and transform FITS files directly from your shell, backed by the same high-performance C++ engine and vendored CFITSIO as the Python library.
+inspect, manipulate, and transform FITS files directly from your shell, with the same native code as the Python library.
 
 Run `torchfits --help` or `torchfits <subcommand> --help` anytime for the complete list of options.
 Run `torchfits --version` to print the installed torchfits version.
@@ -131,11 +131,11 @@ A downstream consumer that closes the pipe early (`torchfits info many.fits | he
 | [`diff`](#diff) | Compare header keywords, image pixels, and table data between two FITS files |
 | [`stats`](#stats) | Compute image statistics (min, max, mean, standard deviation, median) |
 | [`table`](#table) | Inspect binary/ASCII table schemas and preview rows |
-| [`cutout`](#cutout) | Extract sub-regions using pixel coordinates or CFITSIO sections |
+| [`cutout`](#cutout) | Extract sub-regions by pixel coordinates or a `[x1:x2,y1:y2]` section |
 | [`convert`](#convert) | Export tables to Parquet, CSV, TSV, Arrow, VOTable or FITS, or render 1–7 band RGB PNGs |
 | [`copy`](#copy) | Byte-identical copy of a FITS file or of selected HDUs (CompImage tiles stay compressed) |
 | [`arith`](#arith) | Perform scalar or image-to-image arithmetic (+, -, *, /) |
-| [`compress`](#compress) | Tile-compress images with `GZIP_1` (default), `GZIP_2`, `RICE_1`, `HCOMPRESS_1`, `PLIO_1` or (when built with bzip2) `BZIP2_1`, and binary tables with `--table` |
+| [`compress`](#compress) | Tile-compress images with `GZIP_1` (default), `GZIP_2`, `RICE_1`, `HCOMPRESS_1`, `PLIO_1` or `BZIP2_1`, and binary tables with `--table` |
 | [`decompress`](#decompress) | Uncompress tile-compressed FITS files (images and tables) to standard FITS |
 | [`transform`](#transform) | Apply astronomical stretch and normalization transforms |
 | [`setkey`](#setkey) | Insert, update, rename, or delete header keywords |
@@ -191,7 +191,7 @@ torchfits header science.fits -e 1 --inherit
 
 ### `verify`
 
-Validates FITS `DATASUM` and `CHECKSUM` keywords using CFITSIO's fast
+Validates FITS `DATASUM` and `CHECKSUM` keywords with a fast
 verification engine, after checking that the file holds every HDU its headers
 declare; `--strict` adds the FITS-standard checks `fitsverify` makes on headers
 and file structure. It is deliberately self-contained: `fitsverify` is never
@@ -609,14 +609,13 @@ included.
 
 ### `compress`
 
-Tile-compresses image HDUs using CFITSIO's compression architecture. Preserves non-image HDUs and table extensions; with `--table` / `--table-only` it also tile-compresses binary tables, like `fpack -table` / `fpack -tableonly` (see [Tile-compressed tables](api-tables.md#tile-compressed-tables)). A table that is already tile-compressed stays compressed.
+Tile-compresses image HDUs as fpack does. Preserves non-image HDUs and table extensions; with `--table` / `--table-only` it also tile-compresses binary tables, like `fpack -table` / `fpack -tableonly` (see [Tile-compressed tables](api-tables.md#tile-compressed-tables)). A table that is already tile-compressed stays compressed.
 
 The default `GZIP_1` codec is lossless for integer and floating-point images.
 Lossless compression and expansion preserve stored pixels and their
 `BSCALE`, `BZERO`, and `BLANK` keywords.
-Also available: `RICE_1`, `GZIP_2`, `HCOMPRESS_1`, and `PLIO_1`; `BZIP2_1` is
-listed when the build includes bzip2. The non-default codecs use CFITSIO float
-quantization and are lossy for floating-point images (tune it with
+Also available: `RICE_1`, `GZIP_2`, `HCOMPRESS_1`, `PLIO_1` and `BZIP2_1`.
+The non-default codecs quantize floats, as fpack does, and are lossy for floating-point images (tune it with
 `--quantize-level`, or pass `-q 0` with `GZIP_2` for lossless floats);
 `PLIO_1` rejects floats. Integer images are always compressed losslessly:
 quantization flags on an input file with no floating-point image HDU are a
@@ -629,7 +628,7 @@ without writing the output.
 
 | Flag | Default | Description |
 |---|---|---|
-| `--algorithm` | `GZIP_1` | Codec: `GZIP_1`, `GZIP_2`, `RICE_1`, `HCOMPRESS_1`, `PLIO_1` (and `BZIP2_1` when built with bzip2) |
+| `--algorithm` | `GZIP_1` | Codec: `GZIP_1`, `GZIP_2`, `RICE_1`, `HCOMPRESS_1`, `PLIO_1`, `BZIP2_1` |
 | `-t`, `--tile N1,N2,...` | one image row per tile (16 rows for `HCOMPRESS_1`) | Tile size per axis in **FITS axis order** (`NAXIS1` first), like `fpack -t`. Axes left out get size 1; `-1` (or a size past the axis length) means the whole axis — write it as `--tile=-1,-1`. `HCOMPRESS_1` tiles must span exactly two axes of at least 4 pixels. A tile with more axes than an image is a usage error (exit `2`). |
 | `-q`, `--quantize-level Q` | lossless for `GZIP_1`, `4` otherwise | Quantization of floating-point images, like `fpack -q`: `Q > 0` makes the step the tile's noise sigma divided by `Q` (larger = finer, bigger files); `Q < 0` is an absolute step of `abs(Q)`; `0` is lossless and needs `GZIP_1` or `GZIP_2`. |
 | `--quantize-method` | `subtractive_dither_1` | `subtractive_dither_1`, `subtractive_dither_2` (also keeps exact zeros; not with `HCOMPRESS_1`) or `no_dither` (default level `16`). |
@@ -788,7 +787,7 @@ transforms whose output stays in the input unit — `BackgroundSubtract`,
 
 ### `setkey`
 
-Inserts, updates, renames, or deletes header keywords in place via CFITSIO card updates. Preserves tile compression on compressed files.
+Inserts, updates, renames, or deletes header keywords in place. Preserves tile compression on compressed files.
 Set a keyword with `-k` / `--key KEY` and `--value VALUE`, rename it with
 `--rename OLD=NEW`, delete it with `--delete KEY`.
 

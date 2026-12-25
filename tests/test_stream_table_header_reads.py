@@ -1,9 +1,4 @@
-"""``stream_table`` reads the HDU header at most once, and only when needed.
-
-With ``total_rows=`` supplied it used to probe the HDU type again (and, for
-``mmap=True``, read the whole header a second time for the scaled/VLA checks)
-even when the caller already held that header.
-"""
+"""``stream_table`` reads the HDU header at most once, and only for ``NAXIS2``."""
 
 from __future__ import annotations
 
@@ -62,22 +57,19 @@ def test_header_passed_in_is_not_read_again(table_path, monkeypatch, mmap):
     assert calls == []
 
 
-def test_total_rows_without_mmap_needs_no_header(table_path, monkeypatch):
+@pytest.mark.parametrize("mmap", [True, False])
+def test_total_rows_needs_no_header(table_path, monkeypatch, mmap):
     calls, get_header = _spy(monkeypatch)
-    chunks = stream_table(get_header, table_path, 1, chunk_rows=4, total_rows=10)
+    chunks = stream_table(
+        get_header, table_path, 1, chunk_rows=4, mmap=mmap, total_rows=10
+    )
     assert _rows(chunks) == list(range(10))
     assert calls == []
 
 
-def test_mmap_reads_the_header_once(table_path, monkeypatch):
+def test_the_header_is_read_once(table_path, monkeypatch):
     calls, get_header = _spy(monkeypatch)
     chunks = stream_table(get_header, table_path, 1, chunk_rows=4, mmap=True)
-    assert _rows(chunks) == list(range(10))
-    assert calls == ["header"]
-    calls.clear()
-    chunks = stream_table(
-        get_header, table_path, 1, chunk_rows=4, mmap=True, total_rows=10
-    )
     assert _rows(chunks) == list(range(10))
     assert calls == ["header"]
 

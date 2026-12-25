@@ -4,15 +4,12 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
-      # Byte-exact files must be left alone: a patch's context lines have to
-      # match the target source verbatim (stripping their trailing whitespace
-      # silently breaks the vendored-CFITSIO build), and docs/assets/ is
-      # vendored third-party bundles that should stay identical to upstream,
-      # as are the third-party license texts in extern/licenses/.
+      # docs/assets/ and extern/licenses/ are third-party files that should
+      # stay identical to upstream.
       - id: trailing-whitespace
-        exclude: ^(extern/patches/|extern/licenses/|docs/assets/)
+        exclude: ^(extern/licenses/|docs/assets/)
       - id: end-of-file-fixer
-        exclude: ^(extern/patches/|extern/licenses/|docs/assets/)
+        exclude: ^(extern/licenses/|docs/assets/)
       # No exclude: the only file that ever needed one was .dsh/cordis.patch.yml,
       # which used a JavaScript type tag (``!!js ...``) that only its own parser
       # accepts. .dsh/ has been removed, and every remaining YAML file in the

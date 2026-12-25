@@ -208,7 +208,7 @@ def test_an_arrow_fixed_size_list_in_a_dict_is_a_vector_column(tmp_path, writer)
 
 @pytest.mark.parametrize("writer", [_table_write, _stream], ids=["write", "writer"])
 def test_a_pandas_column_of_mixed_objects_is_refused_alike(tmp_path, writer):
-    with pytest.raises(ValueError, match="CFITSIO-native column types"):
+    with pytest.raises(ValueError, match="a table column holds"):
         writer(str(tmp_path / "t.fits"), {"x": pd.Series(["a", 1])})
 
 

@@ -138,18 +138,21 @@ def test_declared_return_types_are_accurate(fits_inputs: tuple[str, str]) -> Non
         state.setdefault("tablereader", cpp.TableReader(table, 1))
         return state["tablereader"]
 
+    corners = torch.zeros(1, 2, dtype=torch.int64)
+
     # name -> call. Keyed exactly as RETURN_TYPES (bare name, or Class.method).
     calls: dict[str, object] = {
         "read_full": lambda: cpp.read_full(image, 0),
-        "read_full_cached": lambda: cpp.read_full_cached(image, 0),
-        "read_full_nocache": lambda: cpp.read_full_nocache(image, 0),
-        "read_full_raw": lambda: cpp.read_full_raw(image, 0),
-        "read_full_unmapped_raw": lambda: cpp.read_full_unmapped_raw(image, 0),
+        "read_subset": lambda: cpp.read_subset(image, 0, 0, 0, 2, 2),
+        "read_cutouts": lambda: cpp.read_cutouts(image, 0, corners, 2, 2),
         "read_hdus_batch": lambda: cpp.read_hdus_batch(image, [0]),
         "read_images_batch": lambda: cpp.read_images_batch([image], 0),
         "FITSFile.read_tensor": lambda: fits_file().read_tensor(0),
         "FITSFile.read_subset": lambda: fits_file().read_subset(0, 0, 2, 2, 0),
         "SubsetReader.read": lambda: subset_reader().read(0, 0, 2, 2),
+        "SubsetReader.read_cutouts": lambda: subset_reader().read_cutouts(
+            corners, 2, 2, out=torch.zeros(1, 2, 2)
+        ),
         "read_fits_table": lambda: cpp.read_fits_table(table, 1),
         "read_fits_table_from_handle": lambda: cpp.read_fits_table_from_handle(
             cpp.open_fits_file(table, "r"), 1
@@ -172,7 +175,6 @@ def test_declared_return_types_are_accurate(fits_inputs: tuple[str, str]) -> Non
         "read_keys": lambda: cpp.read_keys(image, 0, ["NAXIS"]),
         "read_header_dict": lambda: cpp.read_header_dict(image, 0),
         "read_table_info": lambda: cpp.read_table_info(table, 1),
-        "read_full_raw_with_scale": lambda: cpp.read_full_raw_with_scale(image, 0),
         "read_shape": lambda: cpp.read_shape(image, 0),
         "verify_hdu_checksums": lambda: cpp.verify_hdu_checksums(image, 0),
         "open_and_read_headers": lambda: cpp.open_and_read_headers(image, 0),
@@ -195,6 +197,7 @@ def test_declared_return_types_are_accurate(fits_inputs: tuple[str, str]) -> Non
 
     predicates: dict[str, object] = {
         "torch.Tensor": lambda v: isinstance(v, torch.Tensor),
+        "torch.Tensor | None": lambda v: v is None or isinstance(v, torch.Tensor),
         "NDArray[Any]": lambda v: isinstance(v, np.ndarray),
         "list[torch.Tensor]": is_tensor_list,
         "dict[str, torch.Tensor]": is_tensor_dict,

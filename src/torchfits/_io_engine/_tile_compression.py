@@ -157,7 +157,7 @@ def _normalize_tile_shape(tile_shape: Any) -> Tuple[int, ...]:
         raise ValueError("tile_shape must name at least one axis")
     if len(dims) > 6:
         raise ValueError(
-            f"tile_shape has {len(dims)} axes; CFITSIO tiles at most 6 dimensions"
+            f"tile_shape has {len(dims)} axes; compressed images have at most 6"
         )
     return tuple(dims)
 
@@ -314,15 +314,6 @@ def compression_options(
 
             raise _CodecRefusedError(
                 f"unsupported compress={compress!r}; choose from {', '.join(_CODECS)}"
-            )
-    if isinstance(compress, str) and canonical_algorithm(compress) == "BZIP2_1":
-        from .paths import has_bz2_support
-
-        if not has_bz2_support():
-            # Refused up front: CFITSIO would fail mid-write (status 413).
-            raise ValueError(
-                "compress='BZIP2_1' needs a torchfits build with bzip2, and this "
-                "one was built without it; use RICE_1 or GZIP_1"
             )
     given = {
         "tile_shape": tile_shape,

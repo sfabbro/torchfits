@@ -1,6 +1,6 @@
 // Standalone self-check: one FitsReader shared by several threads.
 //
-// Regression for a real defect. CFITSIO keeps one mutable current-HDU cursor per
+// Regression for a real defect. There is one mutable current-HDU cursor per
 // fitsfile handle. FitsReader's accessors used to lock only around the move
 // (fits_movabs_hdu) and then call the fits_* query that depends on that cursor
 // with the lock released, so two threads sharing a reader could interleave into
@@ -19,22 +19,9 @@
 // with a non-zero status rather than as `assert`, so a -DNDEBUG build cannot
 // skip them and then report success.
 //
-// Run it with the shared runner, which finds the built library and CFITSIO
-// and writes a suitable multi-extension MEF for you:
-//   tests/cpp/run_all.sh
-//
-// The build needs the torch-free core library and CFITSIO's headers/archive,
-// and neither is installed into the pixi environment -- they live in the
-// build tree (build/<wheel-tag>/) that `pixi run dev` writes. That is why this
-// file used to carry a literal
-// "<build>/libtorchfits_core.dylib" placeholder that had to be hand-substituted
-// before the command could be used at all.
-//
-// Standalone equivalent, if you have already located those two artifacts:
-//   c++ -std=c++17 -O2 -I src/torchfits/cpp_src -I extern/cfitsio \
-//       tests/cpp/test_fitsreader_threads.cpp <core-lib> <cfitsio-archive> \
-//       -lpthread -o /tmp/probe
-//   /tmp/probe <mef.fits>        # any FITS file with >= 2 usable HDUs
+// Run it with tests/cpp/run_all.sh, which finds the built libraries and writes a
+// suitable multi-extension file, or with
+// tests/test_core_library.py::test_fitsreader_is_safe_to_share_across_threads.
 #include <atomic>
 #include <cstdio>
 #include <exception>

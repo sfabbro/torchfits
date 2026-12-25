@@ -13,8 +13,6 @@ from .._table.write import _resolve_table_hdu_index_and_columns
 from .._where import parse_where_expression, where_columns_from_ast
 from ._read_schema import (
     _build_fits_metadata,
-    _can_use_mmap_row_path_for_full_read,
-    _can_use_torch_table_path_for_full_read,
     _column_tforms_for_decode,
     _empty_table_with_schema,
     _is_ascii_table,
@@ -24,7 +22,6 @@ from ._read_schema import (
 
 from ._read_strategies import (
     _reraise_invalid_geometry as _reraise_invalid_geometry,
-    read_full_raw,
     read_row_window,
     read_selected_rows,
 )
@@ -45,8 +42,6 @@ def _iter_chunks_cpp_table(
     import torchfits
     import torchfits._C as cpp
 
-    from .._io_engine.range_cache import FILL_RACE_RETRIES, fill_race_on_cache_file
-
     if header is None:
         header = torchfits.read_header(path, hdu)
     total_rows = header.get("NAXIS2", 0)
@@ -62,67 +57,14 @@ def _iter_chunks_cpp_table(
     end_row = (
         total_rows if num_rows == -1 else min(total_rows, start_row + num_rows - 1)
     )
-    col_list = columns if columns else []
 
     def _generator() -> Any:
-        can_mmap_rows = mmap and _can_use_mmap_row_path_for_full_read(
-            path, hdu, columns, header=header
-        )
-        file_handle = None
-        mmap_reader = None
-        races = 0
-        try:
-            if can_mmap_rows:
-                try:
-                    # Open once: per-batch reopens (open + header parse per
-                    # batch) dominate the mmap row path for batched scans.
-                    mmap_reader = cpp.open_fits_mmap_reader(path, hdu)
-                except (RuntimeError, OSError) as exc:
-                    _reraise_invalid_geometry(exc)
-                    logger.debug(
-                        "mmap reader open failed; falling back to handle read: %s", exc
-                    )
-                    can_mmap_rows = False
-            row = start_row
-            while row <= end_row:
-                size = min(batch_size, end_row - row + 1)
-                if can_mmap_rows and mmap_reader is not None:
-                    try:
-                        yield cpp.read_fits_table_rows_mmap_from_reader_raw(
-                            mmap_reader, col_list, row, size
-                        )
-                        row += size
-                        continue
-                    except (RuntimeError, OSError) as exc:
-                        _reraise_invalid_geometry(exc)
-                        logger.debug(
-                            "mmap row read failed; falling back to handle read: %s", exc
-                        )
-                        can_mmap_rows = False
-
-                if file_handle is None:
-                    file_handle = cpp.open_fits_file(path, "r")
-                try:
-                    chunk = cpp.read_fits_table_rows_raw_from_handle(
-                        file_handle, hdu, col_list, row, size
-                    )
-                except RuntimeError as exc:
-                    # A remote file's range-cache copy filled under the handle
-                    # by another reader: same bytes, read them again.
-                    if races == FILL_RACE_RETRIES or not fill_race_on_cache_file(
-                        path, exc
-                    ):
-                        raise
-                    races += 1
-                    file_handle.close()
-                    file_handle = None
-                    continue
-                races = 0
-                yield chunk
-                row += size
-        finally:
-            if file_handle is not None:
-                file_handle.close()
+        # Open once: opening the file and parsing its header for each batch
+        # would take most of the time.
+        reader = cpp.TableReader(path, hdu)
+        for row in range(start_row, end_row + 1, batch_size):
+            size = min(batch_size, end_row - row + 1)
+            yield reader.read_rows_raw(columns or [], row, size, mmap)
 
     return _generator()
 
@@ -587,16 +529,6 @@ def _scan_iter(
     else:
         preferred_order = None
 
-    # Reuse the already-read header's NAXIS2 so stream_table does not re-read
-    # it: one header read per scan call.
-    total_rows: Optional[int] = None
-    if _hdr is not None:
-        try:
-            _nr = _hdr.get("NAXIS2", 0)
-            total_rows = int(float(_nr)) if isinstance(_nr, str) else int(_nr)
-        except (TypeError, ValueError):
-            total_rows = None
-
     chunk_iter = None
     if backend in {"auto", "cpp"}:
         chunk_iter = _iter_chunks_cpp_table(
@@ -615,7 +547,6 @@ def _scan_iter(
             num_rows=num_rows,
             chunk_rows=batch_size,
             mmap=mmap,
-            total_rows=total_rows,
             header=_hdr,
         )
 
@@ -858,21 +789,7 @@ def _read_cpp_table_chunk(
     # type is the union of what the native and numpy paths return; each
     # strategy returns None when the next one should be tried.
     chunk: dict[str, Any] | None = None
-    prefer_raw_full_path = (
-        rows is None
-        and start_row == 1
-        and num_rows == -1
-        and not decode_bytes
-        and not include_fits_metadata
-        and not apply_fits_nulls
-        and _can_use_torch_table_path_for_full_read(
-            path, hdu, columns, header=_get_hdr()
-        )
-    )
-    if prefer_raw_full_path:
-        chunk = read_full_raw(cpp, path, hdu, columns, mmap=mmap, get_header=_get_hdr)
-
-    if chunk is None and rows is not None:
+    if rows is not None:
         # Convert through _row_index_0 so the non-negativity guard sees the
         # un-truncated value; np.asarray(..., dtype=int64) would truncate a
         # negative fraction to 0 and let it through. This branch also runs
@@ -890,7 +807,7 @@ def _read_cpp_table_chunk(
         # read failures propagate untouched.
         chunk = read_selected_rows(cpp, path, hdu, columns, rows_arr, _get_hdr())
 
-    if chunk is None:
+    else:
         chunk = read_row_window(cpp, path, hdu, columns, start_row, num_rows, mmap=mmap)
     if chunk is None:
         return None
@@ -956,26 +873,6 @@ def _scan_torch_iter(
         return
 
     start_row, num_rows = _normalize_row_slice(row_slice)
-    use_mmap = mmap
-    _hdr = header
-    if use_mmap:
-        if _hdr is None:
-            # Read header once for the capability check. Decode failures degrade;
-            # IO errors propagate.
-            try:
-                _hdr = torchfits.read_header(path, hdu)
-            except ValueError:
-                _hdr = None
-        use_mmap = _can_use_mmap_row_path_for_full_read(path, hdu, columns, header=_hdr)
-
-    # Reuse the already-read header's NAXIS2 so stream_table does not re-read it.
-    total_rows: Optional[int] = None
-    if _hdr is not None:
-        try:
-            _nr = _hdr.get("NAXIS2", 0)
-            total_rows = int(float(_nr)) if isinstance(_nr, str) else int(_nr)
-        except (TypeError, ValueError):
-            total_rows = None
 
     # Lazy import: table_streaming → hdu at module import time is cyclic.
     from .._io_engine.table_streaming import stream_table as _engine_stream_table
@@ -988,9 +885,8 @@ def _scan_torch_iter(
         start_row=start_row,
         num_rows=num_rows,
         chunk_rows=batch_size,
-        mmap=use_mmap,
-        total_rows=total_rows,
-        header=_hdr,
+        mmap=mmap,
+        header=header,
     ):
         yield _move(chunk)
 

@@ -37,7 +37,7 @@ def test_repeated_plain_read_skips_full_dispatch(tmp_path, monkeypatch):
     _write(path, data)
 
     assert torch.equal(torchfits.read(path), data)  # resolves and records
-    assert (path, 0, "auto", "auto") in caches.small_read_plans
+    assert (path, 0) in caches.small_read_plans
 
     _forbid_dispatch(monkeypatch)
     again = torchfits.read(path)
@@ -108,7 +108,7 @@ def test_plan_retired_when_generation_changes(tmp_path, monkeypatch):
     path = str(tmp_path / "img.fits")
     _write(path, torch.zeros(4, 4))
     torchfits.read(path)
-    generation, index, _mmap = caches.small_read_plans[(path, 0, "auto", "auto")]
+    generation, index = caches.small_read_plans[(path, 0)]
     assert index == 0
 
     calls = []
@@ -133,7 +133,7 @@ def test_plan_falls_back_to_typed_errors(tmp_path):
     for _ in range(2):  # the failed replay is remembered, not retried
         with pytest.raises(FileNotFoundError):
             torchfits.read(path)
-    plan = caches.small_read_plans.get((path, 0, "auto", "auto"))
+    plan = caches.small_read_plans.get((path, 0))
     assert plan is None or plan[1] is None
 
 
@@ -150,7 +150,7 @@ def test_extname_read_is_planned_by_index(tmp_path, monkeypatch):
     path = str(tmp_path / "mef.fits")
     _mef(path)
     assert torchfits.read(path, hdu="E2")[0] == 2.0
-    assert caches.small_read_plans[(path, "E2", "auto", "auto")][1] == 2
+    assert caches.small_read_plans[(path, "E2")][1] == 2
     _forbid_dispatch(monkeypatch)
     assert torch.equal(torchfits.read(path, hdu="E2"), torch.full((5,), 2.0))
 
@@ -176,8 +176,7 @@ def test_multi_hdu_read_is_planned(tmp_path, monkeypatch, hdus):
     path = str(tmp_path / "mef.fits")
     _mef(path)
     first = torchfits.read(path, hdu=hdus, mode="image", mmap=True)
-    key = (path, tuple(hdus), True, "image")
-    assert caches.small_read_plans[key][1] is not None
+    assert caches.small_read_plans[(path, tuple(hdus))][1] is not None
     _forbid_dispatch(monkeypatch)
     again = torchfits.read(path, hdu=hdus, mode="image", mmap=True)
     assert isinstance(again, list) and len(again) == len(hdus)
@@ -199,7 +198,7 @@ def test_multi_hdu_read_with_a_table_is_not_planned(tmp_path):
         out = torchfits.read(path, hdu=[0, 1], mmap=True)
         assert torch.equal(out[0], torch.zeros(3))
         assert torch.equal(out[1]["A"], torch.arange(3))
-    plan = caches.small_read_plans.get((path, (0, 1), True, "auto"))
+    plan = caches.small_read_plans.get((path, (0, 1)))
     assert plan is None or plan[1] is None
 
 
@@ -256,7 +255,7 @@ def test_non_default_options_take_full_dispatch(tmp_path, monkeypatch):
     assert torchfits.read(path, fp16=True).dtype == torch.float16
     out, header = torchfits.read(path, return_header=True)
     assert out.shape == (4, 4) and header["NAXIS"] == 2
-    assert all(key == (path, 0, "auto", "auto") for key in caches.small_read_plans)
+    assert all(key == (path, 0) for key in caches.small_read_plans)
 
 
 def test_clear_file_cache_drops_plans(tmp_path):
@@ -289,25 +288,15 @@ def test_is_vos_path_contract(path, expected):
     assert is_vos_path(path) is expected
 
 
-def test_uncached_read_is_planned_through_the_uncached_entry(tmp_path, monkeypatch):
+def test_options_without_effect_on_the_pixels_share_a_plan(tmp_path, monkeypatch):
     path = str(tmp_path / "i16.fits")
     data = torch.arange(64 * 64, dtype=torch.int16).reshape(64, 64)
     _write(path, data)
     assert torch.equal(torchfits.read(path, use_cache=False), data)
-    plan = caches.small_read_plans[(path, 0, "auto", "auto:nocache")]
-    assert plan[1] == 0
     _forbid_dispatch(monkeypatch)
-    calls = []
-    real = native.read_full_nocache
-    monkeypatch.setattr(
-        native, "read_full_nocache", lambda *a: calls.append(a) or real(*a)
-    )
     assert torch.equal(torchfits.read(path, use_cache=False), data)
-    assert calls == [(path, 0, plan[2])]
-    # The cached and uncached plans are separate entries.
-    monkeypatch.undo()
-    torchfits.read(path)
-    assert (path, 0, "auto", "auto") in caches.small_read_plans
+    assert torch.equal(torchfits.read(path, mmap=False), data)
+    assert torch.equal(torchfits.read(path), data)
 
 
 def test_vos_uri_read_is_not_replayed_from_a_same_named_local_file(

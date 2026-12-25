@@ -96,9 +96,6 @@ READERS = {
     "numpy": lambda h, hdu: cpp.read_fits_table_rows_numpy_from_handle(
         h, hdu, [], 1, -1
     ),
-    "raw": lambda h, hdu: _raw_values(
-        cpp.read_fits_table_rows_raw_from_handle(h, hdu, [], 1, -1), hdu
-    ),
 }
 
 
@@ -348,13 +345,9 @@ def test_table_reader_refuses_replaced_file(two_table_file) -> None:
         reader.read_rows_numpy([], 1, -1)
 
 
-# A persistent path reader (TableReader(path) and the open_fits_mmap_reader
-# capsule) holds a CFITSIO handle on the file it opened, and used to reopen the
-# path by name for its raw reads (the buffered pread fd on first use, a fresh
-# open per mmap call). After an atomic replace those reads took the new file's
-# bytes under the old geometry: with an equal-size replacement, the new values
-# came back silently. Raw reads now go through one descriptor opened at
-# construction, so the reader keeps reading the file it opened.
+# A persistent path reader (TableReader(path)) reads through one descriptor that
+# it opened at construction, so it keeps reading that file after another one
+# got its name.
 PINNED_PATH_READERS = {
     "rows": lambda path: (lambda r: lambda: r.read_rows([], 1, -1))(
         cpp.TableReader(path, 1)
@@ -362,9 +355,9 @@ PINNED_PATH_READERS = {
     "raw": lambda path: (lambda r: lambda: r.read_rows_raw([], 1, -1))(
         cpp.TableReader(path, 1)
     ),
-    "mmap_capsule": lambda path: (
-        lambda cap: lambda: cpp.read_fits_table_rows_mmap_from_reader(cap, [], 1, -1)
-    )(cpp.open_fits_mmap_reader(path, 1)),
+    "mapped": lambda path: (lambda r: lambda: r.read_rows([], 1, -1, True))(
+        cpp.TableReader(path, 1)
+    ),
 }
 
 

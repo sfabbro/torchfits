@@ -147,7 +147,7 @@ FEATURES: tuple[Feature, ...] = (
             "tests/test_cli_convert_fits.py::test_convert_fits_ascii_table",
             "tests/test_ascii_table_null_write.py::test_read_then_write_under_the_source_header_keeps_nulls",
             "tests/test_write_header_conformance.py::test_ascii_table_of_finite_scalars_still_writes",
-            "tests/test_cfitsio_backports.py::test_ascii_string_column_ignores_narrower_tdisp",
+            "tests/test_damaged_files.py::test_ascii_string_column_ignores_narrower_tdisp",
         ),
     ),
     Feature(

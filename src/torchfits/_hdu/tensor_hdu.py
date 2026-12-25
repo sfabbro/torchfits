@@ -112,27 +112,15 @@ class TensorHDU:
                 raise RuntimeError(
                     "TensorHDU file handle is closed; cannot read image data"
                 )
-            if not (isinstance(self._source_path, str) and self._source_path):
-                if self._file_handle is None:
-                    raise ValueError("No file handle available")
-            import torchfits._C as cpp
+            if isinstance(self._source_path, str) and self._source_path:
+                # By name where there is one: the HDUList's shared FITSFile is
+                # busy while another thread reads through it.
+                import torchfits._C as cpp
 
-            read_full = cpp.read_full_raw if raw_scale else cpp.read_full
-            # Prefer a private per-call handle: the HDUList's shared FITSFile
-            # keeps CFITSIO cursor state that is not safe under concurrent
-            # access (H1). Fall back to the shared handle only when the HDU
-            # was constructed without a source path.
-            source = self._source_path
-            if isinstance(source, str) and source:
-                handle = cpp.open_fits_file(source, "r")
-                try:
-                    return read_full(handle, self._hdu_index)
-                finally:
-                    handle.close()
-
-            handle = self._file_handle
-            hdu_index = self._hdu_index
-            return read_full(handle, hdu_index)
+                return cpp.read_full(self._source_path, self._hdu_index, raw=raw_scale)
+            if self._file_handle is None:
+                raise ValueError("No file handle available")
+            return self._file_handle.read_tensor(self._hdu_index, raw=raw_scale)
 
     def chunks(self, chunk_size: Tuple[int, ...]) -> Iterator[Tensor]:
         """Yield row-band slabs of the image lazily (bounded memory).

@@ -1,57 +1,27 @@
-"""A read that failed is not served again from CFITSIO's buffers.
-
-CFITSIO recorded a 2880-byte record as loaded even when reading it failed,
-and advanced its idea of the file position as if the read had succeeded
-(extern/patches/cfitsio-4.7.0-read-error-record.patch). Through a handle
-held open across the failure, a later read:
-
-- of the same record served the bytes the failed read left in the buffer,
-  with no error;
-- of the next record skipped its seek and failed again (the short read's
-  end-of-file mark), or read from the wrong place.
+"""A read that failed leaves nothing behind: later reads give the file's bytes.
 
 Each test cuts the file under a ``torchfits.open`` handle, reads (and
 fails), puts the bytes back in place, and reads again through the same
 handle. A file rewritten in place while a handle has it open, or a network
 file system that fails a read once, gives the same sequence.
-
-Each runs through stdio and through read-ahead windows
-(extern/patches/cfitsio-4.7.0-readonly-read-ahead.patch), forced to a
-4 KiB block: larger windows would hold the whole file from the first read
-and serve it, cut or not, as CFITSIO's own buffer does a record it holds.
 """
 
 from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 import torchfits
-from torchfits import _core
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="cuts a file that an open handle holds"
 )
 
 BLOCK = 2880
-
-
-@pytest.fixture(autouse=True, params=[-1, 4096], ids=["stdio", "windows"])
-def read_policy(request: pytest.FixtureRequest) -> Iterator[int]:
-    """Read files opened in the test through stdio, or 4 KiB windows."""
-    previous = _core.read_block_bytes()
-    torchfits.clear_file_cache()
-    _core.set_read_block_bytes(request.param)
-    try:
-        yield request.param
-    finally:
-        _core.set_read_block_bytes(previous)
-        torchfits.clear_file_cache()
 
 
 def _card(key: str, value: object) -> str:
@@ -142,8 +112,7 @@ def test_a_read_after_a_failed_read_seeks(tmp_path: Path) -> None:
     np.testing.assert_array_equal(got.numpy(), ROWS[22:23])
 
 
-# Row 0 from offset 5760: columns 100-3099 and 3100-6099 are 12000 bytes
-# each, which CFITSIO reads straight from the file (MINDIRECT is 8640).
+# Row 0 from offset 5760: columns 100-3099 and 3100-6099 are 12000 bytes each.
 WIDE = (np.arange(2 * 20000, dtype=np.float32) + 7).reshape(2, 20000)
 
 

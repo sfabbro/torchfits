@@ -1,12 +1,8 @@
 """``delete_fits_table_rows`` runs its file rewrite without holding the GIL.
 
-Deleting rows near the start of a table makes CFITSIO shift every later row,
-which is pure file I/O. The binding takes no Python input, so it now releases
-the GIL for the whole call; before, every other Python thread stalled until
-the rewrite finished. It also invalidates the path's native caches once the
-rewrite is done, so a read that ran meanwhile cannot leave a stale row count.
-(Such a read can still make the delete's READWRITE open fail -- CFITSIO
-refuses it while another thread holds the file open -- as it always could.)
+Deleting rows near the start of a table shifts every later row, which is pure
+file I/O. The native caches of the path are dropped once the rewrite is done, so
+a read that ran meanwhile cannot leave a stale row count.
 """
 
 from __future__ import annotations
@@ -21,6 +17,7 @@ import torchfits
 import torchfits._C as cpp
 
 N_ROWS = 2_000_000
+N_DELETES = 20
 
 
 def test_delete_rows_lets_other_threads_run(tmp_path) -> None:
@@ -28,6 +25,7 @@ def test_delete_rows_lets_other_threads_run(tmp_path) -> None:
     torchfits.write(path, {"a": np.arange(N_ROWS, dtype=np.int64)}, overwrite=True)
 
     ticks: list[float] = []
+    calls: list[tuple[float, float]] = []
     stop = threading.Event()
 
     def ticker() -> None:
@@ -42,21 +40,24 @@ def test_delete_rows_lets_other_threads_run(tmp_path) -> None:
     t.start()
     try:
         time.sleep(0.01)
-        start = time.perf_counter()
-        cpp.delete_fits_table_rows(path, 1, 1, 1)
-        end = time.perf_counter()
+        # A single one can end before the other thread gets a processor.
+        for _ in range(N_DELETES):
+            start = time.perf_counter()
+            cpp.delete_fits_table_rows(path, 1, 1, 1)
+            calls.append((start, time.perf_counter()))
     finally:
         stop.set()
         t.join()
         sys.setswitchinterval(old_interval)
 
-    duration = end - start
-    # Ignore the edges, where the ticker may run before the native call takes
-    # (or after it gives back) the GIL even when the call holds it throughout.
-    margin = min(0.002, duration / 4)
-    during = [x for x in ticks if start + margin < x < end - margin]
-    assert during, f"no other thread ran during a {duration * 1e3:.1f} ms delete"
+    def runs_during(start: float, end: float) -> bool:
+        # Ignore the edges, where the ticker may run before the native call takes
+        # (or after it gives back) the GIL even when the call holds it throughout.
+        margin = min(0.002, (end - start) / 4)
+        return any(start + margin < x < end - margin for x in ticks)
 
-    assert torchfits.read_nrows(path, 1) == N_ROWS - 1
+    assert any(runs_during(*call) for call in calls), "no other thread ran"
+
+    assert torchfits.read_nrows(path, 1) == N_ROWS - N_DELETES
     got = cpp.read_fits_table_rows(path, 1, ["a"], 1, 3, False)["a"]
-    assert got.tolist() == [1, 2, 3]
+    assert got.tolist() == [N_DELETES, N_DELETES + 1, N_DELETES + 2]

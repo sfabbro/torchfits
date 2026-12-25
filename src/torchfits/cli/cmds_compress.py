@@ -20,7 +20,7 @@ from torchfits._io_engine._tile_compression import (
     compression_options,
     resolve_tile_dims,
 )
-from torchfits._io_engine.paths import cfitsio_base_path, has_bz2_support
+from torchfits._io_engine.paths import cfitsio_base_path
 from torchfits._table import ztable
 
 from .common import (
@@ -54,10 +54,6 @@ from .common import (
 
 _CODECS = ("GZIP_1", "GZIP_2", "RICE_1", "HCOMPRESS_1", "PLIO_1", "BZIP2_1")
 _TABLE_XTENSIONS = BINARY_TABLE_XTENSIONS | {"TABLE"}
-
-
-def _available_codecs() -> tuple[str, ...]:
-    return _CODECS if has_bz2_support() else _CODECS[:-1]
 
 
 def _add_shared_args(parser: argparse.ArgumentParser) -> None:
@@ -115,11 +111,11 @@ def add_compress_parser(
     _add_shared_args(parser)
     parser.add_argument(
         "--algorithm",
-        choices=_available_codecs(),
+        choices=_CODECS,
         default="GZIP_1",
         help=(
             "codec (default: GZIP_1, lossless for integers and floats); "
-            "other codecs use CFITSIO float quantization and are lossy"
+            "other codecs quantize floats, as fpack does, and are lossy"
         ),
     )
     parser.add_argument(
@@ -815,8 +811,6 @@ def _image_shape(header: Any) -> tuple[int, ...]:
 def _validate_compression_inputs(
     inputs: list[str], algorithm: str, hdu: str | None, options: dict[str, Any]
 ) -> None:
-    if algorithm == "BZIP2_1" and not has_bz2_support():
-        raise UsageError("BZIP2_1 is unavailable in this torchfits build")
     tile_shape = options.get("tile_shape")
     quantize = any(key in options for key in _QUANTIZE_OPTIONS)
     int_to_float = bool(options.get("int_to_float"))
@@ -966,8 +960,8 @@ def _check_input_rewrite(
         path = str(path)
         if is_remote_path(path) or cfitsio_base_path(path) != path:
             raise UsageError(
-                f"{flag} needs local INPUT files, not a URL or a CFITSIO "
-                f"extended name: {path}"
+                f"{flag} needs local INPUT files, not a URL or a name with "
+                f"a [...] section: {path}"
             )
         if not os.path.isfile(path):
             raise UsageError(f"{flag}: no such file: {path}")
@@ -1038,11 +1032,11 @@ def _test_codecs(
     for path in paths:
         if not is_remote_path(path) and cfitsio_base_path(path) != path:
             raise UsageError(
-                f"-T/--test measures whole files, not a CFITSIO section or "
+                f"-T/--test measures whole files, not a [...] section or "
                 f"extension: {path}"
             )
     configure_torch_jobs(int(args.jobs))
-    codecs = _available_codecs()
+    codecs = _CODECS
     records: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="torchfits-test-") as scratch:
         warm = False
@@ -1090,9 +1084,9 @@ def _test_codecs(
 
 def run_compress(args: argparse.Namespace) -> int:
     algo = str(getattr(args, "algorithm", "GZIP_1") or "GZIP_1").strip().upper()
-    if algo not in _available_codecs():
+    if algo not in _CODECS:
         raise UsageError(
-            f"invalid --algorithm {algo!r}; choose from {', '.join(_available_codecs())}"
+            f"invalid --algorithm {algo!r}; choose from {', '.join(_CODECS)}"
         )
     options: dict[str, Any] = {}
     tile_shape = _parse_tile(getattr(args, "tile", None))

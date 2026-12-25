@@ -28,7 +28,7 @@ def batch_trio(tmp_path):
 
 def test_read_images_batch_corrupt_in_three_raises_naming_path(batch_trio):
     with pytest.raises(RuntimeError) as excinfo:
-        cpp.read_images_batch(batch_trio, 0, True)
+        cpp.read_images_batch(batch_trio, 0)
     assert "corrupt_mid.fits" in str(excinfo.value)
 
 
@@ -36,23 +36,23 @@ def test_read_images_batch_missing_in_three_raises_naming_path(tmp_path, batch_t
     missing = str(tmp_path / "gone_missing.fits")
     paths = [batch_trio[0], missing, batch_trio[2]]
     with pytest.raises(RuntimeError) as excinfo:
-        cpp.read_images_batch(paths, 0, True)
+        cpp.read_images_batch(paths, 0)
     assert "gone_missing.fits" in str(excinfo.value)
 
 
 def test_read_images_batch_all_good_returns_all(batch_trio):
-    out = cpp.read_images_batch([batch_trio[0], batch_trio[2]], 0, True)
+    out = cpp.read_images_batch([batch_trio[0], batch_trio[2]], 0)
     assert len(out) == 2
     assert out[0].shape == (4, 4) and out[1].shape == (4, 4)
 
 
 def test_read_images_batch_empty_returns_empty():
-    assert cpp.read_images_batch([], 0, True) == []
+    assert cpp.read_images_batch([], 0) == []
 
 
 def test_read_hdus_batch_corrupt_path_raises_naming_path(batch_trio):
     with pytest.raises(RuntimeError) as excinfo:
-        cpp.read_hdus_batch(batch_trio[1], [0], True)
+        cpp.read_hdus_batch(batch_trio[1], [0])
     assert "corrupt_mid.fits" in str(excinfo.value)
 
 
@@ -60,7 +60,7 @@ def test_read_hdus_batch_bad_hdu_raises_naming_path_and_hdu(batch_trio):
     """A per-HDU failure must carry the path and HDU index in the exception
     text (error contracts: text INSIDE the exception)."""
     with pytest.raises(RuntimeError) as excinfo:
-        cpp.read_hdus_batch(batch_trio[0], [0, 9], True)
+        cpp.read_hdus_batch(batch_trio[0], [0, 9])
     msg = str(excinfo.value)
     assert "good1.fits" in msg
     assert "9" in msg
@@ -69,5 +69,5 @@ def test_read_hdus_batch_bad_hdu_raises_naming_path_and_hdu(batch_trio):
 def test_read_hdus_batch_all_good_returns_all(batch_trio):
     with torchfits.open(batch_trio[0]) as hdul:
         n = len(hdul)
-    out = cpp.read_hdus_batch(batch_trio[0], list(range(n)), True)
+    out = cpp.read_hdus_batch(batch_trio[0], list(range(n)))
     assert len(out) == n

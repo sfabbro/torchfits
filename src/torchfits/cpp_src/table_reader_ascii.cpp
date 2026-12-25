@@ -1,19 +1,11 @@
 // TableReader ASCII-table reads. Every column of an ASCII table is read here:
-// the rows of the window are read at once (one pread on the raw fd, else
-// fits_read_tblbytes) and each requested field is converted from its text.
-// 16- and 32-bit integer fields go through CFITSIO's own ASCII converters,
-// the ones fits_read_col applies. A 64-bit integer field (Iw, w >= 10) and a
-// floating-point field (Fw.d, Ew.d, Dw.d) are parsed exactly: CFITSIO's
-// converters sum the digits in a double, which rounds past 2**53 and wraps
-// at the int64 maximum, and scale them by a power of ten, which rounds again
-// (parse_ascii_real). This file also owns the rule for null fields
-// (AsciiNull below).
-//
-// fits_read_col gathers an ASCII field row by row through CFITSIO's
-// 2880-byte block buffers: one read() per block of the row span, for every
-// column. A one-column filter over a 10k-row table (456 KB) on CANFAR paid
-// ~100 reads and trailed fitsio, which reads the same way (1.05x); reading
-// the span once makes the syscalls one per 8 MiB.
+// the rows are read in large pieces, and each requested field is converted
+// from its text. 16- and 32-bit integer fields go through CFITSIO's own ASCII
+// converters. A 64-bit integer field (Iw, w >= 10) and a floating-point field
+// (Fw.d, Ew.d, Dw.d) are parsed exactly: CFITSIO's converters sum the digits
+// in a double, which rounds past 2**53 and wraps at the int64 maximum, and
+// scale them by a power of ten, which rounds again (parse_ascii_real). This
+// file also owns the rule for null fields (AsciiNull below).
 
 #include <algorithm>
 #include <cerrno>
@@ -30,7 +22,6 @@
 #include <string>
 #include <system_error>
 #include <type_traits>
-#include <unistd.h>
 
 #include "table_reader.h"
 #include "checked_arithmetic.h"
@@ -453,8 +444,7 @@ void convert_fields(char* packed, long rows, long width, double power, int decim
     }
     if (status == OVERFLOW_ERR) {
         // The converters' internal overflow code (-11), which
-        // fits_get_errstatus does not know; fits_read_col reports it as
-        // NUM_OVERFLOW.
+        // fits_get_errstatus does not know.
         status = NUM_OVERFLOW;
     }
     if (status != 0) {
@@ -547,23 +537,6 @@ void TableReader::read_ascii_columns(
         return;
     }
 
-    // The data offset is cached (see read_columns_buffered). With
-    // TORCHFITS_TABLE_BUFFERED=0 the rows come through fits_read_tblbytes.
-    int data_fd = -1;
-    if (data_fd_ >= 0 && table_buffered_read_enabled()) {
-        if (data_offset_ < 0) {
-            LONGLONG headstart = 0, dataend = 0;
-            int addr_status = 0;
-            fits_get_hduaddrll(fptr_, &headstart, &data_offset_, &dataend, &addr_status);
-            if (addr_status != 0 || data_offset_ <= 0) {
-                data_offset_ = -1;
-            }
-        }
-        if (data_offset_ > 0) {
-            data_fd = data_fd_;
-        }
-    }
-
     const size_t row_bytes = internal::checked_nonnegative_cast<size_t>(
         row_width_bytes_, "Invalid table geometry for ASCII row width");
     const long rows_per_chunk = std::max(
@@ -571,9 +544,7 @@ void TableReader::read_ascii_columns(
     const size_t chunk_bytes = internal::checked_nonnegative_multiply<size_t>(
         static_cast<size_t>(rows_per_chunk), row_bytes,
         "Invalid table geometry for ASCII chunk");
-    if (scratch_buffer_.size() < chunk_bytes) {
-        scratch_buffer_.resize(chunk_bytes);
-    }
+    std::vector<uint8_t> chunk(chunk_bytes);
     long max_width = 0;
     for (const auto& f : fields) {
         max_width = std::max(max_width, f.width);
@@ -587,41 +558,15 @@ void TableReader::read_ascii_columns(
 
     for (long done = 0; done < num_rows;) {
         const long rows = std::min(rows_per_chunk, num_rows - done);
-        const size_t nbytes = static_cast<size_t>(rows) * row_bytes;
-        uint8_t* buffer = scratch_buffer_.data();
-        if (data_fd >= 0) {
-            const off_t base = static_cast<off_t>(data_offset_) +
-                static_cast<off_t>(start_row - 1 + done) * static_cast<off_t>(row_bytes);
-            size_t got = 0;
-            while (got < nbytes) {
-                const ssize_t n = ::pread(data_fd, buffer + got, nbytes - got,
-                                          base + static_cast<off_t>(got));
-                if (n < 0 && errno == EINTR) {
-                    continue;
-                }
-                if (n <= 0) {
-                    throw std::runtime_error(
-                        "Failed to read ASCII table rows: " +
-                        std::string(n < 0 ? std::strerror(errno) : "unexpected end of file"));
-                }
-                got += static_cast<size_t>(n);
-            }
-        } else {
-            int status = 0;
-            fits_read_tblbytes(fptr_, start_row + done, 1, static_cast<LONGLONG>(nbytes),
-                               buffer, &status);
-            if (status != 0) {
-                throw_status("Failed to read ASCII table rows", status);
-            }
-        }
+        read_rows(start_row + done, rows, chunk.data());
 
         for (const auto& f : fields) {
             const auto& col = columns_[f.col_idx];
-            native::Tensor tensor = result[f.col_idx].fixed_data;
-            const uint8_t* src = buffer + f.offset;
+            native::Tensor tensor = result[f.col_idx].values;
+            const uint8_t* src = chunk.data() + f.offset;
             if (f.raw_string) {
-                // fits_read_col returns the field up to its first NUL;
-                // torchfits pads it back to the width with blanks.
+                // A field ends at its first NUL. torchfits pads it back
+                // to the width with blanks.
                 uint8_t* dst = static_cast<uint8_t*>(tensor.data_ptr()) +
                     static_cast<size_t>(done) * static_cast<size_t>(col.width);
                 for (long r = 0; r < rows; ++r, src += row_bytes, dst += col.width) {

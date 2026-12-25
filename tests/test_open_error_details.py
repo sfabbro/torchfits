@@ -8,14 +8,9 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as _C
 
 # The start of a gzip stream, then bytes that are none.
 _BROKEN_GZIP = b"\x1f\x8b\x08\x00" + b"\0" * 6 + b"\xff" * 400
-
-
-def test_has_curl_flag_is_exposed():
-    assert isinstance(_C.HAS_CURL, bool)
 
 
 def test_a_local_path_with_a_url_like_prefix_is_a_file(tmp_path, monkeypatch):
@@ -49,11 +44,9 @@ def test_open_does_not_repeat_its_prefix(tmp_path):
 
 
 @pytest.mark.parametrize("pad", [0, 2])
-def test_truncated_utf8_in_error_stack_still_raises_readable_error(
-    tmp_path, monkeypatch, pad
-):
-    """CFITSIO splits long messages at 80 bytes, which can cut a UTF-8 sequence
-    in half; that used to raise UnicodeDecodeError instead of an I/O error."""
+def test_a_long_utf8_name_is_whole_in_the_error(tmp_path, monkeypatch, pad):
+    # The reasons that the native library gives are cut at 80 bytes, which can
+    # be inside of a character.
     monkeypatch.chdir(tmp_path)
     name = "a" * pad + "é" * 60 + ".fits.gz"
     with open(name, "wb") as handle:

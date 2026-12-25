@@ -1,11 +1,5 @@
-"""``read_hdus`` resolves ``mmap`` as ``read`` does, ``"auto"`` by default.
-
-``read()`` defaults to ``mmap="auto"``, a plain read: on Linux a pread into
-the tensor is as fast as mapping the file or faster at every size, and
-workers sharing files on a network file system wait on mapped pages
-(``resolve_image_mmap``). ``read_hdus`` defaulted to ``mmap=True`` and
-refused ``"auto"``.
-"""
+"""``read_hdus`` takes ``mmap`` as ``read`` does, ``"auto"`` by default, and
+the pixels are the same with every value."""
 
 from __future__ import annotations
 
@@ -13,7 +7,6 @@ import pytest
 import torch
 
 import torchfits
-from torchfits._io_engine import image as image_engine
 
 
 @pytest.fixture
@@ -28,33 +21,11 @@ def mef(tmp_path):
     return str(path), planes[1:]
 
 
-@pytest.fixture
-def seen(monkeypatch):
-    calls: list[bool] = []
-    real = image_engine._cpp.read_hdus_batch
-
-    def spy(path, hdus, use_mmap):
-        calls.append(use_mmap)
-        return real(path, hdus, use_mmap)
-
-    monkeypatch.setattr(image_engine._cpp, "read_hdus_batch", spy)
-    return calls
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "expected"),
-    [
-        ({}, False),
-        ({"mmap": "auto"}, False),
-        ({"mmap": " AUTO"}, False),
-        ({"mmap": True}, True),
-        ({"mmap": False}, False),
-    ],
-)
-def test_mmap_resolves_like_read(mef, seen, kwargs, expected):
+@pytest.mark.parametrize("mmap", ["default", "auto", " AUTO", True, False])
+def test_mmap_is_taken_like_in_read(mef, mmap):
     path, planes = mef
+    kwargs = {} if mmap == "default" else {"mmap": mmap}
     out = torchfits.read_hdus(path, [1, 2], **kwargs)
-    assert seen == [expected]
     for got, want in zip(out, planes):
         assert torch.equal(got, want)
 

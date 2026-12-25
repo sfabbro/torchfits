@@ -50,10 +50,9 @@ should branch on dict vs tensor if they need mask-aware wiring — see
 [custom transforms](api-transforms.md#writing-a-custom-transform).
 
 !!! tip "When to mmap"
-    The default, `mmap="auto"`, reads images with one `pread` into the
-    output tensor and maps tables. `mmap=True` maps images too; prefer
-    `mmap=False` for tables when many workers open the same files, on cold
-    network filesystems, and for VLA / scaled tables.
+    `mmap=` is about tables. The default, `"auto"`, maps them; prefer
+    `mmap=False` when many workers open the same files, on cold network
+    filesystems, and for VLA / scaled tables.
 
 !!! tip "Disk cache"
     Remote downloads and example samples go under `TORCHFITS_CACHE_DIR`
@@ -113,7 +112,7 @@ loader = make_loader(ds, batch_size=32, num_workers=4)
 | `labels` | `list[int]` or `None` | `None` | Explicit per-file labels (overrides `label_key`) |
 | `transform` | `callable` or `None` | `None` | Applied to each payload |
 | `device` | `str` | `"cpu"` | Torch device |
-| `mmap` | `bool` or `str` | `"auto"` | `"auto"`: images read with `pread`, tables mapped; `True` / `False` force one path |
+| `mmap` | `bool` or `str` | `"auto"` | How tables are read: `"auto"` maps them, `True` / `False` force one way. No effect on images |
 | `add_channel_dim` | `bool` | `False` | Prepend channel dim for 2D |
 | `cache_dir` | `str` or `Path` or `None` | `None` | Override remote prefetch directory |
 | `mask_is_dq` | `bool` | `False` | Keyword-only. Decode `mask_hdu` as a FITS `DQ` bitfield via `mask_from_dq` |
@@ -315,7 +314,7 @@ legacy = FitsMultiBandDataset(samples, [g])
 | `return_label` | `bool` or `None` | `None` | `None`: items are `(payload, label)` exactly when `labels=` is given; `True` without `labels=` raises `ValueError` |
 | `keep_dq` | `bool` | `False` | Also return the raw DQ bitfields under `"dq"` (zeros for a band without one), e.g. for augmentations that carry them |
 | `device` | `str` | `"cpu"` | Torch device |
-| `mmap` | `bool` or `str` | `True` | `"auto"`: images read with `pread`, tables mapped; `True` / `False` force one path |
+| `mmap` | `bool` or `str` | `True` | How tables are read: `"auto"` maps them, `True` / `False` force one way. No effect on images |
 | `cache_dir` | `str` or `Path` or `None` | `None` | Override remote prefetch directory |
 | `cache_layout` | `"blocks"`, `"fits"` or `None` | `None` | Keyword-only. Read each of the sample's files through a [decoded cache entry](api-remote.md#decoded-cache-layouts), as in `FitsTensorDataset` (one entry per file, multi-file samples included). Items are identical to plain reads |
 
@@ -395,7 +394,7 @@ ds = FitsSpectrumDataset(
 | `layout` | `str` | `"dict"` | `"dict"`, `"stack"`, or `"concat"` |
 | `transform` | `callable` or `None` | `None` | Applied to the laid-out payload |
 | `device` | `str` | `"cpu"` | Torch device |
-| `mmap` | `bool` or `str` | `"auto"` | `"auto"`: images read with `pread`, tables mapped; `True` / `False` force one path |
+| `mmap` | `bool` or `str` | `"auto"` | How tables are read: `"auto"` maps them, `True` / `False` force one way. No effect on images |
 | `cache_dir` | `str` or `Path` or `None` | `None` | Override remote prefetch directory |
 
 **Returns per item:** payload per `layout` (see table above). When `labels=`
@@ -465,7 +464,7 @@ ds = FitsTensorIterableDataset(
 | `ivar_hdu` / `mask_hdu` | same arity as `hdu` | `None` | Companion HDUs (not flux channels) |
 | `transform` | `callable` or `None` | `None` | Applied to each payload |
 | `device` | `str` | `"cpu"` | Torch device |
-| `mmap` | `bool` or `str` | `"auto"` | `"auto"`: images read with `pread`, tables mapped; `True` / `False` force one path |
+| `mmap` | `bool` or `str` | `"auto"` | How tables are read: `"auto"` maps them, `True` / `False` force one way. No effect on images |
 | `shuffle` | `bool` | `False` | Shuffle file order; a **different permutation each epoch** |
 | `shuffle_buffer_size` | `int` or `None` | `None` | Reservoir shuffle buffer (see [Distributed & Worker Sharding](#distributed-worker-sharding)) |
 | `seed` | `int` | `0` | Base seed for shuffling — the same `seed` replays the same *sequence* of epochs |
@@ -732,9 +731,15 @@ patch classification, subclass `FitsCutoutDataset` and override
 that pairs `read_subset` calls with labels.
 
 !!! info "When to use"
-    Use for patch training from a mosaic. Each cutout uses **pixel coordinates**
-    supplied in the spec — torchfits has no WCS layer. If most cutouts share one
-    file, `open_subset_reader` avoids repeated handle opens.
+    Use for patch training from one mosaic or many. Each cutout uses **pixel
+    coordinates** supplied in the spec — torchfits has no WCS layer.
+
+!!! tip "Speed"
+    A `DataLoader` asks for a whole batch, and all windows of one size in one
+    image are then read in one call, as with
+    [`read_cutouts()`](api-core-io.md#read_cutouts). Batches with many cutouts
+    of few files are the fastest. Files that were read last stay open in each
+    worker, so later batches from the same files are faster than the first.
 
 ---
 
@@ -966,8 +971,8 @@ trace.
 Streams random cutouts from large survey mosaics (CFHT MegaCam, HSC, Rubin,
 MegaPipe). Each remote mosaic is downloaded to local scratch (e.g.
 `$SLURM_TMPDIR`), the next two in the background while the current one is
-sampled; `cutouts_per_file` random windows are read from it with
-`open_subset_reader`, and with `cleanup=True` the staged copy is deleted once
+sampled; `cutouts_per_file` random windows are read from it, many in one call,
+and with `cleanup=True` the staged copy is deleted once
 its cutouts have been read. Local files are read in place.
 
 ```python

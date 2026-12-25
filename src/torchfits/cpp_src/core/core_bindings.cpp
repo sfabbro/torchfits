@@ -22,8 +22,7 @@
 #include "core/fits_core.h"
 #include "core/metadata_api.h"
 #include "core/parallel.h"
-#include "core/tile_parallel.h"
-#include "internal_utils.h"
+#include "core/progress.h"
 #include "security.h"
 
 #ifndef TORCHFITS_CORE_BUILD_ID
@@ -86,7 +85,7 @@ nb::list header_cards_to_list(const std::vector<c::HeaderCard>& cards) {
 }  // namespace
 
 NB_MODULE(_core, m) {
-    m.doc() = "torchfits metadata core: CFITSIO inspection with no libtorch linkage";
+    m.doc() = "torchfits metadata core: reads headers and file structure, and needs no libtorch";
 
     // Build identity. ``_C`` embeds the same string; torchfits/__init__.py
     // compares the two so a stale libtorchfits_core next to a fresh _C fails
@@ -99,16 +98,6 @@ NB_MODULE(_core, m) {
     // Identity of the shared object this module actually loaded, which can
     // differ from the identity the module itself was compiled with.
     m.def("core_library_build_id", []() { return std::string(d::core_library_build_id()); });
-    // TORCHFITS_READ_BLOCK: "0" or "off" keeps stdio for every file, a
-    // positive byte count forces that block; unset (or anything else) picks
-    // the block from st_blksize.
-    if (!torchfits::internal::env_flag_default_true("TORCHFITS_READ_BLOCK")) {
-        d::set_read_block_bytes(-1);
-    } else if (const int64_t forced =
-                   torchfits::internal::env_nonnegative_int("TORCHFITS_READ_BLOCK", 0);
-               forced > 0) {
-        d::set_read_block_bytes(forced);
-    }
     m.def("thread_count", []() { return c::thread_count(); });
     // CPUs this process may run on: affinity mask and cgroup quota on Linux.
     m.def("usable_cpus", []() { return c::usable_cpus(); });
@@ -117,23 +106,6 @@ NB_MODULE(_core, m) {
     m.def("set_thread_limit", [](int threads) { c::set_thread_limit(threads); },
           nb::arg("threads"));
     m.def("thread_limit", []() { return c::thread_limit(); });
-    // Tile-parallel compressed image I/O: the pixel count a request
-    // must reach before it is split across threads, and how many requests took
-    // the parallel path. For tests and benchmarks.
-    // Block reads of read-only files on big-block file systems (Lustre,
-    // CephFS, NFS): 0 picks the block from st_blksize, > 0 forces it, < 0
-    // keeps stdio; files opened afterwards. Returns the previous policy.
-    m.def("set_read_block_bytes", [](int64_t nbytes) { return d::set_read_block_bytes(nbytes); },
-          nb::arg("nbytes"));
-    m.def("read_block_bytes", []() { return d::read_block_bytes(); });
-    m.def("set_tile_parallel_min_pixels",
-          [](int64_t pixels) { d::set_tile_parallel_min_pixels(pixels); }, nb::arg("pixels"));
-    m.def("tile_parallel_min_pixels", []() { return d::tile_parallel_min_pixels(); });
-    m.def("tile_parallel_stats", []() {
-        return std::make_pair(d::tile_parallel_reads(), d::tile_parallel_writes());
-    });
-    // Peak bytes of encoded tiles waiting to be stored during the last
-    // parallel write (bounded by the in-flight window; tests).
     // Progress of this thread's native work (the CLI's --progress): make a
     // slot current, run the calls, poll counters() from another thread.
     nb::class_<d::ProgressSlot>(m, "ProgressSlot")
@@ -150,8 +122,6 @@ NB_MODULE(_core, m) {
         nb::arg("slot").none(),
         "Make *slot* (or None) the calling thread's progress slot; keep it "
         "alive until it is unset.");
-    m.def("tile_parallel_last_write_pending_peak",
-          []() { return d::tile_parallel_last_write_pending_peak(); });
 
     nb::class_<c::FitsReader>(m, "Metadata",
         "Read-only FITS handle for metadata queries. Holds no tensor state.\n\n"

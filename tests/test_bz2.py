@@ -1,12 +1,4 @@
-"""bzip2-wrapped FITS input behavior.
-
-Two regimes, both pinned:
-
-* Builds compiled with ``HAVE_BZIP2`` (``torchfits._C.HAS_BZIP2``) read
-  whole-file ``.bz2`` FITS natively — CFITSIO decompresses on open.
-* Incapable builds must fail with the actionable capability error instead
-  of a confusing CFITSIO message.
-"""
+"""FITS files that are compressed as a whole with bzip2 (``x.fits.bz2``)."""
 
 from __future__ import annotations
 
@@ -18,15 +10,12 @@ import pytest
 import torch
 
 import torchfits
-from torchfits._io_engine.paths import has_bz2_support
 from torchfits.hdu import HDUList, TableHDU, TensorHDU
-
-HAS_BZ2 = has_bz2_support()
 
 
 @pytest.fixture(scope="module")
 def bz2_mef(tmp_path_factory):
-    """Plain MEF (image + table) and its whole-file bzip2 twin."""
+    """An image and a table in a plain file, and the same file through bzip2."""
     d = tmp_path_factory.mktemp("bz2")
     image = torch.from_numpy(np.arange(64, dtype=np.float32).reshape(8, 8))
     hdul = HDUList(
@@ -43,24 +32,12 @@ def bz2_mef(tmp_path_factory):
     return plain, bz
 
 
-def _require_capable():
-    if not HAS_BZ2:
-        pytest.skip("torchfits built without bzip2 support")
-
-
-# ---------------------------------------------------------------------------
-# Capable builds: native transparent reads across every entry point
-# ---------------------------------------------------------------------------
-
-
 def test_bz2_read_tensor_matches_plain(bz2_mef):
-    _require_capable()
     plain, bz = bz2_mef
     torch.testing.assert_close(torchfits.read_tensor(bz), torchfits.read_tensor(plain))
 
 
 def test_bz2_root_read_returns_columns(bz2_mef):
-    _require_capable()
     _, bz = bz2_mef
     got = torchfits.read(bz, hdu=1)
     assert isinstance(got, dict)
@@ -68,14 +45,12 @@ def test_bz2_root_read_returns_columns(bz2_mef):
 
 
 def test_bz2_table_read_torch(bz2_mef):
-    _require_capable()
     _, bz = bz2_mef
     cols = torchfits.table.read_torch(bz, hdu=1)
     assert cols["A"].tolist() == list(range(100))
 
 
 def test_bz2_hdulist_and_header(bz2_mef):
-    _require_capable()
     plain, bz = bz2_mef
     with torchfits.open(plain) as ref, torchfits.open(bz) as hdul:
         assert len(hdul) == len(ref)
@@ -83,7 +58,6 @@ def test_bz2_hdulist_and_header(bz2_mef):
 
 
 def test_bz2_subset_reader(bz2_mef):
-    _require_capable()
     _, bz = bz2_mef
     with torchfits.open_subset_reader(bz, hdu=0) as reader:
         cut = reader.read_subset(0, 0, 4, 4)
@@ -91,7 +65,6 @@ def test_bz2_subset_reader(bz2_mef):
 
 
 def test_bz2_scan_batches(bz2_mef):
-    _require_capable()
     _, bz = bz2_mef
     import pyarrow as pa
 
@@ -104,7 +77,6 @@ def test_bz2_scan_batches(bz2_mef):
 def test_hdu_edits_keep_a_bz2_file_bzip2(bz2_mef, tmp_path):
     # An edit that rewrites the file read x.fits.bz2 through bzip2 but
     # published plain FITS under the .bz2 name; a gzip file stays gzip.
-    _require_capable()
     plain, bz = bz2_mef
     path = tmp_path / "mef.fits.bz2"
     shutil.copyfile(bz, path)
@@ -121,7 +93,7 @@ def test_hdu_edits_keep_a_bz2_file_bzip2(bz2_mef, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Both builds: write-side guard (CFITSIO would write an uncompressed file)
+# Writing: refused, because the file would not be compressed
 # ---------------------------------------------------------------------------
 
 
@@ -167,28 +139,3 @@ def test_compressed_table_output_name_bz2_is_rejected(tmp_path, open_writer, nam
     with pytest.raises(ValueError, match="not supported"):
         open_writer(str(tmp_path / name))
     assert list(tmp_path.iterdir()) == []
-
-
-# ---------------------------------------------------------------------------
-# Incapable builds (simulated): actionable error on every guarded entry
-# ---------------------------------------------------------------------------
-
-
-def test_incapable_build_raises_actionable_error(bz2_mef, monkeypatch):
-    from torchfits._io_engine import paths as _paths
-
-    monkeypatch.setattr(_paths, "has_bz2_support", lambda: False)
-    _, bz = bz2_mef
-    with pytest.raises(ValueError, match="without bzip2 support"):
-        torchfits.read(bz)
-    with pytest.raises(ValueError, match="without bzip2 support"):
-        torchfits.read_tensor(bz)
-    with pytest.raises(ValueError, match="without bzip2 support"):
-        torchfits.read_subset(bz, hdu=0, x1=0, y1=0, x2=1, y2=1)
-
-
-def test_capability_flag_is_exposed():
-    assert isinstance(HAS_BZ2, bool)
-    import torchfits._C as _C
-
-    assert bool(getattr(_C, "HAS_BZIP2", False)) == HAS_BZ2

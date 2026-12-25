@@ -31,7 +31,9 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         help="extract a pixel box to a FITS file",
         description=(
             "Pixel box extraction. Multiple inputs need --out-dir and a shared "
-            "--box (or each path may carry its own CFITSIO section); -J fans out."
+            "--box, or each path has its own section of pixels, as in "
+            "'image.fits[10:100,20:200]' (x and y, 1-based, both ends "
+            "included); -J fans out."
         ),
     )
     parser.add_argument(
@@ -39,7 +41,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         nargs="+",
         help=(
             "INPUT [OUTPUT], or multiple INPUTs with --out-dir; "
-            "CFITSIO image section OK on each path"
+            "each may end in a section of pixels, such as '[10:100,20:200]'"
         ),
     )
     parser.add_argument("-o", "--out", default=None, help="output FITS path")
@@ -53,7 +55,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         "--box",
         default=None,
         help="alt pixel box x1,y1,x2,y2 (0-based half-open); "
-        "omit when the path already has a CFITSIO section",
+        "not for a path that has a section of pixels",
     )
     add_file_jobs_arg(parser)
     parser.set_defaults(func=run)
@@ -203,7 +205,7 @@ def _cutout_one(
     sectioned = has_cfitsio_filter(input_path)
     if sectioned and box is not None:
         raise UsageError(
-            "pass either a CFITSIO image section in the path or --box, not both"
+            "pass either a section of pixels in the path or --box, not both"
         )
     if sectioned and hdu != 0:
         # CFITSIO applies a bare section to the primary HDU; -e N would be
@@ -214,7 +216,7 @@ def _cutout_one(
         )
     if not sectioned and box is None:
         raise UsageError(
-            "cutout needs a CFITSIO section "
+            "cutout needs a section of pixels in the path "
             "(e.g. image.fits[10:100,20:200]) or --box x1,y1,x2,y2"
         )
     from torchfits._io_engine._hdu_rewrite import without_storage_cards

@@ -1,8 +1,8 @@
-"""read_subset maps the image on its read; a subset reader maps it when opened.
+"""``read_subset`` and a subset reader return the same pixels.
 
-Both must return the same pixels for every stored type and FITS integer
-convention, in the primary HDU and in an extension, for windows inside the
-image, full-width windows, windows clamped at the edges, and single pixels.
+For every stored type and FITS integer convention, in the primary HDU and in
+an extension, for windows inside the image, full-width windows, windows
+clamped at the edges, single pixels, and rows that are far apart or many.
 """
 
 import numpy as np
@@ -79,15 +79,10 @@ def _scaled_float_fits(path, raw: np.ndarray) -> None:
     path.write_bytes(head_bytes + body)
 
 
-@pytest.mark.parametrize("network_fs", ["0", "1"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64], ids=str)
-def test_cutouts_of_scaled_float_images_apply_the_scale(
-    tmp_path, monkeypatch, dtype, network_fs
-):
+def test_cutouts_of_scaled_float_images_apply_the_scale(tmp_path, dtype):
     """read_subset and a subset reader apply BSCALE/BZERO to a float image, as
-    read() does: their pread and mapped paths copy stored values, so a scaled
-    float image goes through CFITSIO. Both returned the raw values in 1.3.3."""
-    monkeypatch.setenv("TORCHFITS_NETWORK_FS", network_fs)
+    read() does. Both returned the raw values in 1.3.3."""
     raw = _image(torch.float64).numpy().astype(dtype)
     path = tmp_path / "scaled.fits"
     _scaled_float_fits(path, raw)
@@ -101,3 +96,23 @@ def test_cutouts_of_scaled_float_images_apply_the_scale(
             assert got.dtype == want.dtype
             torch.testing.assert_close(got, part, rtol=0, atol=0)
             torch.testing.assert_close(reader(*box), part, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize(
+    ("shape", "boxes"),
+    [
+        # Rows of 320000 bytes, of which a window needs 32.
+        ((6, 40000), [(100, 1, 104, 5), (39990, 0, 40000, 6), (0, 2, 40000, 4)]),
+        ((5000, 16), [(2, 0, 5, 5000), (0, 13, 16, 4999), (15, 1, 16, 4097)]),
+    ],
+    ids=["wide", "tall"],
+)
+def test_rows_far_apart_and_many_rows(tmp_path, shape, boxes):
+    data = torch.from_numpy(np.random.default_rng(11).standard_normal(shape))
+    path = str(tmp_path / "image.fits")
+    torchfits.write(path, data)
+    with torchfits.open_subset_reader(path) as reader:
+        for box in boxes:
+            x1, y1, x2, y2 = box
+            for got in (torchfits.read_subset(path, 0, *box), reader(*box)):
+                assert torch.equal(got, data[y1:y2, x1:x2])

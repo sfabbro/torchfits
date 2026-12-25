@@ -15,25 +15,13 @@ import pytest
 import torch
 
 import torchfits
-from torchfits import _core
-from torchfits._io_engine.paths import has_bz2_support
 from torchfits.cli import common
 from torchfits.cli.main import main
-
-
-# BZIP2_1 exists only in builds with bzip2 (the CI wheels' build has none).
-_NEEDS_BZIP2 = pytest.mark.skipif(
-    not has_bz2_support(), reason="no BZIP2_1 in this build"
-)
 
 
 @pytest.fixture
 def chatty(monkeypatch):
     monkeypatch.setattr(common, "NATIVE_PROGRESS_INTERVAL", 0.001)
-    min_pixels = _core.tile_parallel_min_pixels()
-    _core.set_tile_parallel_min_pixels(1)  # small images take the parallel path
-    yield
-    _core.set_tile_parallel_min_pixels(min_pixels)
 
 
 def _lines(text: str, unit: str) -> list[tuple[int, int, int]]:
@@ -140,7 +128,7 @@ def _series(err: str, unit: str) -> dict[str, list[tuple[int, int, int]]]:
     "args",
     [
         pytest.param(["-j", "1", "--algorithm", "RICE_1"], id="one-thread"),
-        pytest.param(["--algorithm", "BZIP2_1"], id="bzip2", marks=_NEEDS_BZIP2),
+        pytest.param(["--algorithm", "BZIP2_1"], id="bzip2"),
     ],
 )
 def test_serially_coded_images_report_their_tiles(tmp_path, capfd, monkeypatch, args):
@@ -205,7 +193,7 @@ def test_each_file_job_reports_its_own_input(tmp_path, capfd, monkeypatch):
     "args",
     [
         pytest.param(["-j", "1", "--algorithm", "RICE_1"], id="rice-one-thread"),
-        pytest.param(["--algorithm", "BZIP2_1"], id="bzip2", marks=_NEEDS_BZIP2),
+        pytest.param(["--algorithm", "BZIP2_1"], id="bzip2"),
         pytest.param(
             ["-j", "1", "--algorithm", "HCOMPRESS_1"], id="hcompress-one-thread"
         ),

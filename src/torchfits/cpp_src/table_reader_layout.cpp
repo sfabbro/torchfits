@@ -20,19 +20,38 @@
 
 namespace torchfits {
 
+namespace {
+
+bool has_same_mtime(const struct stat& a, const struct stat& b) {
+#if defined(__APPLE__)
+    return a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec &&
+           a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec;
+#else
+    return a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec == b.st_mtim.tv_nsec;
+#endif
+}
+
+uint64_t generation_of(const std::string& filename) {
+    return detail::get_shared_meta_for_path(filename)->uid.load(std::memory_order_relaxed);
+}
+
+}  // namespace
+
 TableReader::TableReader(const std::string& filename, int hdu_num)
     : filename_(filename), hdu_num_(hdu_num), owns_fptr_(true) {
     torchfits::check_fits_filename_security(filename);
     target_hdu_ = hdu_num + 1;  // CFITSIO 1-based absolute HDU
-    // Private per-instance handle (CFITSIO §4 Option A): never share one
-    // fitsfile* across threads for reads.
-    int status = torchfits::detail::open_fits_readonly(&fptr_, filename);
+    open_file();
+}
+
+// Opens the file by its name, with a handle that no other thread uses.
+void TableReader::open_file() {
+    generation_ = generation_of(filename_);
+    int status = torchfits::detail::open_fits_readonly(&fptr_, filename_);
     if (status != 0 || !fptr_) {
         throw std::runtime_error("Failed to open FITS file");
     }
-    // If HDU move or analysis fails, the destructor will not run (the object
-    // is not fully constructed), so close the handle (and descriptor) we
-    // opened before rethrowing to avoid leaking them.
+    // When a constructor fails, nobody calls the destructor.
     try {
         open_data_fd(nullptr);
         // Capture the file identity for stale-reader detection: a cached
@@ -55,13 +74,43 @@ TableReader::TableReader(const std::string& filename, int hdu_num)
         }
         analyze_table();
     } catch (...) {
-        close_data_fd();
-        torchfits::detail::remember_hdu_offsets(fptr_, filename_);
-        int close_status = 0;
-        fits_close_file(fptr_, &close_status);
-        fptr_ = nullptr;
+        close_file();
         throw;
     }
+}
+
+void TableReader::close_file() noexcept {
+    close_data_fd();
+    if (fptr_ && owns_fptr_) {
+        torchfits::detail::remember_hdu_offsets(fptr_, filename_);
+        int status = 0;
+        fits_close_file(fptr_, &status);
+        fptr_ = nullptr;
+    }
+}
+
+// Rows and columns can be added to a file and removed from it while this
+// reader has it open. Then the reader must not use what it knew about them,
+// and opens the file again. A file that lost its name to another one did not
+// change, so the reader goes on with it.
+void TableReader::follow_changes() {
+    if (fptr_ != nullptr) {
+        struct stat now {};
+        if (data_fd_ < 0 || ::fstat(data_fd_, &now) != 0) return;
+        const uint64_t generation = generation_of(filename_);
+        struct stat named {};
+        // The time of a file is too coarse to show every change, but the
+        // writers in this process also start a new generation.
+        const bool is_changed =
+            now.st_size != file_stat_.st_size || !has_same_mtime(now, file_stat_) ||
+            (generation != generation_ &&
+             ::stat(cfitsio_stat_path(filename_).c_str(), &named) == 0 &&
+             named.st_dev == now.st_dev && named.st_ino == now.st_ino);
+        generation_ = generation;
+        if (!is_changed) return;
+        close_file();
+    }
+    open_file();
 }
 
 TableReader::TableReader(fitsfile* fptr, int hdu_num, const FileIdentityCheck& same_file)
@@ -144,14 +193,7 @@ void TableReader::close_data_fd() noexcept {
     }
 }
 
-TableReader::~TableReader() {
-    close_data_fd();
-    if (fptr_ && owns_fptr_) {
-        torchfits::detail::remember_hdu_offsets(fptr_, filename_);
-        int status = 0;
-        fits_close_file(fptr_, &status);
-    }
-}
+TableReader::~TableReader() { close_file(); }
 
 // True if the file at filename_ still matches the identity captured at
 // construction. Path-based readers cached in the thread-local LRU call
@@ -172,13 +214,7 @@ bool TableReader::file_unchanged() const {
         st.st_size != file_stat_.st_size) {
         return false;
     }
-#if defined(__APPLE__)
-    return st.st_mtimespec.tv_sec == file_stat_.st_mtimespec.tv_sec &&
-           st.st_mtimespec.tv_nsec == file_stat_.st_mtimespec.tv_nsec;
-#else
-    return st.st_mtim.tv_sec == file_stat_.st_mtim.tv_sec &&
-           st.st_mtim.tv_nsec == file_stat_.st_mtim.tv_nsec;
-#endif
+    return has_same_mtime(st, file_stat_);
 }
 
 void TableReader::analyze_table() {
@@ -247,20 +283,15 @@ void TableReader::analyze_table() {
              throw std::runtime_error(
                  "Invalid table geometry for column " + std::string(ttype) +
                  ": " + std::string(err_msg));
-        }              // A repeat of 0 is legal in a TFORM and astropy reads such a column
-          // as zero-width (shape (nrows, 0)). It must not reach the read
-          // paths: col.repeat drives the element count, so a zero-repeat
-          // column reads a cell count of 0 from a row that does contain
-          // neighbouring columns' bytes, and torchfits then returns another
-          // column's data under this column's name. extract_column_data
-          // already rejects repeat <= 0; rejecting it here too makes the
-          // two agree and fails at open time rather than mid-read.
-          if (repeat_long <= 0 ||
-              repeat_long > static_cast<long>(std::numeric_limits<int>::max())) {
-              throw std::runtime_error(
-                  std::string("TFORM repeat count must be positive for column ") +
-                  ttype + " (got " + std::to_string(repeat_long) + ")");
-          }
+        }
+        // A repeat of 0 is legal in a TFORM, and astropy reads such a column
+        // as zero-width (shape (nrows, 0)). torchfits refuses the table.
+        if (repeat_long <= 0 ||
+            repeat_long > static_cast<long>(std::numeric_limits<int>::max())) {
+            throw std::runtime_error(
+                std::string("TFORM repeat count must be positive for column ") +
+                ttype + " (got " + std::to_string(repeat_long) + ")");
+        }
         col.repeat = static_cast<int>(repeat_long);
         col.name = std::string(ttype);
         col.width = 1;  // Will be set based on type

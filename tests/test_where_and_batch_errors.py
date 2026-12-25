@@ -37,26 +37,22 @@ def test_torch_where_filter_skips_large_tables(tmp_path):
         cpp.read_fits_table.side_effect = AssertionError(
             "must not full-read large table"
         )
-        reader = mock.Mock()
-        reader.read_rows.side_effect = AssertionError("must not full-read large table")
-        with mock.patch.object(where_mod, "_acquire_cpp_reader", return_value=reader):
-            result = where_mod._try_torch_tensor_where_filter(
-                pa=mock.Mock(),
-                path=path,
-                hdu=1,
-                columns=["MAG"],
-                where="MAG < 50.0",
-                row_slice=None,
-                rows=None,
-                mmap=True,
-                decode_bytes=False,
-                encoding="ascii",
-                strip=True,
-                header=header,
-            )
+        result = where_mod._try_torch_tensor_where_filter(
+            pa=mock.Mock(),
+            path=path,
+            hdu=1,
+            columns=["MAG"],
+            where="MAG < 50.0",
+            row_slice=None,
+            rows=None,
+            mmap=True,
+            decode_bytes=False,
+            encoding="ascii",
+            strip=True,
+            header=header,
+        )
     assert result is None
     cpp.read_fits_table.assert_not_called()
-    reader.read_rows.assert_not_called()
 
 
 def test_torch_where_filter_still_runs_for_small_tables(tmp_path):
@@ -76,35 +72,29 @@ def test_torch_where_filter_still_runs_for_small_tables(tmp_path):
             "_compile_where_to_simple_predicates",
             return_value=[("MAG", "<", 50.0)],
         ),
-        mock.patch.object(
-            where_mod, "_can_use_mmap_row_path_for_full_read", return_value=False
-        ),
         mock.patch("torchfits._C", create=True) as cpp,
     ):
-        reader = mock.Mock()
-        reader.read_rows.return_value = {"MAG": mag}
-        with mock.patch.object(where_mod, "_acquire_cpp_reader", return_value=reader):
-            import pyarrow as pa
+        cpp.read_fits_table.return_value = {"MAG": mag}
+        import pyarrow as pa
 
-            result = where_mod._try_torch_tensor_where_filter(
-                pa=pa,
-                path=path,
-                hdu=1,
-                columns=["MAG"],
-                where="MAG < 50.0",
-                row_slice=None,
-                rows=None,
-                mmap=False,
-                decode_bytes=False,
-                encoding="ascii",
-                strip=True,
-                header=header,
-            )
+        result = where_mod._try_torch_tensor_where_filter(
+            pa=pa,
+            path=path,
+            hdu=1,
+            columns=["MAG"],
+            where="MAG < 50.0",
+            row_slice=None,
+            rows=None,
+            mmap=False,
+            decode_bytes=False,
+            encoding="ascii",
+            strip=True,
+            header=header,
+        )
     assert result is not None
     assert result.num_rows == 2
     assert result.column("MAG").to_pylist() == pytest.approx([10.0, 20.0])
-    reader.read_rows.assert_called_once_with(["MAG"], 1, -1)
-    cpp.read_fits_table.assert_not_called()
+    cpp.read_fits_table.assert_called_once_with(path, 1, ["MAG"], False)
 
 
 def test_read_batch_paths_uses_read_exc_types_and_degrades_per_file():
@@ -130,7 +120,6 @@ def test_read_batch_paths_uses_read_exc_types_and_degrades_per_file():
             return_header=False,
             autodetect_hdu=lambda p: 0,
             batch_to_device=lambda xs, d: xs,
-            resolve_image_mmap=lambda *a, **k: True,
             read_check_cache=lambda *a, **k: (False, None, None),
             read_header=lambda *a, **k: {},
             read_exc_types=io._READ_EXC_TYPES,
@@ -218,7 +207,6 @@ def test_read_batch_paths_short_batch_result_falls_back_per_file():
             return_header=False,
             autodetect_hdu=lambda p: 0,
             batch_to_device=lambda xs, d: xs,
-            resolve_image_mmap=lambda *a, **k: True,
             read_check_cache=lambda *a, **k: (False, None, None),
             read_header=lambda *a, **k: {},
             read_exc_types=io._READ_EXC_TYPES,
@@ -245,7 +233,6 @@ def test_read_batch_paths_does_not_swallow_keyboardinterrupt():
             return_header=False,
             autodetect_hdu=lambda p: 0,
             batch_to_device=lambda xs, d: xs,
-            resolve_image_mmap=lambda *a, **k: True,
             read_check_cache=lambda *a, **k: (False, None, None),
             read_header=lambda *a, **k: {},
             read_exc_types=io._READ_EXC_TYPES,

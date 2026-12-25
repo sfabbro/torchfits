@@ -2,14 +2,14 @@
 
 Two defects let a read pair one file's metadata with another file's bytes:
 
-* the native image readers (``read_full_nocache`` above all) trusted the
-  shared per-path image metadata (BITPIX/NAXIS, compression, BSCALE/BZERO) for
-  whatever file their handle opened, as long as the metadata generation had
-  not rotated. A same-size in-place rewrite inside the 1 s validation window,
-  or a replace a writer has published but not yet invalidated, returned the
-  old shape and dtype filled with the new file's bytes. Those caches (and the
-  EXTNAME index cache) are now used and published only by a handle whose
-  descriptor reads exactly the version they describe;
+* the native image readers trusted the shared per-path image metadata
+  (BITPIX/NAXIS, compression, BSCALE/BZERO) for whatever file their handle
+  opened, as long as the metadata generation had not rotated. A same-size
+  in-place rewrite inside the 1 s validation window, or a replace a writer has
+  published but not yet invalidated, returned the old shape and dtype filled
+  with the new file's bytes. What is kept about a file (the EXTNAME index, an
+  open image) is now used and published only for exactly the version that it
+  describes;
 * the Python data cache stored a result read through a stale EXTNAME index
   under the rewritten file's stat signature and served it for good. Cached
   reads are now keyed on the version of the file the read handle opened, and
@@ -81,12 +81,10 @@ def test_same_size_inplace_rewrite_inside_window_is_read_as_new_file(
         assert got.dtype == torch.float32 and tuple(got.shape) == (5, 20), (
             got.dtype, tuple(got.shape), got.flatten()[:3].tolist())
         assert torch.equal(got, torch.full((5, 20), 2.5)), got.flatten()[:3].tolist()
-    # The native entry points directly, and a multi-HDU read.
-    for fn in (torchfits._C.read_full_nocache, torchfits._C.read_full,
-               torchfits._C.read_full_cached):
-        got = fn(p, 0, mmap)
-        assert got.dtype == torch.float32 and tuple(got.shape) == (5, 20), (
-            fn.__name__, got.dtype, tuple(got.shape))
+    # The native entry point directly.
+    got = torchfits._C.read_full(p, 0)
+    assert got.dtype == torch.float32 and tuple(got.shape) == (5, 20), (
+        got.dtype, tuple(got.shape))
     print("OK")
     """
     out = _run(

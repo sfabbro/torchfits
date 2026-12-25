@@ -58,7 +58,7 @@ void check_refused(const std::string& name, const std::string& hint) {
 }  // namespace
 
 int main() {
-    // CFITSIO extended filename syntax: bracket section terminates the path.
+    // A bracket section terminates the path.
     check(has_cfitsio_extended_filename_syntax("file.fits[1]"), "file.fits[1]");
     check(has_cfitsio_extended_filename_syntax("file.fits[1:10,1:10]"),
           "file.fits[1:10,1:10]");
@@ -68,7 +68,7 @@ int main() {
           "two stacked sections");
 
     // False positives from a naive find('[') != npos check: literal '[' in a
-    // directory component, not a trailing CFITSIO section.
+    // directory component, not a trailing section.
     check(!has_cfitsio_extended_filename_syntax("/home/user/[data]/file.fits"),
           "'[' inside a directory component is not a section");
     check(!has_cfitsio_extended_filename_syntax("/home/user/[data]/file.fits]"),
@@ -132,7 +132,7 @@ int main() {
     check_refused("a.fits[1][2]", "one extension and one section");
     check_refused("[1]", "no file name");
 
-    // Names of CFITSIO's drivers for standard input and memory are files.
+    // Names that CFITSIO reads as standard input or memory are files.
     check(as_file_name("stdin.fits[1]") == "./stdin.fits[1]", "stdin.fits[1]");
     check(as_file_name(" -[1]") == "./-[1]", "-[1]");
     check(as_file_name("mem:x.fits[1]") == "./mem:x.fits[1]", "mem:x.fits[1]");

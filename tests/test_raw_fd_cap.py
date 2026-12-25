@@ -1,20 +1,13 @@
-"""The shared read cache's raw-descriptor memo is bounded by TORCHFITS_MAX_CACHED_FDS.
+"""Images that were read stay open for the next read, up to TORCHFITS_MAX_CACHED_FDS.
 
-This is the Python half of ``tests/cpp/test_raw_fd_retry.cpp``: SharedReadMeta
-memoises each path's raw descriptor so a repeat read skips an ``open()``, and the
-memo had no bound -- a loop over N files left N descriptors open for the life of
-the process (measured on macOS with ``RLIMIT_NOFILE=64``: 90 reads held 64/64
-descriptors and 199 of 200 further opens failed with EMFILE).
+Each has a descriptor of its own. Without a bound, a loop over N files would
+leave N of them open for the life of the process, and the next open fails with
+EMFILE.
 
-The cap is read once at native static init, so it can only be set in a child,
-and the descriptors are per-process state, so they are counted there too. The
-unbounded run (``TORCHFITS_MAX_CACHED_FDS=0``) is the control: it proves the
-probe counts the memo at all, so a green bounded run is not vacuous.
-
-Whole-image reads no longer use the memo: they pread/mmap through their own
-CFITSIO handle's descriptor, the file version their metadata came from. The
-probes read cutouts (``read_subset``), whose mapped reader still borrows the
-memoised descriptor.
+The cap is read once, when the library is loaded, so it can only be set in a
+child, and the descriptors are counted there too. The run without a bound
+(``TORCHFITS_MAX_CACHED_FDS=0``) is the control: it proves that images stay open
+at all, so a green bounded run is not vacuous.
 """
 
 from __future__ import annotations
@@ -23,6 +16,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import time
 
 import pytest
 import torch
@@ -35,7 +29,7 @@ _FD_PROBE = textwrap.dedent(
     import torchfits
     # torchfits imports torch lazily, on the first tensor result. torch's own
     # import can hold descriptors (seen with newer torch on Linux/Python 3.14+),
-    # so load it before the baseline: only the read cache's memo is counted.
+    # so load it before the baseline: only those of images are counted.
     import torch
     import torch.utils.dlpack
 
@@ -58,6 +52,20 @@ _FD_PROBE = textwrap.dedent(
 
 N_FILES = 40
 CAP = 8
+# Files younger than this can change once more without a new time stamp, so
+# their images are not kept.
+MIN_AGE_S = 3.0
+
+
+@pytest.fixture(scope="module")
+def paths(tmp_path_factory):
+    root = tmp_path_factory.mktemp("descriptors")
+    data = torch.arange(64, dtype=torch.int16).reshape(8, 8)
+    paths = [os.path.realpath(root / f"f{i:03d}.fits") for i in range(N_FILES)]
+    for path in paths:
+        torchfits.write(path, data)
+    time.sleep(MIN_AGE_S + 0.5)
+    return paths
 
 
 def _retained(paths: list[str], cap: int) -> int:
@@ -78,18 +86,11 @@ def _retained(paths: list[str], cap: int) -> int:
     not (os.path.isdir("/proc/self/fd") or os.path.isdir("/dev/fd")),
     reason="no per-process descriptor listing on this platform",
 )
-def test_shared_read_cache_does_not_retain_one_descriptor_per_path(tmp_path):
-    data = torch.arange(64, dtype=torch.int16).reshape(8, 8)
-    paths = []
-    for i in range(N_FILES):
-        path = str(tmp_path / f"f{i:03d}.fits")
-        torchfits.write(path, data)
-        paths.append(path)
-
+def test_shared_read_cache_does_not_retain_one_descriptor_per_path(paths):
     unbounded = _retained(paths, 0)
     assert unbounded >= N_FILES, (
         f"control: with the cap disabled {N_FILES} reads retained only "
-        f"{unbounded} descriptors, so the probe is not measuring the memo"
+        f"{unbounded} descriptors, so no image stays open"
     )
     bounded = _retained(paths, CAP)
     assert bounded <= CAP, (
@@ -127,18 +128,10 @@ _RECENCY_PROBE = textwrap.dedent(
 @pytest.mark.skipif(
     not os.path.isdir("/proc/self/fd"), reason="needs /proc/self/fd readlinks"
 )
-def test_raw_descriptor_cache_evicts_the_least_recently_read_path(tmp_path):
-    # A repeat read moves its path to the most-recent end without rescanning
-    # the list; eviction must still take the least recently read path.
-    data = torch.arange(16, dtype=torch.int16).reshape(4, 4)
-    paths = []
-    for name in "abcd":
-        path = os.path.realpath(str(tmp_path / f"{name}.fits"))
-        torchfits.write(path, data)
-        paths.append(path)
+def test_raw_descriptor_cache_evicts_the_least_recently_read_path(paths):
     env = {**os.environ, "TORCHFITS_MAX_CACHED_FDS": "2"}
     result = subprocess.run(
-        [sys.executable, "-c", _RECENCY_PROBE, *paths],
+        [sys.executable, "-c", _RECENCY_PROBE, *paths[:4]],
         capture_output=True,
         text=True,
         env=env,

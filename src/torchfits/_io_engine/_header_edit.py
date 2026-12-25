@@ -112,7 +112,7 @@ def reject_structural(key: str, *, compressed: bool = False, where: str = "") ->
         prefix = f"{where}: " if where else ""
         raise ValueError(
             f"{prefix}{key} is a structural keyword and cannot be edited "
-            "(CFITSIO maintains it from the data layout)"
+            "(it follows from the layout of the data)"
         )
 
 
@@ -458,7 +458,7 @@ def require_editable_file(path: str, *, writable: bool = True) -> None:
     if path.endswith("]"):
         raise ValueError(
             f"{path}: pass a plain file path; select the HDU with hdu= instead "
-            "of a CFITSIO filter"
+            "of a [...] section"
         )
     name = edit_path(path)
     try:

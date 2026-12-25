@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <condition_variable>
 #include <cerrno>
 #include <cstdio>
 #include <cmath>
@@ -33,6 +32,7 @@
 #endif
 #include <unistd.h>
 
+#include "core/image.h"
 #include "core/parallel.h"
 #include "internal_utils.h"
 #include "security.h"
@@ -66,10 +66,6 @@ namespace {
 
 const char* core_library_build_id() {
     return TORCHFITS_CORE_BUILD_ID;
-}
-
-RawFdHolder::~RawFdHolder() {
-    if (fd != -1) ::close(fd);
 }
 
 // FITS stores BZERO/TZERO as ASCII decimals; writers may serialize the
@@ -120,37 +116,6 @@ void read_image_params_9d(
     if (*status != 0) return;
     validate_image_naxis(declared_naxis);
     fits_get_img_paramll(fptr, 9, bitpix, naxis, naxes.data(), status);
-}
-
-// ---------------------------------------------------------------------------
-// Sign-bit XOR for signed-byte encoding
-// ---------------------------------------------------------------------------
-void xor_sign_bit_u8(uint8_t* p, size_t nbytes) {
-    if (!p || nbytes == 0) return;
-    constexpr size_t kParallelMinBytes = 1 << 18;
-
-    auto xor_block = [](uint8_t* ptr, size_t len) {
-        if (!ptr || len == 0) return;
-        constexpr uint64_t kMask64 = 0x8080808080808080ULL;
-        size_t i = 0;
-        while (i < len && ((reinterpret_cast<uintptr_t>(ptr + i) & 7u) != 0u)) {
-            ptr[i] ^= 0x80;
-            ++i;
-        }
-        uint64_t* p64 = reinterpret_cast<uint64_t*>(ptr + i);
-        const size_t n64 = (len - i) / sizeof(uint64_t);
-        for (size_t j = 0; j < n64; ++j) p64[j] ^= kMask64;
-        i += n64 * sizeof(uint64_t);
-        while (i < len) { ptr[i] ^= 0x80; ++i; }
-    };
-
-    if (nbytes < kParallelMinBytes) {
-        xor_block(p, nbytes);
-        return;
-    }
-    core::parallel_for(0, static_cast<int64_t>(nbytes), 1 << 20, [=](int64_t begin, int64_t end) {
-        xor_block(p + begin, static_cast<size_t>(end - begin));
-    });
 }
 
 namespace {
@@ -453,14 +418,10 @@ bool resolve_existing_local_path(const std::string& path, std::string* out) {
 namespace {
 
 // Drop everything cached about a path and rotate its identity. Called with
-// meta->mutex held. In-flight readers hold their own shared_ptr, so clearing
-// raw_fd defers the close until they release it -- a pread/mmap can never
-// race a close of the same fd.
+// meta->mutex held.
 void reset_cached_metadata(const std::shared_ptr<SharedReadMeta>& meta) {
-    meta->raw_fd.reset();
+    forget_images(meta->uid.load(std::memory_order_relaxed));
     meta->image_info_cache.clear();
-    meta->compressed_cache.clear();
-    meta->scale_cache.clear();
     // hdu_name_cache is keyed by EXTNAME alone, so it must be dropped
     // with the rest: a rewrite can move a name to a different index
     // (or reuse it for another HDU), and a surviving entry would make
@@ -514,7 +475,9 @@ std::shared_ptr<SharedReadMeta> get_shared_meta_for_path(const std::string& file
             meta->stat_base = base;
             g_shared_meta.emplace(key, meta);
             while (g_shared_meta.size() > kMaxSharedMetaEntries) {
-                g_shared_meta.erase(order.front());
+                const auto oldest = g_shared_meta.find(order.front());
+                forget_images(oldest->second->uid.load(std::memory_order_relaxed));
+                g_shared_meta.erase(oldest);
                 order.pop_front();
             }
         } else {
@@ -593,20 +556,15 @@ int open_readonly_fd(const std::string& filename) {
 // filesystem's timestamps -- jiffies on most local filesystems, 1 s on some,
 // 2 s on FAT -- so two writes in one tick can leave it unchanged. Hence the
 // age rule: a version is only recorded when its ctime and mtime are at least
-// kHduOffsetMinAgeNs in the past at the moment it is captured. Any write after
+// kSettledAfterNs in the past at the moment it is captured. Any write after
 // that moment gets a timestamp in a later tick and so a different version;
 // a version captured while the file is still being written is never recorded.
 //
 // The protocol:
 //   * open: the version is fstat() of the descriptor CFITSIO actually reads
-//     through (fits_get_diskfile_fd, a vendored-CFITSIO patch). Built against
-//     a CFITSIO without it, the path is stat()ed before and after
-//     fits_open_diskfile() instead and must agree: swapping the file under
-//     the name and back would change its ctime (link count or rename), and an
-//     inode cannot be reused while it is open -- the one gap is swapping a
-//     symlink or a parent directory away and back within the open call. Seed
-//     only from a table recorded for exactly this version, never on the
-//     strength of SharedReadMeta's validation window.
+//     through (fits_get_diskfile_fd). Seed only from a table recorded for
+//     exactly this version, never on the strength of SharedReadMeta's
+//     validation window.
 //   * the version and the SharedReadMeta generation seen at open are kept per
 //     handle (open_handles()) when the version is old enough;
 //   * close: publish only if the opened file still has that version (nothing
@@ -635,9 +593,10 @@ int open_readonly_fd(const std::string& filename) {
 
 namespace {
 
-// How old a file version must be before its offsets are recorded: above the 2 s mtime granularity of FAT, the coarsest filesystem
-// in common use, plus a clock tick.
-constexpr int64_t kHduOffsetMinAgeNs = 3000 * 1000000LL;
+// How old a file version must be before anything is remembered for it: above
+// the 2 s mtime granularity of FAT, the coarsest filesystem in common use,
+// plus a clock tick.
+constexpr int64_t kSettledAfterNs = 3000 * 1000000LL;
 
 // Process-wide budget for published offset tables (8 bytes per HDU). Up to
 // kMaxSharedMetaEntries paths can each hold one; without a cap a scan over
@@ -666,7 +625,8 @@ constexpr int64_t kWallClockStepToleranceNs = 1000000000LL;
 std::atomic<int64_t> g_max_wall_offset_ns{INT64_MIN};
 std::atomic<bool> g_wall_clock_stepped_back{false};
 
-// CLOCK_REALTIME now, or false once (or as soon as) a backwards step is seen.
+}  // namespace
+
 bool trusted_wall_clock_now(int64_t* now_ns) {
     if (g_wall_clock_stepped_back.load(std::memory_order_relaxed)) return false;
     struct timespec real {};
@@ -691,25 +651,21 @@ bool trusted_wall_clock_now(int64_t* now_ns) {
     return true;
 }
 
+namespace {
+
 // Take the first reading when the library loads, so a step any time after
 // that is caught even before the first open.
 [[maybe_unused]] const bool g_wall_clock_baseline = trusted_wall_clock_now(nullptr);
 
 // Filesystems whose timestamps cannot carry the version argument: FUSE mounts
 // (sshfs and others report ctime = mtime, so `rsync --inplace -t` can restore
-// a version exactly) and FAT/exFAT (no ctime at all, 2 s mtime). Their files
-// are read with the plain header walk.
-bool timestamps_trustworthy(int fd, const std::string& path) {
+// a version exactly) and FAT/exFAT (no ctime at all, 2 s mtime). Nothing about
+// their files is remembered.
+bool timestamps_trustworthy(const struct statfs& fs) {
 #if defined(__APPLE__)
-    struct statfs fs {};
-    const int rc = fd >= 0 ? ::fstatfs(fd, &fs) : ::statfs(path.c_str(), &fs);
-    if (rc != 0) return false;
     const std::string type(fs.f_fstypename);
     return !(type == "msdos" || type == "exfat" || type.find("fuse") != std::string::npos);
 #else
-    struct statfs fs {};
-    const int rc = fd >= 0 ? ::fstatfs(fd, &fs) : ::statfs(path.c_str(), &fs);
-    if (rc != 0) return false;
     const auto type = static_cast<unsigned long>(fs.f_type);
     constexpr unsigned long kFuseMagic = 0x65735546UL;
     constexpr unsigned long kMsdosMagic = 0x4d44UL;
@@ -719,6 +675,19 @@ bool timestamps_trustworthy(int fd, const std::string& path) {
 }
 
 }  // namespace
+
+bool is_settled(const FileVersion& version, int64_t wall_ns, const std::string& path) {
+    if (wall_ns - version.ctime_ns < kSettledAfterNs || wall_ns - version.mtime_ns < kSettledAfterNs) return false;
+    // Asked once for each device, because on CephFS the answer comes from the monitors of the cluster.
+    static std::mutex mutex;
+    static std::map<dev_t, bool> known;
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto found = known.find(version.dev);
+    if (found != known.end()) return found->second;
+    struct statfs fs {};
+    if (::statfs(path.c_str(), &fs) != 0) return false;
+    return known.emplace(version.dev, timestamps_trustworthy(fs)).first->second;
+}
 
 FileVersion file_version_of(const struct stat& st) {
     FileVersion v;
@@ -735,18 +704,6 @@ FileVersion file_version_of(const struct stat& st) {
 #endif
     return v;
 }
-
-namespace {
-
-// See the age rule above. A timestamp in the future (clock skew) is not old
-// enough either.
-bool version_settled(const FileVersion& v) {
-    int64_t now_ns = 0;
-    if (!trusted_wall_clock_now(&now_ns)) return false;
-    return now_ns - v.ctime_ns >= kHduOffsetMinAgeNs && now_ns - v.mtime_ns >= kHduOffsetMinAgeNs;
-}
-
-}  // namespace
 
 // headstart[0 .. maxhdu + 1] of one file version. Charged against
 // kHduOffsetCacheMaxBytes for as long as it lives.
@@ -772,21 +729,19 @@ bool hdu_offsets_cacheable(const std::string& path) {
            !has_url_scheme(path);
 }
 
-// What a handle saw when it was opened; see the protocol above. With the
-// descriptor accessor the version is not read at open (`version_known` false):
-// most handles never see three HDUs and so never publish, and the fstat() and
-// fstatfs() that capturing it cost were paid on every small read. The close
-// reads it from the same descriptor instead and requires it to have been
-// settled at `open_wall_ns` -- the age rule applied at the moment of the open,
-// which is exactly the version an open-time capture would have recorded: any
-// write after the open stamps a ctime later than open_wall_ns - min_age.
+// What a handle saw when it was opened; see the protocol above. The version is
+// not read at open: most handles never see three HDUs and so never publish, and
+// the fstat() and fstatfs() that capturing it cost were paid on every small
+// read. The close reads it from the same descriptor instead and requires it to
+// have been settled at `open_wall_ns` -- the age rule applied at the moment of
+// the open, which is exactly the version an open-time capture would have
+// recorded: any write after the open stamps a ctime later than open_wall_ns -
+// min_age.
 //
 // `meta_uid` is the generation of the path's SharedReadMeta at open, or 0 when
 // none was registered; then `epoch` (bumped by every invalidation and clear)
 // must be unchanged at close instead.
 struct OpenedVersion {
-    FileVersion version;
-    bool version_known = false;
     int64_t open_wall_ns = 0;
     uint64_t meta_uid = 0;
     uint64_t epoch = 0;
@@ -868,52 +823,26 @@ void seed_hdu_offsets(fitsfile* fptr, const HduOffsetTable& table) {
     // maxhdu's header has been read, so `known` covers maxhdu = size - 2.
     const int known_max = static_cast<int>(known.size()) - 2;
     if (known_max <= file->maxhdu) return;
-    if (known.size() > static_cast<size_t>(file->MAXHDU) + 1) {
-        // Same growth rule as ffmahd(): MAXHDU + 1 entries are allocated.
-        const size_t entries = known.size() + 1000;
-        auto* grown = static_cast<LONGLONG*>(
-            realloc(file->headstart, entries * sizeof(LONGLONG)));
-        if (grown == nullptr) return;
-        file->headstart = grown;
-        file->MAXHDU = static_cast<int>(entries) - 1;
-    }
-    // Entries 0 .. maxhdu + 1 are the handle's own; only extend past them.
-    for (size_t i = static_cast<size_t>(file->maxhdu) + 2; i < known.size(); ++i) {
-        file->headstart[i] = known[i];
-    }
-    file->maxhdu = known_max;
+    int status = 0;
+    fits_set_hdu_starts(fptr, known.data(), static_cast<int>(known.size()), &status);
 }
-
-#if defined(TORCHFITS_CFITSIO_HAS_DISKFILE_FD)
-constexpr bool kVersionFromDescriptor = true;
-#else
-constexpr bool kVersionFromDescriptor = false;
-#endif
 
 // Version of the regular file an open handle reads, from its own descriptor.
 bool descriptor_version(fitsfile* fptr, FileVersion* out) {
-#if defined(TORCHFITS_CFITSIO_HAS_DISKFILE_FD)
     const int fd = fits_get_diskfile_fd(fptr);
     struct stat st {};
     if (fd < 0 || ::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) return false;
     *out = file_version_of(st);
     return true;
-#else
-    (void)fptr;
-    (void)out;
-    return false;
-#endif
 }
 
 }  // namespace
 
-int handle_file_descriptor(fitsfile* fptr) {
-#if defined(TORCHFITS_CFITSIO_HAS_DISKFILE_FD)
-    return fits_get_diskfile_fd(fptr);
-#else
-    (void)fptr;
-    return -1;
-#endif
+int64_t known_hdu_start(const std::shared_ptr<SharedReadMeta>& meta, int hdu, const FileVersion& version) {
+    std::shared_lock<std::shared_mutex> lock(meta->mutex);
+    const auto& table = meta->hdu_offsets;
+    if (!table || table->version != version || static_cast<size_t>(hdu) >= table->headstart.size()) return -1;
+    return table->headstart[static_cast<size_t>(hdu)];
 }
 
 bool handle_reads_disk_file(fitsfile* fptr) {
@@ -924,30 +853,9 @@ bool handle_reads_disk_file(fitsfile* fptr) {
     return status == 0 && std::strcmp(urltype, "file://") == 0;
 }
 
-std::optional<RawPixelSpan> raw_pixel_span(fitsfile* fptr, const std::string& path,
-                                           size_t nbytes) {
-    if (nbytes == 0 || has_cfitsio_extended_filename_syntax(path) || has_url_scheme(path) ||
-        !handle_reads_disk_file(fptr)) {
-        return std::nullopt;
-    }
-    int status = 0;
-    LONGLONG headstart = 0, datastart = 0, dataend = 0;
-    // Also makes Fptr describe the handle's current HDU.
-    if (fits_get_hduaddrll(fptr, &headstart, &datastart, &dataend, &status) != 0 ||
-        datastart <= 0) {
-        return std::nullopt;
-    }
-    const FITSfile* f = fptr->Fptr;
-    if (f->writemode != READONLY || f->hdutype != IMAGE_HDU || f->compressimg) return std::nullopt;
-    // PCOUNT > 0 puts parameter values in front of the pixels: CFITSIO's
-    // image column (its second) then starts tbcol bytes into the data.
-    if (f->tableptr == nullptr || f->tableptr[1].tbcol != 0) return std::nullopt;
-    return RawPixelSpan{static_cast<off_t>(datastart), nbytes};
-}
-
 bool handle_file_version(fitsfile* fptr, const std::string& path, FileVersion* out) {
     if (fptr == nullptr || out == nullptr) return false;
-    if (handle_file_descriptor(fptr) >= 0) return descriptor_version(fptr, out);
+    if (fits_get_diskfile_fd(fptr) >= 0) return descriptor_version(fptr, out);
     // No descriptor: the file the name reads from, as it is now. A local name
     // only; a URL has no version.
     const std::string stat_path = cfitsio_stat_path(path);
@@ -989,19 +897,6 @@ bool sync_meta_to_version(const std::shared_ptr<SharedReadMeta>& meta, const Fil
 
 namespace {
 
-// The version a just-opened handle reads (see the protocol above). `before`
-// is the pre-open stat of the path when there is no descriptor accessor.
-bool opened_version(fitsfile* fptr, const std::string& path, const struct stat* before,
-                    FileVersion* out) {
-    if (kVersionFromDescriptor) return descriptor_version(fptr, out);
-    struct stat after {};
-    if (before == nullptr || ::stat(path.c_str(), &after) != 0) return false;
-    const FileVersion version = file_version_of(after);
-    if (!(version == file_version_of(*before))) return false;
-    *out = version;
-    return true;
-}
-
 // The registered entry for `path`, or null: no creation, no validation stat.
 // An open only needs an existing entry's offset table (seeding is checked
 // against the descriptor's exact version anyway); creating and stat-ing one
@@ -1020,7 +915,7 @@ std::shared_ptr<SharedReadMeta> peek_shared_meta(const std::string& path) {
 
 // After a successful open of a cacheable path: record what the handle opened
 // and seed it from a table recorded for that version.
-void after_cacheable_open(fitsfile* fptr, const std::string& path, const struct stat* before) {
+void after_cacheable_open(fitsfile* fptr, const std::string& path) {
     track_open_handle(fptr, nullptr);
     int64_t open_wall_ns = 0;
     if (!trusted_wall_clock_now(&open_wall_ns)) return;
@@ -1034,95 +929,15 @@ void after_cacheable_open(fitsfile* fptr, const std::string& path, const struct 
         opened.meta_uid = meta->uid.load(std::memory_order_relaxed);
         table = meta->hdu_offsets;
     }
-    if (kVersionFromDescriptor) {
-        // Seed only from a table recorded for exactly the version this
-        // descriptor reads. A table is only ever recorded for a file on a
-        // filesystem whose timestamps passed timestamps_trustworthy(), and its
-        // version names that filesystem (st_dev), so a match needs no statfs.
-        FileVersion version;
-        if (table && descriptor_version(fptr, &version) && table->version == version) {
-            seed_hdu_offsets(fptr, *table);
-        }
-        track_open_handle(fptr, &opened);
-        return;
-    }
+    // Seed only from a table recorded for exactly the version this descriptor
+    // reads. A table is only ever recorded for a file on a filesystem whose
+    // timestamps passed timestamps_trustworthy(), and its version names that
+    // filesystem (st_dev), so a match needs no statfs.
     FileVersion version;
-    if (!opened_version(fptr, path, before, &version)) return;
-    if (!timestamps_trustworthy(-1, path)) return;
-    opened.version = version;
-    opened.version_known = true;
-    if (table && table->version == version) seed_hdu_offsets(fptr, *table);
-    if (version_settled(version)) track_open_handle(fptr, &opened);
-}
-
-}  // namespace
-
-namespace {
-
-// Files a writer is waiting to open READWRITE, by (device, inode), with the
-// number of such writers. g_pending_write_count lets every open skip the
-// lock (and the stat) while no writer waits anywhere.
-std::mutex g_pending_write_mutex;
-std::condition_variable g_pending_write_cv;
-std::map<std::pair<dev_t, ino_t>, int> g_pending_writes;
-std::atomic<int> g_pending_write_count{0};
-
-void yield_to_pending_writer(const std::string& path) {
-    struct stat st {};
-    if (::stat(path.c_str(), &st) != 0) return;
-    const auto key = std::make_pair(st.st_dev, st.st_ino);
-    std::unique_lock<std::mutex> lock(g_pending_write_mutex);
-    g_pending_write_cv.wait_for(
-        lock, std::chrono::milliseconds(kWriteOpenRetryMs),
-        [&] { return g_pending_writes.find(key) == g_pending_writes.end(); });
-}
-
-}  // namespace
-
-PendingWrite::PendingWrite(const std::string& path) {
-    struct stat st {};
-    if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return;
-    dev_ = st.st_dev;
-    ino_ = st.st_ino;
-    std::lock_guard<std::mutex> lock(g_pending_write_mutex);
-    ++g_pending_writes[std::make_pair(dev_, ino_)];
-    g_pending_write_count.fetch_add(1, std::memory_order_release);
-    registered_ = true;
-}
-
-PendingWrite::~PendingWrite() {
-    if (!registered_) return;
-    {
-        std::lock_guard<std::mutex> lock(g_pending_write_mutex);
-        auto it = g_pending_writes.find(std::make_pair(dev_, ino_));
-        if (it != g_pending_writes.end() && --it->second == 0) g_pending_writes.erase(it);
-        g_pending_write_count.fetch_sub(1, std::memory_order_release);
+    if (table && descriptor_version(fptr, &version) && table->version == version) {
+        seed_hdu_offsets(fptr, *table);
     }
-    g_pending_write_cv.notify_all();
-}
-
-namespace {
-
-// On a table CFITSIO evaluates "[1:5]" as an expression that selects rows, so
-// a section needs an image: the HDU that the name in front of it opens on, or
-// without an extension the first one that holds pixels or a table.
-void require_image_for_section(const std::string& path, size_t section) {
-    const std::string whole = path.substr(0, section);
-    const bool named = has_cfitsio_extended_filename_syntax(whole);
-    fitsfile* fptr = nullptr;
-    int status = named ? 0 : SKIP_NULL_PRIMARY;
-    int type = IMAGE_HDU;
-    fits_open_file(&fptr, as_file_name(whole).c_str(), READONLY, &status);
-    fits_get_hdu_type(fptr, &type, &status);
-    if (fptr != nullptr) {
-        int close_status = 0;
-        fits_close_file(fptr, &close_status);
-    }
-    fits_clear_errmsg();
-    if (status == 0 && type != IMAGE_HDU) {
-        refuse_name(path, "a section selects pixels of an image, and this HDU is a table; pass "
-                          "row_slice= to torchfits.table.read");
-    }
+    track_open_handle(fptr, &opened);
 }
 
 }  // namespace
@@ -1132,23 +947,19 @@ int open_fits_readonly(fitsfile** fptr, const std::string& path) {
     int status = 0;
     // Drop stale messages so open_failure_message() reports this open only.
     fits_clear_errmsg();
-    const size_t section = check_open_name(path);
+    check_open_name(path);
     if (has_cfitsio_extended_filename_syntax(path)) {
-        if (section != std::string::npos) require_image_for_section(path, section);
         fits_open_file(fptr, as_file_name(path).c_str(), 0 /* READONLY */, &status);
+        if (status == NOT_IMAGE) {
+            refuse_name(path, "a section selects pixels of an image, and this HDU is a table; "
+                              "pass row_slice= to torchfits.table.read");
+        }
         return status;
     }
-    if (g_pending_write_count.load(std::memory_order_acquire) > 0) {
-        yield_to_pending_writer(path);
-    }
-    const bool cacheable = hdu_offsets_cacheable(path);
-    struct stat before {};
-    const bool have_before = cacheable && !kVersionFromDescriptor &&
-                             ::stat(path.c_str(), &before) == 0 && S_ISREG(before.st_mode);
     fits_open_diskfile(fptr, path.c_str(), 0 /* READONLY */, &status);
-    if (status == 0 && cacheable && *fptr != nullptr) {
+    if (status == 0 && hdu_offsets_cacheable(path) && *fptr != nullptr) {
         try {
-            after_cacheable_open(*fptr, path, have_before ? &before : nullptr);
+            after_cacheable_open(*fptr, path);
         } catch (...) {
             // A cache miss is never worth failing an open over; make sure the
             // handle is not left with a record it did not earn.
@@ -1171,34 +982,17 @@ void remember_hdu_offsets(fitsfile* fptr, const std::string& path) noexcept {
         FITSfile* file = fptr->Fptr;
         // Fewer than three known HDUs is nothing a fresh open does not
         // already learn from its first header.
-        if (file->writemode != READONLY || file->maxhdu < 2 ||
-            (opened.version_known && file->logfilesize != opened.version.size)) {
-            return;
-        }
-        // Nothing changed the file the handle read (a write moves its ctime)...
-        FileVersion read_now;
-        if (kVersionFromDescriptor) {
-            if (!descriptor_version(fptr, &read_now)) return;
-            if (opened.version_known) {
-                if (!(read_now == opened.version)) return;
-            } else {
-                // ...which, read only now, must already have been settled
-                // when the handle was opened (see OpenedVersion).
-                if (opened.open_wall_ns - read_now.ctime_ns < kHduOffsetMinAgeNs ||
-                    opened.open_wall_ns - read_now.mtime_ns < kHduOffsetMinAgeNs ||
-                    file->logfilesize != read_now.size) {
-                    return;
-                }
-                opened.version = read_now;
-                opened.version_known = true;
-            }
-        }
-        if (!opened.version_known) return;
+        if (file->writemode != READONLY || file->maxhdu < 2) return;
+        // Nothing changed the file the handle read: a write moves its ctime,
+        // which was already settled when the handle was opened.
+        FileVersion version;
+        if (!descriptor_version(fptr, &version)) return;
+        if (!is_settled(version, opened.open_wall_ns, path) || file->logfilesize != version.size) return;
         const size_t count = static_cast<size_t>(file->maxhdu) + 2;
         auto meta = get_shared_meta_for_path(path);
         if (!meta) return;
         auto already_known = [&]() {
-            return meta->hdu_offsets && meta->hdu_offsets->version == opened.version &&
+            return meta->hdu_offsets && meta->hdu_offsets->version == version &&
                    meta->hdu_offsets->headstart.size() >= count;
         };
         // Same generation the handle started in: an in-process writer's
@@ -1217,13 +1011,10 @@ void remember_hdu_offsets(fitsfile* fptr, const std::string& path) noexcept {
                 return;
             }
         }
-#if defined(TORCHFITS_CFITSIO_HAS_DISKFILE_FD)
-        if (!timestamps_trustworthy(fits_get_diskfile_fd(fptr), path)) return;
-#endif
         // ...and the path still names it (a replacement has another inode).
         struct stat now {};
-        if (::stat(path.c_str(), &now) != 0 || !(file_version_of(now) == opened.version)) return;
-        auto table = make_offset_table(opened.version, file->headstart, count);
+        if (::stat(path.c_str(), &now) != 0 || !(file_version_of(now) == version)) return;
+        auto table = make_offset_table(version, file->headstart, count);
         if (!table) return;
         std::unique_lock<std::shared_mutex> lock(meta->mutex);
         if (!had_entry && g_shared_meta_epoch.load(std::memory_order_acquire) != opened.epoch) {
@@ -1276,131 +1067,6 @@ std::string open_failure_message(const std::string& path, int status) {
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// Bounded raw-fd cache
-// ---------------------------------------------------------------------------
-// get_shared_raw_fd() memoises the descriptor so a repeat read skips an
-// open(), and nothing bounded that memo: a loop over N distinct paths left N
-// descriptors open for the life of the process. Measured on macOS with
-// RLIMIT_NOFILE=64, after 90 reads the process held 64 of 64 descriptors and
-// 199 of 200 further opens failed with EMFILE -- the fd table is shared, so
-// what torchfits keeps is what astropy, h5py or matplotlib in the same process
-// can no longer open.
-//
-// Cap the retained descriptors and release the least recently used. A reader
-// borrows its own shared_ptr for the duration of its pread/mmap, so a release
-// is deferred until the last holder drops it and eviction can never close a
-// descriptor out from under an in-flight read. TORCHFITS_MAX_CACHED_FDS=0
-// restores the unbounded behaviour.
-//
-// The default is small on purpose: the memo buys one open() syscall, which is
-// not measurable. Measured over 300 repeat reads of a 2 MiB HDU with a warm
-// page cache, the best of five runs per setting: 719 us/read at cap 64, 691
-// at 8, 688 at 1 and 680 unbounded -- all within run-to-run spread, so the
-// hot path loses nothing by keeping the working set small.
-const size_t kMaxCachedRawFds = []() -> size_t {
-    constexpr int64_t kDefault = 32;
-    return static_cast<size_t>(
-        torchfits::internal::env_nonnegative_int("TORCHFITS_MAX_CACHED_FDS", kDefault));
-}();
-
-namespace {
-
-// Most recently used at the back. weak_ptr, so a meta erased by
-// clear_shared_meta_cache() or invalidate_shared_meta_for_path() drops out on
-// its own instead of needing a matching removal here.
-std::mutex& raw_fd_lru_mutex() {
-    static std::mutex m;
-    return m;
-}
-
-std::list<std::weak_ptr<SharedReadMeta>>& raw_fd_lru() {
-    static std::list<std::weak_ptr<SharedReadMeta>> order;
-    return order;
-}
-
-// Called with meta->mutex NOT held. It takes the LRU lock and then the victims'
-// meta locks, so calling it under a meta lock would invert the order against
-// another thread trimming a different path.
-//
-// A repeat read only moves its own entry to the back (O(1), via the position
-// the meta keeps). Walking the whole list on every read -- locking every
-// entry's weak_ptr -- cost a cache miss per cached descriptor, which showed
-// as several microseconds per small read once other work had evicted them.
-// Entries whose meta has died are swept only when the list is over its cap.
-void touch_raw_fd_cache(const std::shared_ptr<SharedReadMeta>& meta) {
-    if (kMaxCachedRawFds == 0) return;
-    // Victims are released after the LRU lock is dropped: the last reference
-    // to a meta must not be destroyed while holding it.
-    std::vector<std::shared_ptr<SharedReadMeta>> victims;
-    {
-        std::lock_guard<std::mutex> guard(raw_fd_lru_mutex());
-        auto& order = raw_fd_lru();
-        if (meta->raw_fd_lru_listed) {
-            order.splice(order.end(), order, meta->raw_fd_lru_pos);
-            return;
-        }
-        meta->raw_fd_lru_pos = order.insert(order.end(), meta);
-        meta->raw_fd_lru_listed = true;
-        if (order.size() <= kMaxCachedRawFds) return;
-        for (auto it = order.begin(); it != order.end();) {
-            if (it->expired()) {
-                it = order.erase(it);
-            } else {
-                ++it;
-            }
-        }
-        while (order.size() > kMaxCachedRawFds) {
-            std::shared_ptr<SharedReadMeta> held = order.front().lock();
-            order.pop_front();
-            if (held) {
-                held->raw_fd_lru_listed = false;
-                victims.push_back(std::move(held));
-            }
-        }
-    }
-    for (const auto& held : victims) {
-        std::unique_lock<std::shared_mutex> lock(held->mutex);
-        held->raw_fd.reset();
-    }
-}
-
-}  // namespace
-
-std::shared_ptr<RawFdHolder> get_shared_raw_fd(
-    const std::shared_ptr<SharedReadMeta>& meta, const std::string& filename) {
-    if (!meta || has_cfitsio_extended_filename_syntax(filename)) return nullptr;
-    std::shared_ptr<RawFdHolder> holder;
-    {
-        std::unique_lock<std::shared_mutex> lock(meta->mutex);
-        if (!meta->raw_fd || meta->raw_fd->fd == -1) {
-            // A failed open must not be memoised. An fd of -1 is a dead cache
-            // entry that nothing clears: the stat identity that would clear it
-            // (inode, size, mtime) does not change when the cause does, so a
-            // fixed permission -- or a descriptor limit that eased -- left the
-            // path on the slow CFITSIO path for the rest of the process.
-            meta->raw_fd.reset();
-            const int fd = open_readonly_fd(cfitsio_stat_path(filename));
-            if (fd == -1) return nullptr;  // callers fall back to their own handle
-            meta->raw_fd = std::make_shared<RawFdHolder>(fd);
-        }
-        // Open-time snapshot: the fd must describe the same file
-        // generation the shared stat snapshot does. A replacement that has not
-        // been observed yet (or a lazy open after one) would otherwise hand
-        // another file's bytes to readers holding old-generation metadata.
-        // Callers fall back to their own CFITSIO handle when this returns null.
-        if (meta->raw_fd->fd != -1 && meta->has_stat) {
-            struct stat st {};
-            if (fstat(meta->raw_fd->fd, &st) != 0 || file_version_of(st) != meta->version) {
-                return nullptr;
-            }
-        }
-        holder = meta->raw_fd;
-    }
-    touch_raw_fd_cache(meta);
-    return holder;
-}
-
 // Drops every entry that reads the same local file as `filename`, under any
 // spelling: the canonical base and its extended-syntax names ("f.fits[1]",
 // "f.fits(out.fits)[2]"), since a write to f.fits changes what they all read.
@@ -1428,6 +1094,7 @@ void invalidate_shared_meta_for_path(const std::string& filename) {
                     key[base.size()] == '(');
         };
         if (reads(bases[0]) || reads(bases[1])) {
+            forget_images(it->second->uid.load(std::memory_order_relaxed));
             order.erase(it->second->lru_pos);
             it = g_shared_meta.erase(it);
         } else {
@@ -1439,6 +1106,7 @@ void invalidate_shared_meta_for_path(const std::string& filename) {
 void clear_shared_meta_cache() {
     std::lock_guard<std::mutex> lock(g_shared_meta_mutex);
     g_shared_meta.clear();
+    forget_all_images();
     shared_meta_lru().clear();
     forget_resolved_names();
     g_shared_meta_epoch.fetch_add(1, std::memory_order_acq_rel);

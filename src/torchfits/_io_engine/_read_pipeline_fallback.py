@@ -75,7 +75,6 @@ def read_fallback(
     start_row: int,
     num_rows: int,
     read_check_cache: Callable[..., tuple[bool, Any, Any]],
-    resolve_image_mmap: Callable[[str, int, bool | str, int], bool],
     read_header: Callable[[Any, int, bool], Any],
     raw_scale: bool = False,
 ) -> Any:
@@ -198,12 +197,10 @@ def read_fallback(
             if not is_table_hdu:
                 try:
                     return read_fallback_image(
-                        cpp_module=cpp_module,
                         file_handle=file_handle,
                         path=path,
                         hdu_num=hdu_num,
                         device=device,
-                        mmap=mmap,
                         fp16=fp16,
                         bf16=bf16,
                         cache_capacity=cache_capacity,
@@ -211,7 +208,6 @@ def read_fallback(
                         return_header=return_header,
                         cache_key=cache_key,
                         use_cache=cache_capacity > 0,
-                        resolve_image_mmap=resolve_image_mmap,
                         read_header=read_header,
                         raw_scale=raw_scale,
                         signature=signature,
@@ -278,12 +274,10 @@ def read_fallback(
 
 def read_fallback_image(
     *,
-    cpp_module: Any,
     file_handle: Any,
     path: str,
     hdu_num: Any,
     device: str,
-    mmap: bool | str,
     fp16: bool,
     bf16: bool,
     cache_capacity: int,
@@ -291,7 +285,6 @@ def read_fallback_image(
     return_header: bool,
     cache_key: Any,
     use_cache: bool,
-    resolve_image_mmap: Callable[[str, int, bool | str, int], bool],
     read_header: Callable[[Any, int, bool], Any],
     raw_scale: bool = False,
     signature: Any = UNSET_SIGNATURE,
@@ -302,7 +295,6 @@ def read_fallback_image(
         signature = path_signature(path)
     if cache_version is UNSET_SIGNATURE:
         cache_version = path_version(path)
-    effective_mmap = resolve_image_mmap(path, hdu_num, mmap, cache_capacity)
     header = None
     header_data = None
     # The header is consumed only when the caller asked for it (cache keys
@@ -314,13 +306,7 @@ def read_fallback_image(
             header = Header(header_data)
         except (RuntimeError, TypeError, ValueError):
             header = None
-    if raw_scale:
-        if not effective_mmap:
-            data = cpp_module.read_full_unmapped_raw(path, hdu_num)
-        else:
-            data = cpp_module.read_full_raw(path, hdu_num, effective_mmap)
-    else:
-        data = cpp_module.read_full(file_handle, hdu_num, effective_mmap)
+    data = file_handle.read_tensor(hdu_num, raw=raw_scale)
 
     if fp16:
         data = data.to(torch.float16)
@@ -379,90 +365,13 @@ def read_fallback_table(
         header = Header(header_data)
 
     col_list = columns if columns else []
-    table_result = None
-    decode_errors: list[BaseException] = []
-    # A reader that cannot handle this table at all (the mmap reader and VLA
-    # or ASCII columns) has no diagnosis to offer: when every reader fails,
-    # the first real decode error is reported instead of "VLA columns not
-    # supported for mmap".
-    unsupported_type = getattr(cpp_module, "TableReaderUnsupportedError", ())
-    unsupported: list[BaseException] = []
-    table_mmap = mmap if isinstance(mmap, bool) else True
-
-    # Opportunistic single-open read for the mmap stage below: the
-    # caller's handle is already open, so try it before the path-based
-    # bindings open the file a second time. This attempt is deliberately not
-    # part of the reader-compatibility chain: a failed attempt is not
-    # recorded and the original readers still run in order, so their
-    # diagnoses surface (truncation identity). IO errors propagate
-    # immediately and are never retried.
-    if table_mmap:
-        try:
-            candidate = cpp_module.read_fits_table_rows_from_handle(
-                file_handle, hdu_num, col_list, start_row, num_rows
-            )
-            if isinstance(candidate, dict):
-                table_result = candidate
-        except OSError:
-            raise
-        except (RuntimeError, TypeError, ValueError):
-            table_result = None
-
-    if table_result is None and table_mmap:
-        try:
-            if start_row > 1 or num_rows != -1:
-                table_result = cpp_module.read_fits_table_rows(
-                    path, hdu_num, col_list, start_row, num_rows, True
-                )
-            else:
-                table_result = cpp_module.read_fits_table(path, hdu_num, col_list, True)
-        except (RuntimeError, TypeError, ValueError) as exc:
-            # Reader-compatibility decode failure: try the next reader.
-            # Dispatch is by exception type only, never by message. IO errors
-            # (OSError) and anything else propagate untouched. The first
-            # decode error is kept so an all-readers failure (e.g. truncated
-            # data) surfaces the primary reader's diagnosis, not a slower
-            # reader's replacement message.
-            if isinstance(exc, unsupported_type):
-                unsupported.append(exc)
-            else:
-                decode_errors.append(exc)
-            table_result = None
-
-    if table_result is None:
-        # Buffered fallback: prefer the cold-path binding with the
-        # thread-local reader cache — it reuses the CFITSIO handle, the row
-        # scratch buffer and the pread fd across calls (steady-state reads
-        # stop re-faulting ~24 MiB of anonymous memory per call). This stage
-        # stays path-based because that cache is keyed on the path; the
-        # single-open fast attempt above covers the common full-read case.
-        # The from_handle stage below is the last-resort reader.
-        try:
-            table_result = cpp_module.read_fits_table_rows(
-                path, hdu_num, col_list, start_row, num_rows, False
-            )
-        except (RuntimeError, TypeError, ValueError) as exc:
-            decode_errors.append(exc)
-            table_result = None
-    if table_result is None:
-        try:
-            if columns is None and start_row == 1 and num_rows == -1:
-                table_result = cpp_module.read_fits_table_from_handle(
-                    file_handle, hdu_num
-                )
-            else:
-                table_result = cpp_module.read_fits_table_rows_from_handle(
-                    file_handle, hdu_num, col_list, start_row, num_rows
-                )
-        except (RuntimeError, TypeError, ValueError) as exc:
-            decode_errors.append(exc)
-            table_result = None
-    if table_result is None and (decode_errors or unsupported):
-        # Every reader failed with a decode error: surface the first one so
-        # truncation and other primary-reader diagnoses keep their identity.
-        raise (decode_errors or unsupported)[0]
-
-    table_data = table_result
+    args = (hdu_num, col_list, start_row, num_rows, bool(mmap))
+    try:
+        table_data = cpp_module.read_fits_table_rows_from_handle(file_handle, *args)
+    except (RuntimeError, TypeError, ValueError):
+        # The file may have been replaced since the handle was opened. If not,
+        # this raises the same error.
+        table_data = cpp_module.read_fits_table_rows(path, *args)
     # C++ already applies BIT→bool and unsigned TZERO offsets. Skip the extra
     # header round-trip unless the caller asked for the header.
     if return_header:

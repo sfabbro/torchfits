@@ -19,7 +19,7 @@ from ._hdu_lookup import (
     raise_lookup_failure,
     unknown_columns_error,
 )
-from .paths import coerce_fits_path, is_remote_read_url, require_bz2_support
+from .paths import coerce_fits_path, is_remote_read_url
 from .options import ReadOptions
 from .caches import (
     cache_stats,
@@ -142,7 +142,6 @@ def _validate_single_path_params(
     """Validate path/hdu/device/mmap/mode; return (force_image, force_table)."""
     if not isinstance(path, str):
         raise ValueError("Path must be a string or list of strings")
-    require_bz2_support(path)
     _reject_negative_hdu(path, hdu)
     return _validate_read_params(hdu, device, mmap, mode)
 
@@ -200,19 +199,18 @@ def _read_unified(
     kwargs: dict[str, Any],
     autodetect_hdu: Callable[[str], int],
     batch_to_device: Callable[[list[Tensor], str], list[Tensor]],
-    resolve_image_mmap: Callable[[str, int, bool | str, int], bool],
     read_check_cache: Callable[..., tuple[bool, Any, Any]],
     read_header: Callable[[Any, int, bool], Any],
     read_exc_types: tuple[type[BaseException], ...],
     logger: Any,
-    plan_sink: dict[str, Any] | None = None,
+    plan_sink: list[bool] | None = None,
 ) -> Any:
     """Unified root FITS read dispatcher implementation (see read_unified).
 
-    *plan_sink*, when given, receives ``{"mmap": effective_mmap}`` if the read
-    was served by the plain CPU image fast path (or, for a list of HDU
-    indices, by the native multi-HDU read), so the caller can replay the same
-    native call for repeated reads of the file (see ``io.read``).
+    *plan_sink*, when given, receives ``True`` if the read was served by the
+    plain CPU image fast path (or, for a list of HDU indices, by the native
+    multi-HDU read), so the caller can replay the same native call for
+    repeated reads of the file (see ``io.read``).
     """
     # --- parse options ---
     opts = _parse_read_options(options, kwargs)
@@ -262,7 +260,6 @@ def _read_unified(
             return_header=return_header,
             autodetect_hdu=autodetect_hdu,
             batch_to_device=batch_to_device,
-            resolve_image_mmap=resolve_image_mmap,
             read_check_cache=read_check_cache,
             read_header=read_header,
             read_exc_types=read_exc_types,
@@ -321,11 +318,6 @@ def _read_unified(
     is_cached_table_hdu = force_table or (
         not force_image and hdu_type_hint in {"ASCII_TABLE", "BINARY_TABLE"}
     )
-    # A random-groups primary is decoded by the fallback's groups reader;
-    # the image fast paths would only fail on it.
-    skip_generic_image_fast_path = (
-        is_cached_table_hdu or hdu_type_hint == "RANDOM_GROUPS"
-    )
 
     # --- batch HDUs ---
     if (
@@ -354,7 +346,6 @@ def _read_unified(
             return_header=return_header,
             batch_to_device=batch_to_device,
             autodetect_hdu=autodetect_hdu,
-            resolve_image_mmap=resolve_image_mmap,
             read_check_cache=read_check_cache,
             read_header=read_header,
             read_exc_types=read_exc_types,
@@ -380,69 +371,34 @@ def _read_unified(
             mmap=mmap,
         )
 
-    # --- strategy 1: image fast path (host read; a device read then moves it) ---
-    if (
-        scale_on_device
-        and not raw_scale
-        and not return_header
-        and isinstance(hdu, int)
-        and columns is None
-        and start_row == 1
-        and num_rows == -1
-        and not skip_generic_image_fast_path
-    ):
-        result, fallback = _read_cpu_fast_path(
-            cpp_module=cpp_module,
-            path=path,
-            hdu=hdu,
-            mmap=mmap,
-            cache_capacity=cache_capacity,
-            fp16=fp16,
-            bf16=bf16,
-            force_image=force_image,
-            resolve_image_mmap=resolve_image_mmap,
-            cache_stats=cache_stats,
-            read_exc_types=read_exc_types,
-            logger=logger,
-            plan_sink=plan_sink,
-        )
-        if not fallback:
-            # One transfer of the logical host tensor, as the generic path's
-            # device branch did; io.read replays it like a CPU read.
-            return (
-                result if device == "cpu" else to_device(cast(Tensor, result), device)
-            )
-        skip_generic_image_fast_path = True
-
-    # --- strategy 2: generic image fast path ---
+    # --- strategy 1: one native read of the whole image ---
     if (
         not return_header
         and isinstance(hdu, int)
         and columns is None
         and start_row == 1
         and num_rows == -1
-        and not skip_generic_image_fast_path
+        and not is_cached_table_hdu
+        # The fallback has the reader of random groups.
+        and hdu_type_hint != "RANDOM_GROUPS"
     ):
-        result = _read_generic_fast_path(
+        result = _read_whole_image(
             cpp_module=cpp_module,
             path=path,
             hdu=hdu,
-            device=device,
-            mmap=mmap,
-            cache_capacity=cache_capacity,
             fp16=fp16,
             bf16=bf16,
             raw_scale=raw_scale,
-            scale_on_device=scale_on_device,
             force_image=force_image,
-            resolve_image_mmap=resolve_image_mmap,
             read_exc_types=read_exc_types,
             logger=logger,
         )
         if result is not None:
-            return result
+            if plan_sink is not None:
+                plan_sink.append(True)
+            return result if device == "cpu" else to_device(result, device)
 
-    # --- strategy 3: full fallback ---
+    # --- strategy 2: full fallback ---
     from ._read_pipeline_fallback import read_fallback
 
     return read_fallback(
@@ -463,7 +419,6 @@ def _read_unified(
         start_row=start_row,
         num_rows=num_rows,
         read_check_cache=read_check_cache,
-        resolve_image_mmap=resolve_image_mmap,
         read_header=read_header,
         raw_scale=raw_scale,
     )
@@ -485,7 +440,6 @@ def _read_batch_paths(
     return_header: bool,
     autodetect_hdu: Callable[[str], int],
     batch_to_device: Callable[[list[Tensor], str], list[Tensor]],
-    resolve_image_mmap: Callable[[str, int, bool | str, int], bool],
     read_check_cache: Callable[..., tuple[bool, Any, Any]],
     read_header: Callable[[Any, int, bool], Any],
     read_exc_types: tuple[type[BaseException], ...],
@@ -533,17 +487,9 @@ def _read_batch_paths(
     # around it so list inputs honor the same conversion contract as single
     # reads instead of silently returning differently-scaled data.
     #
-    # It also has no notion of mode, column selection or a row window, and --
-    # measured -- it does not even fail on a BINTABLE: it returned a
-    # zero-length tensor, so the per-file fallback below never got the chance
-    # to produce the table the caller asked for. Every one of these returned a
-    # confident wrong answer instead:
-    #   read([t1, t2], columns=['A'])             -> Tensor(0,)   x2
-    #   read([i1, i2], mode='table')              -> Tensor(4, 4) x2
-    #   read([i1, i2], mode='image', columns=['A']) -> Tensor(4, 4) x2
-    #   read([i1, i2], return_header=True)         -> Tensor(4, 4) x2, no header
-    # Take it only for a plain whole-image read and let the per-file loop
-    # handle everything else, where it applies the full contract.
+    # It also has no notion of mode, column selection or a row window. Take it
+    # only for a plain whole-image read and let the per-file loop handle
+    # everything else, where it applies the full contract.
     plain_image_read = (
         not force_table and not return_header and options == ReadOptions()
     )
@@ -551,14 +497,11 @@ def _read_batch_paths(
     # headers and the HDU's bytes) instead of downloaded whole.
     if (
         plain_image_read
-        and mmap is True
         and hdu_batch is not None
         and not any(is_remote_read_url(item) for item in path)
     ):
-        for item_path in path:
-            require_bz2_support(item_path)
         try:
-            data_list = cpp_module.read_images_batch(list(path), hdu_batch, True)
+            data_list = cpp_module.read_images_batch(list(path), hdu_batch)
             if len(data_list) != len(path):
                 # Contract enforcement: never surface a silently shrunken or
                 # misaligned batch; per-file reads below attribute
@@ -591,7 +534,6 @@ def _read_batch_paths(
                 kwargs={},
                 autodetect_hdu=autodetect_hdu,
                 batch_to_device=batch_to_device,
-                resolve_image_mmap=resolve_image_mmap,
                 read_check_cache=read_check_cache,
                 read_header=read_header,
                 read_exc_types=read_exc_types,
@@ -621,12 +563,11 @@ def _read_batch_hdus(
     return_header: bool,
     batch_to_device: Callable[[list[Tensor], str], list[Tensor]],
     autodetect_hdu: Callable[[str], int],
-    resolve_image_mmap: Callable[[str, int, bool | str, int], bool],
     read_check_cache: Callable[..., tuple[bool, Any, Any]],
     read_header: Callable[[Any, int, bool], Any],
     read_exc_types: tuple[type[BaseException], ...],
     logger: Any,
-    plan_sink: dict[str, Any] | None = None,
+    plan_sink: list[bool] | None = None,
 ) -> Any:
     """Dispatch multiple HDUs from one FITS path."""
     # The native batch reads integer-indexed images only. EXTNAMEs, tables and
@@ -637,13 +578,9 @@ def _read_batch_hdus(
         and all(isinstance(h, int) and not isinstance(h, bool) for h in hdu)
     )
     if native_ok:
-        # mmap="auto" resolves to a plain read like a one-HDU read does. It
-        # used to skip the batch, so a 3-band cutout opened its file once
-        # per band: 175-186 against 93 us a sample on an M2.
-        use_mmap = resolve_image_mmap(path, hdu[0], mmap, cache_capacity)
         data = None
         try:
-            data = cpp_module.read_hdus_batch(path, list(hdu), use_mmap)
+            data = cpp_module.read_hdus_batch(path, list(hdu))
         except read_exc_types as exc:
             # e.g. a table among the HDUs: the per-HDU loop handles it
             # (and raises per HDU for mode='image').
@@ -659,7 +596,7 @@ def _read_batch_hdus(
                 )
             else:
                 if plan_sink is not None:
-                    plan_sink["mmap"] = use_mmap
+                    plan_sink.append(True)
                 if device != "cpu":
                     data = batch_to_device(data, device)
                 return data
@@ -686,7 +623,6 @@ def _read_batch_hdus(
             ),
             autodetect_hdu=autodetect_hdu,
             batch_to_device=batch_to_device,
-            resolve_image_mmap=resolve_image_mmap,
             read_check_cache=read_check_cache,
             read_header=read_header,
             read_exc_types=read_exc_types,
@@ -697,137 +633,38 @@ def _read_batch_hdus(
 
 
 # ---------------------------------------------------------------------------
-# Image fast path helpers
+# Whole images
 # ---------------------------------------------------------------------------
 
 
-def _read_cpu_fast_path(
+def _read_whole_image(
     *,
     cpp_module: Any,
     path: str,
     hdu: int,
-    mmap: bool | str,
-    cache_capacity: int,
-    fp16: bool,
-    bf16: bool,
-    force_image: bool,
-    resolve_image_mmap: Callable[[str, int, bool | str, int], bool],
-    cache_stats: dict[str, int],
-    read_exc_types: tuple[type[BaseException], ...],
-    logger: Any,
-    plan_sink: dict[str, Any] | None = None,
-) -> tuple[Tensor | None, bool]:
-    """Try the CPU image fast path; return (data, fallback_required)."""
-    # One-shot full-image read: thin CFITSIO → Tensor (matches fitsio+from_numpy).
-    # Handle-cache scaffolding (read_full_cached) is for persistent subset readers,
-    # not single full reads — it lost ~15% to fitsio on hcompress.
-    try:
-        effective_mmap = resolve_image_mmap(path, hdu, mmap, cache_capacity)
-        if cache_capacity <= 0:
-            data = cpp_module.read_full_nocache(path, hdu, effective_mmap)
-        else:
-            data = cpp_module.read_full(path, hdu, effective_mmap)
-        if plan_sink is not None:
-            plan_sink["mmap"] = bool(effective_mmap)
-
-        if fp16:
-            data = data.to(torch.float16)
-        elif bf16:
-            data = data.to(torch.bfloat16)
-
-        try:
-            with cache_lock:
-                cache_stats["total_requests"] += 1
-                cache_stats["misses"] += 1
-        except (KeyError, TypeError):
-            pass
-        return data, False
-    except read_exc_types as exc:
-        if logger.isEnabledFor(10):
-            logger.debug(
-                "read: CPU image fast-path fallback for %r hdu=%s: %s",
-                path,
-                hdu,
-                exc,
-                exc_info=True,
-            )
-        if force_image:
-            raise
-        return None, True
-
-
-def _read_generic_fast_path(
-    *,
-    cpp_module: Any,
-    path: str,
-    hdu: int,
-    device: str,
-    mmap: bool | str,
-    cache_capacity: int,
     fp16: bool,
     bf16: bool,
     raw_scale: bool,
-    scale_on_device: bool,
     force_image: bool,
-    resolve_image_mmap: Callable[[str, int, bool | str, int], bool],
     read_exc_types: tuple[type[BaseException], ...],
     logger: Any,
 ) -> Tensor | None:
-    """Try the generic image fast path; return None when fallback is required."""
-    _ = read_exc_types  # callers still pass; fallback catch is intentionally narrow
+    """The image as a tensor in host memory, or None when the fallback has to
+    find out what is in the HDU."""
     try:
-        effective_mmap = resolve_image_mmap(path, hdu, mmap, cache_capacity)
-        if scale_on_device and not raw_scale:
-            # Thin device path: logical host tensor → one H2D. No size heuristics.
-            if device != "cpu":
-                if logger.isEnabledFor(10):
-                    logger.debug("read: thin_device_logical")
-                data = cpp_module.read_full(path, hdu, effective_mmap)
-                data = to_device(data, device)
-            else:
-                # CPU logical scale is applied inside read_full; do not detour
-                # through read_full_raw_with_scale (extra host ops vs fitsio).
-                if logger.isEnabledFor(10):
-                    logger.debug("read: thin_cpu_logical")
-                if cache_capacity <= 0:
-                    data = cpp_module.read_full_nocache(path, hdu, effective_mmap)
-                else:
-                    data = cpp_module.read_full(path, hdu, effective_mmap)
-        elif raw_scale:
-            if logger.isEnabledFor(10):
-                logger.debug("read: raw_scale")
-            if not effective_mmap:
-                data = cpp_module.read_full_unmapped_raw(path, hdu)
-            else:
-                data = cpp_module.read_full_raw(path, hdu, effective_mmap)
-        else:
-            if logger.isEnabledFor(10):
-                logger.debug("read: unscaled")
-            if cache_capacity <= 0:
-                data = cpp_module.read_full_nocache(path, hdu, effective_mmap)
-            else:
-                data = cpp_module.read_full(path, hdu, effective_mmap)
-
-        if fp16:
-            data = data.to(torch.float16)
-        elif bf16:
-            data = data.to(torch.bfloat16)
-
-        if str(device) != "cpu" and data.device.type == "cpu":
-            data = to_device(data, device)
-
-        return cast(Tensor, data)
-    except ValueError:
-        raise
-    except (RuntimeError, OSError, MemoryError) as exc:
+        data = cast(Tensor, cpp_module.read_full(path, hdu, raw=raw_scale))
+    except read_exc_types as exc:
         if force_image:
             raise
-        if logger.isEnabledFor(10):
-            logger.debug(
-                "read: generic image fast-path fallback for %r hdu=%s: %s",
-                path,
-                hdu,
-                exc,
-                exc_info=True,
-            )
+        logger.debug(
+            "read: no plain image in %r hdu=%s: %s", path, hdu, exc, exc_info=True
+        )
         return None
+    if fp16:
+        data = data.to(torch.float16)
+    elif bf16:
+        data = data.to(torch.bfloat16)
+    with cache_lock:
+        cache_stats["total_requests"] += 1
+        cache_stats["misses"] += 1
+    return data

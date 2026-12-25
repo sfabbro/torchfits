@@ -159,10 +159,8 @@ They belong to binary tables: an ASCII table's field is decimal text, and any
 Some writers use the codes `S`, `U`, `V` and `W`, which are not in the FITS
 standard: `S` reads as `int8`, `U` and `V` as `uint16` and `uint32`, and
 variable-length `W` cells as `uint64`. A fixed-width `W` column is refused.
-CFITSIO writes none of these codes: `append_rows`, `insert_rows` and
-`update_rows` with `mmap=False` raise on a table with a `U` or `V` column,
-while `update_rows` with `mmap=True` or `"auto"` writes the values a read
-returns.
+`append_rows`, `insert_rows` and `update_rows` write the values that a read
+returns to `S`, `U` and `V` columns.
 
 **Complex columns.** Arrow has no complex type: a `C` or `M` column makes
 `table.read` and the other Arrow readers (`scan`, `reader`, `schema`,
@@ -1481,11 +1479,10 @@ column's original `TTYPE` card (or its absence) while it stays at position
 `i`; when `insert_column` moves it, it is written with `TTYPE = 'COL<i>'` (its
 old name) so reads keep returning the same name.
 
-A mutation opens the file read-write. A table read running on another thread
-at that moment holds the file open read-only; the mutation waits for it (up
-to about ten seconds) instead of failing. A reader you keep open yourself
-(`torchfits.open_table_reader(...)`) is not released by waiting: close it
-before mutating the file, or the mutation raises `RuntimeError`.
+A mutation does not wait for readers, and a reader that is open meanwhile
+(`torchfits.open_table_reader(...)`) sees the change at its next read. A read
+that runs on another thread at the same moment can return rows from before and
+from after a change that is made in place. Use a lock of your own if that matters.
 
 `append_rows`, `insert_rows`, `update_rows`, `delete_rows`, `rename_columns`
 and `drop_columns` edit the file in place, which a file compressed as a whole

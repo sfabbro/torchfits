@@ -1,4 +1,4 @@
-"""Image metadata and mmap policy helpers for FITS image reads."""
+"""Image metadata helpers for FITS image reads."""
 
 from __future__ import annotations
 
@@ -213,22 +213,3 @@ def get_image_meta_from_handle(
 
     _sig_set(image_meta_cache, sig, meta, 256, before)
     return meta
-
-
-def resolve_image_mmap(
-    path: str, hdu: int, mmap: bool | str, cache_capacity: int
-) -> bool:
-    """Resolve the image ``mmap`` argument: ``"auto"`` reads without mmap.
-
-    A plain read of an uncompressed image (pread into the tensor, converted
-    in place) is as fast as mapping the file or faster: measured on Linux
-    (CANFAR) at every size and on macOS below 1 MB, where a map, its page
-    faults and its unmap cost 5-15 us a file. Compressed images never map.
-    ``path``, ``hdu`` and ``cache_capacity`` are unused.
-    """
-    _ = path, hdu, cache_capacity
-    if isinstance(mmap, bool):
-        return mmap
-    if isinstance(mmap, str) and mmap.strip().lower() == "auto":
-        return False
-    raise ValueError("mmap must be bool or 'auto'")

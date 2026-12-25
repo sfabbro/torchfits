@@ -130,8 +130,8 @@ inline std::string clobber_write_name(const std::string& path, bool overwrite) {
     if (overwrite) return "!" + path.substr(name_at);
     if (path.find('!') < name_at) {
         throw std::invalid_argument(
-            "Write path '" + path + "' starts with '!': CFITSIO clobber syntax "
-            "replaces an existing file; pass overwrite=True instead.");
+            "Write path '" + path + "' starts with '!', which asks CFITSIO to clobber an "
+            "existing file; pass overwrite=True instead.");
     }
     return path;
 }

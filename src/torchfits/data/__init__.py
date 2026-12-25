@@ -1530,9 +1530,10 @@ CutoutSpec = tuple[str, int, int, int, int, int]
 class FitsCutoutDataset(Dataset[Any]):
     """Map-style dataset for fixed cutouts from one or more FITS images.
 
-    Each ``__getitem__`` calls ``read_subset`` for one window. NOTE:
-    same-path cutouts re-open the file each row; use ``open_subset_reader``
-    when one mosaic dominates.
+    An item is one window, as :func:`torchfits.read_subset` returns it. A
+    ``DataLoader`` asks for a whole batch at once, and then all windows of one
+    size in one image are read in one call, as with
+    :func:`torchfits.read_cutouts`.
 
     A window that selects no pixels -- ``size <= 0`` in the 5-tuple form, or
     ``x2 <= x1`` / ``y2 <= y1`` in the 6-tuple form -- is rejected here rather
@@ -1596,22 +1597,54 @@ class FitsCutoutDataset(Dataset[Any]):
     def __len__(self) -> int:
         return len(self.cutouts)
 
-    def __getitem__(self, idx: int) -> torch.Tensor:
+    def __getitem__(self, idx: int) -> Any:
         share_cpus_in_worker()
         from torchfits import read_subset
 
-        path, hdu, x1, y1, x2, y2 = self.cutouts[idx]
-        path = self.files[self._file_index[path]]
+        path, *box = self._window(idx)
         # HTTP(S) uncompressed 2D uses Range cutouts; compressed/vos fall back
         # inside read_subset. Do not force full prefetch here.
-        image = read_subset(path, hdu, x1, y1, x2, y2)
+        return self._item(read_subset(path, *box))
+
+    def __getitems__(self, indices: Sequence[int]) -> list[Any]:
+        """``[self[i] for i in indices]``, for ``DataLoader``'s batched fetch."""
+        if type(self).__getitem__ is not FitsCutoutDataset.__getitem__:
+            return [self[i] for i in indices]
+        share_cpus_in_worker()
+        from torchfits import read_cutouts
+
+        same: dict[Any, list[int]] = {}
+        windows = [self._window(i) for i in indices]
+        for place, (path, hdu, x1, y1, x2, y2) in enumerate(windows):
+            same.setdefault((path, hdu, y2 - y1, x2 - x1), []).append(place)
+        images: list[Any] = [None] * len(windows)
+        for (path, hdu, *size), places in same.items():
+            if len(places) == 1:
+                continue
+            corners = [windows[place][2:4] for place in places]
+            try:
+                cutouts = read_cutouts(path, hdu, corners, size, device=self.device)
+            except ValueError:
+                # One of them reaches over an edge, where its item is smaller.
+                continue
+            for place, cutout in zip(places, cutouts.unbind()):
+                images[place] = cutout
+        return [
+            self[i] if image is None else self._item(image)
+            for i, image in zip(indices, images)
+        ]
+
+    def _window(self, idx: int) -> tuple[Any, Any, int, int, int, int]:
+        path, hdu, x1, y1, x2, y2 = self.cutouts[idx]
+        path = self.files[self._file_index[path]]
+        return path, hdu, int(x1), int(y1), int(x2), int(y2)
+
+    def _item(self, image: torch.Tensor) -> Any:
         if str(self.device) != "cpu":
             image = to_device(image, self.device)
         if self.add_channel_dim and image.ndim == 2:
             image = image.unsqueeze(0)
-        if self.transform is not None:
-            image = self.transform(image)
-        return image
+        return image if self.transform is None else self.transform(image)
 
     def __repr__(self) -> str:
         return f"FitsCutoutDataset(n={len(self.cutouts)}, device={self.device!r})"

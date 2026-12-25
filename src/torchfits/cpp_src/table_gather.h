@@ -1,7 +1,6 @@
 #pragma once
-// Row-to-column gathers shared by the TableReader paths that copy fixed-width
-// cells out of whole big-endian rows (tiled pread, fits_read_tblbytes chunks,
-// mmap), and the allocation of their output columns.
+// Cells of fixed width, gathered out of whole big-endian rows into columns, and
+// the allocation of these columns.
 
 #include <cstddef>
 #include <cstdint>
@@ -27,8 +26,9 @@ namespace table_gather {
 struct ColumnGather {
     enum class Kind {
         Logical,  // 'T'/'F' (or '1'/'0') bytes -> bool
+        Bits,     // one byte 0 or 1 per bit, the highest bit of a byte first
         Bytes,    // raw bytes: B, S, A
-        Swap2,    // big-endian 2/4/8-byte elements
+        Swap2,    // big-endian 2/4/8-byte elements; a complex one is two
         Swap4,
         Swap8,
     };
@@ -36,27 +36,34 @@ struct ColumnGather {
     size_t offset = 0;      // column offset within a row
     size_t row_stride = 0;  // bytes per row of the source
     size_t repeat = 0;      // elements per cell
-    size_t cell_bytes = 0;  // bytes per cell (source and destination)
+    size_t cell_bytes = 0;  // bytes per cell of the source
+    size_t out_bytes = 0;   // bytes per cell of the destination
 };
 
 inline ColumnGather plan_column_gather(const ColumnInfo& col, long row_width_bytes) {
     // int->size_t: width/repeat come from TFORM cards and must be positive;
     // a negative would wrap huge and drive wild copy lengths below.
+    const std::string context = "Invalid table geometry for column " + col.name;
     if (col.width <= 0 || col.repeat <= 0 || row_width_bytes <= 0) {
-        throw std::runtime_error("extract_column_data: invalid column geometry");
+        throw std::runtime_error(context);
     }
     ColumnGather g;
-    const size_t col_width = static_cast<size_t>(col.width);  // bytes per element
-    g.cell_bytes = internal::checked_nonnegative_cast<size_t>(
-        col.storage_bytes, "extract_column_data: invalid column storage");
+    size_t col_width = static_cast<size_t>(col.width);  // bytes per element
+    g.cell_bytes = internal::checked_nonnegative_cast<size_t>(col.storage_bytes, context);
     g.row_stride = static_cast<size_t>(row_width_bytes);
-    g.offset = internal::checked_nonnegative_cast<size_t>(
-        col.byte_offset, "extract_column_data: invalid column offset");
+    g.offset = internal::checked_nonnegative_cast<size_t>(col.byte_offset, context);
     g.repeat = static_cast<size_t>(col.repeat);
     if (g.offset > g.row_stride || g.cell_bytes > g.row_stride - g.offset) {
-        throw std::runtime_error("extract_column_data: column exceeds the row");
+        throw std::runtime_error(context + ": it exceeds the row");
     }
-    if (col.type == FITSColumnType::LOGICAL) {
+    g.out_bytes = col.type == FITSColumnType::BIT ? g.repeat : g.cell_bytes;
+    if (col.type == FITSColumnType::COMPLEX_FLOAT || col.type == FITSColumnType::COMPLEX_DOUBLE) {
+        col_width /= 2;
+        g.repeat *= 2;
+    }
+    if (col.type == FITSColumnType::BIT) {
+        g.kind = ColumnGather::Kind::Bits;
+    } else if (col.type == FITSColumnType::LOGICAL) {
         g.kind = ColumnGather::Kind::Logical;
     } else if (col.type == FITSColumnType::STRING || col.type == FITSColumnType::BYTE) {
         // TFORM S cells are already two's-complement int8: copied as is.
@@ -71,8 +78,7 @@ inline ColumnGather plan_column_gather(const ColumnInfo& col, long row_width_byt
     } else if (col_width == 8 && g.cell_bytes == 8 * g.repeat) {
         g.kind = ColumnGather::Kind::Swap8;
     } else {
-        // Not reached for the types the buffered path takes; copy verbatim.
-        g.kind = ColumnGather::Kind::Bytes;
+        throw std::runtime_error(context);
     }
     return g;
 }
@@ -185,6 +191,15 @@ inline void run_column_gather(const ColumnGather& g, const uint8_t* rows, long b
             }
             return;
         }
+        case ColumnGather::Kind::Bits:
+            for (long i = begin; i < end; ++i) {
+                const uint8_t* cell = src + static_cast<size_t>(i) * g.row_stride;
+                uint8_t* out = dest + static_cast<size_t>(i) * g.repeat;
+                for (size_t j = 0; j < g.repeat; ++j) {
+                    out[j] = (cell[j / 8] >> (7 - j % 8)) & 1;
+                }
+            }
+            return;
         case ColumnGather::Kind::Bytes:
             // cell_bytes, not repeat: a big-endian host copies wider cells
             // verbatim through this branch too.

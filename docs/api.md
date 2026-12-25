@@ -15,6 +15,7 @@ For step-by-step code tutorials, see [Python Workflows](python-workflows.md) and
 | Read N-D array as tensor | `read_tensor(path, hdu=0, device="cpu", mmap=True)` | [Core I/O](api-core-io.md#read_tensor) |
 | Read image or table (auto-detect) | `read(path, hdu=None, return_header=False)` | [Core I/O](api-core-io.md#read) |
 | Rectangular cutout | `read_subset(path, hdu, x1, y1, x2, y2)` | [Core I/O](api-core-io.md#read_subset) |
+| Many cutouts of one size | `read_cutouts(path, hdu, corners, size)` | [Core I/O](api-core-io.md#read_cutouts) |
 | Repeated cutouts from one file | `open_subset_reader(path, hdu=0)` | [Core I/O](api-core-io.md#open_subset_reader) |
 | Repeated table column reads | `open_table_reader(path, hdu=1)` | [Core I/O](api-core-io.md#open_table_reader) |
 | Multiple HDUs at once | `read_hdus(path, hdus=[0, 1, 2])` | [Core I/O](api-core-io.md#read_hdus) |
@@ -109,12 +110,12 @@ and [Transforms](api-transforms.md). Runnable scripts are indexed in
 | Page | What it covers |
 |---|---|
 | [CLI](cli.md) | `torchfits` command-line tools, exit codes, MEF defaults |
-| [Core I/O](api-core-io.md) | `read`, `read_tensor`, `read_subset`, `read_hdus`, `write_tensor`, `write`, `open`, headers, HDU mutation, checksums, batch reads, cache |
+| [Core I/O](api-core-io.md) | `read`, `read_tensor`, `read_subset`, `read_cutouts`, `read_hdus`, `write_tensor`, `write`, `open`, headers, HDU mutation, checksums, batch reads, cache |
 | [Tables](api-tables.md) | FITS tables as dataframes: `table.read` / `read_torch` / `read_polars`, mutations, interop |
 | [Data](api-data.md) | `FitsTensorDataset`, `FitsTensorIterableDataset`, `FitsCubeDataset`, `FitsSpectrumDataset`, table/cutout datasets, `make_loader`, remote prefetch |
 | [Remote sources and caching](api-remote.md) | HTTP(S), VOSpace, S3/GCS/Azure and shared-filesystem sources, `stage()`, cache tiers, budget, offline mode, integrity, credentials |
 | [Transforms](api-transforms.md) | Transform classes (callable protocol, not `nn.Module`) with verified math, parameters, invertibility, and when-to-use guidance |
-| [Architecture](architecture.md) | C++/Python layering, I/O paths, caching, threading, CFITSIO mapping, environment variables |
+| [Architecture](architecture.md) | C++/Python layering, I/O paths, caching, threading, environment variables |
 
 ---
 
@@ -141,7 +142,7 @@ The compiled reader is not a public module. Use `read`, `table`, and `open`.
 The root `torchfits.__all__` (public surface; see `__all__`):
 
 - **Image / table I/O:** `read`, `write`, `open`, `read_tensor`, `read_subset`,
-  `read_hdus`, `read_batch`, `read_batch_info`, `open_subset_reader`,
+  `read_cutouts`, `read_hdus`, `read_batch`, `read_batch_info`, `open_subset_reader`,
   `open_table_reader`, `write_tensor`, `write_subset`
 - **Skinny metadata:** `read_header`, `read_colnames`, `read_extname`,
   `read_hdu_type`, `read_keys`, `read_nrows`, `read_num_hdus`, `read_shape`,
@@ -190,6 +191,7 @@ against the live annotations, so it cannot drift.
 | `torchfits.read()` | `Any`: a `torch.Tensor` for an image HDU, a `dict[str, Tensor]` of columns for a table, `RandomGroups` for random groups; a `(data, Header)` pair with `return_header=True` |
 | `torchfits.read_tensor()` | `Tensor`, or `tuple[Tensor, Header]` with `return_header=True` |
 | `torchfits.read_subset()` | `Tensor` |
+| `torchfits.read_cutouts()` | `Tensor` |
 | `torchfits.read_hdus()` | `list[Any]`: a `list[Tensor]` of the requested image HDUs, or `(list[Tensor], list[Header])` with `return_header=True` |
 | `torchfits.read_batch()` | `list[Tensor]` |
 | `torchfits.read_batch_info()` | `Any`: a `dict` with `num_files` and `existing_files` |
@@ -340,10 +342,6 @@ against the live annotations, so it cannot drift.
 
 ## Limitations
 
-- Variable-length (VLA) and scaled table columns are updated through
-  buffered I/O: `table.update_rows()` handles them with its default
-  `mmap="auto"` or `mmap=False`, and refuses them with `mmap=True`. A read
-  with `mmap=True` falls back to buffered I/O for a VLA column.
 - Non-CPU tensors, image data and table columns alike, are copied to the
   host before they are written.
 - `write(..., compress=)` tile-compresses image HDUs only: a table (a

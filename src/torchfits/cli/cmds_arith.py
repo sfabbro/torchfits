@@ -413,7 +413,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         "arith",
         help="image ±×÷ by a scalar or second image",
         description=(
-            "CFITSIO-style imarith: image±×÷scalar or image±×÷image. "
+            "image±×÷scalar or image±×÷image. "
             "-j = PyTorch intra-op threads; -J = parallel file workers for multi-A. "
             "Same-shape multi-HDU inputs are stacked for ATen ops."
         ),

@@ -163,48 +163,6 @@ def test_existing_column_name_is_column_exists_error(tmp_path, op):
     assert torchfits.table.schema(path, hdu=1).names == ["A", "B"]
 
 
-def test_update_rows_mmap_auto_reraises_non_decode_error(tmp_path, monkeypatch):
-    """mmap='auto' must re-raise IO / non-decode errors, not silently fall back."""
-    path = str(tmp_path / "t.fits")
-    _write_table(path)
-
-    import torchfits._C as cpp
-
-    def boom(*args, **kwargs):
-        raise OSError("No space left on device (simulated)")
-
-    monkeypatch.setattr(cpp, "update_fits_table_rows_mmap", boom)
-    with pytest.raises(OSError):
-        torchfits.table.update_rows(
-            path,
-            {"A": np.array([9, 9], dtype=np.int32)},
-            row_slice=slice(0, 2),
-            mmap="auto",
-        )
-
-
-def test_update_rows_mmap_auto_still_falls_back_on_decode_error(tmp_path, monkeypatch):
-    """mmap='auto' still falls back to the non-mmap writer when the mmap writer
-    rejects a column layout (the C++ decode/feature error)."""
-    path = str(tmp_path / "t.fits")
-    _write_table(path)
-
-    import torchfits._C as cpp
-
-    def unsupported(*args, **kwargs):
-        raise RuntimeError("Scaled columns not supported for mmap updates")
-
-    monkeypatch.setattr(cpp, "update_fits_table_rows_mmap", unsupported)
-    # Should NOT raise: falls back to the non-mmap writer.
-    torchfits.table.update_rows(
-        path,
-        {"A": np.array([9, 9], dtype=np.int32)},
-        row_slice=slice(0, 2),
-        mmap="auto",
-    )
-    assert torchfits.table.read_torch(path, columns=["A"])["A"].tolist() == [9, 9, 3]
-
-
 def _corrupt_naxis2(monkeypatch):
     """Make read_header report a non-integer NAXIS2 for whatever HDU it reads."""
     import torchfits._C as cpp

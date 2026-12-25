@@ -60,5 +60,5 @@ def test_a_table_writer_and_an_edit_take_such_a_path(tmp_path, name):
 
 
 def test_a_trailing_template_section_is_still_refused(tmp_path):
-    with pytest.raises(ValueError, match="extended-syntax"):
+    with pytest.raises(ValueError, match="which writes do not support"):
         torchfits.write(str(tmp_path / "c.fits(t.fits)"), torch.ones(2))

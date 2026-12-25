@@ -30,8 +30,6 @@ void delete_rows(const char* filename, int hdu_num, long start_row, long num_row
 bool update_rows(const char* filename, int hdu_num, nb::dict tensor_dict,
                  long start_row, long num_rows, bool widen_in_place = true,
                  const std::vector<std::string>& stored_columns = {});
-void update_rows_mmap(const char* filename, int hdu_num, nb::dict tensor_dict,
-                      long start_row, long num_rows);
 // The mutation writers below run their file IO without the GIL: append/insert/
 // update convert the payload with the GIL held (callers must hold it) and
 // release it around the CFITSIO calls; rename/drop take plain strings and must

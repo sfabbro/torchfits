@@ -78,9 +78,7 @@ struct ReaderCacheKeyHash {
 // (mirrors fitsio's persistent-handle behavior).
 //
 // Every cache registers in a process-wide registry so writers can evict the
-// file's readers from ALL threads: a cached reader holds a CFITSIO handle
-// open READONLY, and CFITSIO refuses to reopen a file READWRITE in the same
-// process while such a handle is registered (status 104 in fits_already_open).
+// file's readers from ALL threads: they know a table that is about to change.
 // Cache entries are only ever inserted/removed by their owning thread, but
 // evict() from another thread may destroy an idle cached reader, so map_/lru_
 // are mutex-guarded.
@@ -219,25 +217,6 @@ std::mutex ThreadLocalReaderCache::g_registry_mu;
 std::vector<ThreadLocalReaderCache*> ThreadLocalReaderCache::g_registry;
 
 static thread_local ThreadLocalReaderCache g_reader_cache;
-
-nb::dict tensor_map_to_python(
-    const std::vector<std::pair<std::string, native::Tensor>>& result_map
-) {
-    // Must be called with the GIL held: wraps each C++ tensor as a Python
-    // object. The heavy read work itself happens GIL-free in the callers.
-    // Input order (file/request column order) is preserved in the dict.
-    // A repeated TTYPE keeps the first column: name lookup and row updates
-    // use that same first match, so a full read must not surface the later one.
-    nb::dict result_dict;
-    std::unordered_set<std::string> seen;
-    for (auto& [key, tensor] : result_map) {
-        if (!seen.insert(key).second) {
-            continue;
-        }
-        result_dict[key.c_str()] = tensor_to_python(tensor);
-    }
-    return result_dict;
-}
 
 const char* tensor_dtype_name(native::ScalarType dtype) {
     switch (dtype) {
@@ -415,139 +394,28 @@ nb::dict raw_fixed_column_to_python(const native::Tensor& tensor) {
     return result;
 }
 
-nb::dict raw_vla_column_to_python(
-    const torchfits::TableReader::ColumnData& col_data
-) {
-    if (col_data.fixed_data.defined() && col_data.vla_offsets.defined()) {
-        const char* dtype_name = tensor_dtype_name(col_data.fixed_data.scalar_type());
-        if (dtype_name == nullptr) {
-            throw std::runtime_error("unsupported dtype in raw VLA table transport");
-        }
-        nb::dict result;
-        result["kind"] = "vla";
-        result["dtype"] = dtype_name;
-        nb::list shape;
-        shape.append(static_cast<int64_t>(col_data.vla_offsets.size(0) - 1));
-        result["shape"] = shape;
-        result["data"] = tensor_buffer_to_python(col_data.fixed_data);
-        result["offsets"] = tensor_buffer_to_python(col_data.vla_offsets);
-        return result;
-    }
-
-    // Compatibility fallback for any reader mode that still produces one
-    // tensor per VLA row. Normalize it here to the same flat values+offsets
-    // representation instead of leaking a list of tensor wrappers to Python.
-    if (col_data.vla_data.empty()) {
-        throw std::runtime_error("VLA table column has neither flat buffers nor row data");
-    }
-    const auto dtype = col_data.vla_data.front().scalar_type();
-    const char* dtype_name = tensor_dtype_name(dtype);
-    if (dtype_name == nullptr) {
-        throw std::runtime_error("unsupported dtype in raw VLA table transport");
-    }
-    size_t total_values = 0;
-    for (const auto& row : col_data.vla_data) {
-        if (row.scalar_type() != dtype) {
-            throw std::runtime_error("inconsistent dtypes in raw VLA table column");
-        }
-        total_values += static_cast<size_t>(row.numel());
-    }
-    const size_t value_bytes = total_values *
-                               static_cast<size_t>(col_data.vla_data.front().element_size());
-    if (value_bytes > static_cast<size_t>(std::numeric_limits<Py_ssize_t>::max())) {
-        throw std::runtime_error("VLA table values exceed Python addressable size");
-    }
-
-    PyObject* values_owner = PyByteArray_FromStringAndSize(
-        nullptr, static_cast<Py_ssize_t>(value_bytes));
-    if (!values_owner) {
-        throw nb::python_error();
-    }
-    std::vector<int64_t> offsets;
-    offsets.reserve(col_data.vla_data.size() + 1);
-    offsets.push_back(0);
-    size_t cursor = 0;
-    for (const auto& row : col_data.vla_data) {
-        const size_t row_bytes = static_cast<size_t>(row.numel()) *
-                                 static_cast<size_t>(row.element_size());
-        if (row_bytes != 0) {
-            std::memcpy(
-                static_cast<char*>(PyByteArray_AsString(values_owner)) + cursor,
-                row.const_data_ptr(),
-                row_bytes);
-        }
-        cursor += row_bytes;
-        offsets.push_back(static_cast<int64_t>(cursor / row.element_size()));
-    }
-
-    const size_t offset_bytes = offsets.size() * sizeof(int64_t);
-    if (offset_bytes > static_cast<size_t>(std::numeric_limits<Py_ssize_t>::max())) {
-        Py_DECREF(values_owner);
-        throw std::runtime_error("VLA table offsets exceed Python addressable size");
-    }
-    PyObject* offsets_owner = PyByteArray_FromStringAndSize(
-        reinterpret_cast<const char*>(offsets.data()),
-        static_cast<Py_ssize_t>(offset_bytes));
-    if (!offsets_owner) {
-        Py_DECREF(values_owner);
-        throw nb::python_error();
-    }
-    PyObject* values_view = PyMemoryView_FromObject(values_owner);
-    Py_DECREF(values_owner);
-    if (!values_view) {
-        Py_DECREF(offsets_owner);
-        throw nb::python_error();
-    }
-    // Both branches of this function must return a memoryview: the Python
-    // conversion layer unwraps offsets with np.frombuffer and rejects bytes.
-    PyObject* offsets_view = PyMemoryView_FromObject(offsets_owner);
-    Py_DECREF(offsets_owner);
-    if (!offsets_view) {
-        Py_DECREF(values_view);
-        throw nb::python_error();
-    }
-
-    nb::dict result;
+nb::dict raw_vla_column_to_python(const torchfits::TableReader::ColumnData& column) {
+    nb::dict result = raw_fixed_column_to_python(column.values);
     result["kind"] = "vla";
-    result["dtype"] = dtype_name;
     nb::list shape;
-    shape.append(static_cast<int64_t>(col_data.vla_data.size()));
+    shape.append(static_cast<int64_t>(column.offsets.size(0) - 1));
     result["shape"] = shape;
-    result["data"] = nb::steal(values_view);
-    result["offsets"] = nb::steal(offsets_view);
+    result["offsets"] = tensor_buffer_to_python(column.offsets);
     return result;
 }
 
-nb::dict table_result_to_raw_python(
-    const std::vector<std::pair<std::string, torchfits::TableReader::ColumnData>>& result_map
-) {
-    nb::dict result;
-    // A repeated TTYPE keeps the first column, matching tensor_map_to_python
-    // and table_result_to_python: name lookup and row updates both resolve a
-    // repeated TTYPE to the first card, so a read must agree with them.
-    std::unordered_set<std::string> seen;
-    for (const auto& [key, column] : result_map) {
-        if (!seen.insert(key).second) {
-            continue;
-        }
-        result[key.c_str()] = column.is_vla
-            ? raw_vla_column_to_python(column)
-            : raw_fixed_column_to_python(column.fixed_data);
-    }
-    return result;
-}
+using TableColumns =
+    std::vector<std::pair<std::string, torchfits::TableReader::ColumnData>>;
 
-nb::dict tensor_map_to_raw_python(
-    const std::vector<std::pair<std::string, native::Tensor>>& result_map
-) {
+// A repeated TTYPE keeps its first column in both forms of a result, because
+// that is the one that the name means everywhere else.
+nb::dict table_result_to_raw_python(const TableColumns& columns) {
     nb::dict result;
-    // First TTYPE wins here too; see table_result_to_raw_python.
-    std::unordered_set<std::string> seen;
-    for (const auto& [key, tensor] : result_map) {
-        if (!seen.insert(key).second) {
-            continue;
+    for (const auto& [name, column] : columns) {
+        if (!result.contains(name.c_str())) {
+            result[name.c_str()] = column.is_vla() ? raw_vla_column_to_python(column)
+                                                   : raw_fixed_column_to_python(column.values);
         }
-        result[key.c_str()] = raw_fixed_column_to_python(tensor);
     }
     return result;
 }
@@ -583,58 +451,24 @@ nb::list vla_rows_to_python(const native::Tensor& values, const native::Tensor& 
     return nb::steal<nb::list>(rows);
 }
 
-nb::dict table_result_to_python(
-    const std::vector<std::pair<std::string, torchfits::TableReader::ColumnData>>& result_map,
-    bool as_numpy
-) {
-    nb::dict result_dict;
-    std::unordered_set<std::string> seen;
-    for (auto& [key, col_data] : result_map) {
-        if (!seen.insert(key).second) {
+nb::dict table_result_to_python(const TableColumns& columns, bool as_numpy) {
+    nb::dict result;
+    for (const auto& [name, column] : columns) {
+        if (result.contains(name.c_str())) {
             continue;
         }
-        if (col_data.is_vla) {
-            if (col_data.vla_offsets.defined() && col_data.fixed_data.defined()) {
-                if (as_numpy) {
-                    result_dict[key.c_str()] = nb::make_tuple(
-                        tensor_to_numpy_object(col_data.fixed_data),
-                        tensor_to_numpy_object(col_data.vla_offsets)
-                    );
-                    continue;
-                }
-                // One flat buffer → list of row views: the values cross to
-                // torch once and torch splits them (one storage shared by
-                // every row view, no per-row DLPack export).
-                result_dict[key.c_str()] = vla_rows_to_python(
-                    col_data.fixed_data, col_data.vla_offsets);
-                continue;
-            }
-            nb::list vla_list;
-            for (const auto& tensor : col_data.vla_data) {
-                vla_list.append(as_numpy ? tensor_to_numpy_object(tensor) : tensor_to_python(tensor));
-            }
-            result_dict[key.c_str()] = vla_list;
+        nb::object value;
+        if (!column.is_vla()) {
+            value = as_numpy ? tensor_to_numpy_object(column.values) : tensor_to_python(column.values);
+        } else if (as_numpy) {
+            value = nb::make_tuple(tensor_to_numpy_object(column.values),
+                                   tensor_to_numpy_object(column.offsets));
         } else {
-            result_dict[key.c_str()] = as_numpy ? tensor_to_numpy_object(col_data.fixed_data)
-                                                : tensor_to_python(col_data.fixed_data);
+            value = vla_rows_to_python(column.values, column.offsets);
         }
+        result[name.c_str()] = value;
     }
-    return result_dict;
-}
-
-using TableColumns =
-    std::vector<std::pair<std::string, torchfits::TableReader::ColumnData>>;
-
-// Name stamped on the open_fits_mmap_reader capsule; any other capsule must be
-// refused before its pointer is cast to TableReader*.
-constexpr const char* kTableReaderCapsuleName = "torchfits.TableReader";
-
-torchfits::TableReader* table_reader_from_capsule(const nb::capsule& cap) {
-    if (!PyCapsule_IsValid(cap.ptr(), kTableReaderCapsuleName)) {
-        throw nb::type_error(
-            "reader must be a capsule returned by open_fits_mmap_reader");
-    }
-    return static_cast<torchfits::TableReader*>(cap.data());
+    return result;
 }
 
 // Parse the (column, op, literal) triples of a native filtered read. Literal
@@ -733,32 +567,36 @@ std::vector<torchfits::TableFilter> parse_table_filters(const nb::list& filters_
     return filters;
 }
 
-// Shared by both filtered bindings: one windowed native predicate scan +
-// gather on a cached reader (the GIL must already be released). A windowed
-// scan calls this once per window, so reusing the open reader keeps it from
-// re-opening the file and re-parsing the header per chunk.
-std::vector<std::pair<std::string, native::Tensor>> read_filtered_columns(
-    const std::string& filename, int hdu_num,
-    const std::vector<std::string>& column_names,
-    const std::vector<torchfits::TableFilter>& filters,
-    long start_row, long num_rows) {
+// One read with the reader that this thread keeps for the file, so a scan does
+// not open the file and parse its header for each window.
+TableColumns read_by_path(const std::string& filename, int hdu_num,
+                          const std::function<TableColumns(torchfits::TableReader&)>& read) {
+    nb::gil_scoped_release release;
     ReaderCacheKey key{canonical_reader_path(filename), hdu_num};
     AcquiredReader handle = g_reader_cache.acquire(key);
     if (!handle.reader) {
         handle.reader = std::make_unique<torchfits::TableReader>(key.filename, hdu_num);
     }
-    std::vector<std::pair<std::string, native::Tensor>> result;
-    try {
-        result = handle.reader->read_columns_mmap_filtered(
-            column_names, filters, start_row, num_rows);
-    } catch (...) {
-        // An unsupported request (scaled column, compressed file) leaves the
-        // reader intact; keep it cached for the fallback read that follows.
-        g_reader_cache.release(key, std::move(handle));
-        throw;
-    }
+    TableColumns result = read(*handle.reader);
     g_reader_cache.release(key, std::move(handle));
     return result;
+}
+
+TableColumns read_columns_by_path(const std::string& filename, int hdu_num,
+                                  const std::vector<std::string>& column_names,
+                                  long start_row, long num_rows, bool mmap) {
+    return read_by_path(filename, hdu_num, [&](torchfits::TableReader& reader) {
+        return reader.read_columns(column_names, start_row, num_rows, mmap);
+    });
+}
+
+TableColumns read_filtered_by_path(const std::string& filename, int hdu_num,
+                                   const std::vector<std::string>& column_names,
+                                   const std::vector<torchfits::TableFilter>& filters,
+                                   long start_row, long num_rows) {
+    return read_by_path(filename, hdu_num, [&](torchfits::TableReader& reader) {
+        return reader.read_columns_mmap_filtered(column_names, filters, start_row, num_rows);
+    });
 }
 
 } // anonymous namespace
@@ -807,22 +645,35 @@ torchfits::TableReader::FileIdentityCheck same_file_as(const torchfits::FITSFile
     return [file](const struct stat& st) { return file->names_open_file(st); };
 }
 
-// One read through a TableReader on a Python FITSFile's handle, under the
-// handle's I/O lock and replaced-file check (with_locked_fptr_from_python_object).
-template <class F>
-void with_handle_table_reader(nb::object file_obj, int hdu_num, F&& fn) {
+// One read on a Python FITSFile's handle, under the handle's I/O lock and
+// replaced-file check (with_locked_fptr_from_python_object). Two threads that
+// read different HDUs through one handle would otherwise move it under each
+// other.
+TableColumns read_from_handle(nb::object file_obj, int hdu_num,
+                              const std::vector<std::string>& column_names,
+                              long start_row, long num_rows, bool mmap) {
     const torchfits::FITSFile* file = &nb::cast<torchfits::FITSFile&>(file_obj);
+    TableColumns result;
     torchfits::with_locked_fptr_from_python_object(file_obj, [&](fitsfile* fptr) {
         torchfits::TableReader reader(fptr, hdu_num, same_file_as(file));
-        fn(reader);
+        result = reader.read_columns(column_names, start_row, num_rows, mmap);
     });
+    return result;
+}
+
+// One read of a reader that stays open.
+TableColumns read_open(torchfits::TableReader& reader,
+                       const std::vector<std::string>& column_names,
+                       long start_row, long num_rows, bool mmap) {
+    nb::gil_scoped_release release;
+    TableColumns result;
+    reader.run_io([&] { result = reader.read_columns(column_names, start_row, num_rows, mmap); });
+    return result;
 }
 
 }  // namespace
 
 void bind_table(nb::module_& m) {
-    nb::exception<torchfits::TableReaderUnsupported>(
-        m, "TableReaderUnsupportedError", PyExc_RuntimeError);
     // A cut table raises torchfits.TruncatedFITSError, as a cut image or
     // header does (_hdu_lookup.format_error). Every table reader (read,
     // scan, where=, rows=, ...) meets this check, so callers catch one type
@@ -892,46 +743,33 @@ void bind_table(nb::module_& m) {
             self->hold_fptr_owner(std::move(owner));
             self->set_io_guard(std::move(guard));
         }, nb::arg("file_obj"), nb::arg("hdu_num") = 1, nb::keep_alive<1, 2>())
-        .def_prop_ro("num_rows", &torchfits::TableReader::get_num_rows)
+        .def_prop_ro("num_rows", [](torchfits::TableReader& self) {
+            nb::gil_scoped_release release;
+            long rows = 0;
+            self.run_io([&] { rows = self.get_num_rows(); });
+            return rows;
+        })
         .def("read_rows", [](torchfits::TableReader& self,
                              const std::vector<std::string>& column_names,
-                             long start_row, long num_rows) -> nb::object {
-            TableColumns result_map;
-            {
-                nb::gil_scoped_release release;
-                self.run_io([&] {
-                    result_map = self.read_columns(column_names, start_row, num_rows, true);
-                });
-            }
-            return table_result_to_python(result_map, false);
+                             long start_row, long num_rows, bool mmap) -> nb::object {
+            return table_result_to_python(
+                read_open(self, column_names, start_row, num_rows, mmap), false);
         }, nb::arg("column_names") = std::vector<std::string>(),
-           nb::arg("start_row") = 1, nb::arg("num_rows") = -1)
+           nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false)
         .def("read_rows_numpy", [](torchfits::TableReader& self,
                                    const std::vector<std::string>& column_names,
-                                   long start_row, long num_rows) -> nb::object {
-            TableColumns result_map;
-            {
-                nb::gil_scoped_release release;
-                self.run_io([&] {
-                    result_map = self.read_columns(column_names, start_row, num_rows, true);
-                });
-            }
-            return table_result_to_python(result_map, true);
+                                   long start_row, long num_rows, bool mmap) -> nb::object {
+            return table_result_to_python(
+                read_open(self, column_names, start_row, num_rows, mmap), true);
         }, nb::arg("column_names") = std::vector<std::string>(),
-           nb::arg("start_row") = 1, nb::arg("num_rows") = -1)
+           nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false)
         .def("read_rows_raw", [](torchfits::TableReader& self,
                                  const std::vector<std::string>& column_names,
-                                 long start_row, long num_rows) -> nb::dict {
-            TableColumns result_map;
-            {
-                nb::gil_scoped_release release;
-                self.run_io([&] {
-                    result_map = self.read_columns(column_names, start_row, num_rows, true);
-                });
-            }
-            return table_result_to_raw_python(result_map);
+                                 long start_row, long num_rows, bool mmap) -> nb::dict {
+            return table_result_to_raw_python(
+                read_open(self, column_names, start_row, num_rows, mmap));
         }, nb::arg("column_names") = std::vector<std::string>(),
-           nb::arg("start_row") = 1, nb::arg("num_rows") = -1)
+           nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false)
         .def_prop_ro("num_cols", &torchfits::TableReader::get_num_cols);
 
     m.def("evict_cached_reader", &torchfits::evict_cached_reader, nb::arg("path"));
@@ -1057,16 +895,6 @@ void bind_table(nb::module_& m) {
        nb::arg("num_rows"), nb::arg("widen_in_place") = true, nb::arg("logical_nulls") = nb::none(),
        nb::arg("stored_columns") = std::vector<std::string>());
 
-    m.def("update_fits_table_rows_mmap", [](const std::string& filename, int hdu_num, nb::dict tensor_dict,
-                                            long start_row, long num_rows, nb::object logical_nulls) {
-        torchfits::invalidate_shared_meta(filename);
-        torchfits::evict_cached_reader(filename);
-        update_rows_mmap(filename.c_str(), hdu_num,
-                         torchfits::fold_logical_nulls(tensor_dict, logical_nulls), start_row,
-                         num_rows);
-    }, nb::arg("filename"), nb::arg("hdu_num"), nb::arg("tensor_dict"), nb::arg("start_row"),
-       nb::arg("num_rows"), nb::arg("logical_nulls") = nb::none());
-
     m.def("rename_fits_table_columns", [](const std::string& filename, int hdu_num, nb::dict mapping) {
         std::vector<std::pair<std::string, std::string>> renames;
         renames.reserve(mapping.size());
@@ -1103,116 +931,41 @@ void bind_table(nb::module_& m) {
         delete_rows(filename.c_str(), hdu_num, start_row, num_rows);
     });
 
-    m.def("read_fits_table", [](const std::string& filename, int hdu_num) -> nb::object {
-        nb::gil_scoped_release release;
-        torchfits::TableReader reader(filename, hdu_num);
-        auto result_map = reader.read_columns({}, 1, -1, true);
-        nb::gil_scoped_acquire acquire;
-        // table_result_to_python handles both flat (values+offsets) and
-        // per-row VLA layouts; reading vla_data here unconditionally
-        // returned [] for flat results.
-        return table_result_to_python(result_map, false);
-    });
-
-    // The *_from_handle readers drive the caller's shared FITSFile handle, so
-    // they run under its I/O lock (with_locked_fptr_from_python_object): two
-    // threads reading different HDUs through one handle would otherwise move
-    // its single CFITSIO cursor under each other.
     m.def("read_fits_table_from_handle", [](nb::object file_obj, int hdu_num) -> nb::object {
-        TableColumns result_map;
-        with_handle_table_reader(file_obj, hdu_num, [&](torchfits::TableReader& reader) {
-            result_map = reader.read_columns({}, 1, -1, true);
-        });
-        return table_result_to_python(result_map, false);
+        return table_result_to_python(read_from_handle(file_obj, hdu_num, {}, 1, -1, false), false);
     });
 
     m.def("read_fits_table_rows_from_handle", [](nb::object file_obj, int hdu_num,
                                                  const std::vector<std::string>& column_names,
-                                                 long start_row, long num_rows) -> nb::object {
-        TableColumns result_map;
-        with_handle_table_reader(file_obj, hdu_num, [&](torchfits::TableReader& reader) {
-            result_map = reader.read_columns(column_names, start_row, num_rows, true);
-        });
-        return table_result_to_python(result_map, false);
+                                                 long start_row, long num_rows, bool mmap) -> nb::object {
+        return table_result_to_python(
+            read_from_handle(file_obj, hdu_num, column_names, start_row, num_rows, mmap), false);
     }, nb::arg("file"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(),
-       nb::arg("start_row") = 1, nb::arg("num_rows") = -1);
+       nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false);
 
-    m.def("read_fits_table_rows_raw_from_handle", [](nb::object file_obj, int hdu_num,
-                                                     const std::vector<std::string>& column_names,
-                                                     long start_row, long num_rows) -> nb::dict {
-        TableColumns result_map;
-        with_handle_table_reader(file_obj, hdu_num, [&](torchfits::TableReader& reader) {
-            result_map = reader.read_columns(column_names, start_row, num_rows, true);
-        });
-        return table_result_to_raw_python(result_map);
+    m.def("read_fits_table_rows_numpy_from_handle", [](nb::object file_obj, int hdu_num,
+                                                       const std::vector<std::string>& column_names,
+                                                       long start_row, long num_rows, bool mmap) -> nb::object {
+        return table_result_to_python(
+            read_from_handle(file_obj, hdu_num, column_names, start_row, num_rows, mmap), true);
     }, nb::arg("file"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(),
-       nb::arg("start_row") = 1, nb::arg("num_rows") = -1);
+       nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false);
 
-    m.def("read_fits_table_raw", [](const std::string& filename, int hdu_num, const std::vector<std::string>& column_names, bool mmap) -> nb::dict {
-        nb::gil_scoped_release release;
-        ReaderCacheKey key{canonical_reader_path(filename), hdu_num};
-        AcquiredReader handle = g_reader_cache.acquire(key);
-        if (!handle.reader) {
-            handle.reader = std::make_unique<torchfits::TableReader>(key.filename, hdu_num);
-        }
-        if (mmap) {
-            auto result = handle.reader->read_columns_mmap(column_names);
-            nb::gil_scoped_acquire acquire;
-            nb::dict out = tensor_map_to_raw_python(result);
-            g_reader_cache.release(key, std::move(handle));
-            return out;
-        }
-        auto result = handle.reader->read_columns(column_names, 1, -1, true);
-        g_reader_cache.release(key, std::move(handle));
-        nb::gil_scoped_acquire acquire;
-        return table_result_to_raw_python(result);
+    m.def("read_fits_table", [](const std::string& filename, int hdu_num,
+                                const std::vector<std::string>& column_names,
+                                bool mmap) -> nb::object {
+        return table_result_to_python(
+            read_columns_by_path(filename, hdu_num, column_names, 1, -1, mmap), false);
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(), nb::arg("mmap") = false);
-
-    m.def("read_fits_table", [](const std::string& filename, int hdu_num, const std::vector<std::string>& column_names, bool mmap) -> nb::object {
-        nb::gil_scoped_release release;
-        ReaderCacheKey key{canonical_reader_path(filename), hdu_num};
-        AcquiredReader handle = g_reader_cache.acquire(key);
-        if (!handle.reader) {
-            handle.reader = std::make_unique<torchfits::TableReader>(key.filename, hdu_num);
-        }
-        if (mmap) {
-            auto result = handle.reader->read_columns_mmap(column_names);
-            g_reader_cache.release(key, std::move(handle));
-            nb::gil_scoped_acquire acquire;
-            return tensor_map_to_python(result);
-        } else {
-            auto result_map = handle.reader->read_columns(column_names, 1, -1, true);
-            g_reader_cache.release(key, std::move(handle));
-            nb::gil_scoped_acquire acquire;
-            nb::object out = nb::object(table_result_to_python(result_map, false));
-            return out;
-        }
-    }, nb::arg("filename"), nb::arg("hdu_num") = 1, nb::arg("column_names") = std::vector<std::string>(), nb::arg("mmap") = false);
 
     m.def("read_fits_table_rows", [](const std::string& filename, int hdu_num,
                                      const std::vector<std::string>& column_names,
                                      long start_row, long num_rows, bool mmap) -> nb::object {
-        nb::gil_scoped_release release;
-        ReaderCacheKey key{canonical_reader_path(filename), hdu_num};
-        AcquiredReader handle = g_reader_cache.acquire(key);
-        if (!handle.reader) {
-            handle.reader = std::make_unique<torchfits::TableReader>(key.filename, hdu_num);
-        }
-        if (mmap) {
-            auto result = handle.reader->read_columns_mmap(column_names, start_row, num_rows);
-            g_reader_cache.release(key, std::move(handle));
-            nb::gil_scoped_acquire acquire;
-            return tensor_map_to_python(result);
-        } else {
-            auto result_map = handle.reader->read_columns(column_names, start_row, num_rows, true);
-            g_reader_cache.release(key, std::move(handle));
-            nb::gil_scoped_acquire acquire;
-            nb::object out = table_result_to_python(result_map, false);
-            return out;
-        }
+        return table_result_to_python(
+            read_columns_by_path(filename, hdu_num, column_names, start_row, num_rows, mmap), false);
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(),
        nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false);
@@ -1220,152 +973,42 @@ void bind_table(nb::module_& m) {
     m.def("read_fits_table_rows_raw", [](const std::string& filename, int hdu_num,
                                          const std::vector<std::string>& column_names,
                                          long start_row, long num_rows, bool mmap) -> nb::dict {
-        nb::gil_scoped_release release;
-        ReaderCacheKey key{canonical_reader_path(filename), hdu_num};
-        AcquiredReader handle = g_reader_cache.acquire(key);
-        if (!handle.reader) {
-            handle.reader = std::make_unique<torchfits::TableReader>(key.filename, hdu_num);
-        }
-        if (mmap) {
-            auto result = handle.reader->read_columns_mmap(column_names, start_row, num_rows);
-            nb::gil_scoped_acquire acquire;
-            nb::dict out = tensor_map_to_raw_python(result);
-            g_reader_cache.release(key, std::move(handle));
-            return out;
-        }
-        auto result = handle.reader->read_columns(column_names, start_row, num_rows, true);
-        g_reader_cache.release(key, std::move(handle));
-        nb::gil_scoped_acquire acquire;
-        return table_result_to_raw_python(result);
+        return table_result_to_raw_python(
+            read_columns_by_path(filename, hdu_num, column_names, start_row, num_rows, mmap));
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(),
        nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false);
-
-    m.def("read_fits_table_rows_numpy_from_handle", [](nb::object file_obj, int hdu_num,
-                                                       const std::vector<std::string>& column_names,
-                                                       long start_row, long num_rows) -> nb::object {
-        TableColumns result_map;
-        with_handle_table_reader(file_obj, hdu_num, [&](torchfits::TableReader& reader) {
-            result_map = reader.read_columns(column_names, start_row, num_rows, true);
-        });
-        return table_result_to_python(result_map, true);
-    }, nb::arg("file"), nb::arg("hdu_num") = 1,
-       nb::arg("column_names") = std::vector<std::string>(),
-       nb::arg("start_row") = 1, nb::arg("num_rows") = -1);
 
     m.def("read_fits_table_rows_numpy", [](const std::string& filename, int hdu_num,
                                            const std::vector<std::string>& column_names,
                                            long start_row, long num_rows, bool mmap) -> nb::object {
-        nb::gil_scoped_release release;
-        ReaderCacheKey key{canonical_reader_path(filename), hdu_num};
-        AcquiredReader handle = g_reader_cache.acquire(key);
-        if (!handle.reader) {
-            handle.reader = std::make_unique<torchfits::TableReader>(key.filename, hdu_num);
-        }
-        if (mmap) {
-            auto result_map = handle.reader->read_columns_mmap(column_names, start_row, num_rows);
-            g_reader_cache.release(key, std::move(handle));
-            nb::gil_scoped_acquire acquire;
-            nb::dict mapped = tensor_map_to_python(result_map);
-            nb::dict numpy_result;
-            for (auto item : mapped) {
-                nb::handle key_h = item.first;
-                nb::handle value = item.second;
-                if (PyObject_HasAttrString(value.ptr(), "numpy")) {
-                    PyObject* np_obj = PyObject_CallMethod(value.ptr(), "numpy", nullptr);
-                    if (!np_obj) {
-                        throw nb::python_error();
-                    }
-                    numpy_result[key_h] = nb::steal(np_obj);
-                } else {
-                    numpy_result[key_h] = nb::borrow(value);
-                }
-            }
-            return nb::object(numpy_result);
-        } else {
-            auto result_map = handle.reader->read_columns(column_names, start_row, num_rows, true);
-            g_reader_cache.release(key, std::move(handle));
-            nb::gil_scoped_acquire acquire;
-            nb::object out = table_result_to_python(result_map, true);
-            return out;
-        }
+        return table_result_to_python(
+            read_columns_by_path(filename, hdu_num, column_names, start_row, num_rows, mmap), true);
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(),
        nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false);
 
-    m.def("open_fits_mmap_reader", [](const std::string& path, int hdu_num) -> nb::capsule {
-        // Persistent TableReader for batch mmap scans: opens + parses the
-        // header once; each read_rows call maps/unmaps per batch but never
-        // re-opens the file.
-        torchfits::TableReader* reader = nullptr;
-        {
-            // Opening inflates a .gz file / fetches a URL: no GIL needed.
-            nb::gil_scoped_release release;
-            reader = new torchfits::TableReader(path, hdu_num);
-        }
-        return nb::capsule(reader, kTableReaderCapsuleName, [](void* p) noexcept {
-            delete static_cast<torchfits::TableReader*>(p);
-        });
-    }, nb::arg("path"), nb::arg("hdu_num") = 1);
-
-    m.def("read_fits_table_rows_mmap_from_reader", [](nb::capsule reader_cap,
-                                                      const std::vector<std::string>& column_names,
-                                                      long start_row, long num_rows) -> nb::object {
-        auto* reader = table_reader_from_capsule(reader_cap);
-        nb::gil_scoped_release release;
-        // A persistent capsule reader can be shared across threads (e.g.
-        // DataLoader workers); serialize access to its CFITSIO cursor.
-        std::lock_guard<std::mutex> io_lock(reader->io_mutex_);
-        auto result = reader->read_columns_mmap(column_names, start_row, num_rows);
-        nb::gil_scoped_acquire acquire;
-        return tensor_map_to_python(result);
-    }, nb::arg("reader"), nb::arg("column_names") = std::vector<std::string>(),
-       nb::arg("start_row") = 1, nb::arg("num_rows") = -1);
-
-    m.def("read_fits_table_rows_mmap_from_reader_raw", [](nb::capsule reader_cap,
-                                                          const std::vector<std::string>& column_names,
-                                                          long start_row, long num_rows) -> nb::dict {
-        auto* reader = table_reader_from_capsule(reader_cap);
-        nb::gil_scoped_release release;
-        std::lock_guard<std::mutex> io_lock(reader->io_mutex_);
-        auto result = reader->read_columns_mmap(column_names, start_row, num_rows);
-        nb::gil_scoped_acquire acquire;
-        return tensor_map_to_raw_python(result);
-    }, nb::arg("reader"), nb::arg("column_names") = std::vector<std::string>(),
-       nb::arg("start_row") = 1, nb::arg("num_rows") = -1);
-
     m.def("read_fits_table_filtered", [](const std::string& filename, int hdu_num,
                                          const std::vector<std::string>& column_names,
-                                         nb::list filters_py, long start_row,
+                                         nb::list filters, long start_row,
                                          long num_rows) -> nb::object {
-        auto filters = parse_table_filters(filters_py);
-        nb::gil_scoped_release release;
-        auto result_map = read_filtered_columns(
-            filename, hdu_num, column_names, filters, start_row, num_rows);
-        nb::gil_scoped_acquire acquire;
-
-        nb::dict result;
-        for (auto& [key, val] : result_map) {
-             result[key.c_str()] = tensor_to_python(val);
-        }
-        return result;
+        return table_result_to_python(
+            read_filtered_by_path(filename, hdu_num, column_names, parse_table_filters(filters),
+                                  start_row, num_rows),
+            false);
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(),
        nb::arg("filters"), nb::arg("start_row") = 1, nb::arg("num_rows") = -1);
 
-    // Torch-free twin of read_fits_table_filtered: the same windowed native
-    // predicate scan, returned as raw NumPy/Arrow-ready buffers
-    // (tensor_map_to_raw_python), so an Arrow where= read never loads torch.
+    // The same without tensors of torch, so that an Arrow read with where= does
+    // not load torch.
     m.def("read_fits_table_filtered_raw", [](const std::string& filename, int hdu_num,
                                              const std::vector<std::string>& column_names,
-                                             nb::list filters_py, long start_row,
+                                             nb::list filters, long start_row,
                                              long num_rows) -> nb::dict {
-        auto filters = parse_table_filters(filters_py);
-        nb::gil_scoped_release release;
-        auto result_map = read_filtered_columns(
-            filename, hdu_num, column_names, filters, start_row, num_rows);
-        nb::gil_scoped_acquire acquire;
-        return tensor_map_to_raw_python(result_map);
+        return table_result_to_raw_python(
+            read_filtered_by_path(filename, hdu_num, column_names, parse_table_filters(filters),
+                                  start_row, num_rows));
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(),
        nb::arg("filters"), nb::arg("start_row") = 1, nb::arg("num_rows") = -1);

@@ -1,7 +1,6 @@
 """BIT ('X') columns whose repeat is not a multiple of 8 must read back per row.
 
-CFITSIO's TBIT reader includes each cell's pad bits in a multi-row read, so a
-single fits_read_col over all rows misaligns every row after the first.
+Each cell ends with pad bits up to a whole byte, which are no elements.
 """
 
 import numpy as np
