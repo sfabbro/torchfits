@@ -24,8 +24,14 @@ _CARD = 80
 _COPY_CHUNK = 1 << 20
 
 # A piece of the assembled file: literal bytes, or ``(path, start, end)``;
-# ``end=None`` copies to the end of the stream (trailing bytes included).
-Piece = Union[bytes, Tuple[str, int, Optional[int]]]
+# ``end=None`` copies to the end of the stream (trailing bytes included). Or
+# rows of a table, ``(count, tables, cells)``, whose cells come from the same
+# rows of other tables; see ``assemble_file`` of bolide.
+Piece = Union[
+    bytes,
+    Tuple[str, int, Optional[int]],
+    Tuple[int, List[Tuple[str, int, int]], List[Tuple[int, int, int]]],
+]
 
 
 def open_fits_bytes(path: str) -> IO[bytes]:
@@ -133,6 +139,19 @@ def _fixed_card(key: str, value: str, comment: str = "") -> str:
     if comment:
         card += f" / {comment}"
     return card[:_CARD].ljust(_CARD)
+
+
+def with_integer_cards(raw_header: bytes, **values: int) -> bytes:
+    """The header with other values on these cards, which it has already."""
+    cards = _header_cards(raw_header)
+    for index, card in enumerate(cards):
+        key = card[:8].rstrip()
+        if key in values and card[8:10] == "= ":
+            comment = card[10:].partition("/")[2].strip()
+            cards[index] = _fixed_card(key, str(values.pop(key)), comment)
+    if values:
+        raise ValueError(f"the header lacks {', '.join(values)}")
+    return _pad_header(cards)
 
 
 def _pad_header(cards: Sequence[str]) -> bytes:

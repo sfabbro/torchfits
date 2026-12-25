@@ -985,6 +985,176 @@ def _scaled_columns_as_stored(
     return out
 
 
+# A table with fewer bytes than this is read and written as a whole.
+_LARGE_TABLE = 1 << 20
+
+
+def _put_column(
+    path: str,
+    hdu: int,
+    header_map: dict[str, Any],
+    columns: list[str],
+    new_columns: list[str],
+    column: dict[str, Any],
+    schema: dict[str, dict[str, Any]],
+    table_type: str,
+) -> None:
+    """Rewrite the table at *hdu* with the one *column* (its name and its
+    values) put in, as the *new_columns* of the *schema*; all other columns
+    keep what they hold."""
+    from ._mutation_coerce import _mutation_cache_barrier
+
+    _mutation_cache_barrier(path)
+    if not _put_column_by_bytes(
+        path, hdu, header_map, columns, new_columns, column, schema, table_type
+    ):
+        _put_column_by_values(
+            path, hdu, header_map, columns, new_columns, column, schema, table_type
+        )
+    _mutation_cache_barrier(path)
+
+
+def _put_column_by_values(
+    path: str,
+    hdu: int,
+    header_map: dict[str, Any],
+    columns: list[str],
+    new_columns: list[str],
+    column: dict[str, Any],
+    schema: dict[str, dict[str, Any]],
+    table_type: str,
+    *,
+    is_copy: bool = False,
+) -> None:
+    """:func:`_put_column` for any table: every column is read, and written
+    again. *is_copy*: nobody sees the file, so its checksums can stay wrong."""
+    from ._mutation_coerce import _read_table_for_rewrite
+
+    header = _rewrite_table_header(path, hdu, header_map, new_columns)
+    data = _read_table_for_rewrite(path, hdu, columns)
+    data.update(_scaled_columns_as_stored(path, hdu, header_map))
+    data.update(column)
+    has_checksums = "CHECKSUM" in header_map or "DATASUM" in header_map
+    _rewrite_table_hdu_with_schema(
+        path,
+        hdu,
+        _ordered_dict_for_columns(new_columns, data),
+        schema,
+        header,
+        table_type,
+        restamp_checksums=has_checksums and not is_copy,
+        source_ttypes=_synthesized_column_ttypes(header_map),
+    )
+
+
+def _put_column_by_bytes(
+    path: str,
+    hdu: int,
+    header_map: dict[str, Any],
+    columns: list[str],
+    new_columns: list[str],
+    column: dict[str, Any],
+    schema: dict[str, dict[str, Any]],
+    table_type: str,
+) -> bool:
+    """:func:`_put_column` for a large binary table without a heap: the cells
+    of the other columns are copied as they are, in one pass over the rows.
+    False: this is another table, and nothing has happened.
+
+    The new header is the one that :func:`_put_column_by_values` gives to a
+    table of the first row alone.
+    """
+    import numpy as np
+    from bolide import _native
+
+    from .._compression import sniff
+    from .._io_engine._hdu_splice import (
+        FITS_BLOCK,
+        Piece,
+        _header_cards,
+        _int_card,
+        publish_spliced,
+        scan_hdus,
+        with_integer_cards,
+    )
+    from ..fits_schema import parse_tform
+
+    ((name, values),) = column.items()
+    rows = int(header_map.get("NAXIS2", 0) or 0)
+    width = int(header_map.get("NAXIS1", 0) or 0)
+    spans = _table_column_spans(header_map) if table_type == "binary" else None
+    if (
+        rows * width < _LARGE_TABLE
+        or int(header_map.get("PCOUNT", 0) or 0) != 0
+        or spans is None
+        or list(spans) != columns
+        or not isinstance(values, (np.ndarray, list))
+        or getattr(values, "dtype", None) == np.object_
+        or len(values) != rows
+        or any(parse_tform(str(meta.get("format", ""))).vla for meta in schema.values())
+        or sniff(path) is not None
+    ):
+        return False
+    start, data, end, raw = scan_hdus(path)[hdu]
+    with tempfile.TemporaryDirectory(prefix="torchfits-column-") as scratch:
+        first = os.path.join(scratch, "first.fits")
+        alone = os.path.join(scratch, "alone.fits")
+        _write_single_table(
+            alone,
+            column,
+            schema={name: schema[name]},
+            header=None,
+            overwrite=False,
+            extname=None,
+            table_type=table_type,
+            quantize=None,
+            checksum=False,
+            checked=True,
+        )
+        primary, (_start, cells, _end, new_raw) = scan_hdus(alone)
+        new_width = _int_card(_header_cards(new_raw), "NAXIS1")
+        padding = bytes(-width % FITS_BLOCK)
+        _native.assemble_file(
+            first,
+            [
+                primary[3],
+                with_integer_cards(raw, NAXIS2=1),
+                (path, data, data + width),
+                padding,
+            ],
+        )
+        _put_column_by_values(
+            first,
+            1,
+            header_map,
+            columns,
+            new_columns,
+            {name: values[:1]},
+            schema,
+            table_type,
+            is_copy=True,
+        )
+        new_header = scan_hdus(first)[1][3]
+        at = new_columns.index(name)
+        before = spans[columns[at]][0] if at < len(columns) else width
+        behind = before + (spans[name][1] if name in spans else 0)
+        total = width - (behind - before) + new_width
+        if _int_card(_header_cards(new_header), "NAXIS1") != total:
+            return False
+        taken = [(0, 0, before), (1, 0, new_width), (0, behind, width - behind)]
+        tables = [(path, data, width), (alone, cells, new_width)]
+        pieces: list[Piece] = [
+            (path, 0, start),
+            with_integer_cards(new_header, NAXIS2=rows),
+            (rows, tables, [part for part in taken if part[2]]),
+            bytes(-rows * total % FITS_BLOCK),
+            (path, end, None),
+        ]
+        has_checksums = "CHECKSUM" in header_map or "DATASUM" in header_map
+        publish_spliced(path, pieces, restamp=[hdu] if has_checksums else [])
+    return True
+
+
 def _rewrite_table_hdu_with_schema(
     path: str,
     target_hdu: int,

@@ -34,13 +34,10 @@ from .._table.utils import (
     _normalize_row_slice,
 )
 from .._table.write import (
-    _scaled_columns_as_stored,
     _extract_table_schema_from_header,
     _ordered_dict_for_columns,
     _resolve_table_hdu_index_and_columns,
-    _rewrite_table_hdu_with_schema,
-    _rewrite_table_header,
-    _synthesized_column_ttypes,
+    _put_column,
 )
 
 from ._mutation_coerce import (
@@ -65,7 +62,6 @@ from ._mutation_coerce import (
     _normalize_mutation_rows,
     _normalize_update_rows,
     _physical_to_stored_column,
-    _read_table_for_rewrite,
     _replacement_column_layout,
     _update_column_codes,
 )
@@ -227,16 +223,9 @@ def insert_column(
             name, normalized_values, nulls, fmt, tnull, ascii_table=ascii_table
         )
 
-    existing_data = _read_table_for_rewrite(path, target_hdu, columns)
-    existing_data.update(_scaled_columns_as_stored(path, target_hdu, header_map))
     existing_schema = _extract_table_schema_from_header(header_map, columns)
-
     new_columns = list(columns)
     new_columns.insert(index, name)
-    table_header = _rewrite_table_header(path, target_hdu, header_map, new_columns)
-    data_by_name = dict(existing_data)
-    data_by_name[name] = normalized_values
-    rewritten_data = _ordered_dict_for_columns(new_columns, data_by_name)
 
     new_meta: dict[str, Any] = {"format": fmt}
     if unit is not None:
@@ -252,20 +241,16 @@ def insert_column(
 
     schema_by_name = dict(existing_schema)
     schema_by_name[name] = new_meta
-    rewritten_schema = _ordered_dict_for_columns(new_columns, schema_by_name)
-
-    _mutation_cache_barrier(path)
-    _rewrite_table_hdu_with_schema(
+    _put_column(
         path,
         target_hdu,
-        rewritten_data,
-        rewritten_schema,
-        table_header,
+        header_map,
+        columns,
+        new_columns,
+        {name: normalized_values},
+        _ordered_dict_for_columns(new_columns, schema_by_name),
         table_type,
-        restamp_checksums="CHECKSUM" in header_map or "DATASUM" in header_map,
-        source_ttypes=_synthesized_column_ttypes(header_map),
     )
-    _mutation_cache_barrier(path)
 
 
 def _empty_list_layout(
@@ -436,11 +421,6 @@ def replace_column(
             ascii_table=ascii_table,
         )
 
-    table_header = _rewrite_table_header(path, target_hdu, header_map, columns)
-    rewritten_data = _read_table_for_rewrite(path, target_hdu, columns)
-    rewritten_data.update(_scaled_columns_as_stored(path, target_hdu, header_map))
-    rewritten_data[name] = normalized_values
-
     merged_meta = dict(existing_meta)
     merged_meta["format"] = fmt
     if unit is not None:
@@ -454,21 +434,16 @@ def replace_column(
     if tzero is not None:
         merged_meta["bzero"] = float(tzero)
     existing_schema[name] = merged_meta
-    rewritten_schema = _ordered_dict_for_columns(columns, existing_schema)
-    rewritten_data = _ordered_dict_for_columns(columns, rewritten_data)
-
-    _mutation_cache_barrier(path)
-    _rewrite_table_hdu_with_schema(
+    _put_column(
         path,
         target_hdu,
-        rewritten_data,
-        rewritten_schema,
-        table_header,
+        header_map,
+        columns,
+        columns,
+        {name: normalized_values},
+        _ordered_dict_for_columns(columns, existing_schema),
         table_type,
-        restamp_checksums="CHECKSUM" in header_map or "DATASUM" in header_map,
-        source_ttypes=_synthesized_column_ttypes(header_map),
     )
-    _mutation_cache_barrier(path)
 
 
 # -- public row mutation API -----------------------------------------------------
