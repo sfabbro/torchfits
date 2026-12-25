@@ -33,6 +33,7 @@ from ._write_coerce import (
 from ._write_helpers import (
     _aligned_table_header,
     _can_use_cpp_table_writer,
+    unwritable_columns_error,
     encode_logical_nulls,
     split_logical_nulls,
     _cpp_header_mapping,
@@ -223,11 +224,7 @@ def _write_dict_table(
         header = without_quantized_column_cards(header, list(data), packed)
     data = encode_logical_nulls(data)
     if not _can_use_cpp_table_writer(data):
-        raise ValueError(
-            "a table column holds numbers, booleans or strings, or lists of numbers "
-            "or booleans (a variable-length column); convert object and structured "
-            "columns before writing"
-        )
+        raise unwritable_columns_error(data)
     data, nulls = split_logical_nulls(
         _normalize_cpp_table_data(data, fixed_strings=True)
     )
