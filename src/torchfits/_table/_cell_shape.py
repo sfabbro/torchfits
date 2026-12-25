@@ -79,210 +79,46 @@ def header_cell_shapes(
     return out
 
 
-def _is_text_type(pa: Any, typ: Any) -> bool:
-    return bool(
-        pa.types.is_string(typ)
-        or pa.types.is_large_string(typ)
-        or pa.types.is_fixed_size_binary(typ)
-    )
-
-
-def _string_element_type(pa: Any, typ: Any, width: int) -> Any:
-    return pa.binary(width) if pa.types.is_fixed_size_binary(typ) else pa.string()
-
-
-def _uint8_rows(pa: Any, arr: Any, width: int) -> Any:
-    """The ``(nrows, width)`` byte matrix of a ``fixed_size_binary`` array."""
-    import numpy as np
-
-    raw = np.frombuffer(arr.buffers()[1], dtype=np.uint8)
-    n = len(arr)
-    return raw[arr.offset * width : (arr.offset + n) * width].reshape(n, width)
-
-
-def _split_string_array(
-    pa: Any,
-    arr: Any,
-    shape: tuple[int, ...],
-    encoding: str,
-    strip: bool,
-    decode: bool,
+def shape_batch(
+    pa: Any, batch: Any, shapes: Mapping[str, tuple[int, ...]], text: Any
 ) -> Any:
-    """One string cell per row (``prod(shape)`` bytes) -> nested string arrays.
+    """Nest the TDIM columns of a ``RecordBatch`` whose text is still bytes.
 
-    A ``fixed_size_binary`` column (the raw bytes) is cut into
-    ``shape[-1]``-byte elements, each decoded and stripped like a whole
-    string cell (``decode=True``) or kept as ``binary(width)``. A column that
-    was already decoded is re-encoded with *encoding* first; its elements are
-    exact unless the strings were cut at an ASCII NUL by that decode.
+    A cell of text is cut into its strings first, and then they are decoded as
+    :class:`.rows.Text` says.
     """
-    import numpy as np
+    from .rows import decode
 
-    from .._string_decode import decode_errors_of
-    from .arrow_convert import (
-        _decode_uint8_matrix_to_arrow,
-        _uint8_matrix_to_fixed_binary,
-    )
-
-    width = int(shape[-1])
-    total = math.prod(shape)
-    mask = arr.is_null() if arr.null_count else None
-    if pa.types.is_fixed_size_binary(arr.type):
-        matrix = _uint8_rows(pa, arr, total)
-    else:
-        errors = "strict" if decode_errors_of(encoding) == "strict" else "replace"
-        texts = arr.fill_null("").to_numpy(zero_copy_only=False).astype(str)
-        encoded = np.char.encode(texts, str(encoding), errors)
-        if encoded.dtype.itemsize != total:
-            encoded = encoded.astype(f"S{max(total, encoded.dtype.itemsize)}")
-        matrix = np.frombuffer(
-            np.ascontiguousarray(encoded).tobytes(), dtype=np.uint8
-        ).reshape(len(arr), encoded.dtype.itemsize)[:, :total]
-        # Encoded strings are NUL padded; FITS pads with blanks.
-        matrix = np.where(matrix == 0, np.uint8(32), matrix) if not strip else matrix
-    cells = np.ascontiguousarray(matrix).reshape(-1, width)
-    if decode:
-        values = _decode_uint8_matrix_to_arrow(pa, cells, encoding, strip)
-    else:
-        values = _uint8_matrix_to_fixed_binary(pa, cells)
-    for dim in reversed(shape[1:-1]):
-        values = pa.FixedSizeListArray.from_arrays(values, int(dim))
-    return pa.FixedSizeListArray.from_arrays(values, int(shape[0]), mask=mask)
-
-
-def _decode_binary_array(pa: Any, arr: Any, encoding: str, strip: bool) -> Any:
-    """A raw ``fixed_size_binary`` string column decoded like a plain read."""
-    from .arrow_convert import _decode_uint8_matrix_to_arrow
-
-    width = int(arr.type.byte_width)
-    return _decode_uint8_matrix_to_arrow(
-        pa, _uint8_rows(pa, arr, width), encoding, strip
-    )
-
-
-def _nested_type(pa: Any, value_type: Any, shape: tuple[int, ...]) -> Any:
-    out = value_type
-    for dim in reversed(shape):
-        out = pa.list_(out, int(dim))
-    return out
-
-
-def _shape_array(pa: Any, arr: Any, shape: tuple[int, ...]) -> Any:
-    """A flat ``FixedSizeList<T>[prod(shape)]`` array as nested fixed-size lists."""
-    size = math.prod(shape)
-    n = len(arr)
-    if arr.null_count:
-        values = arr.values.slice(arr.offset * size, n * size)
-        mask = arr.is_null()
-    else:
-        values = arr.flatten()
-        mask = None
-    for dim in reversed(shape[1:]):
-        values = pa.FixedSizeListArray.from_arrays(values, int(dim))
-    return pa.FixedSizeListArray.from_arrays(values, int(shape[0]), mask=mask)
-
-
-def _shapeable(pa: Any, typ: Any, shape: tuple[int, ...]) -> bool:
-    if _is_text_type(pa, typ):
-        return len(shape) >= 2 and (
-            not pa.types.is_fixed_size_binary(typ) or typ.byte_width == math.prod(shape)
-        )
-    return (
-        pa.types.is_fixed_size_list(typ)
-        and typ.list_size == math.prod(shape)
-        and not pa.types.is_fixed_size_list(typ.value_type)
-    )
-
-
-def _shaped_type(pa: Any, typ: Any, shape: tuple[int, ...], decode: bool = True) -> Any:
-    if _is_text_type(pa, typ):
-        element = (
-            pa.string() if decode else _string_element_type(pa, typ, int(shape[-1]))
-        )
-        return _nested_type(pa, element, shape[:-1])
-    return _nested_type(pa, typ.value_type, shape)
-
-
-def shape_arrow_schema(
-    pa: Any, schema: Any, shapes: Mapping[str, tuple[int, ...]]
-) -> Any:
-    if not shapes:
-        return schema
-    fields = []
-    for field in schema:
-        shape = shapes.get(field.name)
-        if shape is not None and _shapeable(pa, field.type, shape):
-            field = field.with_type(_shaped_type(pa, field.type, shape))
-        fields.append(field)
-    return pa.schema(fields, metadata=schema.metadata)
-
-
-def shape_arrow_data(
-    pa: Any,
-    data: Any,
-    shapes: Mapping[str, tuple[int, ...]],
-    *,
-    encoding: str = "ascii",
-    strip: bool = True,
-    decode_bytes: Optional[bool] = None,
-) -> Any:
-    """Nest the TDIM columns of a ``pyarrow.Table`` or ``RecordBatch``.
-
-    *encoding* / *strip* are the read's string decoding, applied to each
-    element of a shaped string column. With ``decode_bytes=True`` a raw
-    string column (``fixed_size_binary``, read so that shaped string cells
-    can be cut from their bytes) is decoded here: a shaped one per element,
-    any other whole. ``decode_bytes=False`` keeps the elements as bytes.
-    """
-    if not shapes or data is None:
-        return data
-    is_batch = isinstance(data, pa.RecordBatch)
-    decode = decode_bytes is not False
-    columns = []
-    fields = []
-    changed = False
-    for i, field in enumerate(data.schema):
-        col = data.column(i)
-        shape = shapes.get(field.name)
-        convert: Any = None
-        new_type = None
-        if shape is not None and _shapeable(pa, field.type, shape):
-            new_type = _shaped_type(pa, field.type, shape, decode)
-            if _is_text_type(pa, field.type):
-
-                def convert(chunk: Any, shape: tuple[int, ...] = shape) -> Any:
-                    return _split_string_array(
-                        pa, chunk, shape, encoding, strip, decode
-                    )
-
-            else:
-
-                def convert(chunk: Any, shape: tuple[int, ...] = shape) -> Any:
-                    return _shape_array(pa, chunk, shape)
-
-        elif decode_bytes and pa.types.is_fixed_size_binary(field.type):
-            new_type = pa.string()
-
-            def convert(chunk: Any) -> Any:
-                return _decode_binary_array(pa, chunk, encoding, strip)
-
-        if convert is not None:
-            if isinstance(col, pa.ChunkedArray):
-                col = pa.chunked_array(
-                    [convert(chunk) for chunk in col.chunks], type=new_type
+    columns, fields = [], []
+    for field, column in zip(batch.schema, batch.columns):
+        shape = shapes.get(field.name, ())
+        if pa.types.is_fixed_size_binary(field.type):
+            count = math.prod(shape[:-1])
+            is_shaped = len(shape) > 1 and field.type.byte_width == math.prod(shape)
+            shape = shape[:-1] if is_shaped and count else ()
+            if shape:
+                column = pa.FixedSizeBinaryArray.from_buffers(
+                    pa.binary(field.type.byte_width // count),
+                    len(column) * count,
+                    [None, column.buffers()[1]],
+                    offset=column.offset * count,
                 )
-            else:
-                col = convert(col)
-            field = field.with_type(new_type)
-            changed = True
-        columns.append(col)
-        fields.append(field)
-    if not changed:
-        return data
-    schema = pa.schema(fields, metadata=data.schema.metadata)
-    if is_batch:
-        return pa.RecordBatch.from_arrays(columns, schema=schema)
-    return pa.Table.from_arrays(columns, schema=schema)
+            if text.decodes:
+                column = decode(pa, column, text, field.name)
+        elif (
+            pa.types.is_fixed_size_list(field.type)
+            and field.type.list_size == math.prod(shape)
+            and shape
+        ):
+            column = column.flatten()
+        else:
+            shape = ()
+        for size in reversed(shape):
+            column = pa.FixedSizeListArray.from_arrays(column, size)
+        columns.append(column)
+        fields.append(field.with_type(column.type))
+    schema = pa.schema(fields, metadata=batch.schema.metadata)
+    return pa.RecordBatch.from_arrays(columns, schema=schema)
 
 
 # -- read side: torch -------------------------------------------------------------

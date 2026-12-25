@@ -1,0 +1,385 @@
+"""Rows of tables, as tensors or for Arrow.
+
+Every read of a table goes through :func:`open_table`. The rows, the filters and
+the decoding of text are in the native library.
+"""
+
+from __future__ import annotations
+
+import codecs
+from collections.abc import Iterator, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+from bolide import _native
+
+from .._errors import UnknownColumnError
+from .._io_engine._hdu_lookup import call_with_lookup
+from .._string_decode import column_decode_context, decode_errors_of
+from .._where import parse_where_expression, where_columns_from_ast
+from .utils import _normalize_row_slice
+
+if TYPE_CHECKING:
+    from ..hdu import Header
+
+# The encodings that the native library knows, by the names that Python has.
+_NATIVE_ENCODINGS = {"ascii": "ascii", "utf-8": "utf-8", "iso8859-1": "latin-1"}
+
+COMPLEX_ERROR = (
+    "complex table columns (TFORM 'C'/'M') are not supported by the Arrow "
+    "table APIs (pyarrow has no complex type); use torchfits.table.read_torch() "
+    "or torchfits.read(..., mode='table') for torch complex tensors"
+)
+
+
+class Text(NamedTuple):
+    """What the readers for Arrow make of a column of text."""
+
+    decodes: bool = True
+    encoding: str = "ascii"
+    strips: bool = True
+
+    @property
+    def codec(self) -> str:
+        return codecs.lookup(str(self.encoding)).name
+
+
+def row_window(row_slice: Any) -> tuple[int, int | None]:
+    """The first row and the one behind the last, counted from 0."""
+    start_row, num_rows = _normalize_row_slice(row_slice)
+    return start_row - 1, None if num_rows == -1 else start_row - 1 + num_rows
+
+
+def _row_numbers(rows: Any, count: int) -> list[int]:
+    """The rows as integers, after a check of each of them."""
+    numbers = []
+    for row in rows:
+        number = int(row)
+        # int() makes 0 out of -0.5. A text has no order.
+        if number < 0 or not isinstance(row, str) and row < 0:
+            raise ValueError(f"rows must be non-negative (0-based), got {row!r}")
+        if number >= count:
+            raise IndexError(f"row {number} out of range for a {count}-row table")
+        numbers.append(number)
+    return numbers
+
+
+def _encoded(ast: tuple[Any, ...], codec: str) -> tuple[Any, ...]:
+    """A filter that compares text in the encoding of the file."""
+
+    def encode(literal: Any) -> Any:
+        if not isinstance(literal, str):
+            return literal
+        try:
+            return literal.encode(codec)
+        except UnicodeEncodeError as exc:
+            raise ValueError(
+                f"where compares with {literal!r}, which no text in the encoding "
+                f"{codec} can be"
+            ) from exc
+
+    kind, first, *rest = ast
+    if kind in ("and", "or", "not"):
+        return (kind, *(_encoded(part, codec) for part in (first, *rest)))
+    if kind == "cmp":
+        return (kind, first, rest[0], encode(rest[1]))
+    if kind == "in":
+        return (kind, first, [encode(literal) for literal in rest[0]], rest[1])
+    return (kind, first, *(encode(part) for part in rest))
+
+
+class OpenTable:
+    """A table that stays open, whatever its name leads to later."""
+
+    def __init__(self, native: Any, path: str) -> None:
+        self.native = native
+        self.path = path
+        self.hdu: int = native.hdu
+
+    @property
+    def num_rows(self) -> int:
+        return int(self.native.num_rows)
+
+    def tensors(
+        self,
+        columns: Sequence[str] | None = None,
+        start: int = 0,
+        stop: int | None = None,
+        *,
+        rows: Any = None,
+        where: str | None = None,
+        device: Any = "cpu",
+        **moves: bool,
+    ) -> dict[str, Any]:
+        """The columns as tensors. One with arrays of different lengths becomes a
+        list with the tensor of each row."""
+        found = self._ask(self.native.read, columns, start, stop, rows, where)
+        is_moved = str(device) != "cpu"
+        for name, value in found.items():
+            if isinstance(value, tuple):
+                values, offsets = value
+                if is_moved:
+                    values = _moved(values, device, **moves)
+                found[name] = list(values.split(offsets.diff().tolist()))
+            elif is_moved:
+                found[name] = _moved(value, device, **moves)
+        return found  # type: ignore[no-any-return]
+
+    def arrow(
+        self,
+        columns: Sequence[str] | None = None,
+        start: int = 0,
+        stop: int | None = None,
+        *,
+        rows: Any = None,
+        where: str | None = None,
+        text: Text = Text(),
+        nulls: bool = True,
+        header: Header | None = None,
+    ) -> Any:
+        """The columns as a ``pyarrow.RecordBatch``, with what ``header`` says about
+        them in the metadata."""
+        import pyarrow as pa
+
+        codec = text.codec
+        batch = pa.record_batch(
+            self._ask(
+                self.native.read_arrow,
+                columns,
+                start,
+                stop,
+                rows,
+                where,
+                codec=codec,
+                nulls=nulls,
+                strip=text.strips,
+                encoding=_NATIVE_ENCODINGS.get(codec) if text.decodes else None,
+            )
+        )
+        if text.decodes:
+            batch = _decoded(pa, batch, text)
+        return batch if header is None else _with_notes(pa, batch, header, self.hdu)
+
+    def find(
+        self, where: str, start: int = 0, stop: int | None = None, *, rows: Any = None
+    ) -> Any:
+        """The numbers of the rows for which ``where`` holds, as an int64 tensor."""
+
+        def find(_columns: None, start: int, stop: int | None, **options: Any) -> Any:
+            return self.native.find(options.pop("where"), start, stop, **options)
+
+        return self._ask(find, None, start, stop, rows, where)
+
+    def _ask(
+        self,
+        method: Any,
+        columns: Sequence[str] | None,
+        start: int,
+        stop: int | None,
+        rows: Any,
+        where: str | None,
+        *,
+        codec: str = "ascii",
+        **options: Any,
+    ) -> Any:
+        names = list(columns) if columns else None
+        test = None
+        if where is not None:
+            test = parse_where_expression(where)
+            if codec not in ("ascii", "utf-8"):
+                test = _encoded(test, codec)
+        try:
+            return method(names, start, stop, rows=rows, where=test, **options)
+        except NotImplementedError as exc:
+            raise NotImplementedError(f"{COMPLEX_ERROR}: {exc}") from exc
+        except (ValueError, TypeError):
+            self._check_names(names, where)
+            if rows is None:
+                raise
+            checked = _row_numbers(rows, self.num_rows)
+            return method(names, start, stop, rows=checked, where=test, **options)
+
+    def _check_names(self, columns: list[str] | None, where: str | None) -> None:
+        """Say which columns the table lacks."""
+        known = self.native.columns
+        wanted = [("", columns or [])]
+        if where is not None:
+            tested = where_columns_from_ast(parse_where_expression(where))
+            wanted.append((f"where={where!r}: ", tested))
+        for prefix, names in wanted:
+            missing = [name for name in names if name not in known]
+            if missing:
+                raise UnknownColumnError.for_names(
+                    missing, known, path=self.path, hdu=self.hdu, prefix=prefix
+                )
+
+
+def open_table(path: str, hdu: int | str = 1, **request: Any) -> OpenTable:
+    """Open the table with this number or name.
+
+    ``request`` has the rows and columns that somebody wants, in the words of
+    :func:`._table.ztable.localize`, which unpacks that much of a compressed table.
+    """
+    table = call_with_lookup(path, hdu, _native.Table, path, hdu, expect="table")
+    if table.is_packed:
+        from . import ztable
+
+        path, index = ztable.localize(path, table.hdu, **request)
+        table = _native.Table(path, index)
+    return OpenTable(table, path)
+
+
+def windows(
+    table: OpenTable, start: int, stop: int | None, size: int
+) -> Iterator[tuple[int, int]]:
+    """Parts of ``size`` rows."""
+    last = table.num_rows
+    if stop is not None:
+        last = min(last, stop)
+    for row in range(start, last, size):
+        yield row, min(row + size, last)
+
+
+def matching_rows(
+    data: Mapping[str, Any], where: str, header: Mapping[str, Any] | None = None
+) -> Any:
+    """The numbers of the rows of columns in memory that pass a test, as an int64
+    tensor.
+
+    A tensor of bytes with two axes is text, unless ``header`` says otherwise. The
+    header also says which numbers stand for missing values.
+    """
+    from ..fits_schema import column_null_sentinel_map, iter_table_columns
+
+    test = parse_where_expression(where)
+    names = where_columns_from_ast(test)
+    missing = [name for name in names if name not in data]
+    if missing:
+        prefix = f"where={where!r}: "
+        raise UnknownColumnError.for_names(missing, list(data), prefix=prefix)
+    header = header or {}
+    described = iter_table_columns(header, selected=set(names))
+    vectors = {col.name for col in described if not col.tform_info.is_string}
+    columns = {name: _comparable(data[name], name, name in vectors) for name in names}
+    nulls = {
+        name: null
+        for name, null in column_null_sentinel_map(header).items()
+        if name in columns and type(null) is int
+    }
+    return _native.matching_rows(columns, test, nulls)
+
+
+def _comparable(value: Any, name: str, is_vector: bool) -> Any:
+    """A column in memory as a tensor with a value for each row, or with text."""
+    import torch
+
+    if isinstance(value, (list, tuple)):
+        if any(
+            isinstance(cell, (list, tuple)) or hasattr(cell, "ndim") for cell in value
+        ):
+            raise ValueError(f"where does not support list/VLA column '{name}'")
+        if not any(isinstance(cell, (str, bytes)) for cell in value):
+            return torch.tensor(value)
+        cells = [
+            cell if isinstance(cell, bytes) else str(cell).encode() for cell in value
+        ]
+        width = max(1, *map(len, cells))
+        text = bytearray(b"".join(cell.ljust(width, b"\0") for cell in cells))
+        return torch.frombuffer(text, dtype=torch.uint8).view(-1, width)
+    if not isinstance(value, torch.Tensor):
+        if value.dtype.kind in "SUO":
+            return _comparable(value.tolist(), name, is_vector)
+        value = torch.as_tensor(value)
+    value = value.detach().cpu()
+    is_text = value.dtype == torch.uint8 and not is_vector
+    if value.dim() == 2 and value.shape[1] == 1 and not is_text:
+        return value[:, 0]
+    if value.dim() > 1 and not (is_text and value.dim() == 2):
+        raise ValueError(f"where does not support fixed-size vector column '{name}'")
+    return value
+
+
+def take_rows(data: Mapping[str, Any], rows: Any) -> dict[str, Any]:
+    """A copy of these rows of columns in memory. What has no rows stays as it is."""
+    import torch
+
+    picked = rows.tolist()
+    out: dict[str, Any] = {}
+    for name, value in data.items():
+        if isinstance(value, (list, tuple)):
+            out[name] = type(value)(value[row] for row in picked)
+        elif isinstance(value, torch.Tensor):
+            # No index_select, which older versions of torch have not for uint16,
+            # uint32 and uint64.
+            out[name] = value[rows.to(value.device)]
+        else:
+            out[name] = value[picked]
+    return out
+
+
+def _moved(value: Any, device: Any, **moves: bool) -> Any:
+    from .._io_engine.device import move_table_columns
+
+    return move_table_columns({"": value}, device, **moves)[""]
+
+
+def _decoded(pa: Any, batch: Any, text: Text) -> Any:
+    """Decode the text that the native library has left as bytes."""
+    if not any(pa.types.is_fixed_size_binary(typ) for typ in batch.schema.types):
+        return batch
+    columns = [
+        decode(pa, column, text, name)
+        if pa.types.is_fixed_size_binary(column.type)
+        else column
+        for name, column in zip(batch.schema.names, batch.columns)
+    ]
+    return pa.RecordBatch.from_arrays(columns, batch.schema.names)
+
+
+def decode(pa: Any, cells: Any, text: Text, name: str) -> Any:
+    """Strings from a ``fixed_size_binary`` column."""
+    width, codec = cells.type.byte_width, text.codec
+    if codec in _NATIVE_ENCODINGS and len(cells) and width:
+        start = cells.offset * width
+        data = memoryview(cells.buffers()[1])[start : start + len(cells) * width]
+        found = _native.decode_text(
+            data.cast("B", (len(cells), width)),
+            _NATIVE_ENCODINGS[codec],
+            strip=text.strips,
+        )
+        strings = pa.record_batch(found).column(0)
+        if not pa.types.is_fixed_size_binary(strings.type):
+            return strings
+    # An encoding that it does not know, or bytes that are wrong in it.
+    errors = decode_errors_of(text.encoding)
+    with column_decode_context(name):
+        found = [
+            cell.split(b"\0", 1)[0].decode(codec, errors) for cell in cells.to_pylist()
+        ]
+    if text.strips:
+        found = [string.rstrip(" ") for string in found]
+    return pa.array(found, pa.string())
+
+
+# The keywords of a column that its field in Arrow has as metadata.
+_NOTES = ("tform", "tunit", "tdim", "tnull", "tscal", "tzero")
+
+
+def _with_notes(pa: Any, batch: Any, header: Header, hdu: int) -> Any:
+    from ..fits_schema import iter_table_columns
+
+    # A blank field is a missing value in a table of text whose TNULLn is empty.
+    is_text = str(header.get("XTENSION", "")).strip().upper() == "TABLE"
+    notes: dict[str, dict[str, str]] = {}
+    for column in iter_table_columns(header, selected=set(batch.schema.names)):
+        found = notes[column.name] = {}
+        for key in _NOTES:
+            if key == "tunit":
+                value = header.get(f"TUNIT{column.index}")
+            else:
+                value = getattr(column, key)
+            if value is None or value == "" and not (key == "tnull" and is_text):
+                continue
+            found[f"fits_{key}"] = str(value)
+    fields = [field.with_metadata(notes.get(field.name)) for field in batch.schema]
+    schema = pa.schema(fields, metadata={"fits_hdu": str(hdu)})
+    return pa.RecordBatch.from_arrays(batch.columns, schema=schema)

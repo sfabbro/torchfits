@@ -185,17 +185,11 @@ def _read(
         and isinstance(hdu, int)
         and options.cache_capacity <= 0
     ):
-        from .table_api import _thin_read_table_torch
+        from .._table.read import _window_of
+        from .._table.rows import open_table
 
-        return _thin_read_table_torch(
-            path,
-            hdu=hdu,
-            columns=options.columns,
-            start_row=options.start_row,
-            num_rows=options.num_rows,
-            device=device,
-            mmap=mmap,
-        )
+        window = _window_of(options.start_row, options.num_rows)
+        return open_table(path, hdu).tensors(options.columns, *window, device=device)
     return _read_hdu(
         path, hdu, device, mmap, options, return_header, force_image, force_table
     )
@@ -354,7 +348,7 @@ def _read_hdu(
                 return _read_random_groups(path, device, options, return_header)
             is_table = kind in ("ASCII_TABLE", "BINARY_TABLE") and not force_image
             if is_table or force_table:
-                data, version = _read_rows(file, path, number, mmap, options, version)
+                data = _read_rows(file, path, number, options)
             else:
                 data = file.read_image(number, raw=options.raw_scale)
                 data = _as_half(data, options)
@@ -387,31 +381,17 @@ def _number_in(file: Any, path: str, hdu: int | str) -> int:
         raise HDUNotFoundError.for_request(path, hdu, file.num_hdus()) from exc
 
 
-def _read_rows(
-    file: Any, path: str, hdu: int, mmap: bool | str, options: ReadOptions, version: Any
-) -> tuple[dict[str, Any], Any]:
-    """Columns as tensors, and the version of the file that they come from."""
-    import torchfits._C as cpp
-
-    from .table_api import _squeeze_scalar_columns
+def _read_rows(file: Any, path: str, hdu: int, options: ReadOptions) -> dict[str, Any]:
+    """Columns as tensors."""
+    from .._table.read import _window_of
+    from .._table.rows import OpenTable
 
     try:
-        for _ in range(3):
-            data = cpp.read_fits_table_rows(
-                path,
-                hdu,
-                options.columns or [],
-                options.start_row,
-                options.num_rows,
-                bool(mmap),
-            )
-            now = path_version(path)
-            if now == version or not isinstance(now, tuple):
-                break
-            version = now
+        table = OpenTable(file.table(hdu), path)
+        window = _window_of(options.start_row, options.num_rows)
+        return table.tensors(options.columns, *window)
     except (RuntimeError, TypeError, ValueError) as exc:
         raise RuntimeError(f"Failed to read table extension: {exc}") from exc
-    return _squeeze_scalar_columns(data), version
 
 
 def _read_random_groups(

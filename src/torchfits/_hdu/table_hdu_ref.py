@@ -267,32 +267,15 @@ class TableHDURef:
     def iter_rows(
         self, batch_size: int = 65536, *, mmap: bool = True
     ) -> Iterator[dict[str, Any]]:
-        import torchfits
+        if batch_size < 1:
+            raise ValueError("batch_size must be > 0")
+        from .._table.rows import open_table, row_window, windows
 
         path, hdu = self._require_source()
-        # Shared row-window normalization (r5c-15 dedupe); lazy import as in
-        # read() (see note there).
-        from .._table.utils import _normalize_row_slice
-
-        start_row, num_rows = _normalize_row_slice(self._row_slice)
-        effective_mmap = bool(mmap)
-        if effective_mmap and self._is_ascii_table():
-            effective_mmap = False
-
-        # Lazy import: table_streaming → hdu is cyclic at module import time.
-        from .._io_engine.table_streaming import stream_table as _engine_stream_table
-
-        for chunk in _engine_stream_table(
-            torchfits.read_header,
-            path,
-            hdu=hdu,
-            columns=list(self._columns) if self._columns is not None else None,
-            start_row=start_row,
-            num_rows=num_rows,
-            chunk_rows=batch_size,
-            mmap=effective_mmap,
-        ):
-            yield chunk
+        columns = list(self._columns) if self._columns is not None else None
+        table = open_table(path, hdu, columns=columns, row_slice=self._row_slice)
+        for first, last in windows(table, *row_window(self._row_slice), batch_size):
+            yield table.tensors(columns, first, last)
 
     def __getitem__(self, col_name: str) -> Any:
         known = self._file_columns()
