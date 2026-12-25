@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and expand to the same numbers.
 - All images are read by rawlight. Compressed ones with more than three axes can
   be read as a whole now, and any `ZDITHER0` that is an integer is accepted.
+- Compressed images are read faster. On a machine with AVX-512, those of eight
+  surveys are read 3 to 8 times as fast, and 1,000 cutouts from one of them in one
+  call 13 to 800 times. Cutouts from images that are not compressed take as long
+  as before one by one, and 40 % of the time in one call.
 - The last 32 images that were read stay open (`TORCHFITS_MAX_CACHED_FDS`), so
   `read_subset()` in a loop is as fast as a persistent reader.
 - `mmap=` makes no difference for images any more. It is still accepted.
@@ -40,8 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sense, for example when `ZTILEn` or `ZVALn` is not an integer.
 - Compressed images are written faster. On one thread, a `float32` image of
   2048 x 2048 pixels takes 30 ms with `RICE_1` instead of 154 ms, and 43 ms with
-  `HCOMPRESS_1` instead of 207 ms. `BZIP2_1` takes 7 to 11 % longer on one thread,
+  `HCOMPRESS_1` instead of 207 ms. `BZIP2_1` takes 7 to 14 % longer on one thread,
   but is encoded on several now.
+- Tables with many columns are read faster: a million rows of 50 columns take a
+  sixth of the time. Arrays of variable length are written seven times as fast.
 - A section with steps backwards through a compressed image, such as
   `img.fits.fz[1][13:4:2,*]`, begins with pixel 13, as in an image that is not
   compressed. 1.4 began with pixel 12 here.
