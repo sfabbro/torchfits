@@ -1,12 +1,13 @@
-// TableReader::read_columns_mmap_filtered: windowed WHERE pushdown. The
-// predicate is evaluated on raw big-endian cells of the mapped rows, and the
-// matching rows of each output column are gathered with their byte swap.
+// TableReader::read_columns_mmap_filtered: the rows of a window for which all
+// filters hold. The filters look at the cells as the mapped file has them, and
+// only the rows that are left are decoded.
 
 #include <algorithm>
-#include <cmath>
+#include <bit>
 #include <cstring>
-#include <limits>
+#include <numeric>
 #include <stdexcept>
+#include <sys/stat.h>
 
 #include "table_reader.h"
 #include "hardware.h"
@@ -14,627 +15,232 @@
 
 namespace torchfits {
 
-// Filtered reading over the row window [start_row, start_row + num_rows)
-// (1-based; num_rows = -1 means through the last row). The predicate is
-// evaluated only inside the window, so a windowed scan maps and compares
-// just its own rows; a window past the end clamps to the table.
+namespace {
+
+// One thread at a time looks at a block of rows, whose numbers fit into the
+// cache of its core.
+constexpr long kBlockRows = 1L << 16;
+
+// What one filter asks of the cells of its column.
+struct Condition {
+    size_t offset = 0;  // of the cell in its row
+    size_t width = 0;   // bytes of the cell
+    // Floating point numbers are compared with the literal.
+    bool is_float = false;
+    FilterOp op = FilterOp::EQ;
+    double number = 0.0;
+    // Integers are counted from the smallest one that the column can hold.
+    // Then those that match are the ones from `first` to `first + more`, or all
+    // others.
+    uint64_t sign = 0;  // the sign bit, for cells that have one
+    uint64_t first = 0;
+    uint64_t more = 0;
+    bool others = false;
+};
+
+Condition condition_for(const ColumnInfo& col, const TableFilter& filter) {
+    Condition c;
+    c.offset = static_cast<size_t>(col.byte_offset);
+    c.width = static_cast<size_t>(col.width);
+    c.op = filter.op;
+    c.number = filter.number;
+    c.is_float = col.type == FITSColumnType::FLOAT || col.type == FITSColumnType::DOUBLE;
+    if (c.is_float) return c;
+
+    // TFORM B, U and V are unsigned. TZERO moves the numbers so that a column
+    // with a sign has none, or the other way round.
+    const bool is_moved = col.is_unsigned_int;
+    const int type = col.fits_typecode;
+    if (type != TBYTE && type != TULONG && !(type == TUSHORT && !is_moved)) {
+        c.sign = uint64_t{1} << (8 * c.width - 1);
+    }
+    Integer low = -static_cast<Integer>(c.sign);
+    if (is_moved && col.unsigned_target_type == native::kUInt64) {
+        low = 0;
+    } else if (is_moved) {
+        low += col.unsigned_offset;
+    }
+    const Integer high = low + (Integer{1} << (8 * c.width)) - 1;
+
+    Integer from = low, to = high;
+    switch (filter.op) {
+        // No integer is equal to a fraction, and then `from` is after `to`.
+        case FilterOp::EQ: case FilterOp::NE: from = filter.ceil; to = filter.floor; break;
+        case FilterOp::GT: from = filter.floor + 1; break;
+        case FilterOp::GE: from = filter.ceil; break;
+        case FilterOp::LT: to = filter.ceil - 1; break;
+        case FilterOp::LE: to = filter.floor; break;
+    }
+    from = std::max(from, low);
+    to = std::min(to, high);
+    c.others = filter.op == FilterOp::NE;
+    if (from > to) {
+        // None matches: all others of all.
+        from = low;
+        to = high;
+        c.others = !c.others;
+    }
+    c.first = static_cast<uint64_t>(from - low);
+    c.more = static_cast<uint64_t>(to - from);
+    return c;
+}
+
+// Keep those of `n` rows whose cells pass the test, and say how many these are.
+template <class Cell, class Test>
+size_t keep_if(const uint8_t* cells, size_t row_bytes, long* rows, size_t n, const Test& test) {
+    size_t kept = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const long row = rows[i];
+        Cell cell;
+        std::memcpy(&cell, cells + static_cast<size_t>(row) * row_bytes, sizeof(Cell));
+        if constexpr (std::endian::native == std::endian::little) {
+            cell = table_gather::swap_bytes<sizeof(Cell)>(cell);
+        }
+        // Without a branch, which would be a guess for every row.
+        rows[kept] = row;
+        kept += test(cell);
+    }
+    return kept;
+}
+
+template <class Cell>
+size_t keep_integers(const Condition& c, const uint8_t* cells, size_t row_bytes, long* rows, size_t n) {
+    const auto sign = static_cast<Cell>(c.sign), first = static_cast<Cell>(c.first),
+               more = static_cast<Cell>(c.more);
+    return keep_if<Cell>(cells, row_bytes, rows, n, [=, others = c.others](Cell cell) {
+        return (static_cast<Cell>((cell ^ sign) - first) <= more) != others;
+    });
+}
+
+template <class Cell, class Float>
+size_t keep_floats(const Condition& c, const uint8_t* cells, size_t row_bytes, long* rows, size_t n) {
+    const auto number = static_cast<Float>(c.number);
+    const auto keep = [&](const auto& holds) {
+        return keep_if<Cell>(cells, row_bytes, rows, n,
+                             [&](Cell cell) { return holds(std::bit_cast<Float>(cell)); });
+    };
+    switch (c.op) {
+        case FilterOp::EQ: return keep([=](Float x) { return x == number; });
+        // As in SQL, and unlike in C++, NaN is not different from a number.
+        case FilterOp::NE: return keep([=](Float x) { return (x < number) | (x > number); });
+        case FilterOp::GT: return keep([=](Float x) { return x > number; });
+        case FilterOp::LT: return keep([=](Float x) { return x < number; });
+        case FilterOp::GE: return keep([=](Float x) { return x >= number; });
+        case FilterOp::LE: return keep([=](Float x) { return x <= number; });
+    }
+    return 0;
+}
+
+size_t keep_matches(const Condition& c, const uint8_t* table, size_t row_bytes, long* rows, size_t n) {
+    const uint8_t* cells = table + c.offset;
+    switch (c.width) {
+        case 1: return keep_integers<uint8_t>(c, cells, row_bytes, rows, n);
+        case 2: return keep_integers<uint16_t>(c, cells, row_bytes, rows, n);
+        case 4: return c.is_float ? keep_floats<uint32_t, float>(c, cells, row_bytes, rows, n)
+                                  : keep_integers<uint32_t>(c, cells, row_bytes, rows, n);
+        default: return c.is_float ? keep_floats<uint64_t, double>(c, cells, row_bytes, rows, n)
+                                   : keep_integers<uint64_t>(c, cells, row_bytes, rows, n);
+    }
+}
+
+bool is_filterable(const ColumnInfo& col) {
+    switch (col.type) {
+        case FITSColumnType::BYTE: case FITSColumnType::SHORT: case FITSColumnType::INT:
+        case FITSColumnType::LONG: case FITSColumnType::FLOAT: case FITSColumnType::DOUBLE:
+            return col.repeat == 1;
+        default:
+            return false;
+    }
+}
+
+}  // namespace
+
+// The window starts at row `start_row`, counted from 1, and has `num_rows` rows,
+// or all that follow if that is -1. It ends with the table.
 std::vector<std::pair<std::string, TableReader::ColumnData>> TableReader::read_columns_mmap_filtered(
     const std::vector<std::string>& column_names,
     const std::vector<TableFilter>& filters,
     long start_row, long num_rows) {
-
     ensure_table_hdu();
     if (filters.empty()) {
         throw std::runtime_error("Filters cannot be empty in read_columns_mmap_filtered");
     }
     if (is_ascii_) {
-        // ASCII tables store numeric fields as text; the mmap layout does
-        // not apply. Route to the buffered/mask paths instead.
         throw std::runtime_error("ASCII tables are not supported for mmap filtered reads");
     }
-
-    if (!direct_io_ok()) {
+    if (data_fd() < 0) {
         throw std::runtime_error(
             "filtered mmap scans require an uncompressed local file; "
             "the caller falls back to the Arrow predicate engine");
     }
-    // Map the reader's own descriptor (open_data_fd), never the path.
-    const int fd = data_fd_;
-    if (fd == -1) throw std::runtime_error("Failed to open file");
-
-    struct stat sb;
-    if (fstat(fd, &sb) == -1) { throw std::runtime_error("Failed to stat file"); }
-
-    const MMapHandle map(fd, static_cast<size_t>(sb.st_size));
-    if (map.data() == nullptr) { throw std::runtime_error("Failed to mmap"); }
-
-    const LONGLONG data_start = data_offset();
-    const uint8_t* data_ptr = map.data() + data_start;
     if (start_row < 1) {
-        throw std::runtime_error(
-            "Invalid start row: " + std::to_string(start_row));
+        throw std::runtime_error("Invalid start row: " + std::to_string(start_row));
     }
     if (num_rows < -1) {
-        throw std::runtime_error(
-            "Invalid table row count: " + std::to_string(num_rows));
+        throw std::runtime_error("Invalid table row count: " + std::to_string(num_rows));
     }
-    // Absolute 0-based row range [row_begin, row_end) of the window.
-    const long row_begin = std::min<long>(start_row - 1, nrows_);
-    const long row_end = (num_rows == -1 || num_rows > nrows_ - row_begin)
-        ? nrows_
-        : row_begin + num_rows;
-    ensure_extent_within_file(sb.st_size, data_start, row_begin, row_end - row_begin);
 
-    // Resolve filter columns
-    struct FilterContext {
-        const TableFilter* filter;
-        const ColumnInfo* col_info;
-        size_t offset;
-        int col_idx = -1;
-        // Cached types for fast switch
-        bool is_float = false;
-        bool is_double = false;
-        bool is_int = false;
-        bool is_long = false;
-        bool is_short = false;
-        bool is_byte = false;
-        // TFORM S: two's-complement bytes, compared as int8 (B is uint8).
-        bool is_sbyte = false;
-        // TFORM V: 4-byte cells compared as uint32 (J is int32).
-        bool is_uint32 = false;
-        // TFORM U: 2-byte cells compared as uint16 (I is int16).
-        bool is_uint16 = false;
-        // Effective integer comparison target: the raw literal, offset by
-        // TZERO for the uint16/uint32 FITS convention. Comparing against
-        // this (in int64) yields the same predicate as the decoded-physical
-        // value comparison without truncating the literal to the column's
-        // storage width.
-        int64_t target_i = 0;
-        // True when target_i is representable in the column's integer
-        // storage width; EQ/NE raw-byte compare is exact only then.
-        bool target_fits_storage = true;
-        // Effective operator: equal to filter->op except when a
-        // non-integral float literal meets an integer column (see below).
-        FilterOp op = FilterOp::EQ;
-    };
-
-    std::vector<FilterContext> ctxs;
-    for (const auto& f : filters) {
-        bool found = false;
-        for (int ci = 0; ci < static_cast<int>(columns_.size()); ++ci) {
-            const auto& c = columns_[ci];
-            if (c.name == f.col_name) {
-                FilterContext ctx;
-                ctx.filter = &f;
-                ctx.col_info = &c;
-                ctx.offset = c.byte_offset;
-
-                if (c.type == FITSColumnType::FLOAT) ctx.is_float = true;
-                else if (c.type == FITSColumnType::DOUBLE) ctx.is_double = true;
-                else if (c.type == FITSColumnType::INT) {
-                    ctx.is_int = true;
-                    ctx.is_uint32 = c.fits_typecode == TULONG;
-                }
-                else if (c.type == FITSColumnType::LONG) ctx.is_long = true;
-                else if (c.type == FITSColumnType::SHORT) ctx.is_short = true;
-                else if (c.type == FITSColumnType::BYTE) {
-                    ctx.is_byte = true;
-                    ctx.is_sbyte = c.fits_typecode == TSBYTE;
-                }
-
-                // Resolve TSCAL/TZERO so the scaled/unsigned state is
-                // accurate, then reject what the raw-byte scan cannot do.
-                ensure_column_scale(ci);
-                if (c.scaled) {
-                    throw std::runtime_error(
-                        "Filtering on scaled columns is not supported for mmap filtered reads: " +
-                        c.name);
-                }
-                // A 'U' column under the TZERO = 32768 convention reads as
-                // its signed storage plus the offset, like 'I'.
-                ctx.is_uint16 = c.fits_typecode == TUSHORT && !c.is_unsigned_int;
-                if (!ctx.is_float && !ctx.is_double && !ctx.is_int &&
-                    !ctx.is_long && !ctx.is_short && !ctx.is_byte) {
-                    // LOGICAL/STRING/BIT/VLA predicates would silently match
-                    // nothing — fail loudly instead of returning empty data.
-                    throw std::runtime_error(
-                        "Filtering on column type is not supported: " + c.name);
-                }
-
-                // Apply the uint16/uint32 FITS TZERO convention to the
-                // literal so the raw signed storage bytes compare against
-                // the physical value (see the scan below). EQ/NE raw-byte
-                // compare is exact only when the effective target fits the
-                // column's integer storage width; ordering comparisons are
-                // promoted to int64 and never truncate.
-                ctx.op = f.op;
-                ctx.target_i = f.val_i;
-                bool constant_predicate = false;
-                bool u64_target_mapped = false;
-                const bool is_u64_col =
-                    c.is_unsigned_int && c.unsigned_target_type == native::kUInt64;
-                if (f.out_of_int64 != 0 && !ctx.is_float && !ctx.is_double) {
-                    // A literal outside int64 on an integer column: val_i is
-                    // a clamped proxy (X < 2^63 + 0.5 must keep INT64_MAX).
-                    if (f.has_u64 && is_u64_col) {
-                        // Exact: raw int64 = physical XOR 2^63.
-                        ctx.target_i = static_cast<int64_t>(
-                            f.val_u ^ (uint64_t{1} << 63));
-                        u64_target_mapped = true;
-                    } else {
-                        // Above (or below) every value the column holds.
-                        const bool above = f.out_of_int64 > 0;
-                        bool always = false;
-                        switch (f.op) {
-                            case FilterOp::GT: case FilterOp::GE: always = !above; break;
-                            case FilterOp::LT: case FilterOp::LE: always = above; break;
-                            case FilterOp::EQ: always = false; break;
-                            case FilterOp::NE: always = true; break;
-                        }
-                        ctx.op = always ? FilterOp::GE : FilterOp::LT;
-                        ctx.target_i = std::numeric_limits<int64_t>::min();
-                        constant_predicate = true;
-                    }
-                } else if (f.type_idx == 0 && !ctx.is_float && !ctx.is_double &&
-                    std::floor(f.val_d) != f.val_d) {
-                    // A non-integral float literal on an integer column:
-                    // val_i is the literal truncated toward zero, which
-                    // makes `X >= 2.5` match 2. Rewrite to exact integer
-                    // bounds (|val_d| < 2^52 here, so floor fits int64).
-                    const auto lo = static_cast<int64_t>(std::floor(f.val_d));
-                    switch (f.op) {
-                        case FilterOp::GT:
-                        case FilterOp::GE:
-                            ctx.op = FilterOp::GT;  // X > 2.5  <=>  X > 2
-                            ctx.target_i = lo;
-                            break;
-                        case FilterOp::LT:
-                        case FilterOp::LE:
-                            ctx.op = FilterOp::LT;  // X < 2.5  <=>  X < 3
-                            ctx.target_i = lo + 1;
-                            break;
-                        case FilterOp::EQ:  // never true
-                            ctx.op = FilterOp::LT;
-                            ctx.target_i = std::numeric_limits<int64_t>::min();
-                            constant_predicate = true;
-                            break;
-                        case FilterOp::NE:  // always true
-                            ctx.op = FilterOp::GE;
-                            ctx.target_i = std::numeric_limits<int64_t>::min();
-                            constant_predicate = true;
-                            break;
-                    }
-                }
-                if (u64_target_mapped) {
-                    // Already the raw int64 target.
-                } else if (is_u64_col && !constant_predicate) {
-                    // Raw int64 = physical XOR 2^63, which preserves order.
-                    // Physical values are >= 0, so a negative literal makes
-                    // the predicate constant; otherwise map it the same way.
-                    if (ctx.target_i < 0) {
-                        const bool always = ctx.op == FilterOp::GT ||
-                                            ctx.op == FilterOp::GE ||
-                                            ctx.op == FilterOp::NE;
-                        ctx.op = always ? FilterOp::GE : FilterOp::LT;
-                        ctx.target_i = std::numeric_limits<int64_t>::min();
-                    } else {
-                        ctx.target_i += std::numeric_limits<int64_t>::min();
-                    }
-                } else if (c.is_unsigned_int && !constant_predicate) {
-                    ctx.target_i -= c.unsigned_offset;
-                }
-                if (ctx.is_uint16) {
-                    ctx.target_fits_storage =
-                        ctx.target_i >= 0 && ctx.target_i <= 65535;
-                } else if (ctx.is_short) {
-                    ctx.target_fits_storage =
-                        ctx.target_i >= -32768 && ctx.target_i <= 32767;
-                } else if (ctx.is_uint32) {
-                    ctx.target_fits_storage =
-                        ctx.target_i >= 0 && ctx.target_i <= 4294967295LL;
-                } else if (ctx.is_int) {
-                    ctx.target_fits_storage =
-                        ctx.target_i >= -2147483648LL &&
-                        ctx.target_i <= 2147483647LL;
-                }
-
-                ctx.col_idx = ci;
-                ctxs.push_back(ctx);
-                found = true;
-                break;
-            }
+    std::vector<Condition> conditions;
+    for (const TableFilter& filter : filters) {
+        const auto col = std::find_if(columns_.begin(), columns_.end(),
+                                      [&](const ColumnInfo& c) { return c.name == filter.col_name; });
+        if (col == columns_.end()) {
+            throw std::runtime_error("Filter column not found: " + filter.col_name);
         }
-        if (!found) throw std::runtime_error("Filter column not found: " + f.col_name);
-    }
-
-    // Resolve the output columns before scanning, so an unsupported one
-    // fails before the predicate pass rather than after it.
-    const std::vector<int> out_col_indices = resolve_columns(column_names);
-
-    // Resolve TSCAL/TZERO for gathered columns: the unsigned-int post-pass
-    // below relies on unsigned_offset being populated, and scaled (non-
-    // unsigned) columns cannot be gathered from raw storage bytes.
-    for (int col_idx : out_col_indices) {
-        ensure_column_scale(col_idx);
-        const auto& col = columns_[col_idx];
-        if (col.scaled && !col.is_unsigned_int) {
+        ensure_column_scale(static_cast<int>(col - columns_.begin()));
+        if (col->scaled) {
             throw std::runtime_error(
-                "Scaled columns not supported for mmap filtered reads: " + col.name);
+                "Filtering on scaled columns is not supported for mmap filtered reads: " + col->name);
         }
-        // A VLA column has no fixed cell to gather; dropping it from the
-        // result would hand back fewer columns than were asked for.
+        if (!is_filterable(*col)) {
+            throw std::runtime_error("Filtering on column type is not supported: " + col->name);
+        }
+        conditions.push_back(condition_for(*col, filter));
+    }
+    const std::vector<int> wanted = resolve_columns(column_names);
+    for (int index : wanted) {
+        ensure_column_scale(index);
+        const ColumnInfo& col = columns_[index];
+        if (col.scaled) {
+            throw std::runtime_error("Scaled columns not supported for mmap filtered reads: " + col.name);
+        }
         if (col.type == FITSColumnType::VARIABLE) {
-            throw std::runtime_error(
-                "VLA columns not supported for mmap filtered reads: " + col.name);
+            throw std::runtime_error("VLA columns not supported for mmap filtered reads: " + col.name);
         }
     }
 
-    // Hints: sequential access pattern for kernel prefetch
-#if defined(POSIX_MADV_SEQUENTIAL)
-    if (row_end > row_begin) {
-        const uint64_t hint_len = static_cast<uint64_t>(row_end - row_begin) *
-                                  static_cast<uint64_t>(row_width_bytes_);
-        const size_t byte_len = hint_len > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(hint_len);
-        posix_madvise(
-            const_cast<uint8_t*>(
-                data_ptr + static_cast<size_t>(row_begin) *
-                               static_cast<size_t>(row_width_bytes_)),
-            byte_len, POSIX_MADV_SEQUENTIAL);
-    }
-#endif
+    const long begin = std::min(start_row - 1, nrows_);
+    const long end = num_rows == -1 || num_rows > nrows_ - begin ? nrows_ : begin + num_rows;
+    struct stat about {};
+    if (::fstat(data_fd(), &about) != 0) throw std::runtime_error("Failed to stat file");
+    const LONGLONG start = data_offset();
+    ensure_extent_within_file(about.st_size, start, begin, end - begin);
+    const MMapHandle map(data_fd(), static_cast<size_t>(about.st_size));
+    if (map.data() == nullptr) throw std::runtime_error("Failed to mmap");
+    const uint8_t* const table = map.data() + start;
+    const auto row_bytes = static_cast<size_t>(row_width_bytes_);
 
-    // Scan rows
-    std::vector<long> valid_indices;
-
-    // One more filter on one row (the 2nd..nth filters, applied to the rows
-    // the first one kept). IEEE NaN != x is true; SQL leaves it unknown, so
-    // NE excludes NaN as in the single-filter scan.
-    auto row_matches = [&](const FilterContext& ctx, const uint8_t* row_ptr) -> bool {
-        const uint8_t* val_ptr = row_ptr + ctx.offset;
-        bool match = false;
-        if (ctx.is_double) {
-            uint64_t tmp; std::memcpy(&tmp, val_ptr, 8); tmp = bswap_64(tmp);
-            double val; std::memcpy(&val, &tmp, 8);
-            double target = ctx.filter->val_d;
-            switch (ctx.op) {
-               case FilterOp::EQ: match = (val == target); break;
-               case FilterOp::NE: match = (val != target) && (val == val); break;
-               case FilterOp::GT: match = (val > target); break;
-               case FilterOp::LT: match = (val < target); break;
-               case FilterOp::GE: match = (val >= target); break;
-               case FilterOp::LE: match = (val <= target); break;
-            }
-        } else if (ctx.is_float) {
-            uint32_t tmp; std::memcpy(&tmp, val_ptr, 4); tmp = bswap_32(tmp);
-            float val; std::memcpy(&val, &tmp, 4);
-            float target = (float)ctx.filter->val_d;
-            switch (ctx.op) {
-               case FilterOp::EQ: match = (val == target); break;
-               case FilterOp::NE: match = (val != target) && (val == val); break;
-               case FilterOp::GT: match = (val > target); break;
-               case FilterOp::LT: match = (val < target); break;
-               case FilterOp::GE: match = (val >= target); break;
-               case FilterOp::LE: match = (val <= target); break;
-            }
-        } else if (ctx.is_long) {
-           uint64_t tmp; memcpy(&tmp, val_ptr, 8);
-           int64_t val = (int64_t)bswap_64(tmp);
-           int64_t target = ctx.target_i;
-           switch (ctx.op) {
-               case FilterOp::EQ: match = (val == target); break;
-               case FilterOp::NE: match = (val != target); break;
-               case FilterOp::GT: match = (val > target); break;
-               case FilterOp::LT: match = (val < target); break;
-               case FilterOp::GE: match = (val >= target); break;
-               case FilterOp::LE: match = (val <= target); break;
-           }
-        } else if (ctx.is_int) {
-           uint32_t tmp; memcpy(&tmp, val_ptr, 4);
-           tmp = bswap_32(tmp);
-           const int64_t val = ctx.is_uint32 ? static_cast<int64_t>(tmp)
-                                             : static_cast<int32_t>(tmp);
-           int64_t target = ctx.target_i;
-           switch (ctx.op) {
-               case FilterOp::EQ: match = (val == target); break;
-               case FilterOp::NE: match = (val != target); break;
-               case FilterOp::GT: match = (val > target); break;
-               case FilterOp::LT: match = (val < target); break;
-               case FilterOp::GE: match = (val >= target); break;
-               case FilterOp::LE: match = (val <= target); break;
-           }
-        } else if (ctx.is_short) {
-           uint16_t tmp; memcpy(&tmp, val_ptr, 2);
-           tmp = bswap_16(tmp);
-           const int64_t val = ctx.is_uint16 ? static_cast<int64_t>(tmp)
-                                             : static_cast<int16_t>(tmp);
-           int64_t target = ctx.target_i;
-           switch (ctx.op) {
-               case FilterOp::EQ: match = (val == target); break;
-               case FilterOp::NE: match = (val != target); break;
-               case FilterOp::GT: match = (val > target); break;
-               case FilterOp::LT: match = (val < target); break;
-               case FilterOp::GE: match = (val >= target); break;
-               case FilterOp::LE: match = (val <= target); break;
-           }
-        } else if (ctx.is_byte) {
-           const int64_t val = ctx.is_sbyte ? static_cast<int8_t>(*val_ptr) : *val_ptr;
-           int64_t target = ctx.target_i;
-           switch (ctx.op) {
-               case FilterOp::EQ: match = (val == target); break;
-               case FilterOp::NE: match = (val != target); break;
-               case FilterOp::GT: match = (val > target); break;
-               case FilterOp::LT: match = (val < target); break;
-               case FilterOp::GE: match = (val >= target); break;
-               case FilterOp::LE: match = (val <= target); break;
-           }
+    const long blocks = (end - begin + kBlockRows - 1) / kBlockRows;
+    std::vector<std::vector<long>> matches(static_cast<size_t>(blocks));
+    native::parallel_for(0, blocks, 1, [&](long first, long last) {
+        std::vector<long> rows;
+        for (long block = first; block < last; ++block) {
+            const long top = begin + block * kBlockRows;
+            rows.resize(static_cast<size_t>(std::min(kBlockRows, end - top)));
+            std::iota(rows.begin(), rows.end(), top);
+            size_t n = rows.size();
+            for (const Condition& c : conditions) n = keep_matches(c, table, row_bytes, rows.data(), n);
+            matches[static_cast<size_t>(block)].assign(rows.begin(), rows.begin() + static_cast<long>(n));
         }
-        return match;
-    };
+    });
+    std::vector<long> rows;
+    for (const auto& block : matches) rows.insert(rows.end(), block.begin(), block.end());
 
-    {
-        const auto& ctx = ctxs[0];
-        const size_t offset = ctx.offset;
-        const FilterOp op = ctx.op;
-
-        // Pre-byte-swap the target so we can compare raw FITS bytes directly,
-        // eliminating per-row bswap instructions for EQ/NE on integers.
-        // Uses the offset-adjusted target (ctx.target_i), which for unsigned
-        // columns is the physical literal minus TZERO — the value the raw
-        // signed storage bytes actually encode.
-        auto pre_swapped_target_int = [&ctx]() -> int64_t {
-            int64_t t = ctx.target_i;
-            // The raw FITS bytes are big-endian; pre-swap the target to match.
-            // For 2-byte values, we need the 16-bit-swapped value in the low 16 bits.
-            if (ctx.is_short) {
-                // FITS short is big-endian int16; pre-swap to host endianness once.
-                return (int64_t)(int16_t)bswap_16((uint16_t)(int16_t)t);
-            }
-            if (ctx.is_int) {
-                return (int64_t)(int32_t)bswap_32((uint32_t)(int32_t)t);
-            }
-            if (ctx.is_long) {
-                return (int64_t)bswap_64((uint64_t)t);
-            }
-            // byte/float/double — not pre-swapped (compared as decoded values below)
-            return t;
-        }();
-
-        // Sized for the matches, not the window (below): a full-window
-        // reserve is 8 bytes per scanned row, so where= on a 2^31-row table
-        // asked for 17 GB up front (std::bad_alloc) however few rows matched.
-
-        // Scan body over rows [start, end): appends the matching row indices,
-        // ascending, at out[n...] (room for end - start of them). The blocks
-        // below run it in parallel and join the blocks in row order, which
-        // the result assembly relies on.
-        auto scan_chunk = [&](long start, long end, long* out, size_t& n) {
-            if (ctx.is_int) {
-                if (op == FilterOp::EQ || op == FilterOp::NE) {
-                    // Raw-byte EQ/NE is exact only when the literal fits
-                    // int32 storage; an out-of-range literal can never equal
-                    // (EQ) / always differs from (NE) any int32 cell.
-                    if (!ctx.target_fits_storage) {
-                        if (op == FilterOp::NE) {
-                            for (long i = start; i < end; i++) out[n++] = i;
-                        }
-                    } else {
-                        const int32_t pre_swapped = (int32_t)pre_swapped_target_int;
-                        if (op == FilterOp::EQ) {
-                            for (long i = start; i < end; i++) {
-                                const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
-                                uint32_t raw; std::memcpy(&raw, val_ptr, 4);
-                                out[n] = i; n += (raw == (uint32_t)pre_swapped) ? 1 : 0;
-                            }
-                        } else {
-                            for (long i = start; i < end; i++) {
-                                const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
-                                uint32_t raw; std::memcpy(&raw, val_ptr, 4);
-                                out[n] = i; n += (raw != (uint32_t)pre_swapped) ? 1 : 0;
-                            }
-                        }
-                    }
-                } else {
-                    // Ordering: promote both sides to int64 so an out-of-range
-                    // literal and unsigned offsets compare exactly (no int32
-                    // truncation of the filter literal).
-                    const int64_t target = ctx.target_i;
-                    for (long i = start; i < end; i++) {
-                        const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
-                        uint32_t tmp; std::memcpy(&tmp, val_ptr, 4);
-                        tmp = bswap_32(tmp);
-                        const int64_t val = ctx.is_uint32 ? static_cast<int64_t>(tmp)
-                                                          : static_cast<int32_t>(tmp);
-                        bool match = false;
-                        switch (op) {
-                            case FilterOp::GT: match = (val > target); break;
-                            case FilterOp::LT: match = (val < target); break;
-                            case FilterOp::GE: match = (val >= target); break;
-                            case FilterOp::LE: match = (val <= target); break;
-                            default: break;
-                        }
-                        out[n] = i; n += (match) ? 1 : 0;
-                    }
-                }
-            } else if (ctx.is_short) {
-                if (op == FilterOp::EQ || op == FilterOp::NE) {
-                    // See the is_int branch: out-of-range literals make EQ
-                    // vacuously false and NE vacuously true.
-                    if (!ctx.target_fits_storage) {
-                        if (op == FilterOp::NE) {
-                            for (long i = start; i < end; i++) out[n++] = i;
-                        }
-                    } else {
-                        const int16_t pre_swapped = (int16_t)pre_swapped_target_int;
-                        if (op == FilterOp::EQ) {
-                            for (long i = start; i < end; i++) {
-                                const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
-                                uint16_t raw; std::memcpy(&raw, val_ptr, 2);
-                                out[n] = i; n += (raw == (uint16_t)pre_swapped) ? 1 : 0;
-                            }
-                        } else {
-                            for (long i = start; i < end; i++) {
-                                const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
-                                uint16_t raw; std::memcpy(&raw, val_ptr, 2);
-                                out[n] = i; n += (raw != (uint16_t)pre_swapped) ? 1 : 0;
-                            }
-                        }
-                    }
-                } else {
-                    const int64_t target = ctx.target_i;
-                    for (long i = start; i < end; i++) {
-                        const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
-                        uint16_t tmp; std::memcpy(&tmp, val_ptr, 2);
-                        tmp = bswap_16(tmp);
-                        const int64_t val = ctx.is_uint16 ? static_cast<int64_t>(tmp)
-                                                          : static_cast<int16_t>(tmp);
-                        bool match = false;
-                        switch (op) {
-                            case FilterOp::GT: match = (val > target); break;
-                            case FilterOp::LT: match = (val < target); break;
-                            case FilterOp::GE: match = (val >= target); break;
-                            case FilterOp::LE: match = (val <= target); break;
-                            default: break;
-                        }
-                        out[n] = i; n += (match) ? 1 : 0;
-                    }
-                }
-            } else if (ctx.is_long) {
-                // int64 storage always fits the literal (val_i is int64); the
-                // uint16/uint32 TZERO convention never applies to LONG.
-                const int64_t pre_swapped = pre_swapped_target_int;
-                if (op == FilterOp::EQ) {
-                    for (long i = start; i < end; i++) {
-                        const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
-                        uint64_t raw; std::memcpy(&raw, val_ptr, 8);
-                        out[n] = i; n += (raw == (uint64_t)pre_swapped) ? 1 : 0;
-                    }
-                } else if (op == FilterOp::NE) {
-                    for (long i = start; i < end; i++) {
-                        const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
-                        uint64_t raw; std::memcpy(&raw, val_ptr, 8);
-                        out[n] = i; n += (raw != (uint64_t)pre_swapped) ? 1 : 0;
-                    }
-                } else {
-                    const int64_t target = ctx.target_i;
-                    for (long i = start; i < end; i++) {
-                        const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
-                        uint64_t tmp; std::memcpy(&tmp, val_ptr, 8);
-                        const int64_t val = (int64_t)bswap_64(tmp);
-                        bool match = false;
-                        switch (op) {
-                            case FilterOp::GT: match = (val > target); break;
-                            case FilterOp::LT: match = (val < target); break;
-                            case FilterOp::GE: match = (val >= target); break;
-                            case FilterOp::LE: match = (val <= target); break;
-                            default: break;
-                        }
-                        out[n] = i; n += (match) ? 1 : 0;
-                    }
-                }
-            } else if (ctx.is_float) {
-                const float target = (float)ctx.filter->val_d;
-                for (long i = start; i < end; i++) {
-                    const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
-                    uint32_t tmp; std::memcpy(&tmp, val_ptr, 4);
-                    tmp = bswap_32(tmp);
-                    float val; std::memcpy(&val, &tmp, 4);
-                    bool match = false;
-                    switch (op) {
-                        case FilterOp::EQ: match = (val == target); break;
-                        // IEEE NaN != x is true; SQL leaves that comparison unknown.
-                        case FilterOp::NE: match = (val != target) && (val == val); break;
-                        case FilterOp::GT: match = (val > target); break;
-                        case FilterOp::LT: match = (val < target); break;
-                        case FilterOp::GE: match = (val >= target); break;
-                        case FilterOp::LE: match = (val <= target); break;
-                    }
-                    out[n] = i; n += (match) ? 1 : 0;
-                }
-            } else if (ctx.is_double) {
-                const double target = ctx.filter->val_d;
-                for (long i = start; i < end; i++) {
-                    const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
-                    uint64_t tmp; std::memcpy(&tmp, val_ptr, 8);
-                    tmp = bswap_64(tmp);
-                    double val; std::memcpy(&val, &tmp, 8);
-                    bool match = false;
-                    switch (op) {
-                        case FilterOp::EQ: match = (val == target); break;
-                        case FilterOp::NE: match = (val != target) && (val == val); break;
-                        case FilterOp::GT: match = (val > target); break;
-                        case FilterOp::LT: match = (val < target); break;
-                        case FilterOp::GE: match = (val >= target); break;
-                        case FilterOp::LE: match = (val <= target); break;
-                    }
-                    out[n] = i; n += (match) ? 1 : 0;
-                }
-            } else {
-                // Fallback for byte type
-                for (long i = start; i < end; i++) {
-                    const uint8_t* row_ptr = data_ptr + i * row_width_bytes_;
-                    const uint8_t* val_ptr = row_ptr + ctx.offset;
-                    bool match = false;
-                    if (ctx.is_byte) {
-                        const int64_t val =
-                            ctx.is_sbyte ? static_cast<int8_t>(*val_ptr) : *val_ptr;
-                        int64_t target = ctx.target_i;
-                        switch (op) {
-                            case FilterOp::EQ: match = (val == target); break;
-                            case FilterOp::NE: match = (val != target); break;
-                            case FilterOp::GT: match = (val > target); break;
-                            case FilterOp::LT: match = (val < target); break;
-                            case FilterOp::GE: match = (val >= target); break;
-                            case FilterOp::LE: match = (val <= target); break;
-                        }
-                    }
-                    out[n] = i; n += (match) ? 1 : 0;
-                }
-            }
-        };
-
-        // Blocks of rows scanned in parallel, each into its own index list,
-        // joined in block order (ascending rows, no sort or lock). The first
-        // filter runs its typed scan; the others refine the rows it kept.
-        // Rows are emitted branch-free (a 50 % predicate made a per-row
-        // push_back a coin-flip branch).
-        constexpr long kBlockRows = 1L << 16;
-        const long nblocks = (row_end - row_begin + kBlockRows - 1) / kBlockRows;
-        std::vector<std::vector<long>> block_hits(static_cast<size_t>(std::max(0L, nblocks)));
-        native::parallel_for(0, nblocks, 1, [&](long first_block, long last_block) {
-            std::vector<long> block(static_cast<size_t>(kBlockRows));
-            for (long bi = first_block; bi < last_block; ++bi) {
-                const long blk = row_begin + bi * kBlockRows;
-                size_t n = 0;
-                scan_chunk(blk, std::min(row_end, blk + kBlockRows), block.data(), n);
-                // AND: every further filter narrows the rows the first kept.
-                for (size_t c = 1; c < ctxs.size() && n > 0; ++c) {
-                    size_t kept = 0;
-                    for (size_t k = 0; k < n; ++k) {
-                        const long i = block[k];
-                        block[kept] = i;
-                        kept += row_matches(ctxs[c], data_ptr + i * row_width_bytes_) ? 1 : 0;
-                    }
-                    n = kept;
-                }
-                block_hits[static_cast<size_t>(bi)].assign(
-                    block.begin(), block.begin() + static_cast<std::ptrdiff_t>(n));
-            }
-        });
-        size_t total_hits = 0;
-        for (const auto& hits : block_hits) total_hits += hits.size();
-        valid_indices.reserve(total_hits);
-        for (auto& hits : block_hits) {
-            valid_indices.insert(valid_indices.end(), hits.begin(), hits.end());
-            std::vector<long>().swap(hits);
-        }
-    }
-
-    // Gather the rows that are left. Without any, the columns are empty.
-    const long num_valid = static_cast<long>(valid_indices.size());
+    const long count = static_cast<long>(rows.size());
     std::vector<std::pair<std::string, ColumnData>> result;
-    for (int col_idx : out_col_indices) {
-        const auto& col = columns_[col_idx];
-        std::vector<int64_t> shape{num_valid};
+    for (int index : wanted) {
+        const ColumnInfo& col = columns_[index];
+        std::vector<int64_t> shape{count};
         if (col.type == FITSColumnType::STRING || col.repeat > 1) {
             shape.push_back(col.repeat);
         }
@@ -643,15 +249,15 @@ std::vector<std::pair<std::string, TableReader::ColumnData>> TableReader::read_c
                        col.type == FITSColumnType::BIT ? native::kBool : col.torch_type));
         uint8_t* const cells = static_cast<uint8_t*>(values.data_ptr());
         const auto gather = table_gather::plan_column_gather(col, row_width_bytes_);
-        native::parallel_for(0, num_valid, 2048, [&](long start, long end) {
-            for (long k = start; k < end;) {
+        native::parallel_for(0, count, 2048, [&](long first, long last) {
+            for (long k = first; k < last;) {
                 // Rows side by side are gathered together.
                 long next = k + 1;
-                while (next < end && valid_indices[next] == valid_indices[next - 1] + 1) {
+                while (next < last && rows[next] == rows[next - 1] + 1) {
                     ++next;
                 }
                 table_gather::run_column_gather(
-                    gather, data_ptr + valid_indices[k] * row_width_bytes_, 0, next - k,
+                    gather, table + static_cast<size_t>(rows[k]) * row_bytes, 0, next - k,
                     cells + static_cast<size_t>(k) * gather.out_bytes);
                 k = next;
             }

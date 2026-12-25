@@ -73,7 +73,7 @@ TableReader::ColumnData TableReader::read_vla_column(
     std::vector<LONGLONG> heap_offsets(descriptor_count, 0);
     int status = 0;
     fits_read_descriptsll(
-        fptr_, col_idx + 1, start_row, num_rows, repeats.data(), heap_offsets.data(), &status);
+        handle_.get(), col_idx + 1, start_row, num_rows, repeats.data(), heap_offsets.data(), &status);
     if (status != 0) {
         char err_msg[81];
         fits_get_errstatus(status, err_msg);
@@ -137,7 +137,7 @@ TableReader::ColumnData TableReader::read_vla_column(
 
     LONGLONG datastart = 0, dataend = 0;
     status = 0;
-    fits_get_hduaddrll(fptr_, nullptr, &datastart, &dataend, &status);
+    fits_get_hduaddrll(handle_.get(), nullptr, &datastart, &dataend, &status);
     if (status != 0 || datastart < 0 || dataend < datastart) {
         throw std::runtime_error("Invalid VLA geometry for column " + col.name + ": HDU extent");
     }
@@ -150,14 +150,14 @@ TableReader::ColumnData TableReader::read_vla_column(
     LONGLONG pcount = 0;
     int pcount_status = 0;
     fits_read_key(
-        fptr_, TLONGLONG, const_cast<char*>("PCOUNT"), &pcount, nullptr, &pcount_status);
+        handle_.get(), TLONGLONG, const_cast<char*>("PCOUNT"), &pcount, nullptr, &pcount_status);
     if (pcount_status != 0 || pcount < 0) {
         throw std::runtime_error("Invalid VLA geometry for column " + col.name + ": PCOUNT");
     }
     LONGLONG theap = table_bytes;
     int theap_status = 0;
     fits_read_key(
-        fptr_, TLONGLONG, const_cast<char*>("THEAP"), &theap, nullptr, &theap_status);
+        handle_.get(), TLONGLONG, const_cast<char*>("THEAP"), &theap, nullptr, &theap_status);
     if (theap_status != 0) {
         theap = table_bytes;
     }
@@ -289,8 +289,8 @@ void TableReader::decode_vla_heap(
     };
     auto read_bytes = [&](uint64_t heap_off, uint64_t nbytes, void* out) {
         int status = 0;
-        ffmbyt(fptr_, heap_base + static_cast<LONGLONG>(heap_off), REPORT_EOF, &status);
-        ffgbyt(fptr_, static_cast<LONGLONG>(nbytes), out, &status);
+        ffmbyt(handle_.get(), heap_base + static_cast<LONGLONG>(heap_off), REPORT_EOF, &status);
+        ffgbyt(handle_.get(), static_cast<LONGLONG>(nbytes), out, &status);
         if (status != 0) {
             char err_msg[FLEN_STATUS];
             fits_get_errstatus(status, err_msg);

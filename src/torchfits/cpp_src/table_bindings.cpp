@@ -506,22 +506,19 @@ std::vector<torchfits::TableFilter> parse_table_filters(const nb::list& filters_
         }
         if (PyIndex_Check(val.ptr())) {
             // __index__ is a type-level slot, so a 0-d array also lands
-            // here. Only an int64-convertible value is an integer literal;
-            // anything else (out of range, array) is rejected below.
-            if (nb::try_cast<int64_t>(val, f.val_i)) {
-                f.val_d = (double)f.val_i;
-            } else if (nb::try_cast<uint64_t>(val, f.val_u)) {
-                // [2^63, 2^64): exact for uint64 columns, a constant
-                // predicate for every other integer column.
-                f.has_u64 = true;
-                f.out_of_int64 = 1;
-                f.val_i = std::numeric_limits<int64_t>::max();
-                f.val_d = (double)f.val_u;
+            // here. Only what fits 64 bits is an integer literal.
+            int64_t with_sign = 0;
+            uint64_t without_sign = 0;
+            if (nb::try_cast<int64_t>(val, with_sign)) {
+                f.floor = with_sign;
+            } else if (nb::try_cast<uint64_t>(val, without_sign)) {
+                f.floor = without_sign;
             } else {
                 throw std::runtime_error(
                     "Unsupported filter value type (only float/int)");
             }
-            f.type_idx = 1;
+            f.ceil = f.floor;
+            f.number = static_cast<double>(f.floor);
         } else {
             // NumPy floating scalars are not Python float subclasses
             // (except float64), so isinstance<float> misses float32/16.
@@ -537,29 +534,14 @@ std::vector<torchfits::TableFilter> parse_table_filters(const nb::list& filters_
                 throw std::runtime_error(
                     "Unsupported filter value type (only float/int)");
             }
-            f.val_d = nb::cast<double>(val);
-            if (!std::isfinite(f.val_d)) {
+            f.number = nb::cast<double>(val);
+            if (!std::isfinite(f.number)) {
                 throw std::runtime_error("Filter float literal must be finite");
             }
-            // The integer scan branch compares against this proxy; C++
-            // float-to-int conversion is undefined outside int64, so clamp.
-            // Outside int64 the proxy is wrong by design; out_of_int64
-            // (and val_u for [2^63, 2^64)) tells the scan the real bound.
-            constexpr double two63 = 9223372036854775808.0;
-            if (f.val_d >= two63) {
-                f.val_i = std::numeric_limits<int64_t>::max();
-                f.out_of_int64 = 1;
-                if (f.val_d < 2.0 * two63) {
-                    f.has_u64 = true;
-                    f.val_u = static_cast<uint64_t>(f.val_d);
-                }
-            } else if (f.val_d < -two63) {
-                f.val_i = std::numeric_limits<int64_t>::min();
-                f.out_of_int64 = -1;
-            } else {
-                f.val_i = (int64_t)f.val_d;
-            }
-            f.type_idx = 0;
+            // 2^100 is beyond every column of integers, as larger numbers are.
+            const double number = std::clamp(f.number, -0x1p100, 0x1p100);
+            f.floor = static_cast<torchfits::Integer>(std::floor(number));
+            f.ceil = static_cast<torchfits::Integer>(std::ceil(number));
         }
         filters.push_back(f);
     }
@@ -639,33 +621,28 @@ struct InvalidateAround {
     }
 };
 
-// Identity check for the data fd of a TableReader borrowing file's handle
-// (TableReader::open_data_fd): the descriptor must be the file it opened.
-torchfits::TableReader::FileIdentityCheck same_file_as(const torchfits::FITSFile* file) {
-    return [file](const struct stat& st) { return file->names_open_file(st); };
-}
-
-// One read on a Python FITSFile's handle, under the handle's I/O lock and
-// replaced-file check (with_locked_fptr_from_python_object). Two threads that
-// read different HDUs through one handle would otherwise move it under each
-// other.
-TableColumns read_from_handle(nb::object file_obj, int hdu_num,
-                              const std::vector<std::string>& column_names,
-                              long start_row, long num_rows, bool mmap) {
-    const torchfits::FITSFile* file = &nb::cast<torchfits::FITSFile&>(file_obj);
-    TableColumns result;
-    torchfits::with_locked_fptr_from_python_object(file_obj, [&](fitsfile* fptr) {
-        torchfits::TableReader reader(fptr, hdu_num, same_file_as(file));
-        result = reader.read_columns(column_names, start_row, num_rows, mmap);
-    });
-    return result;
-}
-
 // One read of a reader that stays open.
 TableColumns read_open(torchfits::TableReader& reader,
                        const std::vector<std::string>& column_names,
                        long start_row, long num_rows, bool mmap) {
     nb::gil_scoped_release release;
+    TableColumns result;
+    reader.run_io([&] { result = reader.read_columns(column_names, start_row, num_rows, mmap); });
+    return result;
+}
+
+// A reader on the handle of a Python FITSFile lets it run whatever it does.
+torchfits::TableReader::IoGuard guard_of(torchfits::FITSFile& file) {
+    return [&file](const std::function<void()>& fn) { file.with_unchanged_file(fn); };
+}
+
+TableColumns read_from_handle(nb::object file_obj, int hdu_num,
+                              const std::vector<std::string>& column_names,
+                              long start_row, long num_rows, bool mmap) {
+    auto& file = nb::cast<torchfits::FITSFile&>(file_obj);
+    auto handle = file.share_fptr();
+    nb::gil_scoped_release release;
+    torchfits::TableReader reader(std::move(handle), hdu_num, guard_of(file));
     TableColumns result;
     reader.run_io([&] { result = reader.read_columns(column_names, start_row, num_rows, mmap); });
     return result;
@@ -704,44 +681,11 @@ void bind_table(nb::module_& m) {
             new (self) torchfits::TableReader(filename, hdu_num);
         }, nb::arg("filename"), nb::arg("hdu_num") = 1)
         .def("__init__", [](torchfits::TableReader* self, nb::object file_obj, int hdu_num) {
-            // The reader borrows the handle's fitsfile*, whose single CFITSIO
-            // cursor every other borrower also drives, and pins one data fd
-            // (vetted against the handle's open identity) for its raw reads.
-            // Construction and every read run under the handle's I/O lock and
-            // are refused once the path names a different file -- the guard
-            // with_locked_fptr_from_python_object applies to the *_from_handle
-            // bindings. The pinned fd already keeps raw reads on the handle's
-            // file across an atomic replace; the refusal also covers a rewrite
-            // in place, which changes the bytes behind both. keep_alive<1, 2> keeps the FITSFile (and
-            // so its lock) alive as long as the reader; the lock does not need
-            // the handle open, so a reader that outlives close() still works.
-            torchfits::FITSFile* file = &nb::cast<torchfits::FITSFile&>(file_obj);
-            auto owner = torchfits::share_fptr_from_python_object(file_obj);
-            torchfits::TableReader::IoGuard guard =
-                [file](const std::function<void()>& fn) {
-                    file->with_io_lock([&] {
-                        static const char* kReplaced =
-                            "FITS file was replaced on disk after this handle was "
-                            "opened; reopen it to read the current file";
-                        if (!file->path_names_open_file()) {
-                            throw std::runtime_error(kReplaced);
-                        }
-                        fn();
-                        if (!file->path_names_open_file()) {
-                            throw std::runtime_error(kReplaced);
-                        }
-                    });
-                };
-            {
-                nb::gil_scoped_release release;
-                guard([&] {
-                    new (self) torchfits::TableReader(owner.get(), hdu_num, same_file_as(file));
-                });
-            }
-            // Keep the fitsfile open for this reader even if the FITSFile is
-            // closed first.
-            self->hold_fptr_owner(std::move(owner));
-            self->set_io_guard(std::move(guard));
+            // The reader works after the FITSFile was closed, but needs its lock.
+            auto& file = nb::cast<torchfits::FITSFile&>(file_obj);
+            auto handle = file.share_fptr();
+            nb::gil_scoped_release release;
+            new (self) torchfits::TableReader(std::move(handle), hdu_num, guard_of(file));
         }, nb::arg("file_obj"), nb::arg("hdu_num") = 1, nb::keep_alive<1, 2>())
         .def_prop_ro("num_rows", [](torchfits::TableReader& self) {
             nb::gil_scoped_release release;
@@ -770,7 +714,12 @@ void bind_table(nb::module_& m) {
                 read_open(self, column_names, start_row, num_rows, mmap));
         }, nb::arg("column_names") = std::vector<std::string>(),
            nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false)
-        .def_prop_ro("num_cols", &torchfits::TableReader::get_num_cols);
+        .def_prop_ro("num_cols", [](torchfits::TableReader& self) {
+            nb::gil_scoped_release release;
+            int cols = 0;
+            self.run_io([&] { cols = self.get_num_cols(); });
+            return cols;
+        });
 
     m.def("evict_cached_reader", &torchfits::evict_cached_reader, nb::arg("path"));
 

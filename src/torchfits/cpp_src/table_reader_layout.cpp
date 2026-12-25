@@ -3,14 +3,12 @@
 // extents inside the file on disk.
 
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <unordered_set>
-#include <fcntl.h>
-#include <unistd.h>
+#include <sys/stat.h>
 
 #include "table_reader.h"
 #include "checked_arithmetic.h"
@@ -22,70 +20,45 @@ namespace torchfits {
 
 namespace {
 
-bool has_same_mtime(const struct stat& a, const struct stat& b) {
-#if defined(__APPLE__)
-    return a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec &&
-           a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec;
-#else
-    return a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec == b.st_mtim.tv_nsec;
-#endif
-}
-
 uint64_t generation_of(const std::string& filename) {
     return detail::get_shared_meta_for_path(filename)->uid.load(std::memory_order_relaxed);
+}
+
+std::optional<detail::FileVersion> version_of(fitsfile* fptr, const std::string& filename) {
+    detail::FileVersion version;
+    if (!detail::handle_file_version(fptr, filename, &version)) return std::nullopt;
+    return version;
 }
 
 }  // namespace
 
 TableReader::TableReader(const std::string& filename, int hdu_num)
-    : filename_(filename), hdu_num_(hdu_num), owns_fptr_(true) {
-    torchfits::check_fits_filename_security(filename);
-    target_hdu_ = hdu_num + 1;  // CFITSIO 1-based absolute HDU
+    : filename_(filename), hdu_num_(hdu_num) {
+    check_fits_filename_security(filename);
     open_file();
 }
 
 // Opens the file by its name, with a handle that no other thread uses.
 void TableReader::open_file() {
     generation_ = generation_of(filename_);
-    int status = torchfits::detail::open_fits_readonly(&fptr_, filename_);
-    if (status != 0 || !fptr_) {
-        throw std::runtime_error("Failed to open FITS file");
+    fitsfile* fptr = nullptr;
+    const int status = detail::open_fits_readonly(&fptr, filename_);
+    if (status != 0 || !fptr) {
+        throw std::runtime_error(detail::open_failure_message(filename_, status));
     }
-    // When a constructor fails, nobody calls the destructor.
+    handle_ = {fptr, [name = filename_](fitsfile* f) {
+                   detail::remember_hdu_offsets(f, name);
+                   int close_status = 0;
+                   fits_close_file(f, &close_status);
+               }};
     try {
-        open_data_fd(nullptr);
-        // Capture the file identity for stale-reader detection: a cached
-        // reader may outlive a writer on another thread replacing the file
-        // (thread-local caches can only be evicted by their own thread).
-        // With a data fd, the identity is that of the file it pins.
-        if (data_fd_ >= 0) {
-            stat_valid_ = (::fstat(data_fd_, &file_stat_) == 0);
-        } else {
-            stat_valid_ = (::stat(cfitsio_stat_path(filename_).c_str(), &file_stat_) == 0);
-        }
-        status = 0;
-        fits_movabs_hdu(fptr_, target_hdu_, nullptr, &status);
-        if (status != 0) {
-            char err_msg[81];
-            fits_get_errstatus(status, err_msg);
-            throw std::runtime_error(
-                "Invalid table geometry for HDU " + std::to_string(hdu_num_) +
-                ": " + std::string(err_msg));
-        }
+        version_ = version_of(fptr, filename_);
+        ensure_table_hdu();
         analyze_table();
     } catch (...) {
-        close_file();
+        // The next read tries again.
+        handle_.reset();
         throw;
-    }
-}
-
-void TableReader::close_file() noexcept {
-    close_data_fd();
-    if (fptr_ && owns_fptr_) {
-        torchfits::detail::remember_hdu_offsets(fptr_, filename_);
-        int status = 0;
-        fits_close_file(fptr_, &status);
-        fptr_ = nullptr;
     }
 }
 
@@ -94,127 +67,48 @@ void TableReader::close_file() noexcept {
 // and opens the file again. A file that lost its name to another one did not
 // change, so the reader goes on with it.
 void TableReader::follow_changes() {
-    if (fptr_ != nullptr) {
-        struct stat now {};
-        if (data_fd_ < 0 || ::fstat(data_fd_, &now) != 0) return;
+    if (handle_) {
+        if (data_fd() < 0 || !version_) return;
+        const auto now = version_of(handle_.get(), filename_);
+        if (!now) return;
         const uint64_t generation = generation_of(filename_);
         struct stat named {};
         // The time of a file is too coarse to show every change, but the
         // writers in this process also start a new generation.
         const bool is_changed =
-            now.st_size != file_stat_.st_size || !has_same_mtime(now, file_stat_) ||
+            now->size != version_->size || now->mtime_ns != version_->mtime_ns ||
             (generation != generation_ &&
              ::stat(cfitsio_stat_path(filename_).c_str(), &named) == 0 &&
-             named.st_dev == now.st_dev && named.st_ino == now.st_ino);
+             named.st_dev == now->dev && named.st_ino == now->ino);
         generation_ = generation;
         if (!is_changed) return;
-        close_file();
+        handle_.reset();
     }
     open_file();
 }
 
-TableReader::TableReader(fitsfile* fptr, int hdu_num, const FileIdentityCheck& same_file)
-    : fptr_(fptr), hdu_num_(hdu_num), owns_fptr_(false) {
-    int status = 0;
-    target_hdu_ = hdu_num + 1;
-    fits_movabs_hdu(fptr_, target_hdu_, nullptr, &status);
-    if (status != 0) {
-        char err_msg[81];
-        fits_get_errstatus(status, err_msg);
-        throw std::runtime_error(
-            "Invalid table geometry for HDU " + std::to_string(hdu_num_) +
-            ": " + std::string(err_msg));
-    }
-    // Several paths below (extent validation, buffered pread, VLA heap
-    // pread) read the file on disk, not CFITSIO's buffers. A borrowed
-    // handle may have just written this HDU, so flush first; this is a
-    // no-op for a read-only handle.
-    {
-        int flush_status = 0;
-        fits_flush_buffer(fptr_, 0, &flush_status);
-    }
-    // The name is resolved once, here: the data fd opened from it is what
-    // every later raw read uses, so a persistent reader never re-resolves the
-    // path per read.
-    char fname[FLEN_FILENAME] = {0};
-    int name_status = 0;
-    fits_file_name(fptr_, fname, &name_status);
-    if (name_status == 0 && fname[0] != '\0') {
-        filename_ = fname;
-    }
-    open_data_fd(same_file ? &same_file : nullptr);
-    try {
+TableReader::TableReader(std::shared_ptr<fitsfile> handle, int hdu_num, IoGuard guard)
+    : handle_(std::move(handle)), hdu_num_(hdu_num), io_guard_(std::move(guard)) {
+    io_guard_([this] {
+        ensure_table_hdu();
+        // Rows are read without the handle, and it may have written some that
+        // are not in the file yet.
+        int status = 0;
+        fits_flush_buffer(handle_.get(), 0, &status);
+        // The name is for messages.
+        char name[FLEN_FILENAME] = {0};
+        status = 0;
+        if (fits_file_name(handle_.get(), name, &status) == 0) filename_ = name;
         analyze_table();
-    } catch (...) {
-        close_data_fd();
-        throw;
-    }
+    });
 }
 
-// Open the descriptor every raw read of this reader uses (buffered pread,
-// mmap, filtered scans, the VLA heap pread, the physical-extent check). It is
-// opened once, so the bytes those paths read come from the file this reader
-// opened even if the path is later replaced; CFITSIO's own handle keeps that
-// file open too, so both views stay consistent. Only plain local files get
-// one (direct_io_ok); a non-regular file is left to CFITSIO. same_file, when
-// given, must accept the descriptor's fstat -- a borrowed handle passes its
-// own open identity, so a replace that landed between the handle's open and
-// this one is refused instead of mixing two files.
-void TableReader::open_data_fd(const FileIdentityCheck* same_file) {
-    if (!direct_io_ok()) {
-        return;
-    }
-    // O_NONBLOCK: a FIFO must not block the open; it is a no-op for the
-    // regular files kept below. The file CFITSIO opened, not the spelling:
-    // " t.fits" opens t.fits.
-    const int fd =
-        ::open(cfitsio_stat_path(filename_).c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) {
-        return;
-    }
-    struct stat st {};
-    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-        ::close(fd);
-        return;
-    }
-    if (same_file != nullptr && !(*same_file)(st)) {
-        ::close(fd);
-        throw std::runtime_error(
-            "FITS file was replaced on disk after this handle was opened; "
-            "reopen it to read the current file");
-    }
-    data_fd_ = fd;
-}
-
-void TableReader::close_data_fd() noexcept {
-    if (data_fd_ >= 0) {
-        ::close(data_fd_);
-        data_fd_ = -1;
-    }
-}
-
-TableReader::~TableReader() { close_file(); }
-
-// True if the file at filename_ still matches the identity captured at
-// construction. Path-based readers cached in the thread-local LRU call
-// this on acquire; a file replaced by another thread's writer (new inode,
-// size or mtime) makes the cached handle and pread fd stale, so the cache
-// must drop it and open fresh. Compares mtime at nanosecond resolution:
-// second-granularity st_mtime misses in-place rewrites within the same
-// second when size and inode are unchanged.
+// True if the file at filename_ is still the one that was opened, as it was
+// then.
 bool TableReader::file_unchanged() const {
-    if (!stat_valid_) {
-        return false;
-    }
-    struct stat st;
-    if (::stat(cfitsio_stat_path(filename_).c_str(), &st) != 0) {
-        return false;
-    }
-    if (st.st_dev != file_stat_.st_dev || st.st_ino != file_stat_.st_ino ||
-        st.st_size != file_stat_.st_size) {
-        return false;
-    }
-    return has_same_mtime(st, file_stat_);
+    struct stat st {};
+    return version_ && ::stat(cfitsio_stat_path(filename_).c_str(), &st) == 0 &&
+           detail::file_version_of(st) == *version_;
 }
 
 void TableReader::analyze_table() {
@@ -222,12 +116,12 @@ void TableReader::analyze_table() {
 
     // Check HDU type
     int hdutype;
-    fits_get_hdu_type(fptr_, &hdutype, &status);
+    fits_get_hdu_type(handle_.get(), &hdutype, &status);
     is_ascii_ = (hdutype == ASCII_TBL);
 
     // Get table dimensions
-    fits_get_num_rows(fptr_, &nrows_, &status);
-    fits_get_num_cols(fptr_, &ncols_, &status);
+    fits_get_num_rows(handle_.get(), &nrows_, &status);
+    fits_get_num_cols(handle_.get(), &ncols_, &status);
 
     if (status != 0) {
         throw std::runtime_error("Failed to get table dimensions");
@@ -257,7 +151,7 @@ void TableReader::analyze_table() {
         // We use fits_read_key to read TTYPEn.
         char keyname[FLEN_KEYWORD];
         snprintf(keyname, FLEN_KEYWORD, "TTYPE%d", i);
-        fits_read_key(fptr_, TSTRING, keyname, ttype, nullptr, &col_status);
+        fits_read_key(handle_.get(), TSTRING, keyname, ttype, nullptr, &col_status);
 
         // TTYPE is optional: a column without one (or with an empty or
         // repeated one) gets a COL<i> name no other column has.
@@ -267,7 +161,7 @@ void TableReader::analyze_table() {
         snprintf(ttype, FLEN_VALUE, "%s", name.c_str());
 
         snprintf(keyname, FLEN_KEYWORD, "TFORM%d", i);
-        fits_read_key(fptr_, TSTRING, keyname, tform, nullptr, &col_status);
+        fits_read_key(handle_.get(), TSTRING, keyname, tform, nullptr, &col_status);
         if (col_status != 0) {
             col_status = 0;
             tform[0] = '\0';
@@ -275,7 +169,7 @@ void TableReader::analyze_table() {
 
         int typecode;
         long repeat_long, width_long;
-        fits_get_coltype(fptr_, i, &typecode, &repeat_long, &width_long, &col_status);
+        fits_get_coltype(handle_.get(), i, &typecode, &repeat_long, &width_long, &col_status);
 
         if (col_status != 0) {
              char err_msg[81];
@@ -304,10 +198,6 @@ void TableReader::analyze_table() {
         col.scale_resolved = false;
         col.is_unsigned_int = false;
         col.unsigned_offset = 0;
-
-        #ifdef DEBUG_TABLE
-        fprintf(stderr, "Column %d: name='%s', typecode=%d, repeat=%d\n", i, ttype, typecode, col.repeat);
-        #endif
 
         if (typecode < 0) {
             // Variable length array
@@ -464,20 +354,16 @@ void TableReader::analyze_table() {
                     col.torch_type = native::kFloat64;
                     col.width = 8;
                     break;
-#ifdef TCOMPLEX
                 case TCOMPLEX:
                     col.type = FITSColumnType::COMPLEX_FLOAT;
                     col.torch_type = native::kComplexFloat;
                     col.width = 8; // two float32 values
                     break;
-#endif
-#ifdef TDBLCOMPLEX
                 case TDBLCOMPLEX:
                     col.type = FITSColumnType::COMPLEX_DOUBLE;
                     col.torch_type = native::kComplexDouble;
                     col.width = 16; // two float64 values
                     break;
-#endif
                 default:
                     throw std::runtime_error(
                         "Unsupported FITS column typecode " + std::to_string(typecode) +
@@ -506,17 +392,6 @@ void TableReader::analyze_table() {
         columns_.push_back(col);
     }
 
-    #ifdef DEBUG_TABLE
-    fprintf(stderr, "analyze_table complete: found %zu columns out of %d expected\n", columns_.size(), ncols_);
-    #endif
-
-    // Verify we have the expected number of columns
-    if ((int)columns_.size() != ncols_) {
-        // This is a critical error - the table metadata is inconsistent
-        throw std::runtime_error("Column count mismatch: expected " + std::to_string(ncols_) +
-                                ", found " + std::to_string(columns_.size()));
-    }
-
     // Calculate offsets
     long current_offset = 0;
     for (size_t i = 0; i < columns_.size(); ++i) {
@@ -527,7 +402,7 @@ void TableReader::analyze_table() {
             char tbcol_key[FLEN_KEYWORD];
             snprintf(tbcol_key, FLEN_KEYWORD, "TBCOL%zu", i + 1);
             fits_read_key(
-                fptr_, TLONG, tbcol_key, &tbcol, nullptr, &tbcol_status);
+                handle_.get(), TLONG, tbcol_key, &tbcol, nullptr, &tbcol_status);
             if (tbcol_status != 0 || tbcol <= 0) {
                 throw std::runtime_error(
                     "Invalid table geometry for column " + col.name + ": TBCOL");
@@ -548,7 +423,7 @@ void TableReader::analyze_table() {
     long declared_row_width = 0;
     int row_width_status = 0;
     fits_read_key(
-        fptr_,
+        handle_.get(),
         TLONG,
         const_cast<char*>("NAXIS1"),
         &declared_row_width,
@@ -579,14 +454,14 @@ void TableReader::ensure_column_scale(int col_idx) {
     char scale_key[FLEN_KEYWORD];
     const int i = col_idx + 1;
     snprintf(scale_key, FLEN_KEYWORD, "TSCAL%d", i);
-    fits_read_key(fptr_, TDOUBLE, scale_key, &col.tscale, nullptr, &scale_status);
+    fits_read_key(handle_.get(), TDOUBLE, scale_key, &col.tscale, nullptr, &scale_status);
     const bool has_tscal = (scale_status == 0);
     if (scale_status != 0) {
         scale_status = 0;
         col.tscale = 1.0;
     }
     snprintf(scale_key, FLEN_KEYWORD, "TZERO%d", i);
-    fits_read_key(fptr_, TDOUBLE, scale_key, &col.tzero, nullptr, &scale_status);
+    fits_read_key(handle_.get(), TDOUBLE, scale_key, &col.tzero, nullptr, &scale_status);
     const bool has_tzero = (scale_status == 0);
     if (scale_status != 0) {
         scale_status = 0;
@@ -602,7 +477,7 @@ void TableReader::ensure_column_scale(int col_idx) {
     snprintf(scale_key, FLEN_KEYWORD, "TNULL%d", i);
     long long tnull_val = 0;
     int tnull_status = 0;
-    fits_read_key(fptr_, TLONGLONG, scale_key, &tnull_val, nullptr, &tnull_status);
+    fits_read_key(handle_.get(), TLONGLONG, scale_key, &tnull_val, nullptr, &tnull_status);
     // TNULLn applies to integer columns (B/I/J/K); a bit column has no
     // undefined value, so a TNULL there must not turn bits into NaN (true).
     if (tnull_status == 0 && col.type != FITSColumnType::BIT) {
@@ -668,26 +543,21 @@ void TableReader::ensure_extent_within_file(off_t file_size, LONGLONG data_offse
 }
 
 void TableReader::validate_physical_table_extent() const {
-    if (!direct_io_ok()) {
-        return;
-    }
-    // The size of the file the raw paths will read (open_data_fd keeps
-    // regular files only); without a descriptor nothing reads the file raw.
     struct stat st;
-    if (data_fd_ < 0 || ::fstat(data_fd_, &st) != 0) {
+    if (data_fd() < 0 || ::fstat(data_fd(), &st) != 0) {
         return;
     }
     LONGLONG data_offset = 0;
     LONGLONG data_end = 0;
     int status = 0;
-    fits_get_hduaddrll(fptr_, nullptr, &data_offset, &data_end, &status);
+    fits_get_hduaddrll(handle_.get(), nullptr, &data_offset, &data_end, &status);
     if (status != 0 || data_offset < 0 || data_end < data_offset) {
         throw std::runtime_error("Invalid table geometry: HDU extent");
     }
     LONGLONG pcount = 0;
     status = 0;
     fits_read_key(
-        fptr_, TLONGLONG, const_cast<char*>("PCOUNT"), &pcount, nullptr, &status);
+        handle_.get(), TLONGLONG, const_cast<char*>("PCOUNT"), &pcount, nullptr, &status);
     if (status != 0 || pcount < 0) {
         throw std::runtime_error("Invalid table geometry: PCOUNT");
     }
@@ -726,23 +596,14 @@ std::vector<std::string> TableReader::get_column_names() const {
 
 // Only a plain disk handle has the on-disk layout used by fd/pread/mmap.
 // CFITSIO detects gzip by magic even when the name has no ".gz" suffix.
-bool TableReader::direct_io_ok() const {
-    return !filename_.empty() && !has_url_scheme(filename_) &&
-           !has_cfitsio_extended_filename_syntax(filename_) &&
-           detail::handle_reads_disk_file(fptr_);
-}
-
-// Move to the target table HDU when the handle is shared via the cache.
 void TableReader::ensure_table_hdu() {
-    if (!fptr_) return;
-    int cur = 0;
-    fits_get_hdu_num(fptr_, &cur);
-    if (cur != target_hdu_) {
-        int status = 0;
-        fits_movabs_hdu(fptr_, target_hdu_, nullptr, &status);
-        if (status != 0) {
-            throw std::runtime_error("Failed to move to table HDU");
-        }
+    int status = 0;
+    fits_movabs_hdu(handle_.get(), hdu_num_ + 1, nullptr, &status);
+    if (status != 0) {
+        char message[FLEN_STATUS];
+        fits_get_errstatus(status, message);
+        throw std::runtime_error("Invalid table geometry for HDU " + std::to_string(hdu_num_) +
+                                 ": " + message);
     }
 }
 

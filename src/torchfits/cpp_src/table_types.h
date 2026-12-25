@@ -56,20 +56,18 @@ enum class FilterOp {
     EQ, NE, GT, LT, GE, LE
 };
 
+// Holds every integer of a column with or without a sign.
+__extension__ typedef __int128 Integer;
+
+// "column op literal". The literal is a finite number.
 struct TableFilter {
     std::string col_name;
-    FilterOp op;
-    double val_d = 0.0;
-    int64_t val_i = 0;
-    std::string val_s;
-    // 0=double, 1=int, 2=string
-    int type_idx = 0;
-    // A numeric literal outside int64: +1 above INT64_MAX, -1 below
-    // INT64_MIN (val_i is then only a clamped proxy). When it lies in
-    // [2^63, 2^64), val_u holds it exactly for uint64 columns.
-    int out_of_int64 = 0;
-    bool has_u64 = false;
-    uint64_t val_u = 0;
+    FilterOp op = FilterOp::EQ;
+    double number = 0.0;
+    // The next integers, for columns of integers. Both are the literal if it is
+    // one itself.
+    Integer floor = 0;
+    Integer ceil = 0;
 };
 
 // Whether rows are read from the file itself. If not, they come through
