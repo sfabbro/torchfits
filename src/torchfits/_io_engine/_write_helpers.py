@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
 import math
@@ -1435,10 +1436,44 @@ def _arrow_flat_column_values(column: Any) -> Any:
     empty_cells = _all_null_list_cells(pa, column)
     if empty_cells is not None:
         return empty_cells
+    texts = _arrow_texts(pa, column)
+    if texts is not None:
+        return texts
     try:
         return column.to_numpy(zero_copy_only=False)
     except conversion_errors:
         return column.to_pylist()
+
+
+def _arrow_texts(pa: Any, column: Any) -> Any:
+    """An Arrow column of printable ASCII texts without nulls as a NumPy array
+    of bytes (``S``), or None for any other column. ``to_numpy`` makes a
+    ``str`` of every cell, which took most of the time of a write."""
+    import numpy as np
+    from bolide import _native
+
+    typ = column.type
+    if typ == pa.string_view():
+        typ = pa.large_string()
+        column = column.cast(typ)
+    if typ not in (pa.string(), pa.large_string()) or column.null_count:
+        return None
+    if isinstance(column, pa.ChunkedArray):
+        column = column.combine_chunks()
+    if not isinstance(column, pa.Array):  # too long for one array
+        return None
+    _missing, ends, cells = column.buffers()
+    if cells is None:
+        return None
+    ends = np.frombuffer(ends, np.int32 if typ == pa.string() else np.int64)
+    ends = ends[column.offset : column.offset + len(column) + 1]
+    padded = _native.pad_arrow_texts(ends, cells)
+    return None if padded is None else _byte_strings(padded)
+
+
+def _byte_strings(padded: np.ndarray) -> np.ndarray:
+    """The rows of an array of bytes as cells of type ``S``."""
+    return padded.view(f"S{padded.shape[1]}")[:, 0]
 
 
 @functools.lru_cache(maxsize=1)
@@ -1622,7 +1657,13 @@ def _dict_column(value: Any, name: Any = None) -> Any:
     a pandas or polars Series as a DataFrame's (:func:`_frame_column`); any
     other value as given. Only ``table.writer`` converted them: the other
     writers refused a dict of Series or Arrow arrays, or failed in the
-    native writer ("Unsupported table dtype")."""
+    native writer ("Unsupported table dtype"). A list of printable ASCII texts
+    becomes an array of bytes at once, without a look at each from here."""
+    if type(value) is list and value and type(value[0]) is str:
+        from bolide import _native
+
+        texts = _native.pad_texts(value)
+        return value if texts is None else _byte_strings(texts)
     package = type(value).__module__.split(".")[0]
     if package == "pyarrow" and not hasattr(value, "column_names"):
         import pyarrow as pa
@@ -1672,6 +1713,12 @@ def _frame_column(series: Any) -> Any:
             # or NaN cells, which pandas 'string' and 'str' columns give,
             # were refused).
             return np.full(len(series), None, dtype=object)
+        with contextlib.suppress(ImportError):
+            import pyarrow as pa
+
+            texts = _arrow_texts(pa, series.to_arrow() if polars else pa.array(series))
+            if texts is not None:
+                return texts
     values = series.to_numpy()
     if str(getattr(series, "dtype", "")).lower() != "boolean":
         return values
