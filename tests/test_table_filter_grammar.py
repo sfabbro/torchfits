@@ -1,12 +1,12 @@
-"""TableHDU.filter grammar, injection rejection, and Arrow WHERE masks."""
+"""TableHDU.filter grammar, injection rejection, and filters of columns in memory."""
 
-import numpy as np
-import pyarrow as pa
+import math
+
 import pytest
 import torch
 
 import torchfits
-from torchfits._table._read_where import _where_mask_for_table
+from torchfits._table.rows import matching_rows
 from torchfits.hdu import Header, TableHDU
 
 
@@ -43,25 +43,15 @@ def test_tablehdu_filter_accepts_grammar_and_rejects_python():
         table.filter("unknown_var > 0")
 
 
-def test_where_mask_for_table_direct():
-    data = {"a": np.array([1, 2, 3, 4, 5])}
-    table = pa.table(data)
-
-    # Test complex logical expression
-    mask = _where_mask_for_table(table, "(a > 1 AND a < 5) OR a == 1")
-    np.testing.assert_array_equal(mask.to_numpy(), [True, True, True, True, False])
-
-    # Test NOT
-    mask = _where_mask_for_table(table, "NOT a == 3")
-    np.testing.assert_array_equal(mask.to_numpy(), [True, True, False, True, True])
-
-    # Test IS NULL (Arrow uses None, not NaN, for null)
-    table_nulls = pa.table({"b": pa.array([1.0, None, 3.0], type=pa.float64())})
-    mask = _where_mask_for_table(table_nulls, "b IS NULL")
-    np.testing.assert_array_equal(mask.to_numpy(), [False, True, False])
-
-    mask = _where_mask_for_table(table_nulls, "b IS NOT NULL")
-    np.testing.assert_array_equal(mask.to_numpy(), [True, False, True])
+def test_filters_of_columns_in_memory():
+    table = {"a": torch.tensor([1, 2, 3, 4, 5]), "b": torch.tensor([1.0, math.nan, 3])}
+    for where, rows in (
+        ("(a > 1 AND a < 5) OR a == 1", [0, 1, 2, 3]),
+        ("NOT a == 3", [0, 1, 3, 4]),
+        ("b IS NULL", [1]),
+        ("b IS NOT NULL", [0, 2]),
+    ):
+        assert matching_rows(table, where).tolist() == rows, where
 
 
 def _write_mixed_table(path):

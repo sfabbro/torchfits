@@ -123,32 +123,16 @@ def test_lazy_vla_rows_match_eager(vla_table):
     assert lazy[5]["V"].tolist() == [0, 1]
 
 
-def test_lazy_reads_one_block_per_miss(catalog, monkeypatch):
-    import torchfits._C as C
-
-    calls: list[tuple] = []
-    real = C.read_fits_table_rows
-
-    def spy(*args, **kwargs):  # type: ignore[no-untyped-def]
-        calls.append(args)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(C, "read_fits_table_rows", spy)
+def test_lazy_reads_one_block_per_miss(catalog, table_reads):
     ds = FitsTableDataset(catalog, lazy=True, block_rows=4, cache_blocks=2)
-    assert calls == []  # nothing is read at __init__
+    assert table_reads == []  # nothing is read at __init__
     for idx in range(N):
         ds[idx]
-    assert [(a[3], a[4]) for a in calls] == [
-        (1, 4),
-        (5, 4),
-        (9, 4),
-        (13, 4),
-        (17, 4),
-        (21, 3),
-    ]
+    windows = [(0, 4), (4, 8), (8, 12), (12, 16), (16, 20), (20, 23)]
+    assert [read[1:] for read in table_reads] == windows
     ds[22]  # cached
     ds[0]  # evicted (cache_blocks=2): read again
-    assert len(calls) == 7
+    assert len(table_reads) == 7
 
 
 def test_lazy_cache_is_per_process(catalog):

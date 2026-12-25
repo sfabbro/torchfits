@@ -244,7 +244,6 @@ def test_reads_and_writes_of_a_spaced_name_use_the_file_cfitsio_names(
     # opens) and the writers published at " x.fits": overwrite=False created
     # a second file next to the one it was told not to replace.
     from torchfits._io_engine.batch import get_batch_info
-    from torchfits._io_engine.table_streaming import stream_table
 
     monkeypatch.chdir(tmp_path)
     torchfits.write("x.fits", torch.ones(2))
@@ -252,7 +251,7 @@ def test_reads_and_writes_of_a_spaced_name_use_the_file_cfitsio_names(
     with torchfits.open(" x.fits") as hdul:
         assert len(hdul) == 1
     assert get_batch_info([" x.fits"])["existing_files"] == 1
-    chunks = list(stream_table(torchfits.read_header, " t.fits"))
+    chunks = list(torchfits.table.scan_torch(" t.fits"))
     assert [int(v) for c in chunks for v in c["a"]] == [0, 1, 2]
     writes = [
         lambda: torchfits.write(" x.fits", torch.zeros(3)),

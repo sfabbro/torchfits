@@ -101,3 +101,23 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "performance" in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.fixture
+def table_reads(monkeypatch):
+    """The rows that are read of tables from now on, as (kind of read, first, last)."""
+    from torchfits._table.rows import OpenTable
+
+    calls = []
+
+    def spy(name, real):
+        def read(self, columns=None, start=0, stop=None, **kwargs):
+            if stop != start:  # not only a look at the columns
+                calls.append((name, start, stop))
+            return real(self, columns, start, stop, **kwargs)
+
+        return read
+
+    for name in ("arrow", "tensors"):
+        monkeypatch.setattr(OpenTable, name, spy(name, getattr(OpenTable, name)))
+    return calls

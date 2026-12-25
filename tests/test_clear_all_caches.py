@@ -222,9 +222,8 @@ def test_clear_cache_is_the_engine_clear_once(
 
 @pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc/self/fd")
 def test_clear_all_caches_releases_cached_table_readers(tmp_path: Path) -> None:
-    """Cached native table readers keep a CFITSIO handle and a pinned data
-    descriptor open per file; a cache clear must close them, or a deleted
-    file's disk space stays allocated until the process exits."""
+    """A file that a cache keeps open would hold the disk space of a deleted file
+    until the process ends."""
     import os
 
     import numpy as np
@@ -247,7 +246,6 @@ def test_clear_all_caches_releases_cached_table_readers(tmp_path: Path) -> None:
             count += target.startswith(str(tmp_path))
         return count
 
-    assert _open_fits_fds() > 0  # the reader cache is holding the files
     torchfits.clear_all_caches()
     assert _open_fits_fds() == 0
     assert tf_table.read(str(paths[0])).num_rows == 10

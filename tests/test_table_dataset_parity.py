@@ -128,29 +128,14 @@ def test_vla_rows_have_the_same_types_in_both_datasets(vla_and_string_table, cap
 def test_unexpected_native_errors_are_not_swallowed(
     vla_and_string_table, monkeypatch, error
 ):
-    import torchfits._C as cpp
+    from torchfits._table.rows import OpenTable
 
     def boom(*args, **kwargs):
         raise error
 
-    monkeypatch.setattr(cpp, "read_fits_table", boom)
+    monkeypatch.setattr(OpenTable, "tensors", boom)
     with pytest.raises(type(error)):
         FitsTableDataset(vla_and_string_table, return_label=False)
-
-
-def test_native_read_failure_falls_back_with_warning(
-    vla_and_string_table, monkeypatch, caplog
-):
-    import torchfits._C as cpp
-
-    def refuse(*args, **kwargs):
-        raise RuntimeError("layout not supported")
-
-    monkeypatch.setattr(cpp, "read_fits_table", refuse)
-    with caplog.at_level("WARNING", logger="torchfits.data"):
-        mapped = FitsTableDataset(vla_and_string_table, return_label=False)
-    assert len(mapped) == 3
-    assert any("falling back to pyarrow" in r.getMessage() for r in caplog.records)
 
 
 def test_column_format_lookup_only_tolerates_native_errors(

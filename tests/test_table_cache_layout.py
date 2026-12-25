@@ -88,21 +88,17 @@ def test_table_datasets_with_cache_layout_match_plain_reads(table, layout, kwarg
         assert _same(it_plain, it_dec)
 
 
-def test_blocks_entry_holds_the_columns_and_is_used(table, monkeypatch):
+def test_blocks_entry_holds_the_columns_and_is_used(table, table_reads):
     ds = FitsTableDataset(table, return_label=False, cache_layout="blocks")
     entry = _decoded.derived_path(_decoded.origin_of(table), "blocks")
     stored = _decoded.open_blocks(entry).table(1)
     assert set(stored["columns"]) == {"ID", "MAG", "VEC", "FLAG", "NAME"}
-    # A second dataset reads the mapped columns: the file's table reader is
-    # never called.
-    import torchfits.data as data
-
-    def boom(*args, **kwargs):
-        raise AssertionError("read the file instead of the blocks entry")
-
-    monkeypatch.setattr(data, "_native_table_read", boom)
+    # A second dataset reads the mapped columns, and not the file.
+    first = ds[3]
+    table_reads.clear()
     again = FitsTableDataset(table, return_label=False, cache_layout="blocks")
-    assert _same(ds[3], again[3])
+    assert _same(first, again[3])
+    assert table_reads == []
 
 
 def test_blocks_entry_spares_the_ztable_decode(table, monkeypatch):
@@ -260,7 +256,9 @@ def test_a_numpy_integer_hdu_uses_the_entry(table, monkeypatch):
     assert index.table(np.int64(1)) is index.table(1) is not None
 
 
-def test_a_table_entry_is_derived_a_window_at_a_time(tmp_path, monkeypatch):
+def test_a_table_entry_is_derived_a_window_at_a_time(
+    tmp_path, monkeypatch, table_reads
+):
     """Deriving a table's blocks entry reads a bounded window of rows at a
     time (it used to read the whole table into memory)."""
     monkeypatch.setenv("TORCHFITS_REMOTE_CACHE", str(tmp_path / "cache"))
@@ -276,20 +274,9 @@ def test_a_table_entry_is_derived_a_window_at_a_time(tmp_path, monkeypatch):
             "S": np.array([f"r{i}".encode() for i in range(997)]),
         },
     )
-    import torchfits.data as data
-
-    windows = []
-    real = data._native_table_read
-
-    def spy(*args, **kwargs):
-        windows.append(kwargs.get("window"))
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(data, "_native_table_read", spy)
     ds = FitsTableDataset(path, return_label=False, cache_layout="blocks")
-    monkeypatch.setattr(data, "_native_table_read", real)
-    assert len([w for w in windows if w is not None]) > 10
-    assert all(w is None or w[1] <= 1000 for w in windows)
+    assert len(table_reads) > 10
+    assert all(stop - start <= 1000 for _, start, stop in table_reads)
     plain = FitsTableDataset(path, return_label=False)
     assert all(_same(plain[i], ds[i]) for i in range(0, 997, 13))
     stored = _decoded.open_blocks(_entry_of(path)).table(1)

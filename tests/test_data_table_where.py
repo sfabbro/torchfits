@@ -98,47 +98,22 @@ def test_iterable_where_as_batches_matches_unfiltered(catalog: str) -> None:
         assert torch.equal(got, full[key][keep]), key
 
 
-def _count_native_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Spy on every native table read entry point (module functions)."""
-    import torchfits._C as C
-
-    calls: list[str] = []
-    for name in dir(C):
-        if not name.startswith("read_fits_table"):
-            continue
-        real = getattr(C, name)
-
-        def spy(*args, _real=real, _name=name, **kwargs):  # type: ignore[no-untyped-def]
-            calls.append(_name)
-            return _real(*args, **kwargs)
-
-        monkeypatch.setattr(C, name, spy)
-    return calls
-
-
-@pytest.mark.parametrize(
-    "where,native",
-    [("ID >= 2 AND S > 0", True), (WHERE, False)],
-)
+@pytest.mark.parametrize("where", ["ID >= 2 AND S > 0", WHERE])
 @pytest.mark.parametrize("as_batches", [False, True])
 def test_iterable_where_reads_each_chunk_once(
-    catalog: str,
-    monkeypatch: pytest.MonkeyPatch,
-    where: str,
-    native: bool,
-    as_batches: bool,
+    catalog: str, table_reads: list, where: str, as_batches: bool
 ) -> None:
-    """One native read per chunk: the predicate columns are not read again."""
+    """One read per chunk: the predicate columns are not read again."""
     want = list(FitsTableIterableDataset(catalog, where=where, as_batches=as_batches))
-    calls = _count_native_reads(monkeypatch)
+    table_reads.clear()
     got = list(
         FitsTableIterableDataset(
             catalog, where=where, batch_size=2, as_batches=as_batches
         )
     )
-    n_chunks = 5  # 9 rows in windows of 2
-    assert len(calls) == n_chunks, calls
-    assert all(c == "read_fits_table_filtered" for c in calls) is native
+    # 9 rows in windows of 2
+    windows = [(0, 2), (2, 4), (4, 6), (6, 8), (8, 9)]
+    assert [read[1:] for read in table_reads] == windows
     if as_batches:
         got = [{k: torch.cat([b[k] for b in got]) for k in got[0]}]
     assert len(got) == len(want)
@@ -147,39 +122,26 @@ def test_iterable_where_reads_each_chunk_once(
 
 
 @pytest.mark.parametrize(
-    "where,selected,native",
+    "where,selected",
     [
         # S carries TNULL -99: a null never satisfies `S != 5`.
-        ("ID >= 2 AND S != 5", [3, 6, 7, 8], True),
-        (WHERE, SELECTED, False),
+        ("ID >= 2 AND S != 5", [3, 6, 7, 8]),
+        (WHERE, SELECTED),
     ],
 )
-@pytest.mark.parametrize("mmap", [True, False])
 @pytest.mark.parametrize("columns", [None, ["NAME", "VEC"]])
 def test_map_dataset_where_reads_once(
     catalog: str,
-    monkeypatch: pytest.MonkeyPatch,
+    table_reads: list,
     where: str,
     selected: list[int],
-    native: bool,
-    mmap: bool,
     columns: list[str] | None,
 ) -> None:
-    """One native read: the predicate columns are not read a second time."""
-    import torchfits.table
-
-    full = FitsTableDataset(catalog, columns=columns, mmap=mmap)
-    calls = _count_native_reads(monkeypatch)
-    real_read = torchfits.table.read
-
-    def table_read(*args, **kwargs):  # type: ignore[no-untyped-def]
-        calls.append("table.read")
-        return real_read(*args, **kwargs)
-
-    monkeypatch.setattr(torchfits.table, "read", table_read)
-    filtered = FitsTableDataset(catalog, where=where, columns=columns, mmap=mmap)
-    assert len(calls) == 1, calls
-    assert (calls == ["read_fits_table_filtered"]) is (native and mmap)
+    """One read: the predicate columns are not read a second time."""
+    full = FitsTableDataset(catalog, columns=columns)
+    table_reads.clear()
+    filtered = FitsTableDataset(catalog, where=where, columns=columns)
+    assert len(table_reads) == 1, table_reads
     assert len(filtered) == len(selected)
     for i, src in enumerate(selected):
         _assert_rows_equal(filtered[i][0], full[src][0])

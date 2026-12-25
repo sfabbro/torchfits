@@ -160,12 +160,13 @@ def test_a_scan_does_not_go_on_with_another_file(tmp_path):
     _write_table(path, 1)
     _write_table(path + ".new", 3)
     batches = torchfits.table.scan_torch(path, hdu=1, columns=["a"], batch_size=10)
-    next(batches)
+    seen = [next(batches)]
     with open(path, "ab") as file:
         file.write(bytes(2880))
     os.replace(path + ".new", path)
-    with pytest.raises(RuntimeError, match="changed, and then replaced"):
-        next(batches)
+    seen += batches
+    values = [int(value) for batch in seen for value in batch["a"]]
+    assert values == [1] * 65
 
 
 # ---- images ----------------------------------------------------------------
