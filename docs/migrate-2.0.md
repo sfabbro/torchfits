@@ -4,6 +4,9 @@ torchfits 2.0 does not contain CFITSIO any more:
 [rawlight](https://github.com/astroai/rawlight), written in Rust, reads and
 writes the files. Pixels, tables and headers are the same as before.
 
+The public calls, their arguments and the environment variables are those of 1.4.1,
+apart from what this page lists.
+
 torchfits 2.0 opens local files only, and fetches remote ones with its own
 code. Some file names and URLs that 1.4 passed on to CFITSIO now raise an error
 that names the replacement. Nothing changes for plain file names, for
@@ -55,30 +58,46 @@ command-line tools still read lists of paths from standard input
 - Tiles that are compressed with GZIP have other bytes than those that 1.4 wrote,
   because another library compresses them. They expand to the same numbers, and
   every program that read them before still does.
-- Every build reads and writes bzip2: `.fits.bz2` files and `BZIP2_1` tiles.
-  `torchfits._C.HAS_BZIP2` is gone.
+- Every build reads `.fits.bz2` files, and reads and writes `BZIP2_1` tiles.
 
 ## Reading images
 
+- `read_subset()`, `open_subset_reader()` and `FitsCutoutDataset` raise
+  [`HDUTypeError`](api-core-io.md#errors) for a table and for an HDU without data, and
+  so does `read_tensor()` for a table. It is a `RuntimeError`, as before, and names the
+  HDU that has the first image.
+- `FitsImageDataset` and its relatives raise it too for an HDU without data. In 1.4
+  their items were empty tensors, for example for `hdu=0` of a `.fits.fz` file.
 - `mmap=` has no effect on images. It still says how tables are read.
 - `TORCHFITS_NETWORK_FS` and `TORCHFITS_READ_BLOCK` are gone. torchfits finds out
   by itself how fast a file system answers.
 - New: [`read_cutouts()`](api-core-io.md#read_cutouts) reads many cutouts of one
-  size in one call.
+  size in one call, and [`FitsCutoutDataset(fill=)`](api-data.md#fitscutoutdataset)
+  takes windows that reach over the edges of an image.
+- `torchfits cutout in.fits.fz out.fits --box 0,0,64,64` takes the first image of the
+  file unless `-e` names an HDU. It took HDU 0, and failed when that was empty.
 - Compressed images with more than three axes are read whole. 1.4 read them only
   with `read_subset()`.
 - A section with steps backwards through a compressed image, such as
   `img.fits.fz[1][13:4:2,*]`, begins with pixel 13, as in an image that is not
   compressed. 1.4 began with pixel 12 here.
 
-## Changing tables
+## Tables
 
+- `where=` takes `=` as well as `==`.
 - A table can be changed while `open_table_reader()` has the file open, which
   raised an error before. The reader sees the change at its next read.
 - `mmap=` of `table.update_rows()` has no effect. `mmap=True` refused columns
   with a scale or with arrays of variable length, which now work.
 - Rows can be changed, added and inserted in tables with columns of the types
   `S`, `U` and `V`, which are not in the FITS standard.
+
+## Internal names
+
+`torchfits._C` and `torchfits._core` are private. Of the functions that they had in 1.4,
+`HAS_BZIP2`, `HAS_CURL`, `read_full_cached`, `read_full_nocache`, `read_full_raw` and
+the readers of mapped tables are gone. `torchfits.read()` and `torchfits.table.read()`
+do their work.
 
 ## Building from source
 
