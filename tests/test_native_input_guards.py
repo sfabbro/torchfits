@@ -13,6 +13,7 @@ import pytest
 import torch
 
 import torchfits._C as C
+from bolide import _native
 from torchfits._table.write import write as write_table
 
 
@@ -39,12 +40,10 @@ def test_zero_dim_bit_and_string_payloads_write_one_row(tmp_path):
     res = _run(
         f"""
         import numpy as np
-        import torchfits._C as C
-        C.update_fits_table_rows({str(bit)!r}, 1, {{"F": np.array(False)}}, 1, 1)
-        C.append_fits_table_rows({str(bit)!r}, 1, {{"F": np.array(True)}})
-        C.update_fits_table_rows(
-            {str(text)!r}, 1, {{"S": np.array(65, dtype=np.uint8)}}, 1, 1
-        )
+        from bolide import _native
+        _native.update_rows({str(bit)!r}, 1, 0, {{"F": np.array(False)}})
+        _native.append_rows({str(bit)!r}, 1, {{"F": np.array(True)}})
+        _native.update_rows({str(text)!r}, 1, 0, {{"S": np.array(65, dtype=np.uint8)}})
         print("ok")
         """
     )
@@ -190,15 +189,9 @@ def test_filtered_read_gathers_complex_columns(tmp_path):
 
 
 def test_compressed_image_stream_applies_the_filename_policy(tmp_path):
-    # ImageStreamWriter created its file without the check FITSFile runs
-    # first, so a name that check rejects reached CFITSIO's create.
-    from torchfits._io_engine.image_stream import _CFITSIO_CODES
-
     path = str(tmp_path / "x.fits") + "|"
     with pytest.raises(RuntimeError, match="Security Error"):
-        C.ImageStreamWriter(
-            path, [2, 2], "float32", _CFITSIO_CODES["RICE_1"], None, None, 4
-        )
+        _native.ImageStream(path, [2, 2], "float32", "RICE_1")
     assert list(tmp_path.iterdir()) == []
 
 
@@ -212,15 +205,10 @@ def test_shared_meta_generation_applies_the_filename_policy():
 
 
 @pytest.mark.parametrize(
-    "entry", ["write_fits_file", "write_fits_file_compressed_images"]
+    "options", [{}, {"algorithm": "RICE_1"}], ids=["plain", "compressed"]
 )
-def test_image_writers_apply_the_filename_policy_before_the_clobber_check(
-    entry, tmp_path, monkeypatch
-):
-    # A '!'-prefixed command-injection name was refused by the clobber check
-    # (ValueError) before the filename policy ran, so the hostile name was
-    # never reported as one.
+def test_image_writers_apply_the_filename_policy(options, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(RuntimeError, match="Security Error"):
-        getattr(C, entry)("!| echo pwned", [], False)
+        _native.write_file("!| echo pwned", [], **options)
     assert list(tmp_path.iterdir()) == []

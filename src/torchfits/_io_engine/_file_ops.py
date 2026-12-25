@@ -55,6 +55,8 @@ def one_change_at_a_time(change: _Change) -> _Change:
         try:
             with entry[0]:
                 return change(path, *args, **kwargs)
+        except RuntimeError as error:
+            raise _cut_off(path, error) or error
         finally:
             with _files_lock:
                 entry[1] -= 1
@@ -62,6 +64,22 @@ def one_change_at_a_time(change: _Change) -> _Change:
                     del _files_in_change[name]
 
     return cast(_Change, wait_and_change)
+
+
+def _cut_off(path: Any, error: RuntimeError) -> Optional[Exception]:
+    """The error for a file whose data end too early to change them, if it is one."""
+    from .._errors import TruncatedFITSError
+
+    found = re.search(r"HDU (\d+): data truncated \(\d+ of \d+ bytes\)", str(error))
+    if found is None or isinstance(error, TruncatedFITSError):
+        return None
+    cut_off = TruncatedFITSError.for_path(
+        path,
+        f"is truncated ({found[0]}): it is shorter than its headers declare, "
+        "usually an interrupted download or copy; fetch or copy it again",
+    )
+    cut_off.hdu = int(found[1])
+    return cut_off
 
 
 def _invalidate_path_caches(path: str) -> None:

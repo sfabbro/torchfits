@@ -204,12 +204,12 @@ def test_checksums_stay_valid_without_full_recompute(tmp_path, dtype, monkeypatc
     img = _image(dtype, (50, 41))  # odd width: runs not word-aligned
     path = tmp_path / "sum.fits"
     torchfits.write(path, img, checksum=True)
-    import torchfits._C as cpp
+    from bolide import _native
 
     calls = []
-    real = cpp.write_hdu_checksums
+    real = _native.write_checksums
     monkeypatch.setattr(
-        cpp, "write_hdu_checksums", lambda *a: (calls.append(a), real(*a))[1]
+        _native, "write_checksums", lambda *a: (calls.append(a), real(*a))[1]
     )
     for i, start in enumerate([(0, 0), (3, 1), (10, 37), (49, 40)]):
         patch = _image(
@@ -338,12 +338,12 @@ def test_zero_datasum_falls_back_to_a_full_recompute(tmp_path, monkeypatch):
     # otherwise); the incremental update cannot tell them apart.
     path = tmp_path / "z.fits"
     torchfits.write(path, torch.zeros(4, 4, dtype=torch.int32), checksum=True)
-    import torchfits._C as cpp
+    from bolide import _native
 
     calls = []
-    real = cpp.write_hdu_checksums
+    real = _native.write_checksums
     monkeypatch.setattr(
-        cpp, "write_hdu_checksums", lambda *a: (calls.append(a), real(*a))[1]
+        _native, "write_checksums", lambda *a: (calls.append(a), real(*a))[1]
     )
     torchfits.write_subset(path, torch.zeros(2, 2, dtype=torch.int32), (1, 1))
     assert calls

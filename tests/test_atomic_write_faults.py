@@ -15,7 +15,7 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as C
+from bolide import _native
 from torchfits import table
 from torchfits._io_engine import _hdu_splice
 
@@ -34,7 +34,7 @@ def _dying_writer(monkeypatch, name):
             fh.write(b"SIMPLE  =                    T" + b" " * 2000)
         raise InjectedFault(f"injected failure in {name}")
 
-    monkeypatch.setattr(C, name, fake)
+    monkeypatch.setattr(_native, name, fake)
     return calls
 
 
@@ -85,9 +85,9 @@ def _assert_untouched(path, before):
 @pytest.mark.parametrize(
     ("native", "data"),
     [
-        ("write_fits_file", torch.zeros(4, 4)),
-        ("write_fits_file", torchfits.HDUList([torchfits.TensorHDU(torch.zeros(2))])),
-        ("write_fits_table", {"B": torch.arange(3)}),
+        ("write_file", torch.zeros(4, 4)),
+        ("write_file", torchfits.HDUList([torchfits.TensorHDU(torch.zeros(2))])),
+        ("write_table", {"B": torch.arange(3)}),
     ],
 )
 def test_write_overwrite_failure_keeps_original(monkeypatch, original, native, data):
@@ -101,7 +101,7 @@ def test_write_overwrite_failure_keeps_original(monkeypatch, original, native, d
 
 def test_table_write_overwrite_failure_keeps_original(monkeypatch, original):
     before = original.read_bytes()
-    calls = _dying_writer(monkeypatch, "write_fits_table")
+    calls = _dying_writer(monkeypatch, "write_table")
     with pytest.raises(RuntimeError, match="injected failure"):
         table.write(str(original), {"B": np.arange(3)}, overwrite=True)
     assert calls
@@ -109,7 +109,7 @@ def test_table_write_overwrite_failure_keeps_original(monkeypatch, original):
 
 
 def test_write_new_file_failure_creates_nothing(monkeypatch, tmp_path):
-    _dying_writer(monkeypatch, "write_fits_file")
+    _dying_writer(monkeypatch, "write_file")
     with pytest.raises(RuntimeError, match="injected failure"):
         torchfits.write(str(tmp_path / "new.fits"), torch.zeros(2))
     assert os.listdir(tmp_path) == []
@@ -127,7 +127,7 @@ EDITS = {
 def test_hdu_edit_native_failure_keeps_original(monkeypatch, original, edit):
     before = original.read_bytes()
     scratch_before = _scratch_dirs()
-    calls = _dying_writer(monkeypatch, "write_fits_file")
+    calls = _dying_writer(monkeypatch, "write_file")
     with pytest.raises(RuntimeError, match="injected failure"):
         EDITS[edit](str(original))
     assert calls
