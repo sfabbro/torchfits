@@ -197,7 +197,7 @@ def _write_dict_table(
     checksum: bool = False,
 ) -> None:
     """Write a dict table through the native CFITSIO table writer."""
-    import torchfits._C as cpp
+    from bolide import _native
 
     # A header that names its columns annotates the columns of those names.
     header = _aligned_table_header(header, list(data))
@@ -232,16 +232,14 @@ def _write_dict_table(
         _write_boundary_header(header), data, table_schema, source=header
     )
     # The full card list and the checksums go in through the creating handle.
-    cpp.write_fits_table(
+    _native.write_table(
         path,
         data,
         _cpp_header_mapping(header_obj),
-        overwrite,
-        table_schema,
-        "binary",
-        _replay_cards(header_obj),
-        checksum,
-        nulls,
+        schema=table_schema,
+        cards=_replay_cards(header_obj),
+        checksum=checksum,
+        logical_nulls=nulls,
     )
 
 
@@ -305,7 +303,7 @@ def _write_new_file(
     picks the writer, runs it, and stamps checksums.
     """
     overwrite = False
-    import torchfits._C as cpp
+    from bolide import _native
 
     from .groups_write import is_random_groups_payload, write_random_groups
 
@@ -347,6 +345,6 @@ def _write_new_file(
 
     # One native call writes every HDU's cards, pixels and checksums. ``path``
     # is a fresh temp name nothing has read, so there is no cache to drop.
-    cpp.write_fits_file(
-        path, image_hdu_dicts_for_write(data, header, quantize), overwrite, checksum
+    _native.write_file(
+        path, image_hdu_dicts_for_write(data, header, quantize), checksum=checksum
     )

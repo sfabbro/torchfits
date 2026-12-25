@@ -265,7 +265,7 @@ class _Target:
 
 def _apply(path: str, target: _Target, stored: Any, begin: tuple[int, ...]) -> None:
     """pwrite ``stored`` (a box at ``begin``) into ``path``; refresh checksums."""
-    import torchfits._C as cpp
+    from bolide import _native
 
     from .image_stream import box_runs
 
@@ -318,11 +318,11 @@ def _apply(path: str, target: _Target, stored: Any, begin: tuple[int, ...]) -> N
     if target.datasum is not None:
         datasum = (target.datasum - old_sum + new_sum) % _ONES
         if datasum != 0:
-            cpp.update_hdu_datasum(path, target.index, str(datasum))
+            _native.write_datasum(path, target.index, str(datasum))
             return
         # 0 mod 2**32-1 is either +0 (an all-zero data unit) or -0; only a
         # full pass can tell which one CFITSIO writes.
-    cpp.write_hdu_checksums(path, target.index)
+    _native.write_checksums(path, target.index)
 
 
 def _drop_cached_copies(path: str) -> None:

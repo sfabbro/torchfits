@@ -363,7 +363,7 @@ def _write_hdus_uncompressed(
     full card list (HISTORY/COMMENT included, ``_cards``), which they write
     in the same handle; ``checksum`` stamps DATASUM/CHECKSUM there too.
     """
-    import torchfits._C as cpp
+    from bolide import _native
 
     guard_fits_path(path)
     if not hdus:
@@ -400,7 +400,7 @@ def _write_hdus_uncompressed(
         payload.append(_image_write_payload(hdu, native=True))
 
     _invalidate_path_caches(path)
-    cpp.write_fits_file(path, payload, overwrite, checksum)
+    _native.write_file(path, payload, checksum=checksum)
     _invalidate_path_caches(path)
 
 
@@ -515,7 +515,7 @@ def _write_hdus_with_optional_compression(
         _write_hdus_uncompressed(path, hdus, overwrite=overwrite)
         return
 
-    import torchfits._C as cpp
+    from bolide import _native
 
     payload: list[Any] = []
     primary_header: Any = None
@@ -620,7 +620,7 @@ def _write_hdus_with_optional_compression(
     require_quantizable_image(options, any_float)
 
     _invalidate_path_caches(path)
-    cpp.write_fits_file_compressed_images(path, payload, overwrite, algorithm)
+    _native.write_file(path, payload, algorithm=algorithm)
     # Structural cards (SIMPLE/NAXIS/...) are skipped by the card writer.
     _write_header_cards_if_supported(path, 0, primary_header, invalidate=False)
     for j, item in enumerate(payload):

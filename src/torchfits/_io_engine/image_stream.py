@@ -468,7 +468,7 @@ class ImageWriter:
     def _begin_uncompressed(self, header: Any) -> None:
         import torch
 
-        import torchfits._C as cpp
+        from bolide import _native
 
         from ._write_coerce import image_hdu_dicts_for_write
 
@@ -477,7 +477,7 @@ class ImageWriter:
         # no pixels -- and the NAXISn cards are then set to the real sizes.
         proto = torch.empty((0,) * len(self._shape), dtype=self._dtype)
         hdus = image_hdu_dicts_for_write(proto, header, None)
-        cpp.write_fits_file(self._temp, hdus, False, self._checksum)
+        _native.write_file(self._temp, hdus, checksum=self._checksum)
         self._data_offset = _patch_naxis(self._temp, self._shape)
         nbytes = math.prod(self._shape) * self._np_dtype.itemsize
         padded = -(-nbytes // _BLOCK) * _BLOCK
@@ -489,7 +489,7 @@ class ImageWriter:
     def _begin_compressed(self, header: Any, options: Any) -> None:
         import torch
 
-        import torchfits._C as cpp
+        from bolide import _native
 
         from ._hdu_rewrite import (
             _reject_64bit_integer_tile_compression,
@@ -556,11 +556,11 @@ class ImageWriter:
             else None
         )
         reserve = (len(replay.cards) if replay else 0) + 4
-        self._native = cpp.ImageStreamWriter(
+        self._native = _native.ImageStream(
             self._temp,
             list(self._shape),
             storage,
-            _CFITSIO_CODES[algorithm],
+            algorithm,
             compression,
             mapping,
             reserve,
@@ -680,18 +680,7 @@ class ImageWriter:
                     "PLIO_1 can only store pixel values 0..2**24-1, but this band "
                     f"holds stored values {lo}..{hi}; use RICE_1 or GZIP_1"
                 )
-        self._native.write_rows(arr, first)
-
-
-# CFITSIO compression type codes (fitsio.h).
-_CFITSIO_CODES = {
-    "RICE_1": 11,
-    "GZIP_1": 21,
-    "GZIP_2": 22,
-    "PLIO_1": 31,
-    "HCOMPRESS_1": 41,
-    "BZIP2_1": 51,
-}
+        self._native.write(arr, first)
 
 
 def writer(

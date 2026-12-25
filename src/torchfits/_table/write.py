@@ -241,7 +241,7 @@ def _write_single_table(
         or nulls_here
         or "data" in data
     ):
-        import torchfits._C as cpp
+        from bolide import _native
         from .._io_engine.write_api import atomic_write_target
 
         _invalidate_path_caches(path)
@@ -251,11 +251,8 @@ def _write_single_table(
         from .._io_engine._write_helpers import _warn_clipped_string_columns
 
         _warn_clipped_string_columns(data, schema)
-        # This branch talks to cpp.write_fits_table directly, so it never passes
-        # through write()'s temp-file-and-rename wrapper -- and the C++ writer
-        # reaches fits_create_file("!path"), which unlinks the target before the
-        # payload is validated. A rejected overwrite therefore destroyed the
-        # caller's file. Same wrapper, same protection.
+        # This branch does not pass through write()'s temp-file-and-rename
+        # wrapper, so it has its own: a refused overwrite leaves the old file.
         from .._io_engine._write_helpers import (
             _cpp_header_mapping,
             _replay_cards,
@@ -275,19 +272,15 @@ def _write_single_table(
             ascii_table=table_kind == "ascii",
         )
         with atomic_write_target(path, overwrite) as write_path:
-            cpp.write_fits_table(
+            _native.write_table(
                 write_path,
                 data,
                 _cpp_header_mapping(header_obj),
-                # The temp path does not exist; asking CFITSIO to overwrite it
-                # would be meaningless, and False fails loudly if one ever does.
-                False,
-                schema if schema else None,
-                table_kind,
-                # Card replay and checksums in the creating handle.
-                _replay_cards(header_obj),
-                checksum,
-                nulls,
+                schema=schema or None,
+                ascii=table_kind == "ascii",
+                cards=_replay_cards(header_obj),
+                checksum=checksum,
+                logical_nulls=nulls,
             )
         _invalidate_path_caches(path)
         return

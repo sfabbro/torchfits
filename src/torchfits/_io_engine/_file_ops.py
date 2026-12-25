@@ -148,7 +148,7 @@ def _publish_over(publish: str, target: str) -> None:
     with the old contents gone; ``TORCHFITS_FSYNC=1`` (``_fsync_requested``)
     syncs the file before and the directory after the publish instead.
     """
-    import torchfits._C as cpp
+    from bolide import _native
 
     try:
         target_mode: Optional[int] = os.lstat(target).st_mode
@@ -159,12 +159,16 @@ def _publish_over(publish: str, target: str) -> None:
     # the hidden temp name with the payload at its path. Anything else takes
     # ``os.replace``, which refuses a directory without changing anything.
     if target_mode is not None and stat.S_ISREG(target_mode):
-        if cpp.exchange_paths(publish, target) == 0:
+        try:
+            _native.exchange_files(publish, target)
+        except OSError:
+            pass  # not every file system can
+        else:
             # ``publish`` now names the old file -- unless ``target`` was
             # replaced by something else after the lstat above: swap back.
             old_mode = os.lstat(publish).st_mode
             if not stat.S_ISREG(old_mode):
-                cpp.exchange_paths(publish, target)
+                _native.exchange_files(publish, target)
                 _require_regular_target(old_mode, target)
             os.unlink(publish)
             return

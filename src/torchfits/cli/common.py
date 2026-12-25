@@ -573,9 +573,9 @@ def native_progress(label: str, unit: str) -> Iterator[None]:
     if not PROGRESS.enabled:
         yield
         return
-    from torchfits import _core
+    from bolide import _native
 
-    slot = _core.ProgressSlot()
+    slot = _native.ProgressSlot()
     stop = threading.Event()
 
     def report() -> None:
@@ -599,12 +599,12 @@ def native_progress(label: str, unit: str) -> Iterator[None]:
             )
 
     thread = threading.Thread(target=report, name="torchfits-progress", daemon=True)
-    _core.set_progress_slot(slot)
+    _native.set_progress_slot(slot)
     thread.start()
     try:
         yield
     finally:
-        _core.set_progress_slot(None)
+        _native.set_progress_slot(None)
         stop.set()
         thread.join()
 

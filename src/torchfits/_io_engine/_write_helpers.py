@@ -2216,9 +2216,9 @@ def _write_header_cards_if_supported(
     cards = _replay_cards(header)
     if not cards:
         return
-    import torchfits._C as cpp
+    from bolide import _native
 
-    writer = cpp.write_hdu_header_cards
+    writer = _native.write_cards
     if invalidate:
         # Invalidate both before and after the C++ header-card write:
         #  - Before: ensure no stale handle/metadata races with writing new cards.
@@ -2232,9 +2232,9 @@ def _write_header_cards_if_supported(
 
 def _delete_header_key_if_supported(path: str, hdu: int, key: str) -> None:
     """Delete one non-structural header keyword via CFITSIO ``fits_delete_key``."""
-    import torchfits._C as cpp
+    from bolide import _native
 
-    deleter = cpp.delete_hdu_header_key
+    deleter = _native.delete_key
     _invalidate_path_caches(path)
     deleter(path, int(hdu), str(key))
     _invalidate_path_caches(path)
