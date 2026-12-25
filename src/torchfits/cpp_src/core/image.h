@@ -26,7 +26,7 @@ namespace detail {
 class TORCHFITS_CORE_API Image {
 public:
     // The image in HDU `hdu` of a file, counted from 0. Its header starts at byte `header`, or -1 if nobody knows. The
-    // descriptor stays with the caller. Null when that fails, and rl_error() says why.
+    // descriptor stays with the caller. Null when that fails, and bl_error() says why.
     //
     // When it `copies`, the image takes its compressed bytes into memory once that pays off. Otherwise it only maps
     // the file, and only when the page cache has it.
@@ -41,21 +41,21 @@ public:
     Image& operator=(const Image&) = delete;
 
     // Its type and shape.
-    const rl_about& about() const { return about_; }
+    const bl_about& about() const { return about_; }
     // Which file it is, and as it was when, or nothing for a file in memory.
     const std::optional<FileVersion>& version() const { return version_; }
     // About how many bytes of memory it takes.
     int64_t memory() const;
 
-    // Fill `out` with `n` boxes, on up to `threads` threads, as rl_read does. Throws std::runtime_error.
+    // Fill `out` with `n` boxes, on up to `threads` threads, as bl_read does. Throws std::runtime_error.
     void read(int32_t type, bool raw, const int64_t* starts, int64_t n, const int64_t* shape, int threads,
               void* out) const;
 
 private:
-    Image(rl_image* image, std::shared_ptr<fitsfile> memory, bool copies);
+    Image(bl_image* image, std::shared_ptr<fitsfile> memory, bool copies);
 
-    rl_image* image_;
-    rl_about about_;
+    bl_image* image_;
+    bl_about about_;
     std::optional<FileVersion> version_;
     // The handle that has the bytes, if they are only in memory.
     std::shared_ptr<fitsfile> memory_;

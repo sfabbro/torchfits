@@ -91,13 +91,13 @@ Every image is read in one way, whatever its codec, type, scaling or size:
 
 ```mermaid
 flowchart LR
-  file["a file, or its bytes in memory,<br/>and the place of the HDU"] --> open["rl_open_file<br/>rl_open_memory"]
-  open --> about["rl_describe<br/>type and shape"]
+  file["a file, or its bytes in memory,<br/>and the place of the HDU"] --> open["bl_open_file<br/>bl_open_memory"]
+  open --> about["bl_describe<br/>type and shape"]
   about --> tensor["a new tensor"]
-  tensor --> read["rl_read<br/>fills it on several threads"]
+  tensor --> read["bl_read<br/>fills it on several threads"]
 ```
 
-`rl_read` takes any box, or many boxes of one size, and writes values (scaled,
+`bl_read` takes any box, or many boxes of one size, and writes values (scaled,
 with NaN for missing pixels) or the numbers that the file stores into memory
 that the caller owns. Whole images, cutouts (`read_subset`, `read_cutouts`,
 `open_subset_reader`) and batches are the same call with other boxes. Only the
@@ -225,7 +225,7 @@ Both are used again only if the name still leads to the same version of the file
 and a write in this process closes them.
 
 Each read returns one version of a file as a whole, also when another program
-replaces the file at that moment: an image with its header, a list of images or
+replaces the file at that moment: an image with its header, a list of HDUs or
 many cutouts, by the number or the name of the HDU, and the rows of a table.
 `table.scan`, `table.scan_torch`, `read_torch(where=)` and what is built on them
 keep their table open from the header to the last batch (`_C.OpenTable`), and so go

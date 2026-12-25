@@ -64,7 +64,7 @@ below, stop and add a `[dependencies]` entry in `pixi.toml` (or a feature's
 ```
 src/torchfits/          Python package
 src/torchfits/cpp_src/  C++ native extension (nanobind)
-extern/bolide/        Source of bolide, in Rust (via extern/vendor.sh)
+extern/bolide/          Source of bolide, in Rust (via extern/vendor.sh)
 tests/                  Unit and integration tests
 docs/                   Documentation (zensical)
 overrides/              Docs theme templates (zensical custom_dir)
@@ -93,7 +93,7 @@ bolide in `extern/VERSIONS.txt` into `extern/bolide/`. To work on both at once,
 build your own copy of bolide instead:
 
 ```bash
-bash extern/vendor.sh --from ../bolide   # makes extern/bolide a link to it
+bash extern/vendor.sh --from ../bolide     # makes extern/bolide a link to it
 ```
 
 Delete the link to go back. To move torchfits to another commit of bolide, change

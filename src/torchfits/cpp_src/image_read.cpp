@@ -28,16 +28,16 @@ namespace {
 
 native::ScalarType dtype_of(int32_t type) {
     switch (type) {
-        case RL_U8: return native::kUInt8;
-        case RL_I8: return native::kInt8;
-        case RL_U16: return native::kUInt16;
-        case RL_I16: return native::kInt16;
-        case RL_U32: return native::kUInt32;
-        case RL_I32: return native::kInt32;
-        case RL_U64: return native::kUInt64;
-        case RL_I64: return native::kInt64;
-        case RL_F32: return native::kFloat32;
-        case RL_F64: return native::kFloat64;
+        case BL_U8: return native::kUInt8;
+        case BL_I8: return native::kInt8;
+        case BL_U16: return native::kUInt16;
+        case BL_I16: return native::kInt16;
+        case BL_U32: return native::kUInt32;
+        case BL_I32: return native::kInt32;
+        case BL_U64: return native::kUInt64;
+        case BL_I64: return native::kInt64;
+        case BL_F32: return native::kFloat32;
+        case BL_F64: return native::kFloat64;
         default: throw std::runtime_error("Unsupported BITPIX");
     }
 }
@@ -51,7 +51,7 @@ std::optional<detail::FileVersion> version_of(const std::string& name) {
 }  // namespace
 
 native::Tensor read_image(const detail::Image& image, bool raw, int threads) {
-    const rl_about& about = image.about();
+    const bl_about& about = image.about();
     const int32_t type = raw ? about.stored : about.values;
     const std::array<int64_t, 9> start{};
     auto tensor = native::Tensor::empty({about.shape, about.shape + about.axes}, dtype_of(type));
@@ -60,7 +60,7 @@ native::Tensor read_image(const detail::Image& image, bool raw, int threads) {
 }
 
 native::Tensor read_window(const detail::Image& image, long x1, long y1, long x2, long y2) {
-    const rl_about& about = image.about();
+    const bl_about& about = image.about();
     const int axes = about.axes;
     std::array<int64_t, 9> start{};
     std::vector<int64_t> shape(about.shape, about.shape + axes);
@@ -178,7 +178,7 @@ SubsetReader::SubsetReader(const std::string& path, const detail::HduKey& hdu, b
         std::tie(hdu_, image_) = file.open(hdu, true);
     }
     with_two_axes(image_);
-    const rl_about& about = image_->about();
+    const bl_about& about = image_->about();
     width_ = about.shape[about.axes - 1];
     height_ = about.shape[about.axes - 2];
 }
@@ -189,7 +189,7 @@ ImagePtr SubsetReader::image() {
     auto image = detail::Image::now(image_);
     if (!image) {
         throw std::runtime_error("SubsetReader: " + path_ + " was truncated or changed after it was opened: " +
-                                 rl_error());
+                                 bl_error());
     }
     return image_ = std::move(image);
 }
@@ -208,8 +208,8 @@ namespace {
 using Corners = nb::ndarray<const int64_t, nb::shape<-1, 2>, nb::c_contig, nb::device::cpu>;
 using Output = nb::ndarray<nb::c_contig, nb::device::cpu>;
 
-// Where the boxes of rl_read start. Throws when one of the cutouts reaches outside of the image.
-std::vector<int64_t> starts_of(const Corners& corners, int64_t width, int64_t height, const rl_about& about) {
+// Where the boxes of bl_read start. Throws when one of the cutouts reaches outside of the image.
+std::vector<int64_t> starts_of(const Corners& corners, int64_t width, int64_t height, const bl_about& about) {
     const int64_t wide = about.shape[about.axes - 1], high = about.shape[about.axes - 2];
     std::vector<int64_t> starts(corners.shape(0) * about.axes);
     for (size_t i = 0; i < corners.shape(0); ++i) {
@@ -244,7 +244,7 @@ nb::object read_cutouts(const Open& open, const Corners& corners, int64_t width,
     {
         nb::gil_scoped_release release;
         const ImagePtr image = with_two_axes(open());
-        const rl_about& about = image->about();
+        const bl_about& about = image->about();
         if (width < 0 || height < 0) throw std::invalid_argument("the size of a cutout cannot be negative");
         const auto starts = starts_of(corners, width, height, about);
         std::vector<int64_t> shape{static_cast<int64_t>(corners.shape(0))};
@@ -258,7 +258,7 @@ nb::object read_cutouts(const Open& open, const Corners& corners, int64_t width,
                 throw std::invalid_argument("out has the shape " + text_of(given) + ", but the cutouts have " +
                                             text_of(shape));
             }
-            for (const int32_t other : {about.values, int32_t{RL_F32}, int32_t{RL_F64}}) {
+            for (const int32_t other : {about.values, int32_t{BL_F32}, int32_t{BL_F64}}) {
                 if (is_direct || out->dtype() != native::dlpack_dtype(dtype_of(other))) continue;
                 type = other;
                 is_direct = true;

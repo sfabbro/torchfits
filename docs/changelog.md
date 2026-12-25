@@ -76,6 +76,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - cli: Name a missing file or a table when cutout looks for the image
 - table: Name the column that cannot be written
 - errors: Say where the image is when a cutout or a dataset gets no image
+- io: Read a list with tables from one version of a file
+- io: Read an image with its header on macOS
+- io: Move more than 2 GiB at once on macOS
 
 ### Performance
 - Read a cutout from an open image without a second look at the file

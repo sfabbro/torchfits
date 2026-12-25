@@ -17,8 +17,8 @@ namespace detail {
 
 namespace {
 
-rl_options options_for(int64_t hdu, int64_t header, bool copies) {
-    rl_options options{};
+bl_options options_for(int64_t hdu, int64_t header, bool copies) {
+    bl_options options{};
     options.hdu = hdu;
     options.header = header;
     options.keep = copies ? 1 : 2;
@@ -30,19 +30,19 @@ rl_options options_for(int64_t hdu, int64_t header, bool copies) {
 
 }  // namespace
 
-Image::Image(rl_image* image, std::shared_ptr<fitsfile> memory, bool copies)
+Image::Image(bl_image* image, std::shared_ptr<fitsfile> memory, bool copies)
     : image_(image), memory_(std::move(memory)), copies_(copies) {
-    rl_describe(image_, &about_);
+    bl_describe(image_, &about_);
     struct stat about {};
-    if (!memory_ && ::fstat(rl_descriptor(image_), &about) == 0) version_ = file_version_of(about);
+    if (!memory_ && ::fstat(bl_descriptor(image_), &about) == 0) version_ = file_version_of(about);
 }
 
-Image::~Image() { rl_close(image_); }
+Image::~Image() { bl_close(image_); }
 
 std::shared_ptr<const Image> Image::open(int file, int hdu, int64_t header, bool copies) {
-    const rl_options options = options_for(hdu, header, copies);
-    rl_image* image = nullptr;
-    if (rl_open_file(file, &options, &image) != RL_OK) return nullptr;
+    const bl_options options = options_for(hdu, header, copies);
+    bl_image* image = nullptr;
+    if (bl_open_file(file, &options, &image) != BL_OK) return nullptr;
     return std::shared_ptr<const Image>(new Image(image, nullptr, copies));
 }
 
@@ -53,15 +53,15 @@ std::shared_ptr<const Image> Image::open(const std::shared_ptr<fitsfile>& handle
     LONGLONG size = 0;
     const unsigned char* bytes = fits_get_memory(handle.get(), &size);
     if (bytes == nullptr) return open(fits_get_diskfile_fd(handle.get()), number - 1, header, copies);
-    const rl_options options = options_for(number - 1, header, copies);
-    rl_image* image = nullptr;
-    if (rl_open_memory(bytes, size, &options, &image) != RL_OK) return nullptr;
+    const bl_options options = options_for(number - 1, header, copies);
+    bl_image* image = nullptr;
+    if (bl_open_memory(bytes, size, &options, &image) != BL_OK) return nullptr;
     return std::shared_ptr<const Image>(new Image(image, handle, copies));
 }
 
 std::shared_ptr<const Image> Image::now(const std::shared_ptr<const Image>& image) {
     if (!image->version_) return image;
-    const int file = rl_descriptor(image->image_);
+    const int file = bl_descriptor(image->image_);
     struct stat about {};
     if (::fstat(file, &about) == 0 && file_version_of(about) == *image->version_) return image;
     return open(file, static_cast<int>(image->about_.hdu), -1, image->copies_);
@@ -70,15 +70,15 @@ std::shared_ptr<const Image> Image::now(const std::shared_ptr<const Image>& imag
 int64_t Image::memory() const {
     LONGLONG size = 0;
     if (memory_) fits_get_memory(memory_.get(), &size);
-    return size + rl_memory(image_);
+    return size + bl_memory(image_);
 }
 
 void Image::read(int32_t type, bool raw, const int64_t* starts, int64_t n, const int64_t* shape, int threads,
                  void* out) const {
-    if (rl_read(image_, type, raw, starts, n, shape, threads, out) == RL_OK) return;
+    if (bl_read(image_, type, raw, starts, n, shape, threads, out) == BL_OK) return;
     throw std::runtime_error(std::string("Error reading image data: ") +
                              (about_.is_compressed ? "compressed tile data is truncated or corrupt: " : "") +
-                             rl_error());
+                             bl_error());
 }
 
 namespace {
