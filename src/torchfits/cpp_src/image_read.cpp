@@ -187,7 +187,8 @@ std::vector<int64_t> starts_of(const Corners& corners, int64_t width, int64_t he
             throw std::invalid_argument("cutout " + std::to_string(i) + " with " + std::to_string(width) + " x " +
                                         std::to_string(height) + " pixels at x = " + std::to_string(x) + ", y = " +
                                         std::to_string(y) + " reaches outside of the image with " +
-                                        std::to_string(wide) + " x " + std::to_string(high) + " pixels");
+                                        std::to_string(wide) + " x " + std::to_string(high) +
+                                        " pixels; pass fill= to give the pixels outside a value");
         }
         int64_t* const start = starts.data() + (i + 1) * about.axes;
         start[-2] = y;

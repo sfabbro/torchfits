@@ -51,7 +51,7 @@ def stream_table(
         raise ValueError("batch_size must be > 0")
     file_path = fetch_whole(guard_fits_path(coerce_fits_path(file_path)))
     if not os.path.exists(local_read_path(file_path)):
-        raise FITSFileNotFoundError(file_path)
+        raise FITSFileNotFoundError(f"FITS file not found: {file_path}")
 
     col_list = columns if columns else []
 
