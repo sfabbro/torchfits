@@ -61,15 +61,15 @@ def stream_table(
     if total_rows == 0:
         return
 
-    # One reader for all batches, because another program may replace the file
-    # between two of them. The header may be older than that, so the reader says
-    # how many rows there are.
-    reader = cpp.TableReader(file_path, hdu)
-    last = reader.num_rows
+    # One open table for all batches, because another program may replace the
+    # file between two of them. The header may be older than that, so the table
+    # says how many rows there are.
+    table = cpp.OpenTable(file_path, hdu)
+    last = table.num_rows
     if num_rows != -1:
         last = min(last, start_row + num_rows - 1)
 
     for row in range(start_row, last + 1, chunk_rows):
         size = min(chunk_rows, last - row + 1)
-        chunk = reader.read_rows(col_list, row, size, mmap)
+        chunk = cpp.read_fits_table_rows(table, hdu, col_list, row, size, mmap)
         yield cast(Dict[str, Any], _squeeze_scalar_columns(chunk))

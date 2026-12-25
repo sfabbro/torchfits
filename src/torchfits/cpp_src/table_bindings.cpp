@@ -626,6 +626,12 @@ void bind_table(nb::module_& m) {
         .def_prop_ro("version", [](OpenTable& self) {
             nb::gil_scoped_release release;
             return torchfits::version_tuple(self.reader().version());
+        })
+        .def_prop_ro("num_rows", [](OpenTable& self) {
+            nb::gil_scoped_release release;
+            long rows = 0;
+            self.reader().run_io([&] { rows = self.reader().get_num_rows(); });
+            return rows;
         });
 
     m.def("evict_cached_reader", &torchfits::evict_cached_reader, nb::arg("path"));
@@ -662,19 +668,6 @@ void bind_table(nb::module_& m) {
 
     // Incremental writer behind torchfits.table.writer(): one open handle per
     // stream, so a batch costs its column writes rather than an open/close.
-    struct StreamWriterBusy {
-        TableStreamWriter& writer;
-        explicit StreamWriterBusy(TableStreamWriter& w) : writer(w) {
-            if (writer.closed()) {
-                throw std::runtime_error("TableStreamWriter is closed");
-            }
-            if (writer.busy()) {
-                throw std::runtime_error("TableStreamWriter is in use by another thread");
-            }
-            writer.set_busy(true);
-        }
-        ~StreamWriterBusy() { writer.set_busy(false); }
-    };
     nb::class_<TableStreamWriter>(m, "TableStreamWriter")
         .def("__init__", [](TableStreamWriter* self, const std::string& filename, int hdu_num) {
             torchfits::invalidate_shared_meta(filename);
@@ -687,7 +680,7 @@ void bind_table(nb::module_& m) {
             self.write_rows(torchfits::fold_logical_nulls(tensor_dict, logical_nulls));
         }, nb::arg("tensor_dict"), nb::arg("logical_nulls") = nb::none())
         .def("write_raw_rows", [](TableStreamWriter& self, nb::object rows_obj) {
-            StreamWriterBusy busy(self);
+            const TableStreamWriter::Call call(self);
             // Read-only input is fine (np.frombuffer views); taking an object
             // keeps the generated stub a plain annotation.
             nb::ndarray<nb::ro> rows = nb::cast<nb::ndarray<nb::ro>>(rows_obj);
@@ -719,7 +712,7 @@ void bind_table(nb::module_& m) {
             // window would keep serving after close returned.
             InvalidateAround invalidate_around(self.filename());
             {
-                StreamWriterBusy busy(self);
+                const TableStreamWriter::Call call(self);
                 nb::gil_scoped_release release;
                 self.close();
             }
