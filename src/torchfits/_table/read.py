@@ -109,19 +109,13 @@ def _localize_remote_scan(
     return found.path, found.index, found
 
 
-def _header(table: OpenTable) -> Any:
-    import torchfits
-
-    return torchfits.read_header(table.path, table.hdu)
-
-
 def _cell_shapes(
     table: OpenTable, columns: Optional[list[str]]
 ) -> dict[str, tuple[int, ...]]:
     """TDIM cell shapes of the projected columns (``shape_cells=True``)."""
     from ._cell_shape import header_cell_shapes
 
-    return header_cell_shapes(_header(table), set(columns) if columns else None)
+    return header_cell_shapes(table.header(), set(columns) if columns else None)
 
 
 def _time_spec(spec: Any) -> Any:
@@ -153,7 +147,7 @@ class _Batches:
         self.nulls = nulls
         self.header = None
         if has_metadata or time_columns is not None:
-            self.header = _header(table)
+            self.header = table.header()
         self.has_metadata = has_metadata
         self.time_columns = time_columns
         self.shapes = _cell_shapes(table, columns) if shape_cells else {}
@@ -416,7 +410,7 @@ def read_torch(
         from ._cell_shape import shape_torch_columns
 
         data = shape_torch_columns(data, _cell_shapes(table, columns))
-    return (data, _header(table)) if return_header else data
+    return (data, table.header()) if return_header else data
 
 
 def _window_of(start_row: int, num_rows: int) -> tuple[int, Optional[int]]:
@@ -467,10 +461,8 @@ def scan_torch(
     table = open_table(path, hdu, **request)
     if table.path != path:
         remote = None  # a copy of the rows, which was not compressed
-    empty = table.tensors(columns, 0, 0, where=where)
+    table.tensors(columns, 0, 0, where=where)  # says what is wrong
     shapes = _cell_shapes(table, columns) if shape_cells else {}
-    if not empty:
-        return iter(())
 
     def run(rows: Any) -> Iterator[dict[str, Any]]:
         from ._cell_shape import shape_torch_columns
@@ -485,7 +477,7 @@ def scan_torch(
                 non_blocking=non_blocking,
                 pin_memory=pin_memory,
             )
-            if where is None or len(next(iter(batch.values()))):
+            if where is None or any(len(value) for value in batch.values()):
                 yield shape_torch_columns(batch, shapes)
 
     return run((start, stop)) if remote is None else remote.iterate(run, row_slice)
