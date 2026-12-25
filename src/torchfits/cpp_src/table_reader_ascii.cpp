@@ -507,7 +507,7 @@ void TableReader::read_ascii_columns(
         long tbcol = 0;
         double tscal = 1.0, tzero = 0.0;
         int status = 0;
-        fits_get_acolparms(fptr_, col_idx + 1, ttype, &tbcol, tunit, tform,
+        fits_get_acolparms(handle_.get(), col_idx + 1, ttype, &tbcol, tunit, tform,
                            &tscal, &tzero, tnull, tdisp, &status);
         int code = 0, decimals = 0;
         long width = 0;
@@ -529,7 +529,7 @@ void TableReader::read_ascii_columns(
         }
         Field field{col_idx, tbcol - 1, width, power, decimals, !numeric, AsciiNull{}};
         if (numeric) {
-            field.null = ascii_null_of(fptr_, col_idx, col);
+            field.null = ascii_null_of(handle_.get(), col_idx, col);
         }
         fields.push_back(std::move(field));
     }

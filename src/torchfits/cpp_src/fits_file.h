@@ -56,7 +56,7 @@ public:
     // returned owner keeps the fitsfile open until the borrower drops it, so a
     // close() while a TableReader still uses the handle is deferred, not a
     // use-after-free.
-    // Called with the GIL held (share_fptr_from_python_object).
+    // Called with the GIL held.
     std::shared_ptr<fitsfile> share_fptr() {
         auto lock = lock_io_holding_gil();
         if (!fptr_) throw std::runtime_error("FITSFile is closed");
@@ -71,14 +71,17 @@ public:
         return fn(fptr_);
     }
 
-    // Run fn() under the handle's I/O lock whether or not the handle is still
-    // open. A persistent TableReader keeps the fitsfile alive past close()
-    // (share_fptr) and must keep serializing its cursor use with every other
-    // borrower of the same handle.
+    // Run fn(), for somebody who got the handle from share_fptr(), while no
+    // other thread uses it. That may be after close(). Throws when the path of
+    // this read-only handle names another file, before fn or after it, or the
+    // same one after a change: what the handle knows about its HDUs may not be
+    // true any more.
     template <class F>
-    auto with_io_lock(F&& fn) {
+    void with_unchanged_file(F&& fn) {
         std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-        return fn();
+        refuse_changed_file();
+        fn();
+        refuse_changed_file();
     }
 
     // The version of the file this read-only handle opened (its descriptor's
@@ -94,20 +97,6 @@ public:
     // hdu_name_cache is consulted and filled only while it describes the file
     // this handle opened, so the answer always belongs to this handle's file.
     int resolve_hdu_name(const std::string& name);
-
-    // False when this read-only handle's path now names a different file than
-    // the one it opened (an out-of-band replace: new inode, size or mtime).
-    // Borrowers that also read the path directly -- a TableReader's pread/mmap
-    // paths reopen it by name -- would then mix the replacement's bytes with
-    // this handle's geometry. True for write handles, names whose identity was
-    // not captured, and a path that no longer exists (nothing to mix in).
-    bool path_names_open_file() const;
-
-    // The same test for an already-resolved file: false when st (an fstat of
-    // a descriptor opened on this handle's path) is not the file this
-    // read-only handle opened. A TableReader on this handle vets the
-    // descriptor it pins for its raw reads with it.
-    bool names_open_file(const struct stat& st) const;
 
     void ensure_hdu(int hdu_num, int* status);
 
@@ -134,6 +123,7 @@ public:
     std::string read_header_to_string(int hdu_num);
 
 private:
+    void refuse_changed_file() const;
     // Write paths: the open handle's owner, or throw "FITSFile is closed".
     // io_mutex_ is recursive and the writers run Python code with the GIL
     // (to_tensor(), header values, GC finalizers), so that code can close()

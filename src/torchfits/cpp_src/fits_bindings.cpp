@@ -1646,10 +1646,6 @@ void write_table_hdu(fitsfile* fptr, nb::dict tensor_dict, nb::dict header) {
     write_table_hdu(fptr, tensor_dict, header, nb::none(), false, false);
 }
 
-std::shared_ptr<fitsfile> share_fptr_from_python_object(nanobind::object obj) {
-    return nanobind::cast<FITSFile&>(obj).share_fptr();
-}
-
 } // namespace torchfits
 
 // ---------------------------------------------------------------------------

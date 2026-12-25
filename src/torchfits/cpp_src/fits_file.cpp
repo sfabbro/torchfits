@@ -118,16 +118,17 @@ bool FITSFile::owns_current_generation_locked() const {
            shared_meta_->version == open_version_;
 }
 
-bool FITSFile::path_names_open_file() const {
-    if (mode_ != 0 || !open_identity_valid_) return true;
+// A path that names no file at all any more does not matter.
+void FITSFile::refuse_changed_file() const {
     struct stat st {};
-    if (::stat(cfitsio_stat_path(filename_).c_str(), &st) != 0) return true;
-    return names_open_file(st);
-}
-
-bool FITSFile::names_open_file(const struct stat& st) const {
-    if (mode_ != 0 || !open_identity_valid_) return true;
-    return detail::file_version_of(st) == open_version_;
+    if (mode_ != 0 || !open_identity_valid_ ||
+        ::stat(cfitsio_stat_path(filename_).c_str(), &st) != 0 ||
+        detail::file_version_of(st) == open_version_) {
+        return;
+    }
+    throw std::runtime_error(
+        "FITS file was replaced on disk after this handle was opened; "
+        "reopen it to read the current file");
 }
 
 void FITSFile::close() {

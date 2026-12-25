@@ -44,7 +44,7 @@ bool read_exactly(int fd, uint8_t* out, size_t size, off_t offset) {
 LONGLONG TableReader::data_offset() const {
     LONGLONG offset = 0;
     int status = 0;
-    fits_get_hduaddrll(fptr_, nullptr, &offset, nullptr, &status);
+    fits_get_hduaddrll(handle_.get(), nullptr, &offset, nullptr, &status);
     if (status != 0) {
         char message[FLEN_STATUS];
         fits_get_errstatus(status, message);
@@ -58,15 +58,15 @@ LONGLONG TableReader::data_offset() const {
 void TableReader::read_rows(long start_row, long num_rows, uint8_t* out) {
     const LONGLONG size = internal::checked_nonnegative_multiply<LONGLONG>(
         num_rows, row_width_bytes_, "Invalid table geometry for the size of rows");
-    if (data_fd_ >= 0 && table_buffered_read_enabled()) {
+    if (data_fd() >= 0 && table_buffered_read_enabled()) {
         const LONGLONG offset = data_offset() + (start_row - 1) * LONGLONG{row_width_bytes_};
-        if (!read_exactly(data_fd_, out, static_cast<size_t>(size), offset)) {
+        if (!read_exactly(data_fd(), out, static_cast<size_t>(size), offset)) {
             throw std::runtime_error("Failed to read table rows: the file ends before them");
         }
         return;
     }
     int status = 0;
-    fits_read_tblbytes(fptr_, start_row, 1, size, out, &status);
+    fits_read_tblbytes(handle_.get(), start_row, 1, size, out, &status);
     if (status != 0) {
         char message[FLEN_STATUS];
         fits_get_errstatus(status, message);
@@ -113,7 +113,7 @@ void TableReader::read_fixed_columns(
         }
     };
 
-    if (data_fd_ < 0 || !table_buffered_read_enabled()) {
+    if (data_fd() < 0 || !table_buffered_read_enabled()) {
         // Only one thread at a time can use the handle.
         std::vector<uint8_t> rows(static_cast<size_t>(rows_at_once) * row_bytes);
         for (long first = 0; first < num_rows; first += rows_at_once) {
@@ -128,11 +128,11 @@ void TableReader::read_fixed_columns(
     MMapHandle map;
     if (may_map && wanted * kMappedPart <= row_bytes) {
         struct stat st {};
-        if (::fstat(data_fd_, &st) != 0) {
+        if (::fstat(data_fd(), &st) != 0) {
             throw std::runtime_error("Failed to stat " + filename_);
         }
         ensure_extent_within_file(st.st_size, start, start_row - 1, num_rows);
-        map = MMapHandle(data_fd_, static_cast<size_t>(st.st_size));
+        map = MMapHandle(data_fd(), static_cast<size_t>(st.st_size));
     }
     std::atomic<bool> is_cut{false};
     core::parallel_for(0, (num_rows - 1) / rows_at_once + 1, 1, [&](int64_t begin, int64_t end) {
@@ -150,7 +150,7 @@ void TableReader::read_fixed_columns(
             if (room.size() < size) {
                 room.resize(size);
             }
-            if (read_exactly(data_fd_, room.data(), size, offset)) {
+            if (read_exactly(data_fd(), room.data(), size, offset)) {
                 gather(room.data(), first, count);
             } else {
                 is_cut = true;
