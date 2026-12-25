@@ -81,11 +81,14 @@ stamps = torchfits.read_cutouts("mosaic.fits", 0, corners, 64)
 To cut something out of a tile that is compressed with `RICE_1`, all pixels before
 it in that tile must be decoded. An image that stays open remembers places from
 which decoding can start: the first 64 × 64 cutout of an image of the Legacy
-Surveys takes 1.3 ms, and later ones take 0.06 ms. The last 32 images stay open on
+Surveys takes 0.4 ms, and one takes 0.02 ms after a thousand others, both from the
+page cache. The last 32 images stay open on
 their own
 ([`TORCHFITS_MAX_CACHED_FDS`](architecture.md#environment-variables)), so this
 helps a loop of `read_subset()` calls as well. A loop over more files than that
 gains nothing from it: sort the cutouts by file, or keep them in blocks of files.
+[Stamps of a catalog](examples-ml.md#catalog-stamps) has a recipe for training, and
+compares it with astropy and fitsio.
 
 **Compressed images.** Tiles are decoded and encoded on all cores
 (`TORCHFITS_NUM_THREADS`, default: every CPU the process may use, up to 64;

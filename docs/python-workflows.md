@@ -20,7 +20,7 @@ side by side, and [Coming from astropy](migrate-astropy.md) /
 | **Stream huge catalogs** | `table.scan(path, batch_size=50_000)` | Out-of-core chunked reader for datasets larger than RAM | [Streaming Large Catalogs](#streaming-large-catalogs) |
 | **Write huge catalogs** | `table.writer(path)` / `table.write(path, batches)` | Out-of-core, atomic table writes (e.g. Parquet → FITS) | [Writing Large Catalogs](#writing-large-catalogs) |
 | **Extract image cutouts** | `read_subset(path, hdu, x1, y1, x2, y2)` | Fast bounding box extraction without loading full frame | [Cutouts](#cutouts-and-mefs) |
-| **High-throughput cutouts** | `open_subset_reader(path)` | Reuses open file handle across thousands of crops | [Subset Reader](#reusable-subset-reader) |
+| **Many cutouts** | `read_cutouts(path, hdu, corners, size)` | All stamps in one call, on all threads | [Many cutouts](#many-cutouts) |
 | **Multi-Extension FITS (MEF)** | `with torchfits.open(path) as hdul:` | Pythonic HDUList navigation by index or EXTNAME | [HDULists](#mef) |
 | **PyTorch DataLoader pipelines** | `FitsImageDataset` + `make_loader` | Multi-worker parallel data loading for deep learning | [Datasets & Loaders](#datasets-and-loaders) |
 | **Image stretches & transforms** | `torchfits.transforms` | Differentiable transforms (Arcsinh, ZScale, SigmaClip) | [Transforms](#transforms) |
@@ -288,17 +288,35 @@ cutout = torchfits.read_subset(
 print(cutout.shape)  # torch.Size([128, 128])
 ```
 
+### Many Cutouts {#many-cutouts}
+
+`torchfits.read_cutouts` cuts many stamps of one size out of an image, in one call and
+on several threads:
+
+```python
+import torch
+import torchfits
+
+corners = torch.tensor([[100, 100], [200, 200], [-20, 900]])  # first column, first row
+stamps = torchfits.read_cutouts("survey_mosaic.fits", 0, corners, 128, fill=0)
+print(stamps.shape)  # torch.Size([3, 128, 128]); zeros outside of the image
+```
+
+From RA and Dec to these corners: [Cut out sky positions](cookbook.md#cut-out-sky-positions).
+In a training loop: [Stamps of a catalog](examples-ml.md#catalog-stamps).
+
 ### Reusable Subset Reader {#reusable-subset-reader}
 
-When extracting hundreds or thousands of stamps from the same mosaic (e.g. galaxy postage stamps from a survey image), use `open_subset_reader` to reuse the open file descriptor:
+Files that were read last stay open on their own, so a loop over `read_subset` needs
+no reader. `open_subset_reader` keeps one file open until you close it, whatever else
+is read in between:
 
 ```python
 import torchfits
 
 with torchfits.open_subset_reader("survey_mosaic.fits", hdu=0) as reader:
-    # The file stays open between cutouts
-    stamp1 = reader.read_subset(100, 100, 228, 228)
-    stamp2 = reader.read_subset(200, 200, 328, 328)
+    stamp = reader.read_subset(100, 100, 228, 228)
+    stamps = reader.read_cutouts([(100, 100), (200, 200)], 128)
 ```
 
 ### Remote Files over HTTP(S) {#remote-files}

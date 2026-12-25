@@ -203,7 +203,78 @@ applying `BSCALE`/`BZERO`.
 
 `read_subset()` reads only the rows the box covers, only the tiles it
 touches of a compressed image, and only those byte ranges of an `https://`
-or `s3://` URL.
+or `s3://` URL. A compressed image is in HDU 1 of its file, not in HDU 0.
+
+## Cut out sky positions
+
+64 × 64 pixels around each of 1,000 positions in RA and Dec. torchfits has no
+world coordinates: `astropy.wcs` turns the positions into pixels, and
+`read_cutouts()` reads all stamps in one call. First an image that knows where it is
+on the sky, and positions on it, of which some are near an edge:
+
+```python
+import numpy as np
+import torch
+
+import torchfits
+
+sky = {
+    "CTYPE1": "RA---TAN",
+    "CTYPE2": "DEC--TAN",
+    "CRVAL1": 10.0,
+    "CRVAL2": 41.0,
+    "CRPIX1": 1024.5,
+    "CRPIX2": 1024.5,
+    "CD1_1": -7.3e-5,
+    "CD2_2": 7.3e-5,
+}
+pixels = torch.randn(2048, 2048)
+torchfits.write("sky.fits.fz", pixels, compress="RICE_1", header=sky, overwrite=True)
+rng = np.random.default_rng(1)
+ra, dec = rng.uniform(9.91, 10.09, 1000), rng.uniform(40.93, 41.07, 1000)
+```
+
+=== "torchfits"
+
+    ```python
+    import numpy as np
+    from astropy.wcs import WCS
+
+    import torchfits
+
+    # decompress=True: the header of the image, not of the table of its tiles
+    wcs = WCS(torchfits.read_header("sky.fits.fz", 1, decompress=True))
+    x, y = wcs.world_to_pixel_values(ra, dec)  # counted from 0, as in Python
+    corners = np.stack([x, y], axis=1).round() - 32
+
+    # fill= is the value of pixels outside of the image; without it, a stamp
+    # that reaches over an edge is an error
+    stamps = torchfits.read_cutouts("sky.fits.fz", 1, corners, 64, fill=0)
+    assert stamps.shape == (1000, 64, 64)  # the positions are at stamps[:, 32, 32]
+    ```
+
+=== "astropy"
+
+    ```python
+    import numpy as np
+    from astropy.io import fits
+    from astropy.nddata import Cutout2D
+    from astropy.wcs import WCS
+
+    with fits.open("sky.fits.fz") as hdul:
+        data = hdul[1].data
+        columns, rows = WCS(hdul[1].header).world_to_pixel_values(ra, dec)
+    cut = [
+        Cutout2D(data, center, 64, mode="partial", fill_value=0).data
+        for center in zip(columns.round(), rows.round())
+    ]
+    assert np.stack(cut).shape == (1000, 64, 64)  # the same pixels
+    ```
+
+A position outside of the image gives a stamp of `fill`. To leave it out, keep only
+the rows of `corners` that you want. (`Cutout2D` with a `SkyCoord` rounds in another
+way, so its stamps can begin one pixel later.) For several bands, masks, labels and a
+`DataLoader`, see [Stamps of a catalog](examples-ml.md#catalog-stamps).
 
 ## Read a table subset
 
@@ -400,10 +471,76 @@ A 1024 × 1024 `float32` image with a header keyword, and a two-column table.
 Writes take tensors (on any device) or NumPy arrays, and tables as a dict of
 columns, Arrow, Polars, pandas or an astropy `Table`. Each of these is atomic
 ([Atomic writes](api-core-io.md#atomic-writes)) and `overwrite=False`, the
-default, never replaces a file. `torchfits.insert_hdu()` adds an HDU to an
-existing file and `table.writer(path, append=True)` a table HDU. For outputs
-larger than memory, `torchfits.image.writer()` and `torchfits.table.writer()`
-write one section or batch at a time.
+default, never replaces a file. For outputs larger than memory, `torchfits.image.writer()` and
+`torchfits.table.writer()` write one section or batch at a time.
+
+## Write several HDUs
+
+An image, its weights and a catalog of its objects in one file, each with a header.
+
+=== "torchfits"
+
+    ```python
+    import numpy as np
+    import torch
+
+    from torchfits import HDUList, TableHDU, TensorHDU
+
+    objects = {
+        "ID": np.arange(3),
+        "NAME": ["a", "bc", "def"],  # text
+        "SPECTRUM": np.zeros((3, 100), dtype="float32"),  # 100 numbers in each row
+    }
+    HDUList(
+        [
+            TensorHDU(torch.zeros(512, 512), header={"OBJECT": "M31", "EXPTIME": 300.0}),
+            TensorHDU(torch.ones(512, 512), header={"EXTNAME": "WEIGHT"}),
+            TableHDU(objects, header={"EXTNAME": "OBJECTS"}),
+        ]
+    ).write("several.fits", overwrite=True)
+
+    with torchfits.open("several.fits") as hdul:
+        print(hdul)
+    spectra = torchfits.table.read_torch("several.fits", hdu="OBJECTS")["SPECTRUM"]
+    assert spectra.shape == (3, 100)
+    ```
+
+=== "CLI"
+
+    ```bash
+    torchfits info several.fits
+    ```
+
+=== "astropy"
+
+    ```python
+    import numpy as np
+    from astropy.io import fits
+    from astropy.table import Table
+
+    primary = fits.PrimaryHDU(np.zeros((512, 512), dtype=np.float32))
+    primary.header["OBJECT"] = "M31"
+    weight = fits.ImageHDU(np.ones((512, 512), dtype=np.float32), name="WEIGHT")
+    rows = Table({"ID": [0, 1, 2], "NAME": ["a", "bc", "def"]})
+    table = fits.BinTableHDU(rows, name="OBJECTS")
+    fits.HDUList([primary, weight, table]).writeto("several_astropy.fits", overwrite=True)
+    ```
+
+=== "fitsio"
+
+    ```python
+    import fitsio
+    import numpy as np
+
+    with fitsio.FITS("several_fitsio.fits", "rw", clobber=True) as fits:
+        fits.write(np.zeros((512, 512), dtype="f4"), header={"OBJECT": "M31"})
+        fits.write(np.ones((512, 512), dtype="f4"), extname="WEIGHT")
+        rows = np.zeros(3, dtype=[("ID", "i8"), ("NAME", "S3")])
+        fits.write(rows, extname="OBJECTS")
+    ```
+
+To add to a file that exists, `torchfits.insert_hdu()` puts in an HDU, and
+`table.writer(path, append=True)` a table at the end.
 
 ## Compress
 

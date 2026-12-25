@@ -143,28 +143,112 @@ Corresponding script: [`example_megacam_cr_denoise.py`](published-examples/examp
 
 ---
 
-## Case Study 3: Survey Mosaic Cutout Pipelines (CFHT MegaPipe) {#survey-mosaic-cutouts-cfht-megapipe}
+## Case Study 3: Stamps of a Catalog {#catalog-stamps}
 
-Extracting thousands of small postage stamps from multi-gigabyte survey mosaics (e.g. CFHTLS D1 IQ MegaPipe stacks: $\sim 20{,}000 \times 21{,}000$ pixels, uncompressed `float32`, $\sim 1.74\text{ GB/band}$).
+Train on 64 × 64 stamps around the objects of a catalog, in several bands, with their
+weights and their mask. The files are those of a
+[Legacy Surveys brick](https://www.legacysurvey.org/dr10/files/): one compressed image
+per band, all on the same pixels, and the catalog `tractor.fits`.
+
+[`FitsCutoutDataset`](api-data.md#fitscutoutdataset) has the stamps of one image, and
+PyTorch's `StackDataset` puts several datasets, and the labels, side by side:
+
+```python
+import numpy as np
+import torch
+from astropy.wcs import WCS
+from torch.utils.data import StackDataset
+
+import torchfits
+from torchfits.data import FitsCutoutDataset, make_loader
+
+SIZE = 64
+
+# From RA and Dec to pixels, with astropy
+catalog = torchfits.table.read(
+    "tractor.fits", columns=["ra", "dec", "type"], where="flux_r > 1"
+)
+header = torchfits.read_header("image-r.fits.fz", 1, decompress=True)
+x, y = WCS(header).world_to_pixel_values(
+    catalog["ra"].to_numpy(), catalog["dec"].to_numpy()
+)
+corners = np.stack([x, y], axis=1).round().astype(int) - SIZE // 2
+
+
+def stamps(name):
+    boxes = [(f"{name}.fits.fz", 1, x, y, SIZE) for x, y in corners.tolist()]
+    return FitsCutoutDataset(boxes, fill=0)  # 0 where a stamp leaves the image
+
+
+is_star = np.array(catalog["type"].to_pylist()) == "PSF"
+samples = StackDataset(
+    g=stamps("image-g"),
+    r=stamps("image-r"),
+    z=stamps("image-z"),
+    ivar_r=stamps("invvar-r"),
+    maskbits=stamps("maskbits"),
+    label=torch.from_numpy(is_star).float(),
+)
+loader = make_loader(samples, batch_size=256, shuffle=True, seed=0)
+
+model = torch.nn.Sequential(
+    torch.nn.Conv2d(3, 16, 5, stride=2),
+    torch.nn.ReLU(),
+    torch.nn.AdaptiveAvgPool2d(1),
+    torch.nn.Flatten(),
+    torch.nn.Linear(16, 1),
+)
+optimizer = torch.optim.AdamW(model.parameters())
+
+if __name__ == "__main__":  # needed as soon as num_workers > 0
+    for batch in loader:
+        flux = torch.cat([batch["g"], batch["r"], batch["z"]], dim=1)  # (256, 3, 64, 64)
+        good = (batch["maskbits"] == 0) & (batch["ivar_r"] > 0)  # (256, 1, 64, 64)
+        logits = model(torch.asinh(10 * flux * good)).squeeze(1)
+        loss = torch.nn.functional.binary_cross_entropy_with_logits(
+            logits, batch["label"]
+        )
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+```
+
+- **It reads in batches.** The loader asks for the samples of a whole batch, and the
+  dataset cuts all stamps of one image in one call, on all threads. A `Dataset` of your
+  own that calls `read_subset()` for one stamp at a time gives the same pixels, only
+  more slowly.
+- **Several workers rarely help here**, because one process already reads on all
+  threads. Take `num_workers=1` or `2` to read ahead while a GPU computes. Any start
+  method works.
+- **Many mosaics:** give `FitsCutoutDataset` boxes of different files in one list. It
+  is fastest when the stamps of a batch come from few files: shuffle the files, and
+  the stamps inside of a group of files.
+
+10,000 random objects with nine planes each (four bands, their weights and the mask),
+shuffled, in batches of 256, from files in the page cache of a busy machine with 4
+cores. All three give the same pixels:
+
+| Objects per second | One process | 4 workers |
+|---|---:|---:|
+| This recipe | 5,000 to 8,000 | 5,000 to 10,000 |
+| fitsio, one section at a time of files that stay open | 220 | 530 to 600 |
+| astropy, `section` of files that stay open | 190 | 470 |
+
+### A mosaic of a whole field (CFHT MegaPipe) {#survey-mosaic-cutouts-cfht-megapipe}
+
+[`example_megapipe_cutout_collage.py`](published-examples/example_megapipe_cutout_collage.py)
+cuts stamps out of the CFHTLS D1 stacks: about 20,000 × 21,000 pixels of uncompressed
+`float32`, 1.74 GB per band. It also times them on your machine.
 
 ```bash
-# Fetch CFHT MegaPipe survey mosaic
 bash scripts/fetch_cfht_megapipe_sample.sh
 python examples/example_megapipe_cutout_collage.py
 ```
-
-### Benchmarking Cutout Performance
-
-`torchfits.read_cutouts` reads a whole batch of stamps in one call on several
-threads, and mosaics that were read last stay open between calls. Time a given mosaic
-on your host with `examples/example_megapipe_cutout_collage.py`.
 
 ![MegaPipe multi-band cutout collage](assets/gallery/megapipe_cutout_collage.png)
 
 Images: CFHTLS Deep D1 g, r, i stacks made by MegaPipe (Gwyn 2008) from CFHT
 MegaCam data, served by the Canadian Astronomy Data Centre.
-
-Corresponding script: [`example_megapipe_cutout_collage.py`](published-examples/example_megapipe_cutout_collage.py).
 
 ---
 
@@ -445,23 +529,29 @@ desi_target_7 = FitsSpectrumDataset(
 ```
 
 Loader throughput the script measured for its 32 synthetic samples (64 × 64
-cutouts; one process, `num_workers=0`, warm page cache, the augmentation
-pipeline included; a shared 4-core CPU, so treat it as an order of magnitude
-and run the script on your machine):
+cutouts; one process, `num_workers=0`, `OMP_NUM_THREADS=1`, warm page cache, the
+augmentation pipeline included; a shared 4-core CPU, so treat it as an order of
+magnitude and run the script on your machine):
 
 | Recipe | Files per sample | Planes per sample | Samples/s |
 |---|---:|---:|---:|
-| HST `_flt` (one chip) | 1 | 3 | ~1,800 |
-| JWST `_cal`, 3 filters | 3 | 9 | ~600 |
-| Euclid MER, 4 bands | 12 | 12 | ~600 |
-| Rubin visit image, rebinned 2 × 2 | 1 | 3 | ~1,500 |
-| Legacy Survey, `grz`, tile-compressed | 6 | 6 | ~500 |
-| SDSS `spec` (≈ 4,000 pixels) | 1 | 4 columns | ~1,300 |
-| DESI coadd, B+R+Z (≈ 8,000 pixels) | 1 | 12 | ~750 |
+| HST `_flt` (one chip) | 1 | 3 | ~2,000 |
+| JWST `_cal`, 3 filters | 3 | 9 | ~1,000 |
+| Euclid MER, 4 bands | 12 | 12 | ~700 |
+| Rubin visit image, rebinned 2 × 2 | 1 | 3 | ~2,200 |
+| Legacy Survey, `grz`, tile-compressed | 6 | 6 | ~800 |
+| SDSS `spec` (≈ 4,000 pixels) | 1 | 4 columns | ~2,700 |
+| DESI coadd, B+R+Z (≈ 8,000 pixels) | 1 | 12 | ~1,000 |
 
 Per-sample cost grows with the number of files opened: spread a sample over
 fewer files (or stage a [decoded cache](api-remote.md#decoded-cache-layouts))
 and use DataLoader workers when a sample needs many.
+
+!!! tip "Slow on a busy machine?"
+    PyTorch computes with as many threads as there are CPUs, and its threads wait for
+    each other. When other programs use these CPUs too, small transforms can take 20
+    times as long as with `OMP_NUM_THREADS=1`. Try that first when a loader is slow on
+    a shared node.
 
 ## Related Example Scripts
 

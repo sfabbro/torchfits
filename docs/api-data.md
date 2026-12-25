@@ -26,7 +26,7 @@ Typical stack: `read_tensor` / `table.read` → optional
 | 1D / multi-arm spectra | Streaming / multi-arm | `FitsSpectrumIterableDataset` |
 | One table HDU | In-memory catalog | `FitsTableDataset` |
 | One table HDU | Streaming catalog | `FitsTableIterableDataset` |
-| Fixed cutouts `(path, hdu, x, y, size)` | Map-style | `FitsCutoutDataset` |
+| Stamps of a catalog, patches of a mosaic: `(path, hdu, x, y, size)` | Map-style | `FitsCutoutDataset` |
 | Survey mosaics (remote/local) | Async staged cutouts | `FitsStagedCutoutIterableDataset` |
 | SCI/IVAR/MASK/DQ per band, one MEF or several files per sample | Map-style | `FitsMultiBandDataset` |
 
@@ -176,7 +176,9 @@ cubes = FitsCubeDataset("cubes/*.fits", hdu=0, slice_index=None)
 
 Every dataset in `torchfits.data` refuses an empty selection (`paths must be
 non-empty`, `hdu sequence must be non-empty`, `cutouts must be non-empty`);
-a glob that matches nothing fails at read time, naming the pattern.
+a glob that matches nothing fails at read time, naming the pattern. An image dataset
+that is pointed at an HDU without data, such as HDU 0 of a `.fits.fz` file, raises
+`HDUTypeError`, which names the HDU of the first image.
 
 **Returns per item:** same as `FitsTensorDataset` — `(payload, label)`, with
 `label == tensor(0)` when no labels are configured; `return_label=False`
@@ -695,13 +697,15 @@ skipped.
 Map-style dataset for fixed cutout windows from one or more FITS images.
 
 ```python
-from torchfits.data import FitsCutoutDataset
+from torchfits.data import FitsCutoutDataset, make_loader
 
 cutouts = [
-    ("mosaic.fits", 0, 100, 200, 164),  # (path, hdu, x, y, size)
-    ("mosaic.fits", 0, 300, 400, 164),
+    ("mosaic.fits", 0, 100, 200, 64),  # (path, hdu, x, y, size)
+    ("mosaic.fits", 0, 300, 400, 64),
+    ("mosaic.fits", 0, -10, 400, 64),  # over the left edge: needs fill=
 ]
-ds = FitsCutoutDataset(cutouts, transform=None, device="cpu")
+ds = FitsCutoutDataset(cutouts, fill=0)
+ds[2].shape  # torch.Size([1, 64, 64])
 ```
 
 Accepts `(path, hdu, x, y, size)` or `(path, hdu, x1, y1, x2, y2)` tuples.
@@ -709,13 +713,11 @@ The public `CutoutSpec` type alias names the normalized six-item form:
 `tuple[str, int, int, int, int, int]`, corresponding to
 `(path, hdu, x1, y1, x2, y2)` with half-open upper bounds.
 
-Every spec must describe a window that actually selects pixels. The origin must
-be non-negative (`x1 >= 0`, `y1 >= 0`) and the half-open window must be
-non-empty (`x1 < x2` and `y1 < y2`); otherwise the constructor raises
-`ValueError`. A degenerate window is rejected at construction rather than
-yielding a 0-pixel tensor, because `fits_collate_fn` stacks such shapes without
-complaint and `make_loader` would hand a model a batch whose `numel()` is 0.
-A window whose *far* edge runs off the image is still clamped to the overlap.
+**Near the edges of an image**, pass `fill=`: every item has the size of its window,
+and the pixels outside of the image have this value. Without it, a window that
+begins outside of the image (`x1 < 0` or `y1 < 0`) is a `ValueError`, and one that
+only ends there is clamped to the overlap, so its item is smaller and does not stack
+into a batch. An empty window (`x1 >= x2` or `y1 >= y2`) is always a `ValueError`.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -723,16 +725,27 @@ A window whose *far* edge runs off the image is still clamped to the overlap.
 | `transform` | `callable` or `None` | `None` | Applied to each cutout tensor |
 | `device` | `str` | `"cpu"` | Torch device |
 | `add_channel_dim` | `bool` | `True` | Prepend channel dimension |
+| `fill` | number or `None` | `None` | Keyword-only. The value of pixels outside of the image |
 
-**Returns per item:** `Tensor` — raw cutout tensor without a label. This dataset
-is unsupervised by design (it has no `labels` parameter). For supervised
-patch classification, subclass `FitsCutoutDataset` and override
-`__getitem__` to return `(tensor, label)`, or create a custom `Dataset`
-that pairs `read_subset` calls with labels.
+**Returns per item:** `Tensor`, the cutout without a label.
+
+**Labels, bands and masks.** `StackDataset` of PyTorch puts datasets of the same
+length side by side, and keeps the fast reads of whole batches:
+
+```python
+import torch
+from torch.utils.data import StackDataset
+
+labels = torch.tensor([1.0, 0.0, 1.0])
+weights = FitsCutoutDataset([("weight.fits", *box) for _path, *box in cutouts], fill=0)
+samples = StackDataset(flux=ds, weight=weights, label=labels)
+batch = next(iter(make_loader(samples, batch_size=3)))  # a dict of three tensors
+```
 
 !!! info "When to use"
-    Use for patch training from one mosaic or many. Each cutout uses **pixel
-    coordinates** supplied in the spec — torchfits has no WCS layer.
+    Patches from one mosaic or many, at **pixel coordinates**. For positions in RA
+    and Dec, see [Cut out sky positions](cookbook.md#cut-out-sky-positions), and for a
+    whole training step [Stamps of a catalog](examples-ml.md#catalog-stamps).
 
 !!! tip "Speed"
     A `DataLoader` asks for a whole batch, and all windows of one size in one
