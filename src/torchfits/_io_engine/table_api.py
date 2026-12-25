@@ -728,7 +728,7 @@ def read_table(
         source = path if table is None else table
         tnull_map = plan.tnull_map
         # The caller owns a returned header: never hand out the cached one.
-        header = plan.header._clone() if return_header else plan.header
+        header = plan.header.copy() if return_header else plan.header
         data = None
         if _resolve_mmap(mmap):
             # Native windowed scan where it evaluates the predicate exactly

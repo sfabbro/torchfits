@@ -5,6 +5,8 @@ from __future__ import annotations
 import threading
 from typing import TYPE_CHECKING, Any, Iterator, Optional, Tuple
 
+from bolide import _native
+
 from .._fits_structure import axis_count
 from .._io_engine.device import to_device
 from ._repr import render_html_table
@@ -64,9 +66,8 @@ class TensorHDU:
     def _ensure_data_view(self) -> DataView:
         """Open the shared file handle on first data access.
 
-        ``torchfits.open`` reads headers through the torch-free core, so a
-        file-backed HDU starts with no native handle; ``torchfits._C`` (and
-        therefore PyTorch) is imported only when ``.data`` is touched.
+        Headers need no open file and no PyTorch, so a file-backed HDU starts
+        without them.
         """
         with self._io_lock:
             if self._closed:
@@ -113,14 +114,12 @@ class TensorHDU:
                     "TensorHDU file handle is closed; cannot read image data"
                 )
             if isinstance(self._source_path, str) and self._source_path:
-                # By name where there is one: the HDUList's shared FITSFile is
-                # busy while another thread reads through it.
-                import torchfits._C as cpp
-
-                return cpp.read_full(self._source_path, self._hdu_index, raw=raw_scale)
+                return _native.read_image(
+                    self._source_path, self._hdu_index, raw=raw_scale
+                )
             if self._file_handle is None:
                 raise ValueError("No file handle available")
-            return self._file_handle.read_tensor(self._hdu_index, raw=raw_scale)
+            return self._file_handle.read_image(self._hdu_index, raw=raw_scale)
 
     def chunks(self, chunk_size: Tuple[int, ...]) -> Iterator[Tensor]:
         """Yield row-band slabs of the image lazily (bounded memory).
@@ -146,12 +145,12 @@ class TensorHDU:
                 "TensorHDU.chunks() requires a file-backed HDU opened by "
                 "path (torchfits.open); in-memory handles are unsupported"
             )
-        # SubsetReader windows NAXIS1/NAXIS2 only. On a cube the first torch
+        # ImageReader windows NAXIS1/NAXIS2 only. On a cube the first torch
         # axis is NAXIS3, so a y-band is not to_tensor()[start:stop].
         # ponytail: a spectral slab reads the whole cube, then views it.
         # An n-d subset would keep the bounded-memory path.
         # A tile-compressed cube has NAXIS = 2 (its tile table) and
-        # ZNAXIS = 3; a 1-d vector has no rows for SubsetReader to window.
+        # ZNAXIS = 3; a 1-d vector has no rows for ImageReader to window.
         naxis = 0
         if self._header is not None:
             naxis_key = _image_geometry_keys(self._header)[0]
@@ -171,11 +170,7 @@ class TensorHDU:
                 raise RuntimeError(
                     "TensorHDU file handle is closed; cannot iterate chunks"
                 )
-            import torchfits._C as cpp
-
-            # Private reader per iteration protocol: never shares the
-            # HDUList's underlying fitsfile* across threads (H1).
-            reader = cpp.SubsetReader(source, int(self._hdu_index))
+            reader = _native.ImageReader(source, int(self._hdu_index))
         try:
             height = int(reader.height)
             step = max(1, int(chunk_size[0])) if chunk_size else 64

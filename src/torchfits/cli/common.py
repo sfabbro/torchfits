@@ -204,9 +204,8 @@ def is_compressed_image_header(header: Any) -> bool:
     A tile-compressed image is stored as a ``BINTABLE`` of tiles, so the
     ``XTENSION`` test alone reports it as a catalog. The rest of the package
     already separates the two by looking for ``ZIMAGE`` and the ``ZCMPTYPE`` /
-    ``ZBITPIX`` / ``ZNAXIS`` / ``ZTILE1`` cards (see
-    ``_io_engine.hdu_api.find_first_hdu`` and ``data.datasets``); the CLI
-    needs the same discriminator or it labels science images as tables.
+    ``ZBITPIX`` / ``ZNAXIS`` / ``ZTILE1`` cards (see ``data.datasets``); the
+    CLI needs the same discriminator or it labels science images as tables.
     """
     try:
         if _header_truthy(header.get("ZIMAGE")):
@@ -489,10 +488,12 @@ def configure_torch_jobs(jobs: int) -> int:
     global _TORCH_THREADS
     if jobs < 0:
         raise UsageError("--jobs must be >= 0 (0 = CPU count)")
-    from torchfits import _core
+    from bolide import _native
 
-    resolved = _core.usable_cpus() if jobs == 0 else jobs
-    _core.set_thread_limit(resolved)
+    from torchfits._worker_threads import limit_threads
+
+    resolved = _native.processors() if jobs == 0 else jobs
+    limit_threads(resolved)
     _TORCH_THREADS = resolved
     torch = sys.modules.get("torch")
     if torch is not None:

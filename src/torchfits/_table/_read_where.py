@@ -334,17 +334,10 @@ def _try_torch_tensor_where_filter(
             read_cols.append(name)
             seen.add(name)
 
-    n_rows = 0
-    if header is not None:
-        try:
-            n_rows = int(header.get("NAXIS2", 0) or 0)
-        except (TypeError, ValueError):
-            n_rows = 0
-    if n_rows <= 0:
-        try:
-            n_rows = int(cpp.read_nrows(path, hdu))
-        except (AttributeError, TypeError, RuntimeError, OSError, ValueError):
-            n_rows = 0
+    try:
+        n_rows = int(header.get("NAXIS2", 0) or 0)
+    except (TypeError, ValueError):
+        n_rows = 0
     if n_rows > _TORCH_WHERE_MAX_ROWS:
         return None
 

@@ -6,6 +6,8 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any, Callable
 
+from bolide import _native
+
 from .._errors import HDUNotFoundError
 from .device import batch_to_device, validate_device
 from .paths import coerce_fits_path
@@ -55,17 +57,7 @@ def read_batch(
             and hdu >= 0
             and not any(is_remote_read_url(p) for p in file_paths)
         ):
-            import torchfits._C as cpp
-
-            tensors = cpp.read_images_batch(list(file_paths), hdu)
-            if len(tensors) != len(file_paths):
-                # Contract enforcement: the C++ batch reader must not silently
-                # shrink or misalign the result list. Fall through to
-                # per-file reads so any bad path raises naming that path.
-                raise RuntimeError(
-                    f"read_images_batch returned {len(tensors)} of "
-                    f"{len(file_paths)} results for {file_paths!r}"
-                )
+            tensors: list[Tensor] = _native.read_images(list(file_paths), hdu)
             if str(device) != "cpu":
                 tensors = batch_to_device(tensors, device)
             return tensors
@@ -77,7 +69,9 @@ def read_batch(
         # (strict=True) and a table HDU reads as it does with strict=False.
         # strict=True used to translate the batch error against *every* path,
         # so a missing file later in the list replaced the real failure.
-        log.debug("read_batch: C++ batch path failed, falling back per file: %s", exc)
+        log.debug(
+            "read_batch: reading all at once failed, falling back per file: %s", exc
+        )
 
     results = []
     for path in file_paths:

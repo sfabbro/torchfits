@@ -1084,13 +1084,14 @@ def _resolve_table_hdu_index_and_columns(
     can import it without a write↔read cycle. Keep it here; do not move to
     ``read.py``.
     """
-    import torchfits._C as cpp
+    from bolide import _native
+
     from .._io_engine.paths import guard_fits_path
 
     guard_fits_path(path)
-    handle = call_with_lookup(path, None, cpp.open_fits_file, path, "r")
+    handle = call_with_lookup(path, None, _native.FitsFile, path)
     try:
-        num_hdus = int(cpp.get_num_hdus(handle))
+        num_hdus = handle.num_hdus()
         if num_hdus <= 0:
             raise RuntimeError(f"No HDUs found in '{path}'")
 
@@ -1102,10 +1103,10 @@ def _resolve_table_hdu_index_and_columns(
             if not wanted:
                 raise ValueError("hdu name cannot be empty")
             for i in range(num_hdus):
-                hdu_type = str(cpp.get_hdu_type(handle, i))
+                hdu_type = handle.hdu_type(i)
                 if hdu_type not in {"BINARY_TABLE", "ASCII_TABLE"}:
                     continue
-                header_map = _header_cards_to_mapping(cpp.read_header(handle, i))
+                header_map = _header_cards_to_mapping(handle.header(i))
                 extname = str(header_map.get("EXTNAME", "")).strip().upper()
                 if extname == wanted:
                     target_idx = i
@@ -1123,11 +1124,11 @@ def _resolve_table_hdu_index_and_columns(
         if target_idx is None or target_idx < 0 or target_idx >= num_hdus:
             raise HDUNotFoundError.for_request(path, hdu, num_hdus)
 
-        hdu_type = str(cpp.get_hdu_type(handle, target_idx))
+        hdu_type = handle.hdu_type(target_idx)
         if hdu_type not in {"BINARY_TABLE", "ASCII_TABLE"}:
             raise ValueError(f"HDU {target_idx} is not a table (type={hdu_type})")
 
-        header_map = _header_cards_to_mapping(cpp.read_header(handle, target_idx))
+        header_map = _header_cards_to_mapping(handle.header(target_idx))
         col_map = _column_name_index_map(header_map)
         columns = [col_map[idx] for idx in sorted(col_map)]
         tform_map = _column_tform_map(header_map)

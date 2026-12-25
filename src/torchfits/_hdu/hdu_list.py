@@ -5,10 +5,11 @@ from __future__ import annotations
 import operator
 import os
 import threading
-from dataclasses import dataclass
 from collections.abc import Iterator
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, List, Optional, Type, Union, cast
+
+from bolide import _native
 
 from torchfits._io_engine.paths import (
     fetch_whole,
@@ -53,21 +54,11 @@ def _table_hdu_types() -> tuple[Any, Any]:
     return _hdu_class("TableHDU"), _hdu_class("TableHDURef")
 
 
-@dataclass(frozen=True)
-class _HDUInfo:
-    index: int
-    type: str
-    header: Any
-
-
 class _LazyFileHandle:
-    """Open the tensor-backed reader on first data access.
+    """The file of an HDUList, opened when somebody first asks for data.
 
-    ``torchfits.open`` reads headers through ``torchfits._core``, so a
-    header-only open never imports the data extension ``torchfits._C``.  The
-    first HDU that touches its data opens
-    the extension once and every file-backed HDU in the list shares it; closing
-    the HDUList closes it if it was ever opened.
+    Every file-backed HDU in the list shares it, and closing the HDUList
+    closes it.
     """
 
     def __init__(self, path: str):
@@ -78,9 +69,7 @@ class _LazyFileHandle:
     def get(self) -> Any:
         with self._lock:
             if self._handle is None:
-                import torchfits._C as cpp
-
-                self._handle = cpp.open_fits_file(self._path, "r")
+                self._handle = _native.FitsFile(self._path)
             return self._handle
 
     def close(self) -> None:
@@ -147,44 +136,29 @@ class HDUList:
             # here would preload PyTorch (~1 s) just to list HDUs; the handle
             # is opened lazily by the first HDU that touches its data.
             from torchfits import _core_api as core
-            from torchfits.header_parser import fast_parse_header_cards
+            from torchfits._table.ztable import (
+                is_ztable_header,
+                uncompressed_header_text,
+            )
 
-            from torchfits._table.ztable import uncompressed_header_text
-
-            hdu_infos = [
-                _HDUInfo(
-                    index=i,
-                    type=hdu_type,
-                    # Parse the header string so keyword values keep their FITS
-                    # types (NAXIS is an int, not "2"), matching read_header.
-                    # A tile-compressed table (ZTABLE) is described by the
-                    # header of the table it stores, as funpack restores it.
-                    header=fast_parse_header_cards(
-                        uncompressed_header_text(header_text)
-                        if hdu_type == "BINARY_TABLE" and "ZTABLE  =" in header_text
-                        else header_text
-                    ),
-                )
-                for i, (hdu_type, header_text) in enumerate(core.read_hdu_listing(path))
-            ]
+            hdus = core.read_headers(path)
 
             from .._io_engine.caches import _register_open_hdulist
 
             _register_open_hdulist(path, lazy, hdul)
 
             primary_header: Header | None = None
-            for info in hdu_infos:
-                i = info.index
-                # fast_parse_header_cards has joined the LONGSTRN chains, as
-                # for read_header: another pass would fuse a malformed orphan
-                # CONTINUE card into the card before it.
-                header = Header(info.header)
+            for i, (hdu_type, header) in enumerate(hdus):
+                if hdu_type == "BINARY_TABLE" and is_ztable_header(header):
+                    # A tile-compressed table is described by the header of
+                    # the table it stores, as funpack restores it.
+                    header = Header._from_text(
+                        uncompressed_header_text(core.read_header_string(path, i))
+                    )
                 if inherit and i > 0:
                     if primary_header is None:
-                        primary_header = Header(hdu_infos[0].header)
+                        primary_header = hdus[0][1]
                     header = merge_inherited(primary_header, header)
-
-                hdu_type = info.type
 
                 if hdu_type == "IMAGE":
                     hdu: Any = _hdu_class("TensorHDU")(

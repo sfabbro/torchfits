@@ -2,26 +2,14 @@
 
 from __future__ import annotations
 
-import logging
 import os
-import warnings
-from typing import Any, Callable, Optional, Union, cast
+from typing import Any, Callable, Union
 
-from ..header_parser import fast_parse_header, fast_parse_header_cards
-from ..hdu import HDUList, Header
+from bolide import _native
 
-from .caches import (
-    _HEADER_CACHE_MAX,
-    auto_hdu_cache,
-    cache_lock,
-    get_cached_handle,
-    get_cached_hdu_type,
-    header_cache,
-    path_version,
-    set_cached_hdu_type,
-    signature_cached_get,
-    signature_cached_set,
-)
+from .. import _core_api
+from ..hdu import Card, HDUList, Header
+from ..header_parser import fast_parse_header
 from .._errors import (
     FITSFileNotFoundError,
     FITSFormatError,
@@ -41,7 +29,10 @@ from .paths import (
     local_read_path,
 )
 
-_log = logging.getLogger(__name__)
+# Whether a name is the path of a local file and nothing else. The functions
+# below ask for what they need at once then, and go the long way for all other
+# names, for HDUs without a number, and to find out what was wrong.
+is_plain = _native.is_plain
 
 
 def localize_metadata(path: Any, hdu: Any = None) -> tuple[Any, Any]:
@@ -59,152 +50,17 @@ def localize_metadata(path: Any, hdu: Any = None) -> tuple[Any, Any]:
     return _localize(path, hdu)
 
 
-def read_header_fast(file_handle: Any, hdu_index: int, fast_header: bool = True) -> Any:
-    """Read the header read(return_header=True) returns: read_header's values,
-    plus each card comment as ``KEY_COMMENT``.
-
-    ``fast_header`` does not change it. ``False`` used to build the header from
-    CFITSIO's card list, whose values are untyped text (and which drops blank
-    cards and keeps the blanks before COMMENT text), so the same call gave
-    another header.
+def header_with_comments(text: str) -> Header:
+    """The header that read(return_header=True) returns: read_header's values,
+    and the comment of each card as ``KEY_COMMENT``.
     """
-    import torchfits._C as cpp
-
-    _ = fast_header
-    try:
-        header_string = cpp.read_header_string(file_handle, hdu_index)
-        if header_string:
-            return fast_parse_header(header_string)
-    except (AttributeError, RuntimeError, OSError):
-        pass
-
-    # cpp.read_header keeps LONGSTRN '&' markers and detached CONTINUE cards.
-    # The fast parser joins them; this fallback has to as well.
-    from .._hdu.card import _reassemble_longstr_cards
-
-    return _reassemble_longstr_cards(cpp.read_header(file_handle, hdu_index))
-
-
-def _header_truthy(value: Any) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().upper() in {"T", "TRUE", "1", "YES", "Y"}
-    try:
-        return bool(int(value))
-    except (TypeError, ValueError, OverflowError):
-        return bool(value)
-
-
-def find_first_hdu(path: str) -> Optional[int]:
-    """Find first payload HDU, preferring image/compressed-image over table."""
-    import torchfits._C as cpp
-
-    path = coerce_fits_path(path)
-    file_handle, cached = get_cached_handle(path)
-    first_table_hdu: Optional[int] = None
-    first_shaped_empty_hdu: Optional[int] = None
-    try:
-        num_hdus = cpp.get_num_hdus(file_handle)
-        for i in range(num_hdus):
-            hdu_type = get_cached_hdu_type(path, i)
-            if hdu_type is None:
-                try:
-                    hdu_type = cpp.get_hdu_type(file_handle, i)
-                    set_cached_hdu_type(path, i, hdu_type)
-                except Exception:
-                    # Probe: an HDU whose type cannot be read is not a
-                    # payload candidate; the scan continues with the next.
-                    _log.debug(
-                        "get_hdu_type failed for %r HDU %s; skipping it",
-                        path,
-                        i,
-                        exc_info=True,
-                    )
-                    hdu_type = None
-            if hdu_type == "IMAGE":
-                try:
-                    shape = file_handle.get_shape(i)
-                except Exception:
-                    _log.debug(
-                        "get_shape failed for %r HDU %s; skipping IMAGE candidate",
-                        path,
-                        i,
-                        exc_info=True,
-                    )
-                    shape = []
-                if shape and all(int(dim) > 0 for dim in shape):
-                    return i
-                if len(shape) > 1 and first_shaped_empty_hdu is None:
-                    # A zero-size N-D image with declared axes (``(3, 0, 12)``;
-                    # a 1-D ``(0,)`` is the empty-primary placeholder),
-                    # e.g. the uncompressed extension a tile-compressed write
-                    # stores it in: a better last resort than the empty
-                    # primary, whose read would lose the declared shape.
-                    first_shaped_empty_hdu = i
-                continue
-
-            if hdu_type == "RANDOM_GROUPS":
-                return i
-
-            if hdu_type in {"ASCII_TABLE", "BINARY_TABLE"}:
-                try:
-                    hdr = read_header_fast(file_handle, i, fast_header=True)
-                except Exception:
-                    # Probe: without a header the table is a plain-table
-                    # candidate, not a compressed image.
-                    _log.debug(
-                        "header read failed for %r HDU %s; treating it as a table",
-                        path,
-                        i,
-                        exc_info=True,
-                    )
-                    hdr = {}
-                zimage = _header_truthy(hdr.get("ZIMAGE"))
-                has_compression_keys = any(
-                    k in hdr for k in ("ZCMPTYPE", "ZBITPIX", "ZNAXIS", "ZTILE1")
-                )
-                if zimage or has_compression_keys:
-                    return i
-                if first_table_hdu is None:
-                    first_table_hdu = i
-    finally:
-        if not cached:
-            try:
-                file_handle.close()
-            except Exception:
-                # Cleanup only: never mask the scan's result or error.
-                _log.debug("closing %r after the HDU scan failed", path, exc_info=True)
-
-    return first_table_hdu if first_table_hdu is not None else first_shaped_empty_hdu
+    return Header(fast_parse_header(text))
 
 
 def autodetect_hdu(path: str) -> int:
     """Return the first HDU with payload, preferring image/compressed-image HDUs."""
-    path = coerce_fits_path(path)
-    sig = path_version(path)
-    cache_key = (path, "payload")
-    # Signature validation (stored != current) lives in exactly one place:
-    # signature_cached_get. auto_hdu_cache stores the same (signature, value)
-    # shape it validates, so this used to be a fourth hand-written copy of a
-    # rule that has to tell a permanently-unstattable extended-syntax path
-    # from a file that no longer exists.
-    cached_hdu = signature_cached_get(auto_hdu_cache, cache_key)
-    if cached_hdu is not None:
-        return int(cached_hdu)
-
-    resolved = find_first_hdu(path)
-    # Cache the negative answer too (no payload HDU -> 0): uncached, every call
-    # on a payload-less file re-opened it and re-walked every HDU header. The
-    # stored signature rotates the answer when the file is replaced.
-    value = 0 if resolved is None else int(resolved)
-
-    with cache_lock:
-        auto_hdu_cache[cache_key] = (sig, value)
-        auto_hdu_cache.move_to_end(cache_key)
-        while len(auto_hdu_cache) > 512:
-            auto_hdu_cache.popitem(last=False)
-    return value
+    # No HDU with data is no error: the first one says so.
+    return _core_api.first_with_data(coerce_fits_path(path)) or 0
 
 
 def open_hdulist(path: str, mode: str = "r", *, inherit: bool = False) -> HDUList:
@@ -252,48 +108,12 @@ def _resolve_hdu_index(
     if not isinstance(hdu, str):
         raise TypeError(f"hdu must be int, str, None, or 'auto', got {type(hdu)!r}")
 
-    # Name resolution is the only branch that needs the data extension, so the
-    # import sits here rather than at the top: read_header(path, 0) reaches the
-    # isinstance(hdu, int) branch above without loading it.
-    import torchfits._C as cpp
-
     try:
-        return int(cpp.resolve_hdu_name_cached(path, hdu))
-    except Exception as exc:
-        _log.debug(
-            "_resolve_hdu_index: resolve_hdu_name_cached(%r, %r) failed: %s",
-            path,
-            hdu,
-            exc,
-        )
-
-    # Skinny fallback: probe EXTNAME only (no full header dump).
-    # Missing EXTNAME (common on primary) must continue, not abort the scan.
-    # File-level failures propagate: a missing/unreadable file must not be
-    # reported as "HDU not found" after probing phantom HDUs.
-    from .. import _core_api
-
-    require_existing_file(path)
-    n_hdus = _core_api.read_num_hdus(path)
-    # Same rule as CFITSIO fits_movnam_hdu: EXTNAME, else HDUNAME, compared
-    # trimmed and case-insensitively.
-    wanted = hdu.strip().upper()
-    for i in range(max(0, n_hdus)):
-        # One keyword read per HDU; an absent EXTNAME/HDUNAME is left out
-        # rather than raised (a native exception per HDU on every scan).
-        try:
-            names = _core_api.read_keys(
-                path, i, ["EXTNAME", "HDUNAME"], missing_ok=True
-            )
-        except Exception:
-            # An HDU whose keywords cannot be read has no name to match; a
-            # name found nowhere raises HDUNotFoundError below.
-            _log.debug("read_keys failed for %r HDU %s", path, i, exc_info=True)
-            continue
-        for keyword in ("EXTNAME", "HDUNAME"):
-            value = names.get(keyword)
-            if isinstance(value, str) and value.strip().upper() == wanted:
-                return i
+        return _core_api.find_hdu(path, hdu)
+    except Exception:
+        # A missing or unreadable file must not be reported as a missing HDU.
+        require_existing_file(path)
+        n_hdus = _core_api.read_num_hdus(path)
     raise HDUNotFoundError.for_request(path, hdu, n_hdus)
 
 
@@ -302,29 +122,17 @@ def read_nrows(path: str, hdu: Union[int, str, None] = 1) -> int:
 
     Default ``hdu=1`` (first extension). Raises if the HDU is not a table.
     """
-    from .. import _core_api
-
+    if type(hdu) is int and is_plain(path):
+        try:
+            return _native.read_nrows(path, hdu)
+        except Exception:
+            pass  # the long way says what is wrong
     path = coerce_fits_path(path)
     path, hdu = localize_metadata(path, hdu)
     hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
-    nrows = call_with_lookup(
+    return call_with_lookup(
         path, hdu_index, _core_api.read_nrows, path, hdu_index, expect="table"
     )
-    packed = _compressed_table_cards(path, hdu_index)
-    if packed is not None:
-        # A tile-compressed table: the rows of the table it stores.
-        from .._table.ztable import _int_value
-
-        return _int_value(packed, "ZNAXIS2")
-    return nrows
-
-
-def _compressed_table_cards(path: Any, hdu_index: Any) -> Any:
-    """Header cards of a tile-compressed table HDU (``ZTABLE``), else None."""
-    from .._table.ztable import ztable_info
-
-    found = ztable_info(path, hdu_index)
-    return None if found is None else found[1]
 
 
 def read_keys(
@@ -337,8 +145,11 @@ def read_keys(
     Missing keys raise ``KeywordNotFoundError`` (also a ``RuntimeError``).
     Default ``hdu=0`` matches ``read_header``.
     """
-    from .. import _core_api
-
+    if type(hdu) is int and type(keys) is list and keys and is_plain(path):
+        try:
+            return _native.read_keys(path, hdu, keys)
+        except Exception:
+            pass  # the long way says what is wrong
     if not keys:
         raise ValueError("keys must be a non-empty sequence of keyword names")
     path = coerce_fits_path(path)
@@ -362,8 +173,6 @@ def _missing_keywords_error(
     path: str, hdu_index: int, keys: list[str]
 ) -> KeywordNotFoundError | None:
     """Re-check a failed ``read_keys``: which of ``keys`` are absent, if any."""
-    from .. import _core_api
-
     try:
         found = _core_api.read_keys(path, hdu_index, keys, missing_ok=True)
         cards = _core_api.read_header_dict(path, hdu_index)
@@ -391,8 +200,11 @@ def read_shape(
 
     ``shape`` is torch / row-major order (reversed NAXISn). Default ``hdu=0``.
     """
-    from .. import _core_api
-
+    if type(hdu) is int and is_plain(path):
+        try:
+            return _native.read_shape(path, hdu)
+        except Exception:
+            pass  # the long way says what is wrong
     path = coerce_fits_path(path)
     path, hdu = localize_metadata(path, hdu)
     hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
@@ -416,8 +228,11 @@ def read_hdu_type(path: str, hdu: Union[int, str, None] = 0) -> str:
     A random-groups primary (``GROUPS = T``, ``NAXIS1 = 0``) is
     ``RANDOM_GROUPS``.
     """
-    from .. import _core_api
-
+    if type(hdu) is int and is_plain(path):
+        try:
+            return _native.read_hdu_type(path, hdu)
+        except Exception:
+            pass  # the long way says what is wrong
     path = coerce_fits_path(path)
     path, hdu = localize_metadata(path, hdu)
     hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
@@ -426,8 +241,11 @@ def read_hdu_type(path: str, hdu: Union[int, str, None] = 0) -> str:
 
 def read_num_hdus(path: str) -> int:
     """Return number of HDUs in the file (one open; no header dump)."""
-    from .. import _core_api
-
+    if is_plain(path):
+        try:
+            return _native.read_num_hdus(path)
+        except Exception:
+            pass  # the long way says what is wrong
     path = coerce_fits_path(path)
     path, _ = localize_metadata(path)
     guard_fits_path(path)
@@ -436,8 +254,11 @@ def read_num_hdus(path: str) -> int:
 
 def read_colnames(path: str, hdu: Union[int, str, None] = 1) -> list[str]:
     """Return table column names (TTYPEn) without materializing the full header."""
-    from .. import _core_api
-
+    if type(hdu) is int and is_plain(path):
+        try:
+            return _native.read_colnames(path, hdu)
+        except Exception:
+            pass  # the long way says what is wrong
     path = coerce_fits_path(path)
     path, hdu = localize_metadata(path, hdu)
     hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
@@ -448,8 +269,6 @@ def read_colnames(path: str, hdu: Union[int, str, None] = 1) -> list[str]:
 
 def read_extname(path: str, hdu: Union[int, str, None] = 0) -> str | None:
     """Return EXTNAME for an HDU, or None if absent."""
-    from .. import _core_api
-
     path = coerce_fits_path(path)
     path, hdu = localize_metadata(path, hdu)
     hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
@@ -463,46 +282,17 @@ def read_extname(path: str, hdu: Union[int, str, None] = 0) -> str | None:
 
 def read_table_info(path: str, hdu: Union[int, str, None] = 1) -> dict[str, Any]:
     """One-open table metadata: ``nrows``, ``colnames``, ``tforms``."""
-    from .. import _core_api
-
+    if type(hdu) is int and is_plain(path):
+        try:
+            return _native.read_table_info(path, hdu)
+        except Exception:
+            pass  # the long way says what is wrong
     path = coerce_fits_path(path)
     path, hdu = localize_metadata(path, hdu)
     hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
-    info = call_with_lookup(
+    return call_with_lookup(
         path, hdu_index, _core_api.read_table_info, path, hdu_index, expect="table"
     )
-    info["nrows"] = int(info["nrows"])
-    info["colnames"] = [str(n) for n in info["colnames"]]
-    info["tforms"] = [str(t) for t in info["tforms"]]
-    packed = _compressed_table_cards(path, hdu_index)
-    if packed is not None:
-        # A tile-compressed table: the geometry of the table it stores.
-        from .._table.ztable import _int_value, _string_value, _find
-
-        info["nrows"] = _int_value(packed, "ZNAXIS2")
-        tforms = []
-        for i, name in enumerate(info["colnames"], start=1):
-            at = _find(packed, f"ZFORM{i}")
-            if at < 0:
-                raise ValueError(
-                    f"corrupt tile-compressed table in HDU {hdu_index} of {path}: "
-                    f"no ZFORM{i} card (the format of column {i}, {name!r})"
-                )
-            tforms.append(_string_value(packed[at]))
-        info["tforms"] = tforms
-    return info
-
-
-def header_from_text(path: str, hdu: int | str, text: str, version: Any) -> Header:
-    """The header of an HDU in one version of a file, parsed once from its text."""
-    header: Header | None
-    with cache_lock:
-        known, header = header_cache.get((path, hdu), (None, None))
-    if header is None or version is None or known != version:
-        header = Header(fast_parse_header_cards(text))
-    signature_cached_set(header_cache, (path, hdu), header, _HEADER_CACHE_MAX, version)
-    # A clone, so callers can mutate without poisoning the cache.
-    return header._clone()
 
 
 def get_header(
@@ -512,59 +302,27 @@ def get_header(
     autodetect_hdu: Callable[[str], int],
 ) -> Header:
     """Get the header of a FITS file."""
-    from .. import _core_api
-
+    if type(hdu) is int and is_plain(path):
+        try:
+            return _native.read_header(path, hdu, Header, Card)
+        except Exception:
+            pass  # the long way says what is wrong
     path = coerce_fits_path(path)
     path, hdu = localize_metadata(path, hdu)
-
-    def parsed(hdu: int | str) -> Header | None:
-        """The header, or None if its text cannot be had in one piece."""
-        cached = signature_cached_get(header_cache, (path, hdu))
-        if cached is not None:
-            return cast(Header, cached)._clone()
-        text, version = _core_api.read_header_and_version(path, hdu)
-        return header_from_text(path, hdu, text, version) if text else None
-
     if isinstance(hdu, str) and hdu.strip().lower() != "auto":
         # The name is looked up in the file that the header is read from,
         # because another program can replace the file at any time.
         try:
-            header = parsed(hdu)
+            return _core_api.read_header(path, hdu)
         except (RuntimeError, OSError, ValueError):
-            header = None  # the way by number says what is wrong
-        if header is not None:
-            return header
+            pass  # the way by number says what is wrong
     hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
 
-    def _read_header(path: str, hdu_index: int) -> Header:
-        # Both probes go through libtorchfits_core, so reading a header -- the
-        # first thing an interactive session does -- never loads the data
-        # extension.
-        fast_failure: Exception | None = None
+    def read(path: str, hdu_index: int) -> Header:
         try:
-            header = parsed(hdu_index)
-            if header is not None:
-                return header
-        except Exception as exc:
-            fast_failure = exc
-        try:
-            header = Header(_core_api.read_header_dict(path, hdu_index))
+            return _core_api.read_header(path, hdu_index)
         except RuntimeError as exc:
-            # read_header_dict propagates open/parse failures; surface them as
-            # OSError so unreadable files match the documented read_header
-            # contract that capability probes rely on.
+            # The documented error for a file that cannot be read.
             raise OSError(str(exc)) from exc
-        # Warn only when the fallback actually rescued the read, i.e. when the
-        # fast path was genuinely at fault. A plain user error (missing HDU,
-        # unreadable file) fails on both probes, and blaming the fast path for
-        # it emitted a misleading RuntimeWarning next to the real error.
-        if fast_failure is not None:
-            warnings.warn(
-                f"get_header: fast path failed for {path!r} hdu={hdu_index}: "
-                f"{fast_failure}; fell back to read_header_dict",
-                RuntimeWarning,
-                stacklevel=3,
-            )
-        return header
 
-    return call_with_lookup(path, hdu_index, _read_header, path, hdu_index)
+    return call_with_lookup(path, hdu_index, read, path, hdu_index)

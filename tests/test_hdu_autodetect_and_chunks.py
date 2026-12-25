@@ -7,8 +7,8 @@ import pytest
 import torch
 
 import torchfits
-from torchfits import Header, HDUList, TableHDU, TensorHDU
-from torchfits._io_engine.hdu_api import autodetect_hdu, find_first_hdu
+from torchfits import _core_api, Header, HDUList, TableHDU, TensorHDU
+from torchfits._io_engine.hdu_api import autodetect_hdu
 
 
 def _empty_primary() -> TensorHDU:
@@ -24,7 +24,7 @@ def test_image_after_table_is_preferred(tmp_path):
             TensorHDU(torch.ones(4, 5), header=Header({"EXTNAME": "SCI"})),
         ]
     ).write(path)
-    assert find_first_hdu(path) == 2
+    assert _core_api.first_with_data(path) == 2
     assert autodetect_hdu(path) == 2
     assert torch.equal(torchfits.read(path, hdu="auto"), torch.ones(4, 5))
 
@@ -32,7 +32,7 @@ def test_image_after_table_is_preferred(tmp_path):
 def test_table_only_falls_back_to_first_table(tmp_path):
     path = str(tmp_path / "tab.fits")
     torchfits.table.write(path, {"A": np.arange(3, dtype=np.int32)})
-    assert find_first_hdu(path) == 1
+    assert _core_api.first_with_data(path) == 1
     assert autodetect_hdu(path) == 1
 
 
@@ -40,19 +40,19 @@ def test_compressed_image_is_detected(tmp_path):
     path = str(tmp_path / "rice.fits")
     data = torch.arange(64, dtype=torch.int16).reshape(8, 8)
     torchfits.write(path, data, compress="RICE_1")
-    assert find_first_hdu(path) == 1
+    assert _core_api.first_with_data(path) == 1
     assert torch.equal(torchfits.read(path, hdu="auto"), data)
 
 
 def test_primary_image_wins_and_payloadless_file_is_zero(tmp_path):
     path = str(tmp_path / "img.fits")
     torchfits.write(path, torch.ones(2, 2))
-    assert find_first_hdu(path) == 0
+    assert _core_api.first_with_data(path) == 0
     assert autodetect_hdu(path) == 0
 
     empty = str(tmp_path / "empty.fits")
     HDUList([_empty_primary()]).write(empty)
-    assert find_first_hdu(empty) is None
+    assert _core_api.first_with_data(empty) is None
     assert autodetect_hdu(empty) == 0
     assert autodetect_hdu(empty) == 0  # cached negative answer
 

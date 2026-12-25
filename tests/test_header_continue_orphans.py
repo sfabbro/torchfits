@@ -11,9 +11,7 @@ import numpy as np
 import pytest
 
 import torchfits
-import torchfits._C as _C
 import torchfits._core as core
-from torchfits._hdu.card import Card, _reassemble_longstr_cards
 from torchfits.header_parser import fast_parse_header, fast_parse_header_cards
 
 CARDS = [
@@ -80,20 +78,6 @@ def test_dict_parser(fits_path):
     assert hdr["COMMENT"] == "interleaved"
 
 
-def test_native_triple_reassembly(fits_path):
-    raw = _C.FITSFile(fits_path, 0).read_header(0)
-    for rebuilt in (
-        _reassemble_longstr_cards(raw),
-        _reassemble_longstr_cards([Card(*t) for t in raw]),
-    ):
-        values = {c.key: c.value for c in rebuilt if c.key != "CONTINUE"}
-        assert values["L3"] == "x"
-        assert values["L4"] == "a&"
-        assert values["ESO LONG VAL"] == "hierarch long tail"
-        assert values["COMMENT"].strip() == "interleaved"
-        assert sum(c.key == "CONTINUE" for c in rebuilt) == 2
-
-
 def test_ampersand_before_blanks_still_continues(tmp_path):
     """The LONGSTRN '&' is the last non-blank of the string, not the last byte.
 
@@ -118,10 +102,4 @@ def test_ampersand_before_blanks_still_continues(tmp_path):
     assert dict((k, v) for k, v, _ in fast_parse_header_cards(text))["SVALUE"] == want
     with torchfits.open(str(path)) as hdul:
         assert hdul[0].header["SVALUE"] == want
-    raw = _C.FITSFile(str(path), 0).read_header(0)
-    for rebuilt in (
-        _reassemble_longstr_cards(raw),
-        _reassemble_longstr_cards([Card(*t) for t in raw]),
-    ):
-        assert {c.key: c.value for c in rebuilt}["SVALUE"] == want
     assert core.read_keys(str(path), 0, ["SVALUE"])["SVALUE"] == want

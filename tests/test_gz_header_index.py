@@ -1,9 +1,7 @@
 """Metadata of ``.fits.gz`` files comes from one decompression, not one per call.
 
-CFITSIO inflates a whole ``.gz`` file on every open; ``torchfits.open`` on a
-20-HDU file used to open it ~40 times. The header index answers header
-strings, HDU types and the HDU count from a single CFITSIO handle, must agree
-exactly with the per-call probes, and must never serve a file that changed.
+A file with a gzip in it is read as a whole. What is known about it must be
+that of the file inside, and must never be served for a file that changed.
 """
 
 from __future__ import annotations
@@ -12,15 +10,16 @@ import gzip
 import os
 import shutil
 import struct
+import time
 import zlib
 
 import numpy as np
 import pytest
 import torch
+from bolide import _native
 
 import torchfits
 from torchfits import HDUList, TensorHDU, _core_api
-from torchfits._io_engine import gz_index
 
 
 def _gzip(src, dst):
@@ -46,20 +45,17 @@ def gz_mef(tmp_path):
     )
     gz = tmp_path / "mef.fits.gz"
     _gzip(plain, gz)
-    gz_index.invalidate(None)
-    yield str(gz)
-    gz_index.invalidate(None)
+    return str(gz)
 
 
-def test_index_matches_per_call_cfitsio(gz_mef):
-    core = _core_api._core()
-    n = int(core.read_num_hdus(gz_mef))
+def test_a_packed_file_says_what_the_plain_one_says(gz_mef):
+    plain = gz_mef[: -len(".gz")]
+    n = torchfits.read_num_hdus(gz_mef)
     assert n == 5
-    assert gz_index.num_hdus(gz_mef) == n
     for i in range(n):
-        assert gz_index.header_string(gz_mef, i) == core.read_header_string(gz_mef, i)
-        assert gz_index.hdu_type(gz_mef, i) == core.read_hdu_type(gz_mef, i)
-    assert [gz_index.hdu_type(gz_mef, i) for i in range(n)] == [
+        for ask in _core_api.read_header_string, _core_api.read_hdu_type:
+            assert ask(gz_mef, i) == ask(plain, i)
+    assert [torchfits.read_hdu_type(gz_mef, i) for i in range(n)] == [
         "IMAGE",
         "IMAGE",
         "IMAGE",
@@ -68,17 +64,21 @@ def test_index_matches_per_call_cfitsio(gz_mef):
     ]
 
 
-def test_metadata_calls_share_one_decompression(gz_mef, monkeypatch):
-    calls = []
-    real = gz_index._load
-    monkeypatch.setattr(gz_index, "_load", lambda p: calls.append(p) or real(p))
-    hdul = torchfits.open(gz_mef)
-    assert len(hdul) == 5
-    assert hdul[1].header["EXTNAME"] == "SCI"
+def test_metadata_calls_share_one_decompression(gz_mef):
+    # A file that changed a moment ago could change again within one tick of
+    # the clock, and is looked at anew each time.
+    old = os.stat(gz_mef).st_mtime - 60
+    time.sleep(max(0.0, os.stat(gz_mef).st_ctime + 3.1 - time.time()))
+    os.utime(gz_mef, (old, old))
+    time.sleep(3.1)
+    kept = _native.open_files()
     assert torchfits.read_header(gz_mef, 2)["EXTNAME"] == "AUX"
-    x = torchfits.read(gz_mef, hdu=1)
-    assert torch.equal(x, torch.arange(12.0).reshape(3, 4))
-    assert len(calls) == 1
+    assert _native.open_files() == kept + 1
+    # The bytes are gone, and the answers are still there.
+    with _native.Metadata(gz_mef) as meta:
+        os.truncate(gz_mef, 0)
+        assert meta.num_hdus() == 5
+        assert meta.colnames(3) == ["x"]
 
 
 def test_changed_file_is_never_served_stale(gz_mef, tmp_path):
@@ -128,7 +128,6 @@ def test_same_size_rewrite_with_mtime_restored_is_not_served_stale(
     gz = tmp_path / "swap.fits.gz"
     gz.write_bytes(old)
     path = str(gz)
-    gz_index.invalidate(None)
     assert torchfits.read_num_hdus(path) == 3
     st = os.stat(path)
     next_timestamp_tick(path)
@@ -142,7 +141,6 @@ def test_same_size_rewrite_with_mtime_restored_is_not_served_stale(
         st.st_ino,
     )
     assert torchfits.read_num_hdus(path) == 1
-    gz_index.invalidate(None)
 
 
 def test_insert_hdu_on_gz_sees_new_layout(gz_mef):
@@ -154,18 +152,6 @@ def test_insert_hdu_on_gz_sees_new_layout(gz_mef):
     assert hdul[2].header["EXTNAME"] == "SCI"
 
 
-def test_index_is_bounded(tmp_path, monkeypatch):
-    monkeypatch.setattr(gz_index, "_MAX_ENTRIES", 2)
-    gz_index.invalidate(None)
-    for i in range(4):
-        p = tmp_path / f"f{i}.fits"
-        torchfits.write(str(p), torch.full((2,), float(i)))
-        _gzip(p, tmp_path / f"f{i}.fits.gz")
-        assert torchfits.read_num_hdus(str(tmp_path / f"f{i}.fits.gz")) == 1
-    assert len(gz_index._index) == 2
-    gz_index.invalidate(None)
-
-
 def test_errors_still_come_from_cfitsio(gz_mef, tmp_path):
     plain = gz_mef[: -len(".gz")]
     for probe in (torchfits.read_header, torchfits.read_hdu_type):
@@ -175,29 +161,20 @@ def test_errors_still_come_from_cfitsio(gz_mef, tmp_path):
                 probe(path, 9)
             errors.append((type(info.value), str(info.value).replace(path, "P")))
         assert errors[0] == errors[1]
+
+
+@pytest.mark.parametrize("cut", [1, 2, 5])
+def test_a_cut_file_in_a_gzip(gz_mef, tmp_path, cut):
+    """The headers that are there are read. A plain file says that it was cut."""
     raw = gzip.decompress(open(gz_mef, "rb").read())
-    # Whatever CFITSIO answers for a truncated file -- a count or an error --
-    # the indexed path answers the same. (A fresh path per cut: an in-place
-    # rewrite of equal size within one clock tick defeats any stat check.)
-    core = _core_api._core()
-    for cut in (1, 2, 5):
-        truncated = str(tmp_path / f"trunc{cut}.fits.gz")
-        with gzip.open(truncated, "wb") as o:
-            o.write(raw[: len(raw) - 2880 * cut])
-        try:
-            expected = int(core.read_num_hdus(truncated))
-        except Exception as exc:  # noqa: BLE001
-            with pytest.raises(type(exc)):
-                torchfits.read_num_hdus(truncated)
-            assert gz_index.num_hdus(truncated) is None
-        else:
-            assert torchfits.read_num_hdus(truncated) == expected
+    short = tmp_path / "cut.fits.gz"
+    short.write_bytes(gzip.compress(raw[: len(raw) - 2880 * cut]))
+    count = torchfits.read_num_hdus(str(short))
+    assert 1 <= count <= 5
+    assert torchfits.read_header(str(short), 1)["EXTNAME"] == "SCI"
 
 
-def test_a_name_cfitsio_reads_elsewhere_is_not_indexed(tmp_path, monkeypatch):
-    # CFITSIO skips the leading space and reads x.fits.gz, but the index
-    # stat'ed the literal " x.fits.gz", so a rewrite of x.fits.gz was never
-    # seen through that spelling.
+def test_a_leading_blank_is_no_part_of_the_name(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     torchfits.write("x.fits.gz", torch.ones(2))
     shutil.copyfile("x.fits.gz", " x.fits.gz")
@@ -206,23 +183,21 @@ def test_a_name_cfitsio_reads_elsewhere_is_not_indexed(tmp_path, monkeypatch):
     assert torchfits.read_num_hdus(" x.fits.gz") == 2
 
 
-def test_a_scheme_inside_a_local_path_is_indexed(tmp_path, monkeypatch):
+def test_a_scheme_inside_a_local_path(tmp_path, monkeypatch):
     # Only a leading scheme is a URL: "d/http://x.fits.gz" is the local file
-    # d/http:/x.fits.gz, which any "://" kept out of the index.
+    # d/http:/x.fits.gz.
     monkeypatch.chdir(tmp_path)
     os.makedirs("d/http:")
     torchfits.write("d/http:/x.fits.gz", torch.ones(2))
-    assert gz_index.num_hdus("d/http://x.fits.gz") == 1
     assert torchfits.read_num_hdus("d/http://x.fits.gz") == 1
 
 
-def test_plain_fits_is_not_indexed(tmp_path):
-    p = tmp_path / "plain.fits"
-    torchfits.write(str(p), torch.ones(2))
-    assert gz_index.num_hdus(str(p)) is None
-    assert gz_index.header_string(str(p), 0) is None
-    os.rename(p, tmp_path / "fake.fits.gz")  # not gzip data despite the name
-    assert gz_index.num_hdus(str(tmp_path / "fake.fits.gz")) is None
+def test_a_plain_file_with_the_name_of_a_gzip(tmp_path):
+    p = tmp_path / "fake.fits.gz"
+    torchfits.write(str(tmp_path / "plain.fits"), torch.ones(2))
+    os.rename(tmp_path / "plain.fits", p)
+    assert torchfits.read_num_hdus(str(p)) == 1
+    assert torchfits.read_shape(str(p)) == (-32, (2,))
 
 
 @pytest.mark.parametrize("dtype", [torch.uint8, torch.int16, torch.float32])

@@ -11,6 +11,8 @@ from types import MappingProxyType
 from threading import RLock
 from typing import Any
 
+from bolide import _native
+
 from .._posix import hold_over_fork
 from .device import move_table_columns, to_device
 from .paths import (
@@ -36,25 +38,6 @@ cache_stats: dict[str, int] = dict(_CACHE_STATS_DEFAULT)
 # callers can compose operations without exposing partially updated LRU state.
 cache_lock = hold_over_fork(RLock())
 file_cache: OrderedDict[Any, Any] = OrderedDict()
-image_meta_cache: OrderedDict[tuple[str, int], Any] = OrderedDict()
-# (path, hdu) -> (path_version, parsed Header) for repeated read_header.
-# The cached Header is never handed out or changed: read_header returns a
-# clone of it.
-header_cache: OrderedDict[tuple[str, int | str], tuple[Any, Any]] = OrderedDict()
-hdu_type_cache: OrderedDict[tuple[str, int], str | None] = OrderedDict()
-auto_hdu_cache: OrderedDict[Any, Any] = OrderedDict()
-_HEADER_CACHE_MAX = 128
-# Which reads are plain image reads (the small-read fast path in
-# ``torchfits.io.read``):
-# (path, hdu) -> (native metadata generation, whether the native call serves it);
-# hdu is the caller's int index, EXTNAME or tuple of them.
-# A plan is only served while the native shared-metadata generation it was
-# recorded under is still current, so a rewrite (or any invalidation) of the
-# file retires it without a Python-side stat. Plain dict: single get/set/pop
-# operations are atomic, and a lost race only costs one slow-path read.
-small_read_plans: dict[tuple[str, Any], tuple[int, bool]] = {}
-SMALL_READ_PLANS_MAX = 4096
-
 # Registry of open HDUList file handles, keyed by real path.
 # NOTE: a list is sufficient while concurrent opens per path stay small;
 # use weak references if long-lived high-fanout readers ever make this grow.
@@ -181,54 +164,6 @@ def path_version(path: str) -> Any:
     )
 
 
-def handle_version(cpp_module: Any, handle: Any, fallback: Any) -> Any:
-    """The version of the file an open native handle reads, else *fallback*.
-
-    Taken from the handle's own descriptor, so it names the bytes the handle
-    returns even when the path was rewritten or replaced around the open.
-    *fallback* (a :func:`path_version` taken before the open) is used when the
-    handle has no version to report.
-    """
-    getter = getattr(cpp_module, "handle_file_version", None)
-    if getter is None:
-        return fallback
-    try:
-        version = getter(handle)
-    except (RuntimeError, TypeError, ValueError):
-        return fallback
-    return tuple(version) if isinstance(version, tuple) else fallback
-
-
-def get_cached_handle(path: str) -> tuple[Any, bool]:
-    """Open a fresh, privately-owned CFITSIO handle for this call.
-
-    Per-path handle caching was removed: sharing one ``fitsfile*`` across threads
-    corrupts CFITSIO's position state (§4 Option A). ``cached`` is always ``False``
-    so every caller closes the handle it received.
-    """
-    import torchfits._C as cpp
-
-    from .paths import guard_fits_path
-
-    guard_fits_path(path)
-    return cpp.open_fits_file(path, "r"), False
-
-
-def get_cached_hdu_type(path: str, hdu: int) -> str | None:
-    """Return a cached HDU payload type for path/HDU dispatch, if known."""
-    value = signature_cached_get(hdu_type_cache, (path, hdu))
-    return None if value is None else str(value)
-
-
-def set_cached_hdu_type(
-    path: str, hdu: int, hdu_type: str | None, signature: Any = UNSET_SIGNATURE
-) -> None:
-    """Record an HDU payload type for path/HDU dispatch."""
-    if not hdu_type:
-        return
-    signature_cached_set(hdu_type_cache, (path, hdu), hdu_type, 512, signature)
-
-
 # Sentinel default for signature_cached_get: lets a caller that stores None as
 # a real answer (a negative lookup) tell it apart from a miss.
 MISSING: Any = object()
@@ -241,7 +176,7 @@ def signature_cached_get(cache: Any, key: tuple[str, Any], default: Any = None) 
     ``None`` is a value the cache stores, such as a negative lookup.
 
     ``key`` is ``(path, discriminator)``: an HDU index for the per-HDU caches,
-    or the ``"payload"`` sentinel auto_hdu_cache keys its whole-file answer by.
+    for example.
     Only ``key[0]`` is stat'ed.
 
     Policy/meta caches must not outlive the file state they describe: a
@@ -314,7 +249,6 @@ def check_read_cache(
     num_rows: int,
     return_header: bool,
     cache_capacity: int,
-    invalidate_path: Any,
     mmap: bool | str = "auto",
     raw_scale: bool = False,
     mode: str = "auto",
@@ -332,7 +266,6 @@ def check_read_cache(
             num_rows=num_rows,
             return_header=return_header,
             cache_capacity=cache_capacity,
-            invalidate_path=invalidate_path,
             mmap=mmap,
             raw_scale=raw_scale,
             mode=mode,
@@ -351,7 +284,6 @@ def _check_read_cache_locked(
     num_rows: int,
     return_header: bool,
     cache_capacity: int,
-    invalidate_path: Any,
     mmap: bool | str = "auto",
     raw_scale: bool = False,
     mode: str = "auto",
@@ -404,7 +336,7 @@ def _check_read_cache_locked(
                 cur_sig = path_version(path)
                 stale_cache_entry = cached_sig != cur_sig
                 if stale_cache_entry:
-                    invalidate_path(path)
+                    invalidate_path_caches(path)
                     cache_stats["misses"] += 1
                 else:
                     cache_stats["hits"] += 1
@@ -620,14 +552,9 @@ def invalidate_path_caches(path: str) -> None:
     with cache_lock:
         _invalidate_path_caches_locked(path)
 
-    from . import gz_index
-
-    gz_index.invalidate(path)
-
-
-def _drop_small_read_plans(same_file: Any) -> None:
-    for key in [k for k in list(small_read_plans) if same_file(k[0])]:
-        small_read_plans.pop(key, None)
+    target = _stat_target(path)
+    if target is not None:
+        _native.forget_file(target)
 
 
 def _invalidate_path_caches_locked(path: str) -> None:
@@ -653,25 +580,6 @@ def _invalidate_path_caches_locked(path: str) -> None:
     ]
     for key in stale_data_keys:
         file_cache.pop(key, None)
-
-    for key in [key for key in image_meta_cache.keys() if _same_file(key[0])]:
-        image_meta_cache.pop(key, None)
-    for key in [key for key in header_cache.keys() if _same_file(key[0])]:
-        header_cache.pop(key, None)
-    for key in [key for key in hdu_type_cache.keys() if _same_file(key[0])]:
-        hdu_type_cache.pop(key, None)
-    _drop_small_read_plans(_same_file)
-
-    for key in [
-        k for k in auto_hdu_cache.keys() if not isinstance(k, tuple) and _same_file(k)
-    ]:
-        auto_hdu_cache.pop(key, None)
-    for key in [
-        key
-        for key in auto_hdu_cache.keys()
-        if isinstance(key, tuple) and key and _same_file(key[0])
-    ]:
-        auto_hdu_cache.pop(key, None)
 
 
 def get_cache_performance() -> dict[str, Any]:
@@ -705,16 +613,7 @@ def clear_python_caches(
             file_cache.clear()
 
         if meta:
-            image_meta_cache.clear()
-            header_cache.clear()
-            small_read_plans.clear()
-            from . import gz_index
-
-            gz_index.invalidate(None)
-
-        if hdu_types:
-            hdu_type_cache.clear()
-            auto_hdu_cache.clear()
+            _native.forget_all_files()
 
         if stats:
             cache_stats.clear()

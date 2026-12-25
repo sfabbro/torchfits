@@ -10,6 +10,8 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Any, Optional, Tuple, Type, TypeVar, cast
 
+from bolide import _native
+
 if TYPE_CHECKING:
     import torch
     from torch import Tensor
@@ -49,11 +51,9 @@ def _cut(path: str, hdu: int | str, func: Callable[..., _T], *args: Any) -> _T:
 
 
 def _open_cached_copy(url: str, path: str, hdu: int | str) -> Any:
-    """``cpp.SubsetReader`` on a downloaded copy; failures name the URL."""
-    import torchfits._C as cpp
-
+    """An ``ImageReader`` on a downloaded copy; failures name the URL."""
     try:
-        return cpp.SubsetReader(path, hdu)
+        return _native.ImageReader(path, hdu)
     except OSError as exc:
         exc.add_note(f"while reading the cached copy of {redact_uri(url)} at {path}")
         raise
@@ -68,7 +68,7 @@ class _RemoteSubset:
     range cache.
 
     Each cutout fetches what its window needs into the sparse local copy and
-    reads it with a native ``SubsetReader`` on that copy. The native reader is
+    reads it with an ``ImageReader`` on that copy. The native reader is
     reopened whenever new bytes landed since it was opened, because it may
     keep bytes that it read before they were fetched.
     """
@@ -171,8 +171,6 @@ class SubsetReader:
     """Persistent subset reader for repeated cutouts on one image HDU."""
 
     def __init__(self, path: str, hdu: int | str = 0, device: str = "cpu"):
-        import torchfits._C as cpp
-
         path = _checked_path(path, hdu)
         validate_device(device)
         self._device = device
@@ -185,7 +183,7 @@ class SubsetReader:
             if self._remote is None:
                 self._reader = _open_cached_copy(path, fetch_whole(path), hdu)
         else:
-            self._reader = _cut(path, hdu, cpp.SubsetReader, path, hdu)
+            self._reader = _cut(path, hdu, _native.ImageReader, path, hdu)
         # What reads the pixels.
         self._source: Any = self._reader if self._remote is None else self._remote
 
@@ -276,14 +274,12 @@ def read_subset(
     path: str, hdu: int | str, x1: int, y1: int, x2: int, y2: int
 ) -> Tensor:
     """One cutout of an image HDU."""
-    import torchfits._C as cpp
-
     path = _checked_path(path, hdu)
     box = int(x1), int(y1), int(x2), int(y2)
     if is_remote_read_url(path):
         with SubsetReader(path, hdu) as reader:
             return reader.read_subset(*box)
-    return _cut(path, hdu, cpp.read_subset, path, hdu, *box)
+    return _cut(path, hdu, _native.read_window, path, hdu, *box)
 
 
 def read_cutouts(
@@ -298,8 +294,6 @@ def read_cutouts(
     threads: int | None = None,
 ) -> Tensor:
     """See :func:`torchfits.read_cutouts`."""
-    import torchfits._C as cpp
-
     path = _checked_path(path, hdu)
     if is_remote_read_url(path):
         with SubsetReader(path, hdu, device) as reader:
@@ -310,11 +304,11 @@ def read_cutouts(
     corners = _as_corners(corners)
 
     def cut() -> Tensor:
-        read: Callable[..., Any] = partial(cpp.read_cutouts, path, hdu)
+        read: Callable[..., Any] = partial(_native.read_cutouts, path, hdu)
         shape: Sequence[int] = ()
         if fill is not None or len(corners) == 0:
             # The shape and the pixels come from one version of the file.
-            image = cpp.SubsetReader(path, hdu, shares=True)
+            image = _native.ImageReader(path, hdu, shares=True)
             read, shape = image.read_cutouts, (image.height, image.width)
         return _read_cutouts(
             read,

@@ -10,12 +10,10 @@ from __future__ import annotations
 import logging
 
 import pytest
-import torch
 
-import torchfits
 import torchfits._C as cpp
 from torchfits._hdu.table_hdu_ref import TableHDURef
-from torchfits._io_engine import _write_helpers, caches, hdu_api
+from torchfits._io_engine import _write_helpers, caches
 
 
 def test_reader_eviction_failure_is_logged(monkeypatch, caplog, tmp_path):
@@ -26,23 +24,6 @@ def test_reader_eviction_failure_is_logged(monkeypatch, caplog, tmp_path):
     with caplog.at_level(logging.DEBUG, logger=caches.__name__):
         caches.invalidate_path_caches(str(tmp_path / "x.fits"))
     assert "evicting cached table readers" in caplog.text
-
-
-def test_hdu_type_probe_failure_is_logged_and_skipped(monkeypatch, caplog, tmp_path):
-    path = str(tmp_path / "img.fits")
-    torchfits.write(path, [torch.zeros(0), torch.ones(3, 3)], overwrite=True)
-    torchfits.clear_file_cache()
-    real = cpp.get_hdu_type
-
-    def flaky(handle, index):
-        if index == 1:
-            raise RuntimeError("bad HDU type")
-        return real(handle, index)
-
-    monkeypatch.setattr(cpp, "get_hdu_type", flaky)
-    with caplog.at_level(logging.DEBUG, logger=hdu_api.__name__):
-        assert hdu_api.find_first_hdu(path) is None
-    assert "get_hdu_type failed" in caplog.text
 
 
 class _Column:

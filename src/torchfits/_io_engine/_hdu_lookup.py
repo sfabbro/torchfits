@@ -17,6 +17,8 @@ from __future__ import annotations
 import os
 from typing import Any, Callable, NoReturn, TypeVar
 
+from bolide import _native
+
 from .._compression import CFITSIO_OPENS, wrapper_of
 from .._errors import (
     FITSFileNotFoundError,
@@ -315,9 +317,7 @@ def call_with_lookup(
 
 def resolve_hdu_name(path: str, name: str) -> int:
     """Native EXTNAME/HDUNAME lookup with typed missing-file / missing-HDU errors."""
-    import torchfits._C as cpp
-
-    return int(call_with_lookup(path, name, cpp.resolve_hdu_name_cached, path, name))
+    return int(call_with_lookup(path, name, _native.find_hdu, path, name))
 
 
 def raise_lookup_failures(path: Any, hdus: Any, exc: BaseException) -> None:

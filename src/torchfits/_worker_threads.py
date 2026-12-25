@@ -6,6 +6,8 @@ import os
 import sys
 from typing import Any
 
+from bolide import _native
+
 # The WorkerInfo of the DataLoader worker this process last shared its CPUs
 # for: one check per worker process, then an identity test per call.
 _SHARED_FOR: Any = None
@@ -13,6 +15,23 @@ _SHARED_FOR: Any = None
 # True once set_num_threads() was called in this process (or in the parent it
 # was forked from): the caller's cap then wins over the worker share.
 _EXPLICIT = False
+
+
+def _size_from_environment() -> None:
+    text = os.environ.get("TORCHFITS_NUM_THREADS", "").strip()
+    if text.isascii() and text.isdigit():
+        _native.set_threads(int(text))
+
+
+_size_from_environment()
+
+
+def limit_threads(threads: int) -> None:
+    """Let no native call have more threads than this."""
+    from torchfits import _core
+
+    _native.set_thread_limit(threads)
+    _core.set_thread_limit(threads)
 
 
 def set_num_threads(threads: int) -> None:
@@ -36,9 +55,7 @@ def set_num_threads(threads: int) -> None:
     global _EXPLICIT
     if isinstance(threads, bool) or not isinstance(threads, int) or threads < 1:
         raise ValueError(f"threads must be an integer >= 1, got {threads!r}")
-    from torchfits import _core
-
-    _core.set_thread_limit(threads)
+    limit_threads(threads)
     _EXPLICIT = True
 
 
@@ -46,11 +63,7 @@ def get_num_threads() -> int:
     """Threads a native parallel call started now may use: the pool size,
     or the cap from ``set_num_threads`` (or a ``DataLoader`` worker's share)
     when lower."""
-    from torchfits import _core
-
-    count = int(_core.thread_count())
-    limit = int(_core.thread_limit())
-    return min(count, limit) if limit > 0 else count
+    return _native.threads()
 
 
 def share_cpus_in_worker() -> None:
@@ -82,6 +95,4 @@ def share_cpus_in_worker() -> None:
     _SHARED_FOR = info
     if os.environ.get("TORCHFITS_NUM_THREADS"):
         return
-    from torchfits import _core
-
-    _core.set_thread_limit(max(1, _core.usable_cpus() // max(1, info.num_workers)))
+    limit_threads(max(1, _native.processors() // max(1, info.num_workers)))

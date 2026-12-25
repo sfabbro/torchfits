@@ -275,7 +275,7 @@ FEATURES: tuple[Feature, ...] = (
         "Supported",
         "Read on every path; `.gz` is also written, `.bz2` is read only",
         (
-            "tests/test_gz_header_index.py::test_index_matches_per_call_cfitsio",
+            "tests/test_gz_header_index.py::test_a_packed_file_says_what_the_plain_one_says",
             "tests/test_bz2.py::test_bz2_read_tensor_matches_plain",
             "tests/test_bz2.py::test_write_rejects_bz2_output_name",
             "tests/test_table_write_stream.py::test_gzip_target_is_gzip",
