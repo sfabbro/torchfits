@@ -10,6 +10,7 @@ both. This page lists what changes besides the calls.
 | `fits.getdata(path, header=True)` | `torchfits.read(path, return_header=True)` |
 | `fits.getheader(path, ext)` | `torchfits.read_header(path, hdu)` |
 | `hdul[0].section[y1:y2, x1:x2]` | `torchfits.read_subset(path, hdu, x1, y1, x2, y2)` |
+| `Cutout2D(data, position, size)` for many positions | `torchfits.read_cutouts(path, hdu, corners, (ny, nx))`, see [Cut out sky positions](cookbook.md#cut-out-sky-positions) |
 | `Table.read(path)[cols][a:b]` | `torchfits.table.read(path, columns=cols, row_slice=(a, b))` |
 | `cat[(cat["MAG"] < 18) & ...]` | `torchfits.table.read(path, where="MAG < 18 AND ...")` |
 | `fits.setval(path, key, value=v)` | `torchfits.update_header(path, {key: v})` |
