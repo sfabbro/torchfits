@@ -12,6 +12,7 @@
 #include "checked_arithmetic.h"
 #include "core/parallel.h"
 #include "hardware.h"
+#include "internal_utils.h"
 #include "table_gather.h"
 
 namespace torchfits {
@@ -28,7 +29,7 @@ constexpr size_t kMappedPart = 4;
 
 bool read_exactly(int fd, uint8_t* out, size_t size, off_t offset) {
     while (size > 0) {
-        const ssize_t got = ::pread(fd, out, size, offset);
+        const ssize_t got = ::pread(fd, out, std::min(size, internal::kMostBytesPerCall), offset);
         if (got < 0 && errno == EINTR) continue;
         if (got <= 0) return false;
         out += got;
