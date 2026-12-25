@@ -116,8 +116,11 @@ template <class Cell, class Float>
 size_t keep_floats(const Condition& c, const uint8_t* cells, size_t row_bytes, long* rows, size_t n) {
     const auto number = static_cast<Float>(c.number);
     const auto keep = [&](const auto& holds) {
-        return keep_if<Cell>(cells, row_bytes, rows, n,
-                             [&](Cell cell) { return holds(std::bit_cast<Float>(cell)); });
+        return keep_if<Cell>(cells, row_bytes, rows, n, [&](Cell cell) {
+            Float value;  // std::bit_cast needs headers of 2022 or later
+            std::memcpy(&value, &cell, sizeof value);
+            return holds(value);
+        });
     };
     switch (c.op) {
         case FilterOp::EQ: return keep([=](Float x) { return x == number; });
