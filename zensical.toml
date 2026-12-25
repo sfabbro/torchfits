@@ -30,6 +30,7 @@ nav = [
     "cookbook.md",
     "migrate-astropy.md",
     "migrate-fitsio.md",
+    "migrate-2.0.md",
     "compatibility.md",
   ]},
   {"User Guide" = [

@@ -432,18 +432,21 @@ file to a reader, or to a training loop, download it:
 |---|---|---|---|
 | `read()`, `read_tensor()`, `read_hdus()`, `read_subset()`, `open_subset_reader()`, `read_header()` and the other header readers, `table.read()` / `read_torch()` / `scan()` / `scan_torch()` / `reader()`, `torchfits cutout` | Partial | Partial | Whole, into the cache |
 | `read([url, ...])`, `read_batch([url, ...])` | Partial, per URL | Partial, per URL | Whole, into the cache |
-| `torchfits.open()` (`HDUList`) | Whole, by CFITSIO's network driver, into memory (not cached) | Whole, into the cache | Whole, into the cache |
+| `torchfits.open()` (`HDUList`), `verify_checksums()`, `stream_table()` | Whole, into the cache | Whole, into the cache | Whole, into the cache |
 | Datasets, `stage()`, `make_loader(stage=...)`, `torchfits cache stage` | Whole, into the cache | Whole, into the cache | Whole, into the cache |
 
 A file partial reads cannot serve -- gzip-wrapped (`.fits.gz`), from a
 server without `Range` support or without a strong `ETag` (nothing would
-pin the version of the cached ranges), a URL with CFITSIO extended syntax
-(`url[1][1:10,1:10]`), or any URL with `TORCHFITS_HTTP_PARTIAL=0` -- is
-downloaded whole: an `http(s)://` URL by CFITSIO's network driver, any other
-into the cache. `torchfits.open()` downloads because an `HDUList` reads every
+pin the version of the cached ranges), a URL that ends in an extension or an
+image section (`url[1][1:10,1:10]`), or any URL with
+`TORCHFITS_HTTP_PARTIAL=0` -- is downloaded whole into the cache, where the
+next read finds it. Such a copy stays in use until
+`stage(url, refresh=True)`, also when the file changes on its server.
+`torchfits.open()` downloads because an `HDUList` reads every
 HDU through one open file handle, which cannot fetch byte ranges on demand;
 to read one HDU, a cutout or some rows of a large remote file, call the
-single-read functions above instead.
+single-read functions above instead. A remote file is only read: an edit
+(`update_header()`, `table.append_rows()`, ...) of a URL raises `ValueError`.
 
 A tile-compressed table (`ZTABLE`) is read partially too: a row window
 fetches the table's per-tile descriptors and the compressed blocks of the
