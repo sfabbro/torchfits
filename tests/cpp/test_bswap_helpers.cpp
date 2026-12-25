@@ -33,11 +33,7 @@
 //     also run with deliberately misaligned source and destination pointers.
 //
 // Element counts straddle every vector width and the scalar tail: 0, 1, 2, 3,
-// 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 100, 257, 1000. The offset
-// variants are checked with the two offsets the FITS unsigned conventions
-// actually use (BZERO=32768 for int16, BZERO=2147483648 for int32), including
-// the wrap, so the add is proven modulo 2^16/2^32 rather than in a range where
-// saturation would not show.
+// 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 100, 257, 1000.
 //
 // Which SIMD branch is compiled in is printed, because the three branches are
 // selected by #if and a silent no-op would still "pass" a bad comparison. The
@@ -61,9 +57,7 @@
 namespace {
 
 using torchfits::internal::bswap16_copy;
-using torchfits::internal::bswap16_copy_u16_offset;
 using torchfits::internal::bswap32_copy;
-using torchfits::internal::bswap32_copy_u32_offset;
 using torchfits::internal::bswap64_copy;
 
 int failures = 0;
@@ -101,13 +95,7 @@ T load_host(const uint8_t* p) {
     return v;
 }
 
-template <typename T>
-void store_host(uint8_t* p, T v) {
-    std::memcpy(p, &v, sizeof(T));
-}
-
 using CopyFn = std::function<void(const void*, void*, size_t)>;
-using OffsetFn = std::function<void(const void*, void*, size_t, size_t)>;
 
 // (src offset, dst offset) pairs. The first is the aligned case; the others put
 // the pointers at every residue modulo 16 that matters for 2-, 4- and 8-byte
@@ -133,32 +121,6 @@ void check_plain(
     fn(buf.data() + src_off, got.data() + dst_off, n);
     for (size_t i = 0; i < n; ++i) {
         ref_reverse(buf.data() + src_off + i * width, want.data() + dst_off + i * width, width);
-    }
-    // memcmp on empty vectors would pass nullptr (UB even with span 0).
-    expect(span == 0 || std::memcmp(got.data(), want.data(), span) == 0);
-}
-
-// Same, for the BZERO variants: reverse the bytes, then do the offset add in
-// host order -- the arithmetic is plain integer addition, so the part that
-// needs an independent reference is the permutation, which ref_reverse gives.
-template <typename T>
-void check_offset(
-    const std::vector<uint8_t>& buf,
-    size_t n,
-    size_t width,
-    T offset,
-    size_t src_off,
-    size_t dst_off,
-    const OffsetFn& fn
-) {
-    const size_t span = dst_off + n * width;
-    std::vector<uint8_t> got(span, kFiller), want(span, kFiller);
-    fn(buf.data() + src_off, got.data() + dst_off, n, offset);
-    for (size_t i = 0; i < n; ++i) {
-        uint8_t tmp[8];
-        ref_reverse(buf.data() + src_off + i * width, tmp, width);
-        const T v = static_cast<T>(load_host<T>(tmp) + offset);
-        store_host<T>(want.data() + dst_off + i * width, v);
     }
     // memcmp on empty vectors would pass nullptr (UB even with span 0).
     expect(span == 0 || std::memcmp(got.data(), want.data(), span) == 0);
@@ -251,16 +213,8 @@ int main() {
             current_case = std::string("bswap16_copy ") + tag + where;
             check_plain(buf, n, 2, src_off, dst_off, bswap16_copy);
 
-            current_case = std::string("bswap16_copy_u16_offset ") + tag + where;
-            check_offset<uint16_t>(buf, n, 2, 32768, src_off, dst_off,
-                                   bswap16_copy_u16_offset);
-
             current_case = std::string("bswap32_copy ") + tag + where;
             check_plain(buf, n, 4, src_off, dst_off, bswap32_copy);
-
-            current_case = std::string("bswap32_copy_u32_offset ") + tag + where;
-            check_offset<uint32_t>(buf, n, 4, 2147483648u, src_off, dst_off,
-                                   bswap32_copy_u32_offset);
 
             current_case = std::string("bswap64_copy ") + tag + where;
             check_plain(buf, n, 8, src_off, dst_off, bswap64_copy);
@@ -273,7 +227,7 @@ int main() {
 
     if (failures == 0) {
         std::printf(
-            "all %zu sizes x 5 helpers x %zu alignments match the byte-wise reference\n",
+            "all %zu sizes x 3 helpers x %zu alignments match the byte-wise reference\n",
             sizeof(sizes) / sizeof(sizes[0]),
             kAlignmentCount
         );

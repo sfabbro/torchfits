@@ -91,7 +91,7 @@ thread_local bool t_is_pool_worker = false;
 
 // Fixed-size worker pool. Created on first use and deliberately never
 // destroyed: workers touch process-lifetime state, and a static destructor
-// joining them would run after the CFITSIO/nanobind teardown that a late
+// joining them would run after the teardown of nanobind that a late
 // parallel_for could otherwise still reach.
 class Pool {
 public:

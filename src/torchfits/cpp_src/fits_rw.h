@@ -98,11 +98,11 @@ void write_table_hdu(fitsfile* fptr, nb::dict tensor_dict, nb::dict header);
 void invalidate_shared_meta(const std::string& filename);
 void clear_shared_read_meta_cache();
 
-// Drop every thread's cached TableReader for `filename` (defined in
-// table_bindings.cpp). Writers call this, because these readers know the rows
-// and columns that the file had before, and keep it open for nothing.
+// Close the idle TableReaders of `filename` (defined in table_bindings.cpp).
+// Writers call this, because these readers know the rows and columns that the
+// file had before, and keep it open for nothing.
 void evict_cached_reader(const std::string& filename);
-// Drop every thread's cached TableReaders (clear_shared_read_meta_cache).
+// Close all idle TableReaders (clear_shared_read_meta_cache).
 void evict_all_cached_readers();
 
 // Create `path` like fits_create_file, except that a name
@@ -113,7 +113,7 @@ void evict_all_cached_readers();
 // literal name follows the clobber prefix (clobber_prefix_length).
 TORCHFITS_CORE_API int create_fits_file(fitsfile** fptr, const std::string& path);
 
-// Open the file a read of `path` opens (core::open_fits_readonly): a local
+// Open the file a read of `path` opens (detail::open_for_reading): a local
 // name without a trailing [...] section is the file's literal name. Through
 // fits_open_file's extended-syntax parse, "x.fits " (trailing blanks
 // dropped), "x.fits+1" (HDU 1 of x.fits) and "file:x.fits" (x.fits) edited
@@ -129,7 +129,7 @@ inline void open_fits_readwrite_raw(fitsfile** fptr, const std::string& path, in
     }
 }
 
-// A failed CFITSIO open can leave *fptr set (e.g. a compression spec that
+// A failed open can leave *fptr set (e.g. a compression spec that
 // fails to parse after the file was opened); close it so no caller leaks the
 // handle or reads a half-initialized one.
 inline void drop_failed_open(fitsfile** fptr, int status) {

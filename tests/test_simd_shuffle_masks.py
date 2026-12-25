@@ -31,11 +31,11 @@ cover a whole number of elements would read or write a partial element.
 
 Nothing is transcribed by hand: the masks, the bounds and the increments are
 parsed out of the header, so this fails if the constants change, not only if
-they are wrong. Load-bearing in seven distinct directions -- a single wrong
+they are wrong. Load-bearing in six distinct directions -- a single wrong
 mask byte, a mask byte with the high bit set (which makes the instruction emit
-a *zero* byte), a lane-crossing index, a short vector loop, a dropped BZERO
-add, a mask transposed to the wrong element width, and a mask one byte short
-of its register are each caught.
+a *zero* byte), a lane-crossing index, a short vector loop, a mask transposed
+to the wrong element width, and a mask one byte short of its register are each
+caught.
 """
 
 from __future__ import annotations

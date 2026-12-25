@@ -628,10 +628,8 @@ def invalidate_path_caches(path: str) -> None:
     # Close any open HDUList file handle so mutations can open the file for writing.
     _close_hdulist_for_path(path)
 
-    # Drop every thread's cached C++ TableReader for the path: a cached reader
-    # holds the file open READONLY (CFITSIO refuses a READWRITE reopen while
-    # registered) and its cached column metadata goes stale once the file is
-    # mutated.
+    # Close the idle table readers of the path: what they know about its rows
+    # and columns is wrong once the file has changed.
     try:
         import torchfits._C as cpp
 
