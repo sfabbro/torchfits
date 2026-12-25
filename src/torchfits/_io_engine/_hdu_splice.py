@@ -65,69 +65,17 @@ def _logical_card(cards: Sequence[str], key: str) -> bool:
     return False
 
 
-def _data_nbytes(cards: Sequence[str]) -> int:
-    """Data-unit size in bytes (FITS 4.0 sec. 4.4.1.1), padding excluded."""
-    naxis = _int_card(cards, "NAXIS")
-    if naxis <= 0:
-        return 0
-    # Random groups (NAXIS1 = 0, GROUPS = T) leave NAXIS1 out of the product.
-    first = (
-        2 if _logical_card(cards, "GROUPS") and _int_card(cards, "NAXIS1") == 0 else 1
-    )
-    count = 1
-    for i in range(first, naxis + 1):
-        count *= _int_card(cards, f"NAXIS{i}")
-    bitpix = abs(_int_card(cards, "BITPIX", 8))
-    gcount = _int_card(cards, "GCOUNT", 1)
-    pcount = _int_card(cards, "PCOUNT", 0)
-    return bitpix // 8 * gcount * (pcount + count)
-
-
-def _read_header(fh: IO[bytes], pos: int) -> bytes:
-    """Raw header blocks starting at ``pos`` (b'' at end of file)."""
-    blocks: List[bytes] = []
-    while True:
-        block = fh.read(FITS_BLOCK)
-        if not block and not blocks:
-            return b""
-        if len(block) < FITS_BLOCK:
-            raise ValueError(f"truncated FITS header at byte {pos}")
-        pos += FITS_BLOCK
-        blocks.append(block)
-        if any(
-            block[i : i + 3] == b"END" and not block[i + 3 : i + _CARD].strip()
-            for i in range(0, FITS_BLOCK, _CARD)
-        ):
-            return b"".join(blocks)
-
-
 def scan_hdus(path: str) -> List[Tuple[int, int, int, bytes]]:
     """``(header_start, data_start, end, raw_header)`` of every HDU.
 
     Offsets are into the FITS byte stream (after any whole-file decompression);
-    ``end`` is the record-aligned start of the next HDU. One forward pass.
-    Like CFITSIO, the scan stops at bytes after an HDU that do not begin with
-    an ``XTENSION`` card (trailing junk, zero or blank padding).
+    ``end`` is the record-aligned start of the next HDU. Like CFITSIO, the scan
+    stops at bytes after an HDU that do not begin with an ``XTENSION`` card
+    (trailing junk, zero or blank padding).
     """
-    hdus: List[Tuple[int, int, int, bytes]] = []
-    with open_fits_bytes(path) as fh:
-        pos = 0
-        while True:
-            if fh.tell() != pos:
-                fh.seek(pos)
-            if hdus:
-                if not fh.read(9).startswith(b"XTENSION="):
-                    break
-                fh.seek(pos)
-            raw = _read_header(fh, pos)
-            if not raw:
-                break
-            data_start = pos + len(raw)
-            nbytes = _data_nbytes(_header_cards(raw))
-            end = data_start + -(-nbytes // FITS_BLOCK) * FITS_BLOCK
-            hdus.append((pos, data_start, end, raw))
-            pos = end
-    return hdus
+    from bolide import _native
+
+    return _native.read_places(path)
 
 
 def hdu_byte_spans(path: str) -> List[Tuple[int, int, int]]:
@@ -162,17 +110,12 @@ def publish_spliced(
     with :class:`PermissionError` even though the rename itself would only
     need a writable directory.
     """
+    from bolide import _native
+
     if not os.access(path, os.W_OK):
         raise PermissionError(f"Cannot edit read-only FITS file in place: {path}")
     with _atomic_replace_target(path) as temp_path:
-        with open(temp_path, "wb") as dst:
-            for piece in pieces:
-                if isinstance(piece, bytes):
-                    dst.write(piece)
-                    continue
-                src_path, start, end = piece
-                with open_fits_bytes(src_path) as src:
-                    _copy_range(src, dst, start, end)
+        _native.assemble_file(temp_path, pieces)
         for idx in restamp:
             from .checksum_api import write_checksums
 
@@ -279,5 +222,7 @@ def xtension_of(raw_header: bytes) -> str:
 
 
 def header_has_card(raw_header: bytes, *keys: str) -> bool:
+    if not any(key.encode() in raw_header for key in keys):
+        return False  # as most headers, without a look at every card
     wanted = set(keys)
     return any(card[:8].rstrip() in wanted for card in _header_cards(raw_header))

@@ -9,6 +9,7 @@ import pytest
 import torch
 
 import torchfits
+from bolide import _native
 from torchfits._io_engine import _file_ops
 
 
@@ -17,30 +18,35 @@ def _fresh_reclaim_state(monkeypatch):
     monkeypatch.setattr(_file_ops, "_reclaimed_dirs", set())
 
 
-def _record_fsyncs(monkeypatch):
-    synced: list[str] = []
-    real_fsync = os.fsync
+def _record_publishes(monkeypatch):
+    """What each native call that gives a file its name was asked: whether the
+    file and the entry of its directory are synced (which bolide tests)."""
+    lasts: list[bool] = []
 
-    def fsync(fd):
-        synced.append(os.readlink(f"/proc/self/fd/{fd}"))
-        return real_fsync(fd)
+    def record(name):
+        original = getattr(_native, name)
 
-    monkeypatch.setattr(_file_ops.os, "fsync", fsync)
-    return synced
+        def call(*args, **kwargs):
+            if name == "publish_file" or kwargs.get("replace") is not None:
+                lasts.append(kwargs["lasts"])
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(_native, name, call)
+
+    for name in ("publish_file", "write_file", "write_table"):
+        record(name)
+    return lasts
 
 
-@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="needs /proc")
 @pytest.mark.parametrize("overwrite_existing", [False, True])
-def test_fsync_env_syncs_file_and_directory(tmp_path, monkeypatch, overwrite_existing):
+def test_fsync_env_syncs_the_file(tmp_path, monkeypatch, overwrite_existing):
     path = tmp_path / "img.fits"
     if overwrite_existing:
         torchfits.write(str(path), torch.zeros(4), overwrite=True)
-    synced = _record_fsyncs(monkeypatch)
+    lasts = _record_publishes(monkeypatch)
     monkeypatch.setenv("TORCHFITS_FSYNC", "1")
     torchfits.write(str(path), torch.ones(4), overwrite=True)
-    assert len(synced) == 2
-    assert os.path.basename(synced[0]).endswith(".tmp.fits")  # the payload
-    assert synced[1] == str(tmp_path)  # then the directory entry
+    assert lasts == [True]
     assert torch.equal(torchfits.read(str(path)), torch.ones(4))
 
 
@@ -50,27 +56,22 @@ def test_no_fsync_by_default(tmp_path, monkeypatch, value):
         monkeypatch.delenv("TORCHFITS_FSYNC", raising=False)
     else:
         monkeypatch.setenv("TORCHFITS_FSYNC", value)
-    calls = []
-    monkeypatch.setattr(_file_ops.os, "fsync", lambda fd: calls.append(fd))
+    lasts = _record_publishes(monkeypatch)
     path = tmp_path / "img.fits"
     torchfits.write(str(path), torch.zeros(4), overwrite=True)
     torchfits.write(str(path), torch.ones(4), overwrite=True)
-    assert calls == []
+    assert lasts == [False, False]
 
 
 def test_fsync_env_covers_table_and_hdu_edits(tmp_path, monkeypatch):
     path = tmp_path / "t.fits"
     torchfits.table.write(str(path), {"a": [1, 2, 3]}, overwrite=True)
-    calls = []
-    real_fsync = os.fsync
-    monkeypatch.setattr(
-        _file_ops.os, "fsync", lambda fd: (calls.append(fd), real_fsync(fd))[1]
-    )
+    lasts = _record_publishes(monkeypatch)
     monkeypatch.setenv("TORCHFITS_FSYNC", "yes")
     torchfits.table.write(str(path), {"a": [4, 5]}, overwrite=True)
-    assert len(calls) == 2
+    assert lasts == [True]
     torchfits.insert_hdu(str(path), torch.zeros(2), index=1)
-    assert len(calls) == 4
+    assert lasts == [True, True]
 
 
 def test_stale_temp_files_are_reclaimed_on_next_publish(tmp_path, monkeypatch):
@@ -101,17 +102,14 @@ def test_recent_temp_files_are_kept(tmp_path):
     assert live.read_bytes() == b"in flight"
 
 
-@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="needs /proc")
 @pytest.mark.parametrize("compress", [False, "RICE_1"])
 def test_fsync_env_covers_the_image_stream_writer(tmp_path, monkeypatch, compress):
     path = tmp_path / "stream.fits"
-    synced = _record_fsyncs(monkeypatch)
+    lasts = _record_publishes(monkeypatch)
     monkeypatch.setenv("TORCHFITS_FSYNC", "1")
     with torchfits.image.writer(path, (4, 4), torch.int16, compress=compress) as w:
         w.write(torch.ones(4, 4, dtype=torch.int16))
-    assert len(synced) == 2
-    assert os.path.basename(synced[0]).endswith(".tmp.fits")
-    assert synced[1] == str(tmp_path)
+    assert lasts == [True]
 
 
 @pytest.mark.parametrize("value", ["1", "true", "yes", "on", " YES ", "0", "off", ""])
@@ -124,7 +122,7 @@ def test_fsync_flags_agree_for_writes_ranges_and_decoded_entries(
 
     monkeypatch.setenv("TORCHFITS_FSYNC", value)
     expected = value.strip().lower() in ("1", "true", "yes", "on")
-    assert _file_ops._fsync_requested() == _fsync_enabled() == durable() == expected
+    assert _fsync_enabled() == durable() == expected
     synced = []
     monkeypatch.setattr(os, "fsync", synced.append)
     with (tmp_path / "entry").open("wb") as output:

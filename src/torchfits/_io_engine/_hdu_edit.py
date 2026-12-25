@@ -26,19 +26,25 @@ from .paths import edit_path
 _CHECKSUM_KEYS = ("CHECKSUM", "DATASUM")
 
 
-def _file_headers(path: str) -> List[Header]:
-    with open_hdulist(path) as hdul:
-        return [Header(hdu.header) for hdu in hdul._hdus]
+def _file_header(path: str, index: int) -> Header:
+    """The header of one HDU as ``torchfits.open`` shows it: a tile-compressed
+    table has that of the table it stores."""
+    from .. import _core_api as core
+    from .._table.ztable import is_ztable_header, uncompressed_header_text
+
+    header = core.read_header(path, index)
+    if is_ztable_header(header):
+        text = core.read_header_string(path, index)
+        header = Header._from_text(uncompressed_header_text(text))
+    return Header(header)
 
 
-def _file_hdus(path: str, n_headers: int) -> List[Tuple[int, int, int, bytes]]:
-    hdus = scan_hdus(path)
-    if len(hdus) != n_headers:
-        raise ValueError(
-            f"Could not locate the byte range of every HDU in '{path}' "
-            f"({len(hdus)} found, {n_headers} expected); the file is left unchanged."
-        )
-    return hdus
+def _file_hdus(path: str) -> List[Tuple[int, int, int, bytes]]:
+    try:
+        return scan_hdus(path)
+    except RuntimeError:
+        open_hdulist(path).close()  # which says what is wrong, if it finds it
+        raise
 
 
 def _extname_matches(header: Any, name: str) -> bool:
@@ -52,17 +58,17 @@ def _extname_matches(header: Any, name: str) -> bool:
     return False
 
 
-def _resolve_target(path: str, headers: List[Header], hdu: Union[int, str]) -> int:
+def _resolve_target(path: str, count: int, hdu: Union[int, str]) -> int:
     if isinstance(hdu, bool) or not isinstance(hdu, (int, str)):
         raise TypeError("hdu must be an int index or EXTNAME string")
     if isinstance(hdu, int):
-        if hdu < 0 or hdu >= len(headers):
-            raise HDUNotFoundError.for_request(path, hdu, len(headers))
+        if hdu < 0 or hdu >= count:
+            raise HDUNotFoundError.for_request(path, hdu, count)
         return hdu
-    for idx, header in enumerate(headers):
-        if _extname_matches(header, hdu):
-            return idx
-    raise HDUNotFoundError.for_request(path, hdu, len(headers))
+    for index in range(count):
+        if _extname_matches(_file_header(path, index), hdu):
+            return index
+    raise HDUNotFoundError.for_request(path, hdu, count)
 
 
 def _has_checksums(hdus: List[Tuple[int, int, int, bytes]]) -> bool:
@@ -92,16 +98,15 @@ def delete_hdu(
             "every remaining HDU keeps its storage. Call it without compress=."
         )
     path = edit_path(path)
-    headers = _file_headers(path)
-    target = _resolve_target(path, headers, hdu)
-    if len(headers) == 1:
+    hdus = _file_hdus(path)
+    target = _resolve_target(path, len(hdus), hdu)
+    if len(hdus) == 1:
         # Refuse before touching anything, so the caller gets an actionable
         # message instead of a file that used to be readable and no longer is.
         raise ValueError(
             "Cannot delete the last HDU: a FITS file must contain at least "
             "one HDU. Write an empty primary instead if that is what you want."
         )
-    hdus = _file_hdus(path, len(headers))
     end = None  # through EOF: keeps bytes after the last HDU
 
     if target == 0:

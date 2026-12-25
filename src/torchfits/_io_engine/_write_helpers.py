@@ -1967,6 +1967,8 @@ def _image_hdu_dict_for_fits_write(
     handle, so the caller must not replay ``_replay`` again. Without it the
     payload holds signed storage and the caller replays ``_replay``.
     """
+    if native and not header and quantize is None:
+        return {"data": _host_tensor_for_fits_write(tensor)}
     tensor, header = _apply_image_quantize(tensor, header, quantize)
     header = _drop_stale_integer_scale_cards(header, tensor)
     if native:

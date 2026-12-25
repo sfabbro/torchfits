@@ -6,6 +6,7 @@ import os
 from typing import Any, Dict, Optional, Sequence, Union
 
 
+from .._env import durable
 from ..hdu import HDUList, Header
 from .paths import guard_write_path
 from .checksum_api import write_checksums as _write_checksums_impl
@@ -21,7 +22,11 @@ from ._hdu_rewrite import (
 from ._file_ops import (
     _invalidate_path_caches,
     _invalidate_written_target,
+    _reclaim_stale_temps,
+    _require_writable_parent,
+    already_exists,
 )
+from .groups_write import is_random_groups_payload
 
 # Re-exported: _table/write.py imports the atomic publish helper from here.
 from ._file_ops import atomic_write_target as atomic_write_target
@@ -153,39 +158,80 @@ def write(
         compress = False
 
     # Always write a fresh temp file and publish it afterwards: a failed write
-    # then never creates or deletes anything at ``path`` (the old error path
-    # removed whatever was there, including a file another writer created
-    # after the existence check), and overwrite=False never clobbers it.
+    # then never creates or deletes anything at ``path``, and overwrite=False
+    # never clobbers a file that another writer created meanwhile.
+    if _is_one_native_call(path, data, compress):
+        try:
+            _write_checked(path, data, header, compress, quantize, checksum, options, overwrite)
+        except FileExistsError:
+            raise already_exists(path) from None
+        except OSError:
+            _require_writable_parent(path, None)  # which says what is wrong with it
+            raise
+        _reclaim_stale_temps(os.path.dirname(path) or ".")
+        _invalidate_path_caches(path)
+        return
     # A new file (nothing at ``path``, not even a dangling symlink) is
     # published at ``path`` itself: its directory is resolved by the kernel,
-    # so only an existing name needs the realpath walk (an lstat per
-    # component, the largest fixed cost of a tiny write).
+    # so only an existing name needs the realpath walk.
     target = (
         path if not path_exists and not os.path.islink(path) else os.path.realpath(path)
     )
     with atomic_write_target(path, overwrite, target=target) as temp_path:
-        try:
-            _write_new_file(
-                temp_path,
-                data,
-                header=header,
-                compress=compress,
-                quantize=quantize,
-                checksum=checksum,
-                options=options,
-            )
-        except (ValueError, TypeError):
-            # Argument errors (non-ASCII text, bad quantize=, a compress= of
-            # the wrong type, ...) are documented as ValueError / TypeError;
-            # wrapping them hid the contract from callers.
-            raise
-        except Exception as e:
-            # Translation boundary: the documented RuntimeError for a failed
-            # write (atomic_write_target has already removed the temp file).
-            reason = _unsupported_image_dtype(data) or str(e)
-            raise RuntimeError(f"Failed to write FITS file '{path}': {reason}") from e
+        _write_checked(
+            temp_path, data, header, compress, quantize, checksum, options, name=path
+        )
     # After the rename, never before: see atomic_write_target.
     _invalidate_written_target(path, target)
+
+
+def _is_one_native_call(path: str, data: Any, compress: Union[bool, str]) -> bool:
+    """Whether a single native call writes all of the file, so that it can
+    publish it too."""
+    return not (
+        compress
+        or isinstance(data, HDUList)
+        or is_random_groups_payload(data)
+        or path.lower().endswith(".gz")
+    )
+
+
+def _write_checked(
+    path: str,
+    data: Any,
+    header: Any,
+    compress: Union[bool, str],
+    quantize: Any,
+    checksum: bool,
+    options: Optional[CompressionOptions],
+    replace: Optional[bool] = None,
+    name: Optional[str] = None,
+) -> None:
+    """:func:`_write_new_file` with the errors that :func:`write` documents;
+    they call the file ``name``."""
+    try:
+        _write_new_file(
+            path,
+            data,
+            header=header,
+            compress=compress,
+            quantize=quantize,
+            checksum=checksum,
+            options=options,
+            replace=replace,
+        )
+    except (ValueError, TypeError):
+        # Argument errors (non-ASCII text, bad quantize=, a compress= of the
+        # wrong type, ...) are documented as ValueError / TypeError; wrapping
+        # them hid the contract from callers.
+        raise
+    except Exception as e:
+        if replace is not None and isinstance(e, OSError):
+            raise  # about ``path`` itself
+        reason = _unsupported_image_dtype(data) or str(e)
+        raise RuntimeError(
+            f"Failed to write FITS file '{name or path}': {reason}"
+        ) from e
 
 
 def _write_dict_table(
@@ -193,10 +239,10 @@ def _write_dict_table(
     data: Dict[str, Any],
     header: Optional[Header | Dict[str, Any]],
     quantize: Any,
-    overwrite: bool,
     checksum: bool = False,
+    replace: Optional[bool] = None,
 ) -> None:
-    """Write a dict table through the native CFITSIO table writer."""
+    """Write a dict table through the native table writer."""
     from bolide import _native
 
     # A header that names its columns annotates the columns of those names.
@@ -240,6 +286,8 @@ def _write_dict_table(
         cards=_replay_cards(header_obj),
         checksum=checksum,
         logical_nulls=nulls,
+        replace=replace,
+        lasts=durable(),
     )
 
 
@@ -296,8 +344,11 @@ def _write_new_file(
     quantize: Any,
     checksum: bool,
     options: Optional[CompressionOptions] = None,
+    replace: Optional[bool] = None,
 ) -> None:
-    """write() body: ``path`` is a temp path that does not exist yet.
+    """write() body: ``path`` is a temp path that does not exist yet, or with
+    ``replace`` True or False the file itself, which the native writer then
+    publishes when it is complete (:func:`_is_one_native_call`).
 
     The inputs are coerced into HDUs by ``_write_coerce``; this function only
     picks the writer, runs it, and stamps checksums.
@@ -305,9 +356,9 @@ def _write_new_file(
     overwrite = False
     from bolide import _native
 
-    from .groups_write import is_random_groups_payload, write_random_groups
-
     if is_random_groups_payload(data):
+        from .groups_write import write_random_groups
+
         write_random_groups(path, data, header, checksum=checksum, compress=compress)
         return
 
@@ -340,11 +391,14 @@ def _write_new_file(
         return
 
     if isinstance(data, dict) and (as_table or "data" not in data):
-        _write_dict_table(path, data, header, quantize, overwrite, checksum)
+        _write_dict_table(path, data, header, quantize, checksum, replace)
         return
 
-    # One native call writes every HDU's cards, pixels and checksums. ``path``
-    # is a fresh temp name nothing has read, so there is no cache to drop.
+    # One native call writes every HDU's cards, pixels and checksums.
     _native.write_file(
-        path, image_hdu_dicts_for_write(data, header, quantize), checksum=checksum
+        path,
+        image_hdu_dicts_for_write(data, header, quantize),
+        checksum=checksum,
+        replace=replace,
+        lasts=durable(),
     )
