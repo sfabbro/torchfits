@@ -88,3 +88,10 @@ def test_where_takes_the_equals_sign_of_sql(catalog):
     assert table.read(catalog, where="TYPE = 'a=b'").num_rows == 0
     assert table.read_torch(catalog, where="ID = 3")["ID"].tolist() == [3]
     assert len(FitsTableDataset(catalog, where="NOT TYPE = 'PSF'")) == 2
+
+
+def test_a_column_that_cannot_be_written_is_named(tmp_path):
+    dates = np.array(["2026-01-01", "2026-01-02"], dtype="datetime64[ns]")
+    for write in (torchfits.write, torchfits.table.write):
+        with pytest.raises(ValueError, match="cannot write column 'WHEN'"):
+            write(str(tmp_path / "x.fits"), {"ID": np.arange(2), "WHEN": dates})

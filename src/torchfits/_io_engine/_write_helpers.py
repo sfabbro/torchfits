@@ -2711,6 +2711,17 @@ def encode_logical_nulls(table_dict: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def unwritable_columns_error(data: Dict[str, Any]) -> ValueError:
+    """The error for a table that :func:`_can_use_cpp_table_writer` refuses."""
+    names = [n for n, v in data.items() if not _can_use_cpp_table_writer({n: v})]
+    which = f"cannot write column {names[0]!r}: " if names else ""
+    return ValueError(
+        f"{which}a table column holds numbers, booleans or strings, or lists of "
+        "numbers or booleans (a variable-length column); convert dates, objects "
+        "and structured values before writing"
+    )
+
+
 def _can_use_cpp_table_writer(table_dict: Dict[str, Any]) -> bool:
     """Return True when all table columns can use the fast C++ writer.
 

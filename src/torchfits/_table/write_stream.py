@@ -1259,6 +1259,7 @@ class _StreamTableWriter(TableWriter):
             _aligned_table_header,
             _caller_zeros,
             _can_use_cpp_table_writer,
+            unwritable_columns_error,
             _cpp_header_mapping,
             _normalize_cpp_table_data,
             _prepare_unsigned_table_data_for_write,
@@ -1304,11 +1305,7 @@ class _StreamTableWriter(TableWriter):
             and flat is given
             and not _can_use_cpp_table_writer(prepared)
         ):
-            raise ValueError(
-                "a table column holds numbers, booleans or strings, or lists of "
-                "numbers or booleans (a variable-length column); convert object "
-                "and structured columns before writing"
-            )
+            raise unwritable_columns_error(prepared)
         data, nulls = split_logical_nulls(_normalize_cpp_table_data(prepared))
         _warn_clipped_string_columns(data, schema, stacklevel=5)
         header = self._header
