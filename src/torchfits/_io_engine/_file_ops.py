@@ -9,18 +9,58 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import os
 import re
 import stat
+import threading
 import time
-from collections.abc import Iterator
-from typing import Optional, Union
+from collections.abc import Callable, Iterator
+from typing import Any, Optional, TypeVar, Union, cast
 
 from torchfits import _posix
 from torchfits._compression import STREAMED, open_wrapped, sniff
 from torchfits._env import durable
 from .caches import invalidate_path_caches as _invalidate_io_path_caches
 from .paths import refuse_clobber_prefix
+
+
+_Change = TypeVar("_Change", bound=Callable[..., Any])
+
+# Files that threads change now or want to change: a lock, and how many they are.
+_files_in_change: dict[str, list[Any]] = {}
+_files_lock = _posix.hold_over_fork(threading.Lock())
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_files_in_change.clear)
+
+
+def one_change_at_a_time(change: _Change) -> _Change:
+    """Let threads that change the same file wait for each other.
+
+    All handles that write to a file share one state of it in the library
+    underneath, as in CFITSIO, and nothing there keeps threads apart. A change
+    that publishes a new file would undo what others did in the meantime.
+    """
+
+    @functools.wraps(change)
+    def wait_and_change(path: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            name = os.path.realpath(path)
+        except (TypeError, ValueError):
+            return change(path, *args, **kwargs)  # which says what is wrong
+        with _files_lock:
+            entry = _files_in_change.setdefault(name, [threading.RLock(), 0])
+            entry[1] += 1
+        try:
+            with entry[0]:
+                return change(path, *args, **kwargs)
+        finally:
+            with _files_lock:
+                entry[1] -= 1
+                if entry[1] == 0:
+                    del _files_in_change[name]
+
+    return cast(_Change, wait_and_change)
 
 
 def _invalidate_path_caches(path: str) -> None:

@@ -22,6 +22,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from .._compression import sniff
 from .._hdu.card import written_key_name
+from ._file_ops import one_change_at_a_time
 
 # Cards that define the HDU's data layout. CFITSIO maintains them; an edit
 # would either be dropped silently or corrupt the file, so they are refused.
@@ -515,6 +516,7 @@ def _lines(name: str, value: str | Iterable[str]) -> tuple[str, ...]:
     return tuple(value)
 
 
+@one_change_at_a_time
 def update_header(
     path: Any,
     updates: Mapping[str, Any] | None = None,
