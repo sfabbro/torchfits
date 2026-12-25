@@ -45,7 +45,7 @@ public:
 
     // Take io_mutex_ from a thread that holds the GIL, waiting for it with the
     // GIL released. The write paths hold io_mutex_ while they give the GIL up
-    // for the CFITSIO writes and take it back for the header cards, so a
+    // for the writes and take it back for the header cards, so a
     // thread blocking on the lock with the GIL held would deadlock against
     // them. Callers without the GIL lock io_mutex_ directly.
     std::unique_lock<std::recursive_mutex> lock_io_holding_gil() const {
@@ -58,7 +58,7 @@ public:
     }
     int get_start_hdu() const { return start_hdu_; }
 
-    // For code that drives CFITSIO on this handle directly (bindings, table
+    // For code that uses this handle directly (bindings, table
     // readers). Throws on a closed handle instead of handing out nullptr. The
     // returned owner keeps the fitsfile open until the borrower drops it, so a
     // close() while a TableReader still uses the handle is deferred, not a
@@ -142,8 +142,8 @@ private:
     fitsfile* fptr_ = nullptr;
     // Owns fptr_; its deleter closes the file. Shared with borrowers.
     std::shared_ptr<fitsfile> fptr_owner_;
-    // Write handles: the deleter's fits_close_file status. CFITSIO flushes
-    // its last buffered blocks there, so a full disk, quota, EIO or
+    // Write handles: the deleter's fits_close_file status. The last buffered
+    // blocks are written there, so a full disk, quota, EIO or
     // RLIMIT_FSIZE failure shows up only in this status (close() throws).
     std::shared_ptr<int> write_close_status_;
     int start_hdu_ = 1;  // where the name opened the file: another one than the first for "f.fits[1]"
@@ -153,7 +153,7 @@ private:
     // The image that was read last through a read-only handle.
     std::shared_ptr<const detail::Image> image_;
     int image_hdu_ = -1;
-    // CFITSIO exposes one mutable current-HDU cursor per fitsfile handle.
+    // A fitsfile handle has one mutable current-HDU cursor.
     // Persistent FITSFile objects are shared by Python threads, so every
     // public operation and close() must serialize over that cursor/cache.
     mutable std::recursive_mutex io_mutex_;
@@ -181,7 +181,7 @@ public:
     // Rows [first_row, first_row + block.shape[0]) of the image; first_row
     // must equal rows_written() and the band must hold whole tile rows.
     void write_rows(nb::ndarray<> block, int64_t first_row);
-    // Flush and close; throws when CFITSIO reports a failure.
+    // Flush and close; throws when that fails.
     void close();
     int64_t rows_written() const { return rows_written_; }
     int64_t tile_rows() const { return tile_rows_; }

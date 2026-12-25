@@ -762,7 +762,7 @@ void bind_table(nb::module_& m) {
         for (auto name : columns) {
             names.push_back(nb::cast<std::string>(name));
         }
-        // CFITSIO rewrites every row per dropped column: no GIL for that.
+        // Every row is rewritten per dropped column: no GIL for that.
         nb::gil_scoped_release release;
         InvalidateAround invalidate_around(filename);
         drop_columns(filename.c_str(), hdu_num, names);
@@ -770,8 +770,8 @@ void bind_table(nb::module_& m) {
 
     m.def("delete_fits_table_rows", [](const std::string& filename, int hdu_num, long start_row,
                                        long num_rows) {
-        // Takes no Python input, so the whole rewrite (CFITSIO shifts every
-        // row after the deleted range) runs without the GIL. Other threads can
+        // Takes no Python input, so the whole rewrite (every row after the
+        // deleted range moves) runs without the GIL. Other threads can
         // then read the path while it is rewritten and re-cache its old row
         // count under the old stat identity, which the validation window would
         // keep serving: invalidate again once the write is done.

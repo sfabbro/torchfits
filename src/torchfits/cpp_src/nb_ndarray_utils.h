@@ -3,7 +3,7 @@
 // nanobind ndarray helpers shared by the image and table write paths.
 //
 // These live apart from internal_utils.h so the torch-free core can include
-// the latter: libtorchfits_core links CFITSIO and std::thread, never Python or
+// the latter: libtorchfits_core links rawlight and std::thread, never Python or
 // nanobind. Nothing in this file may be reachable from core/.
 
 #include <cstdint>
@@ -34,7 +34,7 @@ inline std::string python_type_name(nb::handle value) {
     return module == "builtins" ? qualname : module + "." + qualname;
 }
 
-/// CFITSIO reads and writes host memory: a GPU/MPS array's data() is a device
+/// Files are read and written from host memory: a GPU/MPS array's data() is a device
 /// pointer, so dereferencing it reads garbage or faults. Refuse it up front.
 inline void require_cpu_ndarray(const nb::ndarray<>& t, const std::string& what) {
     if (t.device_type() != nb::device::cpu::value) {

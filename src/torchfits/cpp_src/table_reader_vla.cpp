@@ -1,6 +1,6 @@
 // TableReader variable-length array (P/Q) columns: descriptors are read and
 // validated against the heap extent, then the heap is read in coalesced runs
-// and split into rows without a per-row CFITSIO call.
+// and split into rows without a call per row.
 
 #include <algorithm>
 #include <cstring>
@@ -246,8 +246,8 @@ TableReader::ColumnData TableReader::read_vla_column(
 
 // Copy the heap cells of the rows described by (repeats, heap_offsets) into
 // `values` (row i at offsets[i]), converted from big-endian storage. Rows are
-// coalesced into runs of nearby heap bytes, each read with one CFITSIO byte
-// read (ffmbyt + ffgbyt: a plain pread for large runs on a local file, and
+// coalesced into runs of nearby heap bytes, each read at once
+// (ffmbyt + ffgbyt: a plain pread for large runs on a local file, and
 // the same call on gzip, memory or remote handles); a run then splits into
 // rows in one pass per row (memcpy, a vectorised byte swap, or T/F decode).
 // Descriptors may point anywhere in the heap, in any order, shared or

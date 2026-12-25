@@ -79,7 +79,7 @@ Throughput and upstream-parity checks live in
 | File | Covers | Needs a file argument |
 |---|---|---|
 | `test_bracket_detection.cpp` | `has_cfitsio_extended_filename_syntax`, including the `'['`-in-a-directory false positives | no |
-| `test_bswap_helpers.cpp` | the big-endian→host byte-swaps in `internal_utils.h`: 19 sizes × 5 helpers × 4 source/destination alignments against a reference that moves bytes one at a time, plus a host-order pin tying the permutation to the FITS convention. Prints which SIMD branch compiled in, because a silent no-op branch would still "pass". | no |
+| `test_bswap_helpers.cpp` | the big-endian→host byte-swaps in `internal_utils.h`: 19 sizes × 3 helpers × 4 source/destination alignments against a reference that moves bytes one at a time, plus a host-order pin tying the permutation to the FITS convention. Prints which SIMD branch compiled in, because a silent no-op branch would still "pass". | no |
 | `test_parallel_for_nesting.cpp` | `core::parallel_for` nesting (a deadlock regression), that the outer chunks tile the range exactly once, and error propagation from both top-level and nested bodies | no |
 | `test_fork_after_pool.cpp` | that a child forked after the pool has started can still run `parallel_for` | no |
 | `test_fitsreader_threads.cpp` | one `FitsReader` shared by 4 threads — there is one mutable current-HDU cursor per handle, so unlocked queries could interleave into another HDU's answer. The full shape vector is compared, not just its first axis. | yes (≥ 2 usable HDUs) |

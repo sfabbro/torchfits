@@ -79,7 +79,7 @@ bool column_is_signed_byte(fitsfile* fptr, int colnum) {
     return st == 0 && eq_type == TSBYTE;
 }
 
-// CFITSIO entry points (fits_close_file included) may return immediately
+// The functions of fitsio.h (fits_close_file included) may return immediately
 // when *status != 0, so unwinding with the poisoned status would leak the
 // handle. Error paths close with a fresh status; only the success-path
 // close reuses &status so flush failures still surface.
@@ -432,7 +432,7 @@ long infer_num_rows_from_payload(nb::dict tensor_dict) {
 namespace {
 
 // A payload this function rejects must leave the file exactly as it found it.
-// CFITSIO has no rollback and the caller closes the handle on the error path,
+// There is no rollback, and the caller closes the handle on the error path,
 // which flushes whatever was already written -- so validating a column as the
 // loop reaches it means every column before the offending one is already on
 // disk by the time the exception propagates. Measured: update_rows of
@@ -443,7 +443,7 @@ namespace {
 // each fits_write_col replaced by a recorded call: it resolves, converts and
 // validates every column and writes nothing. The commit pass then issues
 // those calls, and nothing it does can reject the payload -- a non-zero
-// CFITSIO status from there on is an I/O failure, which no writer in this
+// status from there on is an I/O failure, which no writer in this
 // library rolls back.
 //
 // A PlannedWrite's `data` is owned by the enclosing PlannedColumn: a copied
@@ -971,7 +971,7 @@ bool commit_planned_rows_packed(fitsfile* fptr, const std::vector<PlannedColumn>
 void commit_planned_rows(fitsfile* fptr, const std::vector<PlannedColumn>& plan,
                          const std::string& op) {
     // Commit. Every column is resolved and converted by now, so nothing below
-    // can reject the payload: a non-zero status here is a CFITSIO I/O failure.
+    // can reject the payload: a non-zero status here is an I/O failure.
     // Touches no Python object, so callers run it with the GIL released.
     //
     // A ``stored`` column is written as stored values: TSCALn/TZEROn are
@@ -1154,8 +1154,8 @@ bool insert_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long s
         throw std::runtime_error("Failed to insert rows into FITS table");
     }
 
-    // Populate the inserted rows on the same open handle (single CFITSIO
-    // open for insert+populate). Best-effort rollback if column writes fail
+    // Populate the inserted rows on the same open handle (one open for
+    // insert+populate). Best-effort rollback if column writes fail
     // after the structural insert.
     try {
         commit_planned_rows(fptr, plan, "update");
@@ -1170,7 +1170,7 @@ bool insert_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long s
         try {
             delete_rows(filename, hdu_num, start_row, num_rows);
         } catch (...) {
-            // NOTE: CFITSIO status may already be poisoned; prefer original error
+            // The first error says more.
         }
         throw;
     }

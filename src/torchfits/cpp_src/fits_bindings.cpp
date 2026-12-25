@@ -137,8 +137,8 @@ void invalidate_shared_meta(const std::string& filename) {
 
 void clear_shared_read_meta_cache() {
     d::clear_shared_meta_cache();
-    // The per-thread table readers hold a CFITSIO handle and a pinned data
-    // descriptor each; a cache clear must let go of the files too.
+    // Idle table readers have a file open each; a cache clear must let go of
+    // the files too.
     evict_all_cached_readers();
 }
 
@@ -1101,7 +1101,7 @@ void write_table_hdu(fitsfile* fptr, nb::dict tensor_dict, nb::dict header, nb::
           // misrepresents the array. The VLA branch above already rejects >1D for
           // the same reason; this keeps the fixed-width branch equally honest. The
           // Python mutation layer validates this too, but it is not the layer that
-          // talks to CFITSIO.
+          // writes the file.
           std::string shape;
           for (int d = 0; d < ndim; ++d) {
               shape += (d ? "x" : "") + std::to_string(tensor.shape(d));
@@ -1887,7 +1887,7 @@ void bind_fits(nb::module_& m) {
 
     m.def("open_fits_file", [](const std::string& path, const std::string& mode) {
         int mode_int = (mode == "w" || mode == "w+") ? 1 : 0;
-        // An open can be slow (CFITSIO inflates a .gz file into memory) and
+        // An open can be slow (a .gz file is unpacked into memory) and
         // the constructor touches no Python object.
         FITSFile* file = nullptr;
         {
