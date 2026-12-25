@@ -5,6 +5,7 @@ from __future__ import annotations
 import operator
 from typing import Any, Dict, Union
 
+from ._file_ops import one_change_at_a_time
 from ._hdu_lookup import call_with_lookup
 
 
@@ -39,6 +40,7 @@ def _validate_hdu(hdu: Union[int, str], path: str) -> int:
     return int(hdu)
 
 
+@one_change_at_a_time
 def write_checksums(path: str, hdu: Union[int, str] = 0) -> None:
     """Compute and write DATASUM/CHECKSUM keywords for an HDU (CFITSIO).
 

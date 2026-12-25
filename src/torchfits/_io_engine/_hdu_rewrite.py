@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 else:
     # Torch-free at import: rewriting file-backed images moves numpy arrays.
     torch = LazyModule("torch")
+from ._file_ops import one_change_at_a_time
 from ._hdu_edit import (
     _CHECKSUM_KEYS,
     _file_hdus,
@@ -721,6 +722,7 @@ def _scratch_hdu(
         shutil.rmtree(scratch_dir, ignore_errors=True)
 
 
+@one_change_at_a_time
 def insert_hdu(
     path: str,
     data: Any,
@@ -787,6 +789,7 @@ def insert_hdu(
         )
 
 
+@one_change_at_a_time
 def replace_hdu(
     path: str,
     hdu: Union[int, str],

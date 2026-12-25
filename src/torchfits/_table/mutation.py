@@ -9,6 +9,7 @@ from typing import Any, Callable, Optional
 from .._compression import sniff
 from .._errors import ColumnExistsError, UnknownColumnError
 from ._cell_shape import flatten_cells
+from .._io_engine._file_ops import one_change_at_a_time
 from .._io_engine._write_helpers import (
     _validate_schema_numerics,
     check_column_kind,
@@ -121,6 +122,7 @@ def _is_binary_table(header_map: dict[str, Any]) -> bool:
     return str(header_map.get("XTENSION", "")).strip().upper() != "TABLE"
 
 
+@one_change_at_a_time
 def insert_column(
     path: str,
     name: str,
@@ -287,6 +289,7 @@ def _empty_list_layout(
     return np.asarray(no_rows), fmt, tzero
 
 
+@one_change_at_a_time
 def replace_column(
     path: str,
     name: str,
@@ -512,6 +515,7 @@ def _commit_rows(path: str, write: Callable[[str, bool], bool]) -> None:
     _invalidate_written_target(path, target)
 
 
+@one_change_at_a_time
 def append_rows(
     path: str,
     rows: dict[str, Any],
@@ -552,6 +556,7 @@ def append_rows(
     _restamp_checksums(path, target_hdu, header_map)
 
 
+@one_change_at_a_time
 def insert_rows(
     path: str,
     rows: dict[str, Any],
@@ -604,6 +609,7 @@ def insert_rows(
     _restamp_checksums(path, target_hdu, header_map)
 
 
+@one_change_at_a_time
 def delete_rows(
     path: str,
     row_slice: int | slice | tuple[int, int],
@@ -647,6 +653,7 @@ def delete_rows(
     _restamp_checksums(path, target_hdu, header_map)
 
 
+@one_change_at_a_time
 def update_rows(
     path: str,
     rows: dict[str, Any],
@@ -724,6 +731,7 @@ def update_rows(
     _restamp_checksums(path, target_hdu, header_map)
 
 
+@one_change_at_a_time
 def rename_columns(
     path: str,
     mapping: dict[str, str],
@@ -770,6 +778,7 @@ def rename_columns(
     _restamp_checksums(path, target_hdu, header_map)
 
 
+@one_change_at_a_time
 def drop_columns(
     path: str,
     columns: list[str] | tuple[str, ...],
