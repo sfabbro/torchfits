@@ -1251,7 +1251,7 @@ class _StreamTableWriter(TableWriter):
         from ._schema_keys import warn_unknown_schema_columns
 
         warn_unknown_schema_columns(self._schema, cols)
-        import torchfits._C as cpp
+        from bolide import _native
 
         from .._io_engine._write_helpers import (
             _aligned_table_header,
@@ -1334,13 +1334,12 @@ class _StreamTableWriter(TableWriter):
             source=self._caller_header,
             ascii_table=self._ascii,
         )
-        cpp.write_fits_table(
+        _native.write_table(
             self._temp,
             data,
-            _cpp_header_mapping(header) if header else {},
-            False,
-            schema if schema else None,
-            self._table_type,
+            _cpp_header_mapping(header) if header else None,
+            schema=schema or None,
+            ascii=self._ascii,
             logical_nulls=nulls,
         )
         for cards in (header, replay_header):
@@ -1362,7 +1361,7 @@ class _StreamTableWriter(TableWriter):
             if kind[0] == "str":
                 self._widths[name] = _string_width(tforms.get(name, ""), self._ascii)
         self._pending_empty = None
-        self._native = cpp.TableStreamWriter(self._temp, 1)
+        self._native = _native.TableStream(self._temp, 1)
 
     def _append(self, cols: dict[str, Any]) -> None:
         import numpy as np
@@ -1472,7 +1471,7 @@ class _StreamTableWriter(TableWriter):
         data, nulls = split_logical_nulls(_normalize_cpp_table_data(prepared))
         for name, width in self._widths.items():
             self._check_strings(name, data[name], width)
-        self._native.write_rows(data, nulls)
+        self._native.write(data, nulls)
 
     def _check_strings(self, name: str, values: list[str], width: int) -> None:
         longest = 0
@@ -1495,7 +1494,7 @@ class _StreamTableWriter(TableWriter):
         """Append rows already in this table's stored FITS row layout."""
         self._check_open()
         try:
-            self._native.write_raw_rows(rows)
+            self._native.write_bytes(rows)
         except BaseException:
             self.abort()
             raise

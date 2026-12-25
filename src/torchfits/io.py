@@ -687,16 +687,16 @@ def _write_header_cards_if_supported(
 
     if invalidate:
         _invalidate_path_caches(path)
-        cpp.write_hdu_header_cards(path, int(hdu), list(header_obj.cards))
+        _native.write_cards(path, int(hdu), list(header_obj.cards))
         _invalidate_path_caches(path)
         return
-    cpp.write_hdu_header_cards(path, int(hdu), list(header_obj.cards))
+    _native.write_cards(path, int(hdu), list(header_obj.cards))
 
 
 def _delete_header_key_if_supported(path: str, hdu: int, key: str) -> None:
     """Delete one header key through the torch-free CFITSIO boundary."""
     _invalidate_path_caches(path)
-    cpp.delete_hdu_header_key(path, int(hdu), str(key))
+    _native.delete_key(path, int(hdu), str(key))
     _invalidate_path_caches(path)
 
 

@@ -515,6 +515,13 @@ def _commit_rows(path: str, write: Callable[[str, bool], bool]) -> None:
     _invalidate_written_target(path, target)
 
 
+def _most_heap() -> int:
+    """How large a heap gets before its descriptors need 64 bits.
+
+    Tests set the variable, because the real limit takes a file of 2 GB."""
+    return int(os.environ.get("TORCHFITS_TEST_VLA_WIDEN_AT", 2**31 - 1))
+
+
 @one_change_at_a_time
 def append_rows(
     path: str,
@@ -525,7 +532,7 @@ def append_rows(
     rows = _coerce_rows_from_arrow(rows)
     if not isinstance(rows, dict) or not rows:
         raise ValueError("rows must be a non-empty dictionary")
-    import torchfits._C as cpp
+    from bolide import _native
 
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
     _reject_unknown_columns(rows, columns, path, target_hdu, "append_rows")
@@ -548,8 +555,14 @@ def append_rows(
     _mutation_cache_barrier(path)
     _commit_rows(
         path,
-        lambda target, widen: cpp.append_fits_table_rows(
-            target, target_hdu, data, widen, nulls, stored
+        lambda target, widen: _native.append_rows(
+            target,
+            target_hdu,
+            data,
+            logical_nulls=nulls,
+            stored=stored,
+            may_widen=widen,
+            most_heap=_most_heap(),
         ),
     )
     _mutation_cache_barrier(path)
@@ -571,7 +584,7 @@ def insert_rows(
     if not isinstance(row, int) or row < 0:
         raise ValueError("row must be a non-negative integer")
 
-    import torchfits._C as cpp
+    from bolide import _native
 
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
     total_rows = _naxis2_row_count(header_map, path)
@@ -596,13 +609,19 @@ def insert_rows(
     )
     if expected_rows <= 0:
         return
-    start_row = row + 1
     data, nulls = split_logical_nulls(normalized)
     _mutation_cache_barrier(path)
     _commit_rows(
         path,
-        lambda target, widen: cpp.insert_fits_table_rows(
-            target, target_hdu, data, start_row, widen, nulls, stored
+        lambda target, widen: _native.insert_rows(
+            target,
+            target_hdu,
+            row,
+            data,
+            logical_nulls=nulls,
+            stored=stored,
+            may_widen=widen,
+            most_heap=_most_heap(),
         ),
     )
     _mutation_cache_barrier(path)
@@ -632,7 +651,7 @@ def delete_rows(
     if num_rows == 0:
         return
 
-    import torchfits._C as cpp
+    from bolide import _native
 
     target_hdu, header_map, _columns, _tform_map = _resolve_mutable_table(path, hdu)
     total_rows = _naxis2_row_count(header_map, path)
@@ -648,7 +667,7 @@ def delete_rows(
         return
 
     _mutation_cache_barrier(path)
-    cpp.delete_fits_table_rows(path, target_hdu, start_row, num_rows)
+    _native.delete_rows(path, target_hdu, start_row - 1, num_rows)
     _mutation_cache_barrier(path)
     _restamp_checksums(path, target_hdu, header_map)
 
@@ -717,14 +736,21 @@ def update_rows(
             "use append_rows to add rows"
         )
 
-    import torchfits._C as cpp
+    from bolide import _native
 
     _mutation_cache_barrier(path)
     normalized, nulls = split_logical_nulls(normalized)
     _commit_rows(
         path,
-        lambda target, widen: cpp.update_fits_table_rows(
-            target, target_hdu, normalized, start_row, num_rows, widen, nulls, stored
+        lambda target, widen: _native.update_rows(
+            target,
+            target_hdu,
+            start_row - 1,
+            normalized,
+            logical_nulls=nulls,
+            stored=stored,
+            may_widen=widen,
+            most_heap=_most_heap(),
         ),
     )
     _mutation_cache_barrier(path)
@@ -770,10 +796,10 @@ def rename_columns(
             "the existing columns in the same call",
         )
 
-    import torchfits._C as cpp
+    from bolide import _native
 
     _mutation_cache_barrier(path)
-    cpp.rename_fits_table_columns(path, target_hdu, normalized)
+    _native.rename_columns(path, target_hdu, normalized)
     _mutation_cache_barrier(path)
     _restamp_checksums(path, target_hdu, header_map)
 
@@ -807,9 +833,9 @@ def drop_columns(
             prefix="drop_columns: ",
         )
 
-    import torchfits._C as cpp
+    from bolide import _native
 
     _mutation_cache_barrier(path)
-    cpp.drop_fits_table_columns(path, target_hdu, normalized)
+    _native.drop_columns(path, target_hdu, normalized)
     _mutation_cache_barrier(path)
     _restamp_checksums(path, target_hdu, header_map)

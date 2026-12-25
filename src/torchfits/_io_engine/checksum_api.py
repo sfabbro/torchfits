@@ -5,18 +5,10 @@ from __future__ import annotations
 import operator
 from typing import Any, Dict, Union
 
+from bolide import _native
+
 from ._file_ops import one_change_at_a_time
 from ._hdu_lookup import call_with_lookup
-
-
-def _cpp() -> Any:
-    """Resolve the native extension lazily.
-
-    Keep the import lazy so checksum metadata does not initialize tensor state.
-    """
-    import torchfits._C as cpp
-
-    return cpp
 
 
 def _validate_hdu(hdu: Union[int, str], path: str) -> int:
@@ -52,7 +44,6 @@ def write_checksums(path: str, hdu: Union[int, str] = 0) -> None:
 
     path = edit_path(path)
     guard_fits_path(path)
-    cpp = _cpp()
     index = _validate_hdu(hdu, str(path))
     # Two new cards when the HDU has no CHECKSUM/DATASUM yet: written in the
     # header padding when they fit, else on a copy published atomically, so
@@ -69,13 +60,12 @@ def write_checksums(path: str, hdu: Union[int, str] = 0) -> None:
         str(path),
         {index: need},
         lambda target: call_with_lookup(
-            path, index, cpp.write_hdu_checksums, target, index
+            path, index, _native.write_checksums, target, index
         ),
     )
     # The header just gained CHECKSUM/DATASUM; cached headers keyed on an
     # unchanged size/mtime (coarse filesystems) would keep serving the old one.
     invalidate_path_caches(str(path))
-    cpp.clear_shared_read_meta_cache()
 
 
 def verify_checksums(path: str, hdu: Union[int, str] = 0) -> Dict[str, Any]:
@@ -101,7 +91,7 @@ def verify_checksums(path: str, hdu: Union[int, str] = 0) -> Dict[str, Any]:
     path = fetch_whole(path)
     index = _validate_hdu(hdu, str(path))
     datastatus, hdustatus = call_with_lookup(
-        path, index, _cpp().verify_hdu_checksums, str(path), index
+        path, index, _native.verify_checksums, str(path), index
     )
     data_i = int(datastatus)
     hdu_i = int(hdustatus)
