@@ -1,7 +1,10 @@
 #pragma once
 
-#include <string>
+#include <algorithm>
+#include <cctype>
+#include <cstring>
 #include <stdexcept>
+#include <string>
 
 namespace torchfits {
 
@@ -133,13 +136,136 @@ inline std::string clobber_write_name(const std::string& path, bool overwrite) {
     return path;
 }
 
+[[noreturn]] inline void refuse_name(const std::string& name, const std::string& reason) {
+    throw std::invalid_argument("'" + name + "': " + reason);
+}
+
+// Why the text of a [...] section is refused as an extension, or "" for one:
+// "2", "SCI", "SCI,1", "Rate Table, 1, b". CFITSIO's own rules (cfileio.c
+// ffifile2) tell the two apart, so an extension whose name only looks like a
+// filter ("bin", "GOODS-S") is still found.
+inline std::string refused_section(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (text.find_first_of("bijdrfu") == 0) {
+        const size_t digits = text.find_first_of("bl", 1) == 1 ? 2 : 1;
+        const size_t end = std::min(text.find_first_not_of("0123456789", digits), text.size());
+        if (end > digits && (end == text.size() || text[end] == ',' || text[end] == ':')) {
+            return "CFITSIO takes this section for the layout of a raw binary file; read one "
+                   "with numpy.fromfile, and an extension of this name with hdu=";
+        }
+    }
+    text.erase(0, text.find_first_not_of(' '));
+    const std::string word = text.substr(0, text.find_first_of(" ,;"));
+    // The first character after the word when a space ends it, else 0.
+    const size_t after = text.find_first_not_of(' ', word.size());
+    const char next = after != std::string::npos && after > word.size() ? text[after] : '\0';
+    const auto has = [&word](const char* part) { return word.find(part) != std::string::npos; };
+    if (word == "compress") {
+        return "a file name does not choose a compression; pass compress= to the writer";
+    }
+    if (next && word == "col") {
+        return "a file name does not choose or compute columns; pass columns= to "
+               "torchfits.table.read";
+    }
+    if (next && word.size() <= 4 && word.rfind("bin", 0) == 0) {
+        return "a file name does not make histograms; read the columns with columns= and bin "
+               "them with torch.histogramdd";
+    }
+    if (next && word.rfind("pix", 0) == 0) {
+        return "a file name does not compute pixels; read the image, or a cutout with "
+               "read_subset, and compute with the tensor";
+    }
+    if (text.find(';') != std::string::npos) {
+        return "a file name does not read an image in a table cell; pass columns= and rows= to "
+               "torchfits.table.read";
+    }
+    if (has("=") || has("<") || has(">") || has("||") || has("&&") || has("[") ||
+        (word[0] == '@' && has(".")) || word.rfind("gtifilter(", 0) == 0 ||
+        word.rfind("regfilter(", 0) == 0 || (next && std::strchr("=<>|&!+-*/%", next))) {
+        return "a file name does not select rows by an expression; pass where= to "
+               "torchfits.table.read";
+    }
+    if (!text.empty() && text.back() == '#') {
+        return "a file name does not copy one extension; pass hdu=";
+    }
+    return "";
+}
+
+// Whether CFITSIO takes the text of a [...] section for the section of an image:
+// "1:100,1:200", "-*,*". On its first characters alone, so "1:X" and "-X > 3" too.
+inline bool is_image_section(const std::string& text) {
+    const size_t first = std::min(text.find_first_not_of(' '), text.size());
+    const size_t sign = text.find_first_not_of("0123456789", first);
+    return sign != std::string::npos && std::strchr(":*-", text[sign]);
+}
+
+// Check a name before it is opened: a file on disk, alone or followed by an
+// extension, the section of an image, or both, as in `file.fits[SCI,1]` and
+// `file.fits[2][1:100,1:200]`. A URL and everything else that CFITSIO's
+// extended syntax can ask for throws std::invalid_argument, which names what
+// to use instead. Returns where the section of an image begins, or npos.
+inline size_t check_open_name(const std::string& name) {
+    if (has_url_scheme(name)) refuse_name(name, "a URL is not a local file");
+    if (!has_cfitsio_extended_filename_syntax(name)) return std::string::npos;
+    const size_t end = name.find_last_not_of(' ');
+    const size_t start = final_component_start(name, end);
+    size_t at = name.find('[', start);
+    if (name.find('[') < start) {
+        refuse_name(name, "a [...] section cannot follow a directory with a '[' in its name; "
+                          "pass hdu=, or use read_subset for a cutout");
+    }
+    std::string file = name.substr(0, at);
+    file.erase(file.find_last_not_of(' ') + 1);
+    if (file.empty() || file.back() == '/') refuse_name(name, "no file name before the '['");
+    if (file.back() == ')' && file.find('(') != std::string::npos) {
+        refuse_name(name, "a file name does not make a copy; use `torchfits copy`");
+    }
+    const size_t digits = file.find_last_not_of("0123456789") + 1;
+    if (digits > 0 && digits < file.size() && file[digits - 1] == '+') {
+        refuse_name(name, "write the extension as [" + file.substr(digits) + "], not as +" +
+                              file.substr(digits));
+    }
+    if (file.size() > 4 && file.compare(file.size() - 4, 4, ".imh") == 0) {
+        refuse_name(name, "IRAF images are not read any more; convert it to FITS first");
+    }
+    for (bool extension = false;; extension = true) {
+        const size_t close = name.find(']', at);
+        const std::string text = name.substr(at + 1, close - at - 1);
+        const bool section = is_image_section(text);
+        if (section && text.find_first_not_of("0123456789:*-, ") != std::string::npos) {
+            refuse_name(name, "the section of an image is made of numbers, as in "
+                              "[1:100,1:200]; pass where= to torchfits.table.read for rows, "
+                              "and hdu= for an extension of this name");
+        }
+        const std::string reason = section ? "" : refused_section(text);
+        if (!reason.empty()) refuse_name(name, reason);
+        if ((extension && !section) || (section && close != end) ||
+            (close != end && name[close + 1] != '[')) {
+            refuse_name(name, "a file name takes one extension and one section of an image, as "
+                              "in file.fits[2][1:100,1:200]");
+        }
+        if (section) return at;
+        if (close == end) return std::string::npos;
+        at = close + 1;
+    }
+}
+
+// A local name spelled so that CFITSIO's parser takes it for a file, as the
+// *_diskfile entry points do: "stdin.fits[1]", "-[1]" and "mem:x.fits[1]"
+// stand for a pipe and for memory otherwise.
+inline std::string as_file_name(const std::string& name) {
+    const size_t i = open_prefix_length(name);
+    const bool rooted = i < name.size() && (name[i] == '/' || name[i] == '~');
+    return rooted ? name.substr(i) : "./" + name.substr(i);
+}
+
 // The local file whose stat identity stands for `path` -- the file CFITSIO
 // opens for it, or with `created` the file it creates -- or "" when there is
 // none. " f.fits" opens and creates f.fits; "!f.fits" opens "!f.fits" and
-// creates f.fits. A URL (any "scheme://") is fetched by a CFITSIO driver and
-// has no local identity. An extended-syntax name -- "f.fits[1]", or with an
-// output name, "f.fits(out.fits)[1]" -- reads the base file before the first
-// bracket section that has_cfitsio_extended_filename_syntax() detects.
+// creates f.fits. A URL (any "scheme://") is never opened and has no local
+// identity. An extended-syntax name, "f.fits[1]", reads the file before the
+// first bracket section that has_cfitsio_extended_filename_syntax() detects.
 inline std::string cfitsio_stat_path(const std::string& path, bool created = false) {
     if (has_url_scheme(path)) return std::string();
     const std::string filename =
@@ -147,12 +273,7 @@ inline std::string cfitsio_stat_path(const std::string& path, bool created = fal
     if (!has_cfitsio_extended_filename_syntax(filename)) return filename;
     const size_t search_start =
         final_component_start(filename, filename.find_last_not_of(' '));
-    std::string root = filename.substr(0, filename.find('[', search_start));
-    if (!root.empty() && root.back() == ')') {
-        const size_t open = root.rfind('(');
-        if (open != std::string::npos && open >= search_start) root.resize(open);
-    }
-    return root;
+    return filename.substr(0, filename.find('[', search_start));
 }
 
 inline void check_fits_filename_security(const std::string& filename) {

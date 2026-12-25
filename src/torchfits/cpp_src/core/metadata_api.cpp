@@ -889,12 +889,12 @@ int checked_num_hdus(fitsfile* fptr) {
     }
     std::string path(name);
     if (has_url_scheme(path)) {
-        return num_hdus;  // a URL or a filtered mem:// copy: no on-disk extent
+        return num_hdus;  // the copy of a section (mem://...): no on-disk extent
     }
     if (has_cfitsio_extended_filename_syntax(path)) {
         // An HDU selector ("cut.fits[0]") still reads the disk file itself,
         // so it gets the same check as "cut.fits". Only a plain disk file
-        // ("file://") has that file's extent; a filter that builds a copy
+        // ("file://") has that file's extent; the copy that a section makes
         // is named mem://... and returned above.
         if (!d::handle_reads_disk_file(fptr)) return num_hdus;
         path = cfitsio_stat_path(path);

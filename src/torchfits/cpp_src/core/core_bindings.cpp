@@ -24,6 +24,7 @@
 #include "core/parallel.h"
 #include "core/tile_parallel.h"
 #include "internal_utils.h"
+#include "security.h"
 
 #ifndef TORCHFITS_CORE_BUILD_ID
 #define TORCHFITS_CORE_BUILD_ID "unknown"
@@ -250,6 +251,11 @@ NB_MODULE(_core, m) {
             return std::string("<torchfits._core.Metadata ") +
                    (self.closed() ? "closed" : "open") + ">";
         });
+
+    // Raises ValueError for a name that asks for more than a file, an extension
+    // and the section of an image; callers use it before they fetch a remote file.
+    m.def("check_open_name", [](const std::string& path) { torchfits::check_open_name(path); },
+          nb::arg("filename"));
 
     m.def("read_header_dict",
           [](const std::string& path, int hdu) {

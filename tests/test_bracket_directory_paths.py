@@ -155,21 +155,17 @@ def test_clobber_of_a_literal_name_replaces_the_file(bracket_dir):
 
 def test_a_slash_inside_a_filter_is_not_a_path_separator(tmp_path, monkeypatch):
     # The '/' of "[X/2 > 3]" was taken for the last path separator, so the
-    # name had no filter section: it was opened as a literal file and the
-    # read raised FITSFileNotFoundError, where "[X*2 > 12]" filtered t.fits.
+    # name had no filter section and the read raised FITSFileNotFoundError.
     monkeypatch.chdir(tmp_path)
     torchfits.table.write("t.fits", {"X": np.arange(10, dtype=np.int32)})
-    image = torch.arange(16.0).reshape(4, 4)
-    torchfits.write("img.fits", image)
-    (tmp_path / "sub").mkdir()
     for name in (
         "t.fits[1][X/2 > 3]",
         str(tmp_path / "t.fits[1][X/2 > 3]"),
         # A '/' before the sections still divides the path.
         "sub/../t.fits[1][X/2 > 3]",
     ):
-        assert torchfits.table.read_torch(name)["X"].tolist() == [8, 9]
-    assert torch.equal(torchfits.read("img.fits[pix X/2]"), image / 2)
+        with pytest.raises(ValueError, match="where="):
+            torchfits.table.read_torch(name)
 
 
 @pytest.mark.parametrize(

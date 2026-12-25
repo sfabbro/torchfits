@@ -799,10 +799,10 @@ class TableHDU:
         import os
 
         from torchfits._io_engine._hdu_lookup import raise_hdu_index_error
-        from torchfits._io_engine.paths import guard_fits_path, is_cfitsio_network_url
+        from torchfits._io_engine.paths import guard_fits_path, is_remote_read_url
 
         guard_fits_path(file_path)
-        if not is_cfitsio_network_url(file_path) and not os.path.exists(file_path):
+        if not is_remote_read_url(file_path) and not os.path.exists(file_path):
             raise FITSFileNotFoundError(f"FITS file not found: {file_path}")
         if hdu_index < 0:
             raise_hdu_index_error(file_path, hdu_index)

@@ -73,7 +73,7 @@ class HDUNotFoundError(KeyError, IndexError, ValueError, RuntimeError, TorchFits
         ``negative_ok`` is for lookups that count a negative index from the
         end (``HDUList``): the message then does not call it invalid.
         """
-        where = os.fspath(path) if isinstance(path, (str, os.PathLike)) else path
+        where = path_text(path)
         count = "" if n_hdus is None else f" ({n_hdus} HDU{'s' if n_hdus != 1 else ''})"
         if isinstance(hdu, str):
             message = f"HDU {hdu!r} not found in {where}{count}"
@@ -147,7 +147,7 @@ class UnknownColumnError(KeyError, ValueError, TorchFitsError):
                 message += f"; did you mean {hint!r}?"
         error = cls(message)
         error.columns = missing
-        error.path = _path_text(path)
+        error.path = path_text(path)
         error.hdu = hdu
         return error
 
@@ -190,7 +190,7 @@ class ColumnExistsError(KeyError, ValueError, TorchFitsError):
         message += "; " + (hint or "choose a name the table does not use")
         error = cls(message)
         error.columns = taken
-        error.path = _path_text(path)
+        error.path = path_text(path)
         error.hdu = hdu
         return error
 
@@ -235,7 +235,7 @@ class KeywordNotFoundError(KeyError, RuntimeError, TorchFitsError):
             message += f"; {hint}"
         error = cls(message)
         error.keywords = missing
-        error.path = _path_text(path)
+        error.path = path_text(path)
         error.hdu = hdu
         return error
 
@@ -273,7 +273,7 @@ class HDUTypeError(TypeError, RuntimeError, TorchFitsError):
         if hint:
             message += f"; {hint}"
         error = cls(message)
-        error.path = _path_text(path)
+        error.path = path_text(path)
         error.hdu = hdu
         error.actual = actual
         error.expected = expected
@@ -313,8 +313,8 @@ class FITSFormatError(OSError, RuntimeError, TorchFitsError):
     @classmethod
     def for_path(cls: type[_FormatT], path: Any, reason: str) -> _FormatT:
         """``"<path> <reason>"``, with the ``path`` attribute set."""
-        error = cls(f"{_path_text(path)} {reason}")
-        error.path = _path_text(path)
+        error = cls(f"{path_text(path)} {reason}")
+        error.path = path_text(path)
         return error
 
 
@@ -330,7 +330,7 @@ class TruncatedFITSError(FITSFormatError):
 
 
 class UnsupportedURLSchemeError(ValueError, OSError, RuntimeError, TorchFitsError):
-    """A ``scheme://`` path that no torchfits source or CFITSIO driver reads.
+    """A ``scheme://`` path that torchfits does not read.
 
     The message names the scheme and the supported ones. It subclasses
     ``ValueError`` and, as the CFITSIO open failure it replaces did,
@@ -379,15 +379,18 @@ _HDU_KIND_TEXT = {
 }
 
 
-def _path_text(path: Any) -> str | None:
+def path_text(path: Any) -> str | None:
+    """The name an error shows for *path*: the address of a copy that was
+    fetched (``_io_engine.paths.FetchedCopy``), not the copy's."""
     if path is None:
         return None
-    return os.fspath(path) if isinstance(path, (str, os.PathLike)) else str(path)
+    shown = getattr(path, "url", path)
+    return os.fspath(shown) if isinstance(shown, (str, os.PathLike)) else str(shown)
 
 
 def _location(path: Any, hdu: Any, *, sep: str = " in ") -> str:
     """`` in HDU 1 of x.fits`` / `` in x.fits`` / `` in HDU 1`` / ``""``."""
-    where = _path_text(path)
+    where = path_text(path)
     if hdu is None:
         return f"{sep}{where}" if where else ""
     label = f"HDU {hdu!r}" if isinstance(hdu, str) else f"HDU {hdu}"

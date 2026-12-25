@@ -1101,13 +1101,41 @@ PendingWrite::~PendingWrite() {
     g_pending_write_cv.notify_all();
 }
 
+namespace {
+
+// On a table CFITSIO evaluates "[1:5]" as an expression that selects rows, so
+// a section needs an image: the HDU that the name in front of it opens on, or
+// without an extension the first one that holds pixels or a table.
+void require_image_for_section(const std::string& path, size_t section) {
+    const std::string whole = path.substr(0, section);
+    const bool named = has_cfitsio_extended_filename_syntax(whole);
+    fitsfile* fptr = nullptr;
+    int status = named ? 0 : SKIP_NULL_PRIMARY;
+    int type = IMAGE_HDU;
+    fits_open_file(&fptr, as_file_name(whole).c_str(), READONLY, &status);
+    fits_get_hdu_type(fptr, &type, &status);
+    if (fptr != nullptr) {
+        int close_status = 0;
+        fits_close_file(fptr, &close_status);
+    }
+    fits_clear_errmsg();
+    if (status == 0 && type != IMAGE_HDU) {
+        refuse_name(path, "a section selects pixels of an image, and this HDU is a table; pass "
+                          "row_slice= to torchfits.table.read");
+    }
+}
+
+}  // namespace
+
 // Prefer fits_open_diskfile for plain local paths (skips CFITSIO extended-syntax parse).
 int open_fits_readonly(fitsfile** fptr, const std::string& path) {
     int status = 0;
     // Drop stale messages so open_failure_message() reports this open only.
     fits_clear_errmsg();
-    if (has_cfitsio_extended_filename_syntax(path) || has_url_scheme(path)) {
-        fits_open_file(fptr, path.c_str(), 0 /* READONLY */, &status);
+    const size_t section = check_open_name(path);
+    if (has_cfitsio_extended_filename_syntax(path)) {
+        if (section != std::string::npos) require_image_for_section(path, section);
+        fits_open_file(fptr, as_file_name(path).c_str(), 0 /* READONLY */, &status);
         return status;
     }
     if (g_pending_write_count.load(std::memory_order_acquire) > 0) {
@@ -1450,6 +1478,11 @@ int create_fits_file(fitsfile** fptr, const std::string& path) {
     const size_t name_at = clobber_prefix_length(path);
     const bool clobber = path.find('!') < name_at;
     const std::string name = path.substr(name_at);
+    if (has_url_scheme(path)) refuse_name(path, "files are created on disk, not at a URL");
+    if (has_cfitsio_extended_filename_syntax(path)) {
+        refuse_name(path, "a new file takes no [...] section; pass compress= to the writer for "
+                          "tile compression");
+    }
     if (needs_literal_disk_name(path)) {
         std::string aside;
         struct stat st {};
@@ -1477,7 +1510,7 @@ int create_fits_file(fitsfile** fptr, const std::string& path) {
             }
         }
     } else {
-        fits_create_file(fptr, path.c_str(), &status);
+        fits_create_file(fptr, ((clobber ? "!" : "") + as_file_name(name)).c_str(), &status);
     }
     return status;
 }

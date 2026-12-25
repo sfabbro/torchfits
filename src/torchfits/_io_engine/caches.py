@@ -132,11 +132,11 @@ def clear_cache_subsystem(
 
 
 def _stat_target(path: str) -> str | None:
-    """The on-disk file CFITSIO opens for *path*, or None for a network URL.
+    """The on-disk file CFITSIO opens for *path*, or None for a URL.
 
     ``mef.fits[1]``, ``" mef.fits"`` and ``file:///abs/mef.fits`` name a real
     file that can be stat'ed; treating them as unstattable kept their cache
-    entries alive across rewrites. Network URLs have no local identity at all.
+    entries alive across rewrites. URLs have no local identity at all.
     """
     try:
         # The name the readers hand CFITSIO (guard_fits_path): a file: URL's
@@ -144,8 +144,7 @@ def _stat_target(path: str) -> str | None:
         path = file_url_local_path(os.fspath(path))  # callers may pass a Path
     except ValueError:  # a file URL for another host: never opened
         return None
-    path = cfitsio_open_name(path)
-    target = path[len("file://") :] if path.startswith("file://") else path
+    target = cfitsio_open_name(path)
     if has_url_scheme(target):
         return None
     return cfitsio_base_path(target)

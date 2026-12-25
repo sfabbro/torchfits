@@ -82,8 +82,8 @@ def _local_copy(path: str) -> Iterator[str]:
 
     An http(s) URL is downloaded once (through the SSRF-guarded opener) into
     a temporary directory removed afterwards, so the checksums and the
-    structure walk read the same bytes. Local paths, and remote schemes this
-    command does not fetch itself (ftp, VOSpace), pass through unchanged.
+    structure walk read the same bytes. Everything else passes through
+    unchanged.
     """
     lowered = path.lower()
     if not lowered.startswith(("http://", "https://")):

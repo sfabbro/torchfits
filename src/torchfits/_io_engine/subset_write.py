@@ -370,13 +370,9 @@ def write_subset(
     """
     from .._compression import sniff
     from ._file_ops import _atomic_replace_target
-    from .paths import guard_edit_path, has_url_scheme
+    from .paths import guard_edit_path
 
-    path = guard_edit_path(os.fspath(path))
-    if has_url_scheme(path):
-        raise ValueError(
-            f"write_subset updates local files in place; {path!r} is a URL"
-        )
+    path = guard_edit_path(path)
     if os.path.isdir(path):
         raise IsADirectoryError(path)
     if not os.path.isfile(path):

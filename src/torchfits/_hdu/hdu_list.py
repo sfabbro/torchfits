@@ -11,12 +11,12 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any, List, Optional, Type, Union, cast
 
 from torchfits._io_engine.paths import (
+    fetch_whole,
     guard_fits_path,
-    is_cfitsio_network_url,
     local_read_path,
 )
 
-from .._errors import FITSFileNotFoundError, HDUNotFoundError
+from .._errors import FITSFileNotFoundError, HDUNotFoundError, path_text
 from .._fits_structure import BINARY_TABLE_XTENSIONS
 from ._repr import render_html_table
 from .header import Header, merge_inherited
@@ -133,17 +133,12 @@ class HDUList:
                 "modified HDUs with hdul.write(path, overwrite=True)."
             )
 
-        path = guard_fits_path(path)
-        # Network URLs are opened by CFITSIO; only local paths need exists().
-        if (
-            mode == "r"
-            and not is_cfitsio_network_url(path)
-            and not os.path.exists(local_read_path(path))
-        ):
+        path = fetch_whole(guard_fits_path(path))
+        if not os.path.exists(local_read_path(path)):
             raise FITSFileNotFoundError(f"FITS file not found: {path}")
 
         hdul = cls()
-        hdul._source_path = path
+        hdul._source_path = path_text(path)  # to show, not to open
         lazy = _LazyFileHandle(path)
         hdul._lazy_handle = lazy
 
@@ -225,7 +220,9 @@ class HDUList:
             problem = format_error(path)
             if problem is not None:
                 raise problem from e
-            raise RuntimeError(f"Failed to open FITS file '{path}': {str(e)}") from e
+            raise RuntimeError(
+                f"Failed to open FITS file '{path_text(path)}': {e}"
+            ) from e
 
     def __len__(self) -> int:
         return len(self._hdus)

@@ -4,9 +4,8 @@ New symbols added to :mod:`torchfits._C` stay private until deliberately added
 to ``__all__``. Attribute access for names in ``__all__`` delegates to the
 extension.
 
-Path-taking entry points apply :func:`guard_fits_path` so private/loopback
-``http``/``https``/``ftp`` URLs cannot reach CFITSIO through this module either
-(matching the Python I/O façades). Handle-based APIs are unchanged.
+Path-taking entry points apply :func:`guard_fits_path`, like the Python I/O
+façades. Handle-based APIs are unchanged.
 """
 
 # ruff: noqa: F822  # nanobind symbols are installed into globals below.
@@ -70,7 +69,7 @@ __all__ = (
     "delete_hdu_header_key",
 )
 
-# First positional arg is a FITS path (or CFITSIO URL).
+# First positional arg is a FITS path.
 _PATH_FIRST = frozenset(
     {
         "append_fits_table_rows",
@@ -121,8 +120,7 @@ _PATH_CTORS = frozenset({"FITSFile", "SubsetReader", "TableReader"})
 
 def _guard_path_first(fn: Callable[..., Any]) -> Callable[..., Any]:
     def wrapped(path: Any, *args: Any, **kwargs: Any) -> Any:
-        guard_fits_path(path)
-        return fn(path, *args, **kwargs)
+        return fn(guard_fits_path(path), *args, **kwargs)
 
     wrapped.__name__ = getattr(fn, "__name__", "wrapped")
     wrapped.__doc__ = getattr(fn, "__doc__", None)
@@ -131,9 +129,7 @@ def _guard_path_first(fn: Callable[..., Any]) -> Callable[..., Any]:
 
 def _guard_path_list_first(fn: Callable[..., Any]) -> Callable[..., Any]:
     def wrapped(paths: Any, *args: Any, **kwargs: Any) -> Any:
-        for path in paths:
-            guard_fits_path(path)
-        return fn(paths, *args, **kwargs)
+        return fn([guard_fits_path(path) for path in paths], *args, **kwargs)
 
     wrapped.__name__ = getattr(fn, "__name__", "wrapped")
     wrapped.__doc__ = getattr(fn, "__doc__", None)
@@ -142,8 +138,7 @@ def _guard_path_list_first(fn: Callable[..., Any]) -> Callable[..., Any]:
 
 def _guard_ctor(cls: Any) -> Callable[..., Any]:
     def factory(path: Any, *args: Any, **kwargs: Any) -> Any:
-        guard_fits_path(path)
-        return cls(path, *args, **kwargs)
+        return cls(guard_fits_path(path), *args, **kwargs)
 
     factory.__name__ = getattr(cls, "__name__", "factory")
     factory.__doc__ = getattr(cls, "__doc__", None)

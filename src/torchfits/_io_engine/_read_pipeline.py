@@ -548,7 +548,7 @@ def _read_batch_paths(
         not force_table and not return_header and options == ReadOptions()
     )
     # URLs take the per-file loop: each is then read partially (only its
-    # headers and the HDU's bytes) instead of downloaded whole by CFITSIO.
+    # headers and the HDU's bytes) instead of downloaded whole.
     if (
         plain_image_read
         and mmap is True

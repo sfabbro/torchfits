@@ -13,30 +13,17 @@ __all__ = [
     "cfitsio_open_name",
     "coerce_fits_path",
     "edit_path",
+    "fetch_whole",
     "file_url_local_path",
     "guard_edit_path",
     "guard_fits_path",
     "guard_write_path",
     "has_bz2_support",
-    "has_curl_support",
     "has_cfitsio_filter",
-    "is_cfitsio_network_url",
     "local_read_path",
     "refuse_clobber_prefix",
     "split_clobber_prefix",
 ]
-
-# Every CFITSIO driver that dials a remote host (cfileio.c fits_init_cfitsio):
-# the plain schemes and their file/mem/compress variants, which a caller can
-# name directly (``httpmem://host/x.fits``), plus ROOT and GridFTP. Defined
-# here rather than in ``http_util`` so that checking a local path does not
-# import the HTTP stack (http.client, ssl, urllib.request: ~25 ms of every
-# CLI start).
-_CFITSIO_NETWORK_SCHEMES = tuple(
-    f"{base}{variant}://"
-    for base in ("http", "https", "ftp", "ftps")
-    for variant in ("", "file", "mem", "compress")
-) + ("root://", "gsiftp://")
 
 
 def cfitsio_open_name(path: str) -> str:
@@ -62,11 +49,6 @@ def split_clobber_prefix(path: str) -> tuple[bool, str]:
     return True, cfitsio_open_name(name[1:])
 
 
-def is_cfitsio_network_url(path: str) -> bool:
-    """True when *path* names a CFITSIO network driver (``http``, ``httpmem``, ...)."""
-    return split_clobber_prefix(path)[1].lower().startswith(_CFITSIO_NETWORK_SCHEMES)
-
-
 # URLs torchfits reads through its own remote machinery: partial reads for
 # http(s) and object stores, the remote cache for VOSpace.
 _REMOTE_READ_PREFIXES = (
@@ -84,16 +66,10 @@ _REMOTE_READ_PREFIXES = (
 )
 
 
-# Every ``scheme://`` a read or write accepts: torchfits' own remote sources
-# (above) and the drivers the vendored CFITSIO registers (``cfileio.c``). Any
-# other scheme used to reach CFITSIO and fail with "could not find driver".
 _URL_SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]+)://")
-_SUPPORTED_URL_SCHEMES_SHOWN = (
-    "http, https, s3, gs, az, abfs, abfss, vos, file, ftp, ftps, root, mem"
-)
+_SUPPORTED_URL_SCHEMES_SHOWN = "http, https, s3, gs, az, abfs, abfss, vos, file"
 _KNOWN_URL_SCHEMES = frozenset(
     {
-        # torchfits remote sources
         "http",
         "https",
         "s3",
@@ -105,37 +81,7 @@ _KNOWN_URL_SCHEMES = frozenset(
         "abfss",
         "vos",
         "vault",
-        # CFITSIO drivers
         "file",
-        "mem",
-        "memkeep",
-        "stdin",
-        "stdinfile",
-        "stdout",
-        "irafmem",
-        "rawfile",
-        "compress",
-        "compressmem",
-        "compressfile",
-        "compressoutfile",
-        "root",
-        "httpfile",
-        "httpmem",
-        "httpcompress",
-        "httpsfile",
-        "httpsmem",
-        "httpscompress",
-        "ftp",
-        "ftpfile",
-        "ftpmem",
-        "ftpcompress",
-        "ftps",
-        "ftpsfile",
-        "ftpsmem",
-        "ftpscompress",
-        "shmem",
-        "gsiftp",
-        "stream",
     }
 )
 
@@ -151,11 +97,9 @@ def has_url_scheme(path: str) -> bool:
 
 
 def reject_unknown_url_scheme(
-    path: Any,
-    known: frozenset[str] = _KNOWN_URL_SCHEMES,
-    shown: str = _SUPPORTED_URL_SCHEMES_SHOWN,
+    path: Any, known: frozenset[str] = _KNOWN_URL_SCHEMES
 ) -> None:
-    """Refuse a ``scheme://`` no torchfits route or CFITSIO driver handles."""
+    """Refuse a ``scheme://`` that no torchfits source reads."""
     if not isinstance(path, str):
         return
     match = _URL_SCHEME.match(split_clobber_prefix(path)[1])
@@ -163,8 +107,8 @@ def reject_unknown_url_scheme(
         return
     raise UnsupportedURLSchemeError(
         f"{path}: unsupported URL scheme {match.group(1)!r}; torchfits reads "
-        f"{shown} URLs and local paths. Download the file first, or check "
-        "the URL's spelling"
+        f"{_SUPPORTED_URL_SCHEMES_SHOWN} URLs and local paths. Download the "
+        "file first, or check the URL's spelling"
     )
 
 
@@ -200,39 +144,6 @@ def require_bz2_support(path: str) -> None:
             "This torchfits build was compiled without bzip2 support, so "
             "'.bz2' FITS files cannot be opened. Decompress the file first, "
             "or install a bzip2-enabled wheel/build."
-        )
-
-
-def has_curl_support() -> bool:
-    """True when this build's CFITSIO can open ``https://`` / ``ftps://`` URLs.
-
-    CFITSIO reaches TLS URLs through libcurl and is compiled without them when
-    libcurl is not found; ``_C.HAS_CURL`` mirrors that build-time result.
-    """
-    try:
-        import torchfits._C as _C
-
-        return bool(getattr(_C, "HAS_CURL", True))
-    except ImportError:
-        return True
-
-
-_TLS_URL_PREFIXES = ("https", "ftps")
-
-
-def require_curl_support(path: str) -> None:
-    """Raise the actionable error for TLS URLs on builds without libcurl."""
-    match = _URL_SCHEME.match(split_clobber_prefix(str(path))[1])
-    if (
-        match is not None
-        and match.group(1).lower().startswith(_TLS_URL_PREFIXES)
-        and not has_curl_support()
-    ):
-        raise ValueError(
-            f"{path}: this torchfits build's CFITSIO was compiled without "
-            "libcurl, so https:// and ftps:// URLs cannot be opened. Download "
-            "the file first, use an http:// URL, or install a build with "
-            "libcurl."
         )
 
 
@@ -273,17 +184,17 @@ def coerce_fits_path(path: Any) -> Any:
     raised ``ValueError`` while ``torchfits.write(Path(...))`` worked. That is a
     sharp edge for the common ``for p in root.glob("*.fits")`` loop.
 
-    Strings (including CFITSIO network URLs and ``file.fits[1]`` filters) pass
-    through untouched, except a URL the remote read path handles
-    (:func:`is_remote_read_url`), which loses CFITSIO's open prefix: the remote
-    readers take ``" s3://b/k.fits"`` as ``"s3://b/k.fits"``, the name CFITSIO
-    reads. Non-path values are returned as-is so the existing argument
-    validation still produces its own error.
+    Strings pass through untouched, except two kinds of URL: a ``file:`` URL
+    becomes the local path it names (:func:`file_url_local_path`), and one the
+    remote read path handles (:func:`is_remote_read_url`) loses CFITSIO's open
+    prefix: the remote readers take ``" s3://b/k.fits"`` as
+    ``"s3://b/k.fits"``. Non-path values are returned as-is so the existing
+    argument validation still produces its own error.
     """
     if isinstance(path, str):
         if path[:1] == " " and is_remote_read_url(path):
             return cfitsio_open_name(path)
-        return path
+        return file_url_local_path(path)
     if isinstance(path, os.PathLike):
         return os.fspath(path)
     if isinstance(path, (list, tuple)):
@@ -291,29 +202,77 @@ def coerce_fits_path(path: Any) -> Any:
     return path
 
 
-def guard_fits_path(path: str, *, cfitsio_opens: bool = True) -> str:
-    """SSRF-check CFITSIO network URLs; return the path to open.
+def _guard_url(path: str) -> None:
+    """Refuse a URL that is not to be fetched: an unknown scheme, or a web
+    address that ``http_util.guard_http_url`` blocks."""
+    reject_unknown_url_scheme(path)
+    # http_util only for a URL: its imports (ssl, urllib.request) cost every
+    # CLI start 25 ms.
+    if split_clobber_prefix(path)[1][:8].lower().startswith(("http://", "https://")):
+        from torchfits.http_util import guard_http_url
+
+        guard_http_url(path)
+
+
+def _refuse_iraf_image(path: str) -> None:
+    if not path.endswith(".imh"):
+        return
+    try:
+        with open(path, "rb") as handle:
+            magic = handle.read(10).replace(b"\0", b"")[:5]
+    except OSError:
+        return  # the read itself reports it
+    if magic in (b"imhdr", b"imhv2"):
+        raise ValueError(
+            f"{path}: IRAF images are not read any more; convert it to FITS first"
+        )
+
+
+def guard_fits_path(path: str) -> str:
+    """Check a path before it is read or fetched; return the name to open.
 
     That is *path* itself, or the local path a ``file:`` URL names (see
-    :func:`file_url_local_path`), so Python-side readers and CFITSIO open the
-    same file.
-
-    ``cfitsio_opens=False`` is for callers that fetch ``http(s)`` URLs in
-    Python (range cutouts, cached downloads): they need the SSRF check but not
-    CFITSIO's libcurl driver.
-
-    Guard-time validation only: CFITSIO-driver connections re-resolve the
-    hostname after this check (residual TOCTOU / DNS rebinding); Python-side
-    fetches pin instead — see ``http_util.guard_cfitsio_remote_path``.
+    :func:`file_url_local_path`). Raises for a URL that may not be fetched,
+    for an IRAF image, and for a ``[...]`` section other than an extension
+    and the section of an image (``file.fits[SCI,1][1:100,1:200]``): the
+    message names the option to use instead.
     """
-    reject_unknown_url_scheme(path)
-    if is_cfitsio_network_url(str(path)):
-        from torchfits.http_util import guard_cfitsio_remote_path
+    if isinstance(path, os.PathLike):
+        path = os.fspath(path)
+    if not isinstance(path, str):
+        return path  # refused by the caller's own validation
+    _guard_url(path)
+    name = file_url_local_path(path)
+    if has_cfitsio_filter(name):
+        from .. import _core_api
 
-        guard_cfitsio_remote_path(path)
-    if cfitsio_opens:
-        require_curl_support(path)
-    return file_url_local_path(path)
+        if has_url_scheme(name):
+            from torchfits._sources.base import redact_uri
+
+            name_shown = redact_uri(name).split("://", 1)[1]
+        else:
+            name_shown = name
+        _core_api.check_open_name(name_shown)
+    else:
+        _refuse_iraf_image(cfitsio_open_name(name))
+    return name
+
+
+class FetchedCopy(str):
+    """The name of a local copy of a remote file, which knows the address it
+    came from. An edit would change the cache and not the remote file, so
+    :func:`edit_path` refuses it."""
+
+    url: str
+
+
+def fetch_whole(path: str) -> str:
+    """*path*, or for a remote file its local copy, downloaded whole."""
+    if not is_remote_read_url(path):
+        return path
+    from .remote_partial import whole_file
+
+    return whole_file(path)
 
 
 def refuse_clobber_prefix(path: str, hint: str = "") -> None:
@@ -344,8 +303,8 @@ def _refuse_write_sections(path: str) -> None:
             )
 
 
-def guard_write_path(path: str) -> str:
-    """``guard_fits_path`` plus a refusal of CFITSIO write-path syntax; return
+def guard_write_path(path: str | os.PathLike[str]) -> str:
+    """Refuse URLs of unknown schemes and CFITSIO's write-path syntax; return
     the name the write creates (:func:`split_clobber_prefix`: ``" x.fits"``
     creates ``x.fits``, as CFITSIO creates it and every read opens it).
 
@@ -355,28 +314,37 @@ def guard_write_path(path: str) -> str:
     atomic writer takes the name literally, so ``c.fits[compress]`` became a
     file of that name rather than a compressed ``c.fits``.
     """
+    path = os.fspath(path)
     refuse_clobber_prefix(path, "; pass overwrite=True instead.")
     _refuse_write_sections(path)
-    guard_fits_path(path)
-    return split_clobber_prefix(os.fspath(path))[1]
+    _guard_url(path)
+    return split_clobber_prefix(path)[1]
 
 
 def edit_path(path: Any) -> Any:
     """The file an edit of the existing *path* changes: CFITSIO opens it as it
     opens a file to read (:func:`cfitsio_open_name`), so ``" x.fits"`` edits
     ``x.fits`` and ``"!x.fits"`` a file of that name (only a create reads the
-    ``!``). ``os.PathLike`` becomes ``str``; other values pass through to the
-    caller's own validation."""
+    ``!``). ``os.PathLike`` becomes ``str``, a remote file is refused, and
+    other values pass through to the caller's own validation."""
     path = coerce_fits_path(path)
+    if isinstance(path, FetchedCopy) or is_remote_read_url(path):
+        from torchfits._sources.base import redact_uri
+
+        raise ValueError(
+            f"{redact_uri(getattr(path, 'url', path))}: only a local file can be "
+            "edited, not a URL; download it first (torchfits.stage) and edit the copy"
+        )
     return cfitsio_open_name(path) if isinstance(path, str) else path
 
 
-def guard_edit_path(path: str) -> str:
+def guard_edit_path(path: str | os.PathLike[str]) -> str:
     """:func:`edit_path` after the checks a write takes, without the refusal
     of a leading ``!`` that only a create needs."""
+    path = os.fspath(path)
     _refuse_write_sections(path)
-    guard_fits_path(path)
-    return cfitsio_open_name(path)
+    _guard_url(path)
+    return str(edit_path(path))
 
 
 def local_read_path(path: str) -> str:

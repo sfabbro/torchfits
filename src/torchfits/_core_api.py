@@ -40,6 +40,7 @@ class _CoreModule(Protocol):
     Metadata: Any  # read-only handle class (one open, many probes)
 
     def core_library_build_id(self) -> str: ...
+    def check_open_name(self, filename: str) -> None: ...
     def thread_count(self) -> int: ...
     def usable_cpus(self) -> int: ...
     def read_header_dict(
@@ -131,14 +132,14 @@ def verify_core_link(core: _CoreModule) -> None:
 
 
 def _guarded(path: str) -> str:
-    """Apply the Python-side path policy the ``_C`` bindings rely on.
-
-    ``_cpp`` guards every path-taking symbol with this, rejecting
-    private/loopback ``http``/``https``/``ftp`` URLs before CFITSIO opens them.
-    ``libtorchfits_core`` enforces the CFITSIO-level rules (``|``, ``sh://``)
-    in C++, but not this one, so the check has to happen here.
-    """
+    """The local file of *path*, checked like every path that is read."""
     return guard_fits_path(path)
+
+
+def check_open_name(path: str) -> None:
+    """Raise ``ValueError`` unless *path* is a file name, alone or followed by
+    an extension and the section of an image."""
+    _core().check_open_name(path)
 
 
 def read_header_dict(path: str, hdu: int) -> list[tuple[str, str, str]]:

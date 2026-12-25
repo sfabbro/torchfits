@@ -248,8 +248,8 @@ struct RawPixelSpan {
 // descriptor of the file `fptr` reads (raw_read_fd) may read them, or nullopt
 // when they must be read through CFITSIO: a write handle (it may hold blocks
 // it has not written yet), a handle whose offsets do not index the file on
-// disk (a .fits.gz is decompressed into memory; a URL), a name in CFITSIO's
-// extended syntax (a filter or section reads a copy), a tile-compressed image,
+// disk (a .fits.gz is decompressed into memory), a name in CFITSIO's extended
+// syntax (a section reads a copy), a tile-compressed image,
 // an image whose PCOUNT puts parameters before its pixels (non-standard).
 TORCHFITS_CORE_API std::optional<RawPixelSpan> raw_pixel_span(fitsfile* fptr,
                                                               const std::string& path,
