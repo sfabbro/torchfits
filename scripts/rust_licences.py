@@ -73,6 +73,9 @@ def notices() -> str:
         text += f"\n{'=' * 78}\n{package['name']} {package['version']} ({name})\n"
         text += f"{package['repository'] or 'https://github.com/astroai/rawlight'}\n"
         text += f"{'-' * 78}\n\n{words}\n"
+    # Much of rawlight follows the source of CFITSIO.
+    words = (RAWLIGHT / "LICENSE-CFITSIO").read_text(encoding="utf-8").strip()
+    text += f"\n{'=' * 78}\nCFITSIO\nhttps://heasarc.gsfc.nasa.gov/fitsio/\n{'-' * 78}\n\n{words}\n"
     return text
 
 
