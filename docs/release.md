@@ -5,15 +5,15 @@ Maintainer runbook for cutting a release.
 **What each release may contain.** A minor release (`X.Y.0`) carries the new
 features, public API and behaviour changes. Patch releases (`X.Y.1` and
 later) carry only bug fixes, each with a regression test, and a newer commit of
-rawlight (`extern/VERSIONS.txt`) that fixes something. No dependency floor is
+bolide (`extern/VERSIONS.txt`) that fixes something. No dependency floor is
 raised unless a fix needs it.
 
 1.4.0 is the last feature release of 1.x: 1.4.x releases are patch releases,
 and new features wait for 2.0 (direct-to-GPU reads). There is no 1.5.
 
-**rawlight.** `extern/VERSIONS.txt` names the commit that a release is built with,
+**bolide.** `extern/VERSIONS.txt` names the commit that a release is built with,
 and the hash of its files. It has to be a published commit of
-`astroai/rawlight`. After it has changed, `pixi run python
+`astroai/bolide`. After it has changed, `pixi run python
 scripts/rust_licences.py` collects the licences of the Rust crates again
 (a test fails if somebody forgot).
 
@@ -220,7 +220,7 @@ The tag push runs `.github/workflows/build_wheels.yml`:
    cibuildwheel tests on every later CPython (on macOS cp315 against torch
    2.15+, because the 2.12–2.14 cp315 macOS wheels are ABI-broken —
    [pytorch#200779](https://github.com/pytorch/pytorch/issues/200779)).
-4. It builds the source archive, which contains rawlight and its crates, and
+4. It builds the source archive, which contains bolide and its crates, and
    builds a wheel from it without a network.
 5. It installs the built wheels of every platform on Python 3.11 (the
    `cp311` wheel) and Python 3.13 (the `cp312-abi3` wheel), with PyTorch
@@ -253,7 +253,7 @@ GitHub appends its generated PR list. Curate the changelog section
 packaging contract before any tag exists: the native extension and
 `torchfits/py.typed` are present, the generated `torchfits/_C.pyi` stub is
 shipped and not truncated, every licence file (the project's, plus those of
-rawlight and its crates, nanobind and robin-map) is under `dist-info/licenses/`, the
+bolide and its crates, nanobind and robin-map) is under `dist-info/licenses/`, the
 metadata version matches
 `pyproject.toml`, and no C++ source or test tree leaked in. It then installs
 that wheel into a clean venv and runs the same release smoke tests

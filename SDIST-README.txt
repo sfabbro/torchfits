@@ -1,7 +1,7 @@
 torchfits source distribution
 =============================
 
-This source archive includes rawlight, which reads and writes the files, and
+This source archive includes bolide, which reads and writes the files, and
 the Rust crates that it needs. The build takes a C++20 compiler, a C compiler,
 Rust 1.88 or later, and the build dependencies listed in pyproject.toml. The
 build needs no PyTorch. The runtime requirements live in project.dependencies.

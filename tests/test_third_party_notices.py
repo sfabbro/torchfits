@@ -1,8 +1,8 @@
 """Third-party code in the wheels, and the notices that must ship with it.
 
 torchfits is MIT. Its wheels also carry other people's code, and each of those
-licences asks for its notice to travel with binaries: rawlight with its crates
-and Rust's standard library in ``librawlight_compat``, and nanobind
+licences asks for its notice to travel with binaries: bolide with its crates
+and Rust's standard library in ``libbolide_compat``, and nanobind
 (BSD-3-Clause) with its robin-map (MIT), compiled statically into ``_C`` and
 ``_core``.
 """
@@ -27,7 +27,7 @@ import validate_release_sdist  # noqa: E402
 # Every licence file the wheels ship, with a line its text must contain.
 NOTICES = {
     "LICENSE": "MIT License",
-    "extern/licenses/RAWLIGHT-LICENSES.txt": "Julian R Seward",
+    "extern/licenses/BOLIDE-LICENSES.txt": "Julian R Seward",
     "extern/licenses/NANOBIND-LICENSE.txt": "Wenzel Jakob",
     "extern/licenses/ROBIN-MAP-LICENSE.txt": "Thibaut Goetghebuer-Planchon",
 }
@@ -53,9 +53,9 @@ def test_every_bundled_component_ships_its_notice() -> None:
     assert sorted(listed) == sorted(NOTICES)
 
 
-def test_the_notices_of_rawlight_are_those_of_its_crates() -> None:
-    if shutil.which("cargo") is None or not rust_licences.RAWLIGHT.is_dir():
-        pytest.skip("needs cargo and the source of rawlight")
+def test_the_notices_of_bolide_are_those_of_its_crates() -> None:
+    if shutil.which("cargo") is None or not rust_licences.BOLIDE.is_dir():
+        pytest.skip("needs cargo and the source of bolide")
     written = rust_licences.NOTICES.read_text(encoding="utf-8")
     assert written == rust_licences.notices(), "run python scripts/rust_licences.py"
 

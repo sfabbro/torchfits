@@ -1,11 +1,11 @@
 #pragma once
 
-// Pixels of images, which rawlight reads (rawlight_core.h).
+// Pixels of images, which bolide reads (bolide_core.h).
 //
 // An Image is an HDU that is open for reading, wherever its bytes are. It says which type and shape a tensor needs, and
 // fills it. Any number of threads may use it at the same time.
 //
-// To open one, rawlight reads the header and, for a compressed image, the table of its tiles. While somebody reads
+// To open one, bolide reads the header and, for a compressed image, the table of its tiles. While somebody reads
 // from it, it also learns where decoding can start inside of the tiles, and then a cutout takes a tenth of the time
 // of the first one. That is why the images that were read last by the names of their files stay open.
 
@@ -15,7 +15,7 @@
 #include <string>
 
 #include <fitsio.h>
-#include <rawlight_core.h>
+#include <bolide_core.h>
 
 #include "core/core_export.h"
 #include "core/fits_core.h"
@@ -26,7 +26,7 @@ namespace detail {
 class TORCHFITS_CORE_API Image {
 public:
     // The image in HDU `hdu` of a file, counted from 0. Its header starts at byte `header`, or -1 if nobody knows. The
-    // descriptor stays with the caller. Null when that fails, and rl_error() says why.
+    // descriptor stays with the caller. Null when that fails, and bl_error() says why.
     //
     // When it `copies`, the image takes its compressed bytes into memory once that pays off. Otherwise it only maps
     // the file, and only when the page cache has it.
@@ -41,21 +41,21 @@ public:
     Image& operator=(const Image&) = delete;
 
     // Its type and shape.
-    const rl_about& about() const { return about_; }
+    const bl_about& about() const { return about_; }
     // Which file it is, and as it was when, or nothing for a file in memory.
     const std::optional<FileVersion>& version() const { return version_; }
     // About how many bytes of memory it takes.
     int64_t memory() const;
 
-    // Fill `out` with `n` boxes, on up to `threads` threads, as rl_read does. Throws std::runtime_error.
+    // Fill `out` with `n` boxes, on up to `threads` threads, as bl_read does. Throws std::runtime_error.
     void read(int32_t type, bool raw, const int64_t* starts, int64_t n, const int64_t* shape, int threads,
               void* out) const;
 
 private:
-    Image(rl_image* image, std::shared_ptr<fitsfile> memory, bool copies);
+    Image(bl_image* image, std::shared_ptr<fitsfile> memory, bool copies);
 
-    rl_image* image_;
-    rl_about about_;
+    bl_image* image_;
+    bl_about about_;
     std::optional<FileVersion> version_;
     // The handle that has the bytes, if they are only in memory.
     std::shared_ptr<fitsfile> memory_;

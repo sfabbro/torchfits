@@ -2,7 +2,7 @@
 # Build and run every standalone C++ self-check in tests/cpp.
 #
 # Why a script rather than copy-pasteable commands in each file: two of these
-# link the torch-free core library and rawlight, from the build tree
+# link the torch-free core library and bolide, from the build tree
 # (build/<wheel-tag>/) that `pixi run dev` writes. The runner finds them there,
 # writes the FITS fixture with torchfits, and needs nothing else.
 #
@@ -44,23 +44,23 @@ trap 'rm -rf "$WORK"' EXIT
 # says which of these folders is its own.
 CORE_BUILD="$("${PY_CMD[@]}" -c 'from torchfits import _core; print(_core.core_library_build_id().partition(" dir=")[2])')"
 CORE_LIB=""
-RAWLIGHT_LIB=""
+BOLIDE_LIB=""
 if [[ "$CORE_BUILD" == "$REPO"/build/* ]]; then
   CORE_LIB="$(find "$CORE_BUILD" -maxdepth 1 \( -name 'libtorchfits_core.dylib' -o -name 'libtorchfits_core.so' \) 2>/dev/null | head -1)"
-  RAWLIGHT_LIB="$(find "$CORE_BUILD/rawlight/release" -maxdepth 1 \( -name 'librawlight_compat.dylib' -o -name 'librawlight_compat.so' \) 2>/dev/null | head -1)"
+  BOLIDE_LIB="$(find "$CORE_BUILD/bolide/release" -maxdepth 1 \( -name 'libbolide_compat.dylib' -o -name 'libbolide_compat.so' \) 2>/dev/null | head -1)"
 fi
 
-if [[ -z "$CORE_LIB" || -z "$RAWLIGHT_LIB" ]]; then
-  echo "error: could not find the built core library and rawlight under build/" >&2
+if [[ -z "$CORE_LIB" || -z "$BOLIDE_LIB" ]]; then
+  echo "error: could not find the built core library and bolide under build/" >&2
   echo "       run 'pixi run dev' first." >&2
   exit 1
 fi
 
 ENV_PREFIX="${CONDA_PREFIX:-$REPO/.pixi/envs/default}"
-INCLUDES=(-I "$CPP_SRC" -I extern/rawlight/compat/include -I extern/rawlight/include)
-LIBRARIES=("$CORE_LIB" "$RAWLIGHT_LIB")
+INCLUDES=(-I "$CPP_SRC" -I extern/bolide/compat/include -I extern/bolide/include)
+LIBRARIES=("$CORE_LIB" "$BOLIDE_LIB")
 RPATHS=()
-for folder in "$(dirname "$CORE_LIB")" "$(dirname "$RAWLIGHT_LIB")" "$ENV_PREFIX/lib"; do
+for folder in "$(dirname "$CORE_LIB")" "$(dirname "$BOLIDE_LIB")" "$ENV_PREFIX/lib"; do
   RPATHS+=(-Wl,-rpath,"$folder")
 done
 

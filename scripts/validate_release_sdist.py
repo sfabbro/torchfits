@@ -22,13 +22,13 @@ REQUIRED = {
     "SDIST-README.txt",
     "extern/VERSIONS.txt",
     "extern/vendor.sh",
-    "extern/licenses/RAWLIGHT-LICENSES.txt",
-    # The source of rawlight and its crates, so that the build needs no network.
-    "extern/rawlight/.cargo/config.toml",
-    "extern/rawlight/.vendored",
-    "extern/rawlight/Cargo.lock",
-    "extern/rawlight/compat/Cargo.toml",
-    "extern/rawlight/vendor/flate2/Cargo.toml",
+    "extern/licenses/BOLIDE-LICENSES.txt",
+    # The source of bolide and its crates, so that the build needs no network.
+    "extern/bolide/.cargo/config.toml",
+    "extern/bolide/.vendored",
+    "extern/bolide/Cargo.lock",
+    "extern/bolide/compat/Cargo.toml",
+    "extern/bolide/vendor/flate2/Cargo.toml",
     "extern/licenses/NANOBIND-LICENSE.txt",
     "extern/licenses/ROBIN-MAP-LICENSE.txt",
     "pyproject.toml",
@@ -41,7 +41,7 @@ FORBIDDEN_ROOTS = {
     ".github",
     ".pixi",
 }
-# Rejected at any depth. `.github` is rejected only at the root: rawlight and
+# Rejected at any depth. `.github` is rejected only at the root: bolide and
 # its crates have their own.
 FORBIDDEN_ANYWHERE = FORBIDDEN_ROOTS - {".github"}
 FORBIDDEN_PARTS = {
@@ -87,15 +87,15 @@ def _link_target(member: tarfile.TarInfo, root: str) -> PurePosixPath | None:
 
 
 def _vendored_problems(archive: tarfile.TarFile, root: str) -> list[str]:
-    """extern/rawlight must be the commit that extern/VERSIONS.txt names."""
+    """extern/bolide must be the commit that extern/VERSIONS.txt names."""
     texts = []
-    for name in ("extern/VERSIONS.txt", "extern/rawlight/.vendored"):
+    for name in ("extern/VERSIONS.txt", "extern/bolide/.vendored"):
         file = archive.extractfile(f"{root}/{name}")
         assert file is not None  # both are among the regular files
         texts.append(file.read(MAX_METADATA_SIZE).decode("utf-8"))
-    pinned = re.search(r"^rawlight_commit=(.+)$", texts[0], re.MULTILINE)
+    pinned = re.search(r"^bolide_commit=(.+)$", texts[0], re.MULTILINE)
     if pinned is None or pinned.group(1).strip() != texts[1].strip():
-        return ["extern/rawlight is not the commit of extern/VERSIONS.txt"]
+        return ["extern/bolide is not the commit of extern/VERSIONS.txt"]
     return []
 
 

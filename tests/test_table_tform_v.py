@@ -3,7 +3,7 @@
 A '1V' column reads as uint32 (test_hostile_table_geometry). The other
 native paths must agree: the filtered scan compares the cells as unsigned,
 the non-mmap read gathers them like any 4-byte column, also beside columns
-of other kinds and when the rows come through rawlight.
+of other kinds and when the rows come through bolide.
 """
 
 from __future__ import annotations

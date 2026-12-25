@@ -19,11 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - table: Accept the equals sign of SQL in where=
 - cli: Cut out of the first image of a file by default
 - data: Cut windows over the edges with FitsCutoutDataset(fill=)
-- **Breaking:** Read and write all files with rawlight, without CFITSIO
+- **Breaking:** Read and write all files with bolide, without CFITSIO
 - **Breaking:** io: Open only files by name, and fetch every URL with torchfits' own sources
 
 ### Changed
-- torchfits does not contain CFITSIO any more: rawlight, written in Rust, reads
+- torchfits does not contain CFITSIO any more: bolide, written in Rust, reads
   and writes all files. [Upgrading to 2.0](migrate-2.0.md) lists the file names
   and URLs that are refused now. Building from source needs Rust and a C compiler,
   and no zlib, bzip2 or libcurl.
@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raised an error before. The reader sees the change at its next read.
 - Images and tables that are compressed with GZIP have other bytes than in 1.4,
   and expand to the same numbers.
-- All images are read by rawlight. Compressed ones with more than three axes can
+- All images are read by bolide. Compressed ones with more than three axes can
   be read as a whole now, and any `ZDITHER0` that is an integer is accepted.
 - Compressed images are read faster. On a machine with AVX-512, those of eight
   surveys are read 3 to 8 times as fast, and 1,000 cutouts from one of them in one
@@ -76,13 +76,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - cli: Name a missing file or a table when cutout looks for the image
 - table: Name the column that cannot be written
 - errors: Say where the image is when a cutout or a dataset gets no image
+- io: Read a list with tables from one version of a file
+- io: Read an image with its header on macOS
+- io: Move more than 2 GiB at once on macOS
 
 ### Performance
 - Read a cutout from an open image without a second look at the file
 
 ### Docs
-- Say that rawlight's lock is held over a fork too
-- io: Say how far rawlight keeps threads apart
+- Say that bolide's lock is held over a fork too
+- io: Say how far bolide keeps threads apart
 - Give the speed of the stamps under heavy load too
 - Say which files stay open, and what threads and forks may do
 - Point to read_cutouts() and to the stamps of a catalog

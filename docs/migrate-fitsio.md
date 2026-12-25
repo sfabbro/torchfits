@@ -7,7 +7,7 @@ then maps CFITSIO and CCfits calls and the command-line tools.
 
 torchfits reads and writes the same files, keywords and compression codecs as
 CFITSIO, and its pixels are equal bit for bit, but it does not contain CFITSIO:
-[rawlight](https://github.com/astroai/rawlight) does the work, and each reader
+[bolide](https://github.com/astroai/bolide) does the work, and each reader
 owns its state. What changes is that data come back as
 `torch.Tensor` and Arrow tables, and that every call opens, reads and closes
 on its own: no handle to manage, safe in DataLoader workers.

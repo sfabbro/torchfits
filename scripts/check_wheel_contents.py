@@ -25,11 +25,11 @@ from archive_safety import zip_safety_problems
 ROOT = Path(__file__).resolve().parent.parent
 
 # Licence text that must travel with the wheel: the project's own, that of
-# rawlight and its crates, and nanobind + robin-map, which are compiled into the
+# bolide and its crates, and nanobind + robin-map, which are compiled into the
 # extension.
 REQUIRED_LICENCE_SUFFIXES = (
     "LICENSE",
-    "RAWLIGHT-LICENSES.txt",
+    "BOLIDE-LICENSES.txt",
     "NANOBIND-LICENSE.txt",
     "ROBIN-MAP-LICENSE.txt",
 )
@@ -56,10 +56,10 @@ STUB_REQUIRED_SYMBOLS = ("class FITSFile", "class TableReader", "def read_full("
 # Linux wheel (see tests/test_check_wheel_contents.py).
 EXTENSION_MODULE_STEMS = ("_C", "_core")
 
-# Stems of the two libraries that the modules load: the core, and rawlight,
+# Stems of the two libraries that the modules load: the core, and bolide,
 # which reads and writes the files. A second copy left over from an earlier
 # build could be the one that is loaded.
-LIBRARY_STEMS = ("librawlight_compat", "libtorchfits_core")
+LIBRARY_STEMS = ("libbolide_compat", "libtorchfits_core")
 
 
 def _fail(problems: list[str]) -> int:

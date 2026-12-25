@@ -4,7 +4,7 @@
 # by scripts/release_lane.py --apply, so the recipe tracks the same supported
 # PyTorch range as the wheels.
 #
-# The build compiles the same commit of rawlight as the wheels do
+# The build compiles the same commit of bolide as the wheels do
 # (extern/vendor.sh fetches the one that extern/VERSIONS.txt names). The
 # extension links no libtorch (tensors cross into PyTorch as DLPack capsules),
 # so PyTorch is a run requirement only. The build uses bare CMake
@@ -70,13 +70,13 @@ about:
   license: MIT
   license_file:
     - LICENSE
-    - extern/licenses/RAWLIGHT-LICENSES.txt
+    - extern/licenses/BOLIDE-LICENSES.txt
     - extern/licenses/NANOBIND-LICENSE.txt
     - extern/licenses/ROBIN-MAP-LICENSE.txt
   summary: FITS I/O for PyTorch with native tensor reads, datasets, and transforms
   description: |
     torchfits provides FITS I/O for PyTorch with native tensor reads,
-    datasets, and transforms, built on rawlight. The native extension does
+    datasets, and transforms, built on bolide. The native extension does
     not link libtorch: decoded buffers reach PyTorch through DLPack, so one
     build serves every supported PyTorch release.
 

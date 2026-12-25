@@ -356,7 +356,8 @@ def _subjects(since: str, *pathspec: str) -> list[str]:
         cwd=ROOT,
         check=True,
     )
-    return log.stdout.splitlines()
+    # bolide was called rawlight until shortly before 2.0.
+    return log.stdout.replace("rawlight", "bolide").splitlines()
 
 
 def collect_bullets(since: str, *, include_all: bool) -> list[tuple[str, str]]:

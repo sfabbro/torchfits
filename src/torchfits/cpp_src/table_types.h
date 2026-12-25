@@ -71,7 +71,7 @@ struct TableFilter {
 };
 
 // Whether rows are read from the file itself. If not, they come through
-// rawlight, like those of a compressed file.
+// bolide, like those of a compressed file.
 inline bool table_buffered_read_enabled() {
     static const bool enabled =
         internal::env_flag_default_true("TORCHFITS_TABLE_BUFFERED");

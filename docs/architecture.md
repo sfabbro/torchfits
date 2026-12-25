@@ -14,7 +14,7 @@ flowchart TB
   core_mod["torchfits._core<br/>headers and file structure"]
   c_mod["torchfits._C<br/>pixels and rows as tensors"]
   core["libtorchfits_core<br/>what is known about files · thread pool"]
-  raw["librawlight_compat<br/>rawlight: FITS files, codecs"]
+  raw["libbolide_compat<br/>bolide: FITS files, codecs"]
   py --> eng
   eng --> core_mod --> core
   eng --> c_mod --> core
@@ -32,14 +32,14 @@ flowchart TB
   the images that stay open, and the thread pool. It is one library because two
   caches would both return correct answers and quietly disagree after a file is
   rewritten.
-- **`librawlight_compat`** is [rawlight](https://github.com/astroai/rawlight),
+- **`libbolide_compat`** is [bolide](https://github.com/astroai/bolide),
   written in Rust. It reads and writes the files: headers, HDUs, tables, tiles
-  and all codecs. It has two C interfaces. `rawlight_core.h` reads images.
+  and all codecs. It has two C interfaces. `bolide_core.h` reads images.
   `fitsio.h` has those functions of CFITSIO that torchfits calls, under the same
   names, with the same results and the same bytes in the files.
 
 torchfits contains no CFITSIO, and needs no zlib, bzip2 or libcurl from the
-system. `extern/VERSIONS.txt` names the commit of rawlight, and wheels, conda
+system. `extern/VERSIONS.txt` names the commit of bolide, and wheels, conda
 packages and builds from source all compile that one, so files read and write the
 same however torchfits was installed. None of the libraries links libtorch
 (see [PyTorch version compatibility](#pytorch-version-compatibility)).
@@ -91,13 +91,13 @@ Every image is read in one way, whatever its codec, type, scaling or size:
 
 ```mermaid
 flowchart LR
-  file["a file, or its bytes in memory,<br/>and the place of the HDU"] --> open["rl_open_file<br/>rl_open_memory"]
-  open --> about["rl_describe<br/>type and shape"]
+  file["a file, or its bytes in memory,<br/>and the place of the HDU"] --> open["bl_open_file<br/>bl_open_memory"]
+  open --> about["bl_describe<br/>type and shape"]
   about --> tensor["a new tensor"]
-  tensor --> read["rl_read<br/>fills it on several threads"]
+  tensor --> read["bl_read<br/>fills it on several threads"]
 ```
 
-`rl_read` takes any box, or many boxes of one size, and writes values (scaled,
+`bl_read` takes any box, or many boxes of one size, and writes values (scaled,
 with NaN for missing pixels) or the numbers that the file stores into memory
 that the caller owns. Whole images, cutouts (`read_subset`, `read_cutouts`,
 `open_subset_reader`) and batches are the same call with other boxes. Only the
@@ -119,7 +119,7 @@ decoded. Pixels equal those of CFITSIO bit for bit.
 ### Writing
 
 `write`, `write_tensor`, HDU edits and `torchfits compress` create the header
-with `fits_create_img`, and store the pixels with `fits_write_pixels`: rawlight
+with `fits_create_img`, and store the pixels with `fits_write_pixels`: bolide
 swaps the bytes of plain images, and quantizes and compresses the tiles of
 compressed ones, on several threads. The tiles are stored in their order, so a
 file has the same bytes for any number of threads.
@@ -135,7 +135,7 @@ complete (see [Atomic writes](api-core-io.md#atomic-writes)).
 
 | Path | Used for |
 |---|---|
-| Pieces of rows | All columns of fixed width. The row window is split into pieces of 128 KiB of whole rows, and each pool thread `pread`s a piece and gathers all requested columns out of it. The pieces of a file that is packed as a whole come through rawlight, as they do with `TORCHFITS_TABLE_BUFFERED=0` |
+| Pieces of rows | All columns of fixed width. The row window is split into pieces of 128 KiB of whole rows, and each pool thread `pread`s a piece and gathers all requested columns out of it. The pieces of a file that is packed as a whole come through bolide, as they do with `TORCHFITS_TABLE_BUFFERED=0` |
 | Mapped rows | The same with `mmap=True`, when the requested columns take at most a quarter of each row: the pieces are parts of a mapping. The result is a copy, never a view |
 | Heap | Variable-length columns |
 
@@ -181,7 +181,7 @@ would leave the table broken.
 ### Tile-compressed tables
 
 `cpp_src/ztable.cpp` compresses and expands tables (`ZTABLE`, as `fpack -table`
-writes them) with the codecs of rawlight.
+writes them) with the codecs of bolide.
 
 - **Reading** turns the compressed table into a *decoded copy*: an uncompressed
   file with the table at the same HDU index, under the header that `funpack`
@@ -225,7 +225,7 @@ Both are used again only if the name still leads to the same version of the file
 and a write in this process closes them.
 
 Each read returns one version of a file as a whole, also when another program
-replaces the file at that moment: an image with its header, a list of images or
+replaces the file at that moment: an image with its header, a list of HDUs or
 many cutouts, by the number or the name of the HDU, and the rows of a table.
 `table.scan`, `table.scan_torch`, `read_torch(where=)` and what is built on them
 keep their table open from the header to the last batch (`_C.OpenTable`), and so go
@@ -281,20 +281,20 @@ time.
 **Changes.** Functions that change a file (`append_rows`, `update_header`,
 `write_subset`, `insert_hdu`, ...) wait for each other when they get the same
 file (`one_change_at_a_time` in `_io_engine/_file_ops.py`): handles that write to
-one file share its state in rawlight, as in CFITSIO. Changes of other files go on
+one file share its state in bolide, as in CFITSIO. Changes of other files go on
 at the same time. Nothing keeps two *processes* apart that change one file.
 
 **Forks.** A child has only the thread that forked, and a lock that another
 thread held at that moment would stay locked in it for ever. So every lock of the
 library is taken before a fork and released on both sides (`pthread_atfork` in
-C++ and in rawlight, `_posix.hold_over_fork` in Python), and a child can read and
+C++ and in bolide, `_posix.hold_over_fork` in Python), and a child can read and
 write whatever the other threads did. It begins without open images and with a pool of its own.
 Only an object that another thread was just using (a `SubsetReader`, an open
 `HDUList`) is of no use in the child: open the file again there.
 
 **One number of threads.** `libtorchfits_core` has a pool of threads
 (`core/parallel.cpp`) for tables, for batches of files, and for whatever else is
-split. For the tiles of one image rawlight starts threads itself, as many as
+split. For the tiles of one image bolide starts threads itself, as many as
 torchfits tells it to. PyTorch's pool is not used, and `torch.set_num_threads`
 has no influence:
 
@@ -395,7 +395,7 @@ Files and URLs are untrusted input.
   `x.fits`. An edit of an existing file (`update_header`, `write_subset`,
   `append_rows`, ...) opens the name as a read does, where `!` has no meaning:
   `"!x.fits"` edits the file `!x.fits`.
-- **Contents.** rawlight is written in Rust, and checks every offset, count and
+- **Contents.** bolide is written in Rust, and checks every offset, count and
   size from a file before it uses it. The C++ of torchfits does the same for
   table rows and heaps. A damaged file raises an exception, and never crashes,
   hangs, or takes memory that its size does not explain.
@@ -454,7 +454,7 @@ Python logging to diagnose scaling.
 
 | Variable | Default | Description |
 |---|---|---|
-| `TORCHFITS_TABLE_BUFFERED` | `1` | `0`: read the rows of tables through rawlight's table functions, in one thread, and not from the file itself |
+| `TORCHFITS_TABLE_BUFFERED` | `1` | `0`: read the rows of tables through bolide's table functions, in one thread, and not from the file itself |
 | `TORCHFITS_SHARED_META_VALIDATE_INTERVAL_MS` | `1000` | SharedReadMeta validation interval |
 | `TORCHFITS_MAX_CACHED_FDS` | `32` | Images that stay open after a read, with a descriptor each. The one that was not used for the longest time is closed first, and earlier if they take more than 128 MiB of memory together. Every process has its own. `0` removes the limit on their number |
 | `TORCHFITS_HDU_OFFSET_CACHE_MAX_BYTES` | `67108864` (64 MiB) | Process-wide budget for the HDU header offsets read-only handles learn (8 bytes per HDU, one table per path); a table that does not fit is not recorded. `0` disables the cache, so reaching HDU *n* always walks the *n*-1 headers before it |

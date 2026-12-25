@@ -5,7 +5,7 @@ The native stack is two libraries now:
 * ``libtorchfits_core`` — the shared per-path metadata cache, the FITS
   inspection rules, and its own thread pool. No libtorch, no nanobind.
 * ``torchfits._C`` — the torch-linked extension. It binds the same
-  ``FitsFile``/``TableReader`` classes. Both call ``librawlight_compat``, which
+  ``FitsFile``/``TableReader`` classes. Both call ``libbolide_compat``, which
   reads and writes the files.
 
 Two things make that split worth anything, and both are easy to lose silently:
@@ -245,7 +245,7 @@ def test_shapes_and_typenames_stay_correct_for_a_bintable(sample) -> None:
 
 
 def _core_build_artifacts(repo_root: Path) -> list[Path] | None:
-    """The built core library and the one of rawlight, or None.
+    """The built core library and the one of bolide, or None.
 
     The FitsReader thread probe links the real libraries rather than recompiling
     the sources, because the defect it guards is about the interaction between
@@ -262,7 +262,7 @@ def _core_build_artifacts(repo_root: Path) -> list[Path] | None:
         library
         for folder, name in (
             (build_dir, "libtorchfits_core"),
-            (build_dir / "rawlight" / "release", "librawlight_compat"),
+            (build_dir / "bolide" / "release", "libbolide_compat"),
         )
         for library in folder.glob(f"{name}.*")
         if library.suffix in {".dylib", ".so"}
@@ -335,9 +335,9 @@ def test_fitsreader_is_safe_to_share_across_threads(tmp_path: Path) -> None:
             "-I",
             str(repo_root / "src" / "torchfits" / "cpp_src"),
             "-I",
-            str(repo_root / "extern" / "rawlight" / "compat" / "include"),
+            str(repo_root / "extern" / "bolide" / "compat" / "include"),
             "-I",
-            str(repo_root / "extern" / "rawlight" / "include"),
+            str(repo_root / "extern" / "bolide" / "include"),
             str(source),
             *map(str, artifacts),
             "-lpthread",

@@ -40,7 +40,7 @@ mkdir -p "$OUT_DIR"
 # Absolute, so an absolute OUT_DIR is not glued onto $ROOT below.
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
-# The build cells copy the tree without .git, where CMake never fetches rawlight.
+# The build cells copy the tree without .git, where CMake never fetches bolide.
 bash extern/vendor.sh
 
 PIXI_PY="$(pixi run python -c 'import sys; print(sys.executable)')"
@@ -57,7 +57,7 @@ build_cell_steps() {
   local copy="$WORK/py$py"
   mkdir -p "$copy"
   echo "== py$py: copying tree =="
-  # -h: extern/rawlight can be a link.
+  # -h: extern/bolide can be a link.
   tar -C "$ROOT" -chf - \
     --exclude=.git --exclude=.pixi --exclude=dist-local --exclude=dist \
     --exclude=build --exclude=target --exclude='*.egg-info' --exclude=__pycache__ \

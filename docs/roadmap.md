@@ -5,7 +5,7 @@ torchfits reads and writes FITS as tensors and tables. The
 
 ## 2.0
 
-2.0 is torchfits on top of [rawlight](https://github.com/astroai/rawlight), a library
+2.0 is torchfits on top of [bolide](https://github.com/astroai/bolide), a library
 in Rust that reads and writes the files, and without CFITSIO. The read and write calls
 of 1.x stay as they are; [Upgrading to 2.0](migrate-2.0.md) lists what does not.
 
@@ -16,7 +16,7 @@ model works on the one before.
 ## Later: decoding on the GPU
 
 The plan is to send the compressed tiles of an image to the GPU and to decode them
-there. rawlight has kernels for this. They have been tested on a CPU only and never run
+there. bolide has kernels for this. They have been tested on a CPU only and never run
 on a GPU, and torchfits does not use them.
 
 ## 1.4.x

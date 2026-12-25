@@ -34,8 +34,8 @@ zensical.pages.toml
 *.log
 
 # From extern/vendor.sh
-extern/rawlight
-extern/.rawlight.*/
+extern/bolide
+extern/.bolide.*/
 
 # Test and example data
 *.fits

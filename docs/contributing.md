@@ -64,7 +64,7 @@ below, stop and add a `[dependencies]` entry in `pixi.toml` (or a feature's
 ```
 src/torchfits/          Python package
 src/torchfits/cpp_src/  C++ native extension (nanobind)
-extern/rawlight/        Source of rawlight, in Rust (via extern/vendor.sh)
+extern/bolide/          Source of bolide, in Rust (via extern/vendor.sh)
 tests/                  Unit and integration tests
 docs/                   Documentation (zensical)
 overrides/              Docs theme templates (zensical custom_dir)
@@ -85,18 +85,18 @@ release's final rc. The docs build excludes that directory.
 ## Native extension
 
 The C++ extension is built by [scikit-build-core](https://scikit-build-core.readthedocs.io/) with [nanobind](https://nanobind.readthedocs.io/) bindings.
-It calls [rawlight](https://github.com/astroai/rawlight), which reads and writes the
+It calls [bolide](https://github.com/astroai/bolide), which reads and writes the
 FITS files. CMake builds that with cargo.
 
 In a git checkout, CMake runs `extern/vendor.sh`, which fetches the commit of
-rawlight in `extern/VERSIONS.txt` into `extern/rawlight/`. To work on both at once,
-build your own copy of rawlight instead:
+bolide in `extern/VERSIONS.txt` into `extern/bolide/`. To work on both at once,
+build your own copy of bolide instead:
 
 ```bash
-bash extern/vendor.sh --from ../rawlight   # makes extern/rawlight a link to it
+bash extern/vendor.sh --from ../bolide     # makes extern/bolide a link to it
 ```
 
-Delete the link to go back. To move torchfits to another commit of rawlight, change
+Delete the link to go back. To move torchfits to another commit of bolide, change
 the two hashes in `extern/VERSIONS.txt`, as its comment says, and run
 `pixi run python scripts/rust_licences.py`, which collects the licences of the crates.
 

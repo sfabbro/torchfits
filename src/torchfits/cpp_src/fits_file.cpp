@@ -167,7 +167,7 @@ std::shared_ptr<const detail::Image> FITSFile::image(int hdu_num, bool copies) {
     if (status != 0) throw std::runtime_error("Could not read image parameters");
     auto image = detail::Image::open(fptr_owner_, copies);
     if (!image) {
-        const std::string reason = rl_error();
+        const std::string reason = bl_error();
         refuse_cut_image(fptr_, filename_);
         throw std::runtime_error("Error reading image data: " + reason);
     }

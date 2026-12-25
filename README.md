@@ -10,7 +10,7 @@
 
 Read and write FITS files as PyTorch tensors and Arrow tables. Cutouts,
 `where=` filters, and a shell CLI are included. The files are read and written by
-[rawlight](https://github.com/astroai/rawlight), a library in Rust, which is in the
+[bolide](https://github.com/astroai/bolide), a library in Rust, which is in the
 wheel. torchfits needs no CFITSIO.
 Arrow columns are zero-copy views over the decoded buffers, and header or
 Arrow reads do not import PyTorch.

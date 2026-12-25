@@ -2,7 +2,7 @@
 
 Threads read pieces of rows from the file and gather the columns out of them.
 The values must not depend on that: each read here is compared with the same
-read in one thread through rawlight's table functions
+read in one thread through bolide's table functions
 (``TORCHFITS_TABLE_BUFFERED=0`` in a subprocess), across TSCAL/TZERO, TNULL,
 unsigned, signed-byte, logical, string and vector columns, and across the ends
 of pieces.
@@ -130,8 +130,8 @@ sys.stdout.buffer.write(pickle.dumps(out))
 """
 
 
-def _through_rawlight(path: str) -> list[dict[str, np.ndarray]]:
-    """The same reads through rawlight's table functions."""
+def _through_bolide(path: str) -> list[dict[str, np.ndarray]]:
+    """The same reads through bolide's table functions."""
     env = dict(os.environ, TORCHFITS_TABLE_BUFFERED="0", KMP_DUPLICATE_LIB_OK="TRUE")
     proc = subprocess.run(
         [sys.executable, "-c", _REFERENCE_SCRIPT, path, pickle.dumps(READS).hex()],
@@ -160,11 +160,11 @@ def table_path(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def reference(table_path):
-    return _through_rawlight(table_path)
+    return _through_bolide(table_path)
 
 
 @pytest.mark.parametrize("case", range(len(READS)))
-def test_buffered_projection_matches_rawlight(table_path, reference, case):
+def test_buffered_projection_matches_bolide(table_path, reference, case):
     cols, start, n = READS[case]
     got = cpp.read_fits_table_rows(table_path, 1, cols, start, n, False)
     _assert_same(got, reference[case])

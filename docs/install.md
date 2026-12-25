@@ -87,8 +87,8 @@ platform without a published wheel. The build itself needs no PyTorch.
 - Python 3.11+
 - C and C++20 compilers (GCC 10+, Clang 14+)
 - [Rust](https://www.rust-lang.org/tools/install) 1.88+, for
-  [rawlight](https://github.com/astroai/rawlight), which reads and writes the files
-- Git, which fetches the source of rawlight
+  [bolide](https://github.com/astroai/bolide), which reads and writes the files
+- Git, which fetches the source of bolide
 - [CMake](https://cmake.org/) 3.21+ and [Ninja](https://ninja-build.org/)
 - At runtime: [PyTorch](https://pytorch.org/) ≥ 2.12, [NumPy](https://numpy.org/) ≥ 2.4.6, and [PyArrow](https://arrow.apache.org/docs/python/) ≥ 26
 
@@ -128,7 +128,7 @@ pip install torch numpy pyarrow scikit-build-core nanobind
 pip install --no-deps --no-build-isolation -e .
 ```
 
-The build fetches the commit of rawlight that `extern/VERSIONS.txt` names, and the
+The build fetches the commit of bolide that `extern/VERSIONS.txt` names, and the
 crates that it needs. A source archive of a release contains all of that and
 builds without a network.
 
@@ -177,7 +177,7 @@ ship in the wheel's `dist-info/licenses/` folder:
 
 | Component | Where it ends up | Licence |
 |---|---|---|
-| [rawlight](https://github.com/astroai/rawlight), the crates it uses and Rust's standard library | compiled into `librawlight_compat` | MIT, Zlib, and the bzip2 licence (BSD-style) |
+| [bolide](https://github.com/astroai/bolide), the crates it uses and Rust's standard library | compiled into `libbolide_compat` | MIT, Zlib, and the bzip2 licence (BSD-style) |
 | [nanobind](https://github.com/wjakob/nanobind) and its robin-map | compiled into `_C` and `_core` | BSD-3-Clause; MIT |
 
 PyTorch, NumPy and PyArrow are installed as separate packages under their own
@@ -209,7 +209,7 @@ wheels work with every PyTorch from 2.12 on.
 
 **`extern/vendor.sh` fails**
 
-The build runs it to fetch rawlight with `git` and `cargo`. Make sure that both are
+The build runs it to fetch bolide with `git` and `cargo`. Make sure that both are
 installed and that GitHub and crates.io can be reached (behind a proxy, set
 `HTTPS_PROXY`). It also stops when the files are not the ones that
 `extern/VERSIONS.txt` names.

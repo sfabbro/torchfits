@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write extern/licenses/RAWLIGHT-LICENSES.txt: the licences of all Rust code in the wheels.
+"""Write extern/licenses/BOLIDE-LICENSES.txt: the licences of all Rust code in the wheels.
 
 Run this after the commit in extern/VERSIONS.txt has changed. ``--check`` only
 says whether the file is right. It needs cargo, and the crates that
@@ -14,8 +14,8 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RAWLIGHT = ROOT / "extern" / "rawlight"
-NOTICES = ROOT / "extern" / "licenses" / "RAWLIGHT-LICENSES.txt"
+BOLIDE = ROOT / "extern" / "bolide"
+NOTICES = ROOT / "extern" / "licenses" / "BOLIDE-LICENSES.txt"
 
 # The licences that torchfits can ship, and the files that hold their texts.
 FILES = {
@@ -25,7 +25,7 @@ FILES = {
 }
 
 ABOUT = """\
-The library librawlight_compat is written in Rust. These are the packages that
+The library libbolide_compat is written in Rust. These are the packages that
 are compiled into it, and their licences. Rust's standard library is a part of
 it too, under the same licence as libc below (MIT), from the same authors.
 """
@@ -33,14 +33,14 @@ it too, under the same licence as libc below (MIT), from the same authors.
 
 def cargo(*args: str) -> str:
     command = ["cargo", *args, "--locked", "--offline"]
-    done = subprocess.run(command, cwd=RAWLIGHT, check=True, stdout=subprocess.PIPE)
+    done = subprocess.run(command, cwd=BOLIDE, check=True, stdout=subprocess.PIPE)
     return done.stdout.decode()
 
 
 def linked_packages() -> list[dict]:
-    """rawlight and everything that it needs at run time, on any platform."""
+    """bolide and everything that it needs at run time, on any platform."""
     tree = cargo(
-        *("tree", "--package=rawlight-compat", "--edges=normal", "--target=all"),
+        *("tree", "--package=bolide-compat", "--edges=normal", "--target=all"),
         *("--prefix=none", "--format={p}"),
     )
     linked = {tuple(line.split()[:2]) for line in tree.splitlines()}
@@ -55,7 +55,7 @@ def licence(package: dict) -> tuple[str, str]:
     """The name and the text of a licence that torchfits can ship."""
     folder = Path(package["manifest_path"]).parent
     if package["source"] is None:
-        folder = RAWLIGHT  # both packages of rawlight have the same one
+        folder = BOLIDE  # both packages of bolide have the same one
     for name in (package["license"] or "").split(" OR "):
         for file in FILES.get(name, ()):
             if (folder / file).is_file():
@@ -71,10 +71,10 @@ def notices() -> str:
     for package in linked_packages():
         name, words = licence(package)
         text += f"\n{'=' * 78}\n{package['name']} {package['version']} ({name})\n"
-        text += f"{package['repository'] or 'https://github.com/astroai/rawlight'}\n"
+        text += f"{package['repository'] or 'https://github.com/astroai/bolide'}\n"
         text += f"{'-' * 78}\n\n{words}\n"
-    # Much of rawlight follows the source of CFITSIO.
-    words = (RAWLIGHT / "LICENSE-CFITSIO").read_text(encoding="utf-8").strip()
+    # Much of bolide follows the source of CFITSIO.
+    words = (BOLIDE / "LICENSE-CFITSIO").read_text(encoding="utf-8").strip()
     text += f"\n{'=' * 78}\nCFITSIO\nhttps://heasarc.gsfc.nasa.gov/fitsio/\n{'-' * 78}\n\n{words}\n"
     return text
 

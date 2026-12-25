@@ -14,12 +14,12 @@ and exits 0 having verified nothing at all (measured — see the audit ledger).
 ## Run them
 
 ```bash
-pixi run dev            # once: builds the core library and rawlight under build/
+pixi run dev            # once: builds the core library and bolide under build/
 tests/cpp/run_all.sh
 ```
 
 The runner needs nothing but a C++ compiler and a `pixi run dev` build: it
-locates the core library and rawlight under `build/`, writes the FITS fixture
+locates the core library and bolide under `build/`, writes the FITS fixture
 the two file-based checks need with torchfits itself, builds all of them, runs
 each **under a timeout**, and exits non-zero if any fails. It prints `PASS` /
 `FAIL` / `BUILD FAILED` per check, and `TIMEOUT` / `FAIL (exit 124)` for a

@@ -55,7 +55,7 @@ LONGLONG TableReader::data_offset() const {
 }
 
 // Rows as they are in the file. Those of a compressed file come through
-// rawlight.
+// bolide.
 void TableReader::read_rows(long start_row, long num_rows, uint8_t* out) {
     const LONGLONG size = internal::checked_nonnegative_multiply<LONGLONG>(
         num_rows, row_width_bytes_, "Invalid table geometry for the size of rows");

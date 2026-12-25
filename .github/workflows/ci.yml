@@ -70,7 +70,7 @@ jobs:
             python-version: "3.13"
             torch: min
           # Linux aarch64 is a published wheel platform; without this cell
-          # its native code (the NEON byte-swap branch on Linux, rawlight's
+          # its native code (the NEON byte-swap branch on Linux, bolide's
           # NEON kernels) was first exercised by build_wheels.yml at tag time.
           - os: ubuntu-24.04-arm
             python-version: "3.13"
@@ -135,7 +135,7 @@ jobs:
 
   # Line coverage: Python (pytest-cov) and native (the extension and the
   # torch-free core, built with -DTORCHFITS_COVERAGE=ON, summarised by gcovr;
-  # rawlight has tests of its own), published as the job
+  # bolide has tests of its own), published as the job
   # summary and as an artifact. Informational: it reports, it does not gate.
   coverage:
     name: Coverage (Python and native)

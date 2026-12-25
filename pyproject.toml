@@ -13,11 +13,11 @@ authors = [{ name = "Seb Fabbro", email = "sebfabbro@gmail.com" }]
 readme = "README.md"
 license = "MIT"
 keywords = ["fits", "astronomy", "pytorch", "tensor", "rust"]
-# Everything that is compiled into the wheels: rawlight and its crates (scripts/rust_licences.py collects their
+# Everything that is compiled into the wheels: bolide and its crates (scripts/rust_licences.py collects their
 # licences), and nanobind with its robin-map.
 license-files = [
     "LICENSE",
-    "extern/licenses/RAWLIGHT-LICENSES.txt",
+    "extern/licenses/BOLIDE-LICENSES.txt",
     "extern/licenses/NANOBIND-LICENSE.txt",
     "extern/licenses/ROBIN-MAP-LICENSE.txt",
 ]
@@ -116,10 +116,10 @@ wheel.py-api = "cp312"
 build-dir = "build/{wheel_tag}"
 
 # GitHub Release may attach an sdist; PyPI does not (pip must not compile). It
-# holds the source of rawlight and of its crates, as extern/vendor.sh leaves it.
+# holds the source of bolide and of its crates, as extern/vendor.sh leaves it.
 [tool.scikit-build.sdist]
 exclude = [".cursor/**", ".pixi/**", ".github/**", "paper/**"]
-force-include = { "extern/rawlight" = "extern/rawlight" }
+force-include = { "extern/bolide" = "extern/bolide" }
 
 # Published wheels: Linux glibc x86_64 + aarch64, macOS arm64. CPython 3.12+
 # shares one cp312-abi3 wheel per platform (cibuildwheel builds it once and
@@ -154,7 +154,7 @@ archs = ["arm64"]
 skip = "cp31?t-*"
 before-all = "bash scripts/install_rust.sh $HOME/rust && bash extern/vendor.sh"
 environment = { PATH = "$HOME/rust/bin:$PATH", _PYTHON_HOST_PLATFORM = "macosx-14.0-arm64", MACOSX_DEPLOYMENT_TARGET = "14.0", CMAKE_OSX_DEPLOYMENT_TARGET = "14.0", PIP_EXTRA_INDEX_URL = "https://download.pytorch.org/whl/cpu" }
-# Nothing to delocate: libtorchfits_core and librawlight_compat ship beside the
+# Nothing to delocate: libtorchfits_core and libbolide_compat ship beside the
 # extension (@loader_path), and everything else is a macOS system library.
 repair-wheel-command = ""
 

@@ -1,4 +1,4 @@
-"""extern/vendor.sh: extern/rawlight is the pinned commit, a link of the developer, or left as it was."""
+"""extern/vendor.sh: extern/bolide is the pinned commit, a link of the developer, or left as it was."""
 
 from __future__ import annotations
 
@@ -29,12 +29,12 @@ class Project:
     """A torchfits with nothing but `extern`, and a repository with a small crate."""
 
     def __init__(self, root: Path) -> None:
-        self.extern, self.repo = root / "torchfits" / "extern", root / "rawlight"
-        self.target = self.extern / "rawlight"
+        self.extern, self.repo = root / "torchfits" / "extern", root / "bolide"
+        self.target = self.extern / "bolide"
         self.extern.mkdir(parents=True)
         shutil.copy(ROOT / "extern" / "vendor.sh", self.extern)
         (self.repo / "compat").mkdir(parents=True)
-        for name, folder in (("rawlight", self.repo), ("compat", self.repo / "compat")):
+        for name, folder in (("bolide", self.repo), ("compat", self.repo / "compat")):
             (folder / "src").mkdir()
             (folder / "src" / "lib.rs").touch()
             (folder / "Cargo.toml").write_text(f'[package]\nname = "{name}"\n')
@@ -55,7 +55,7 @@ class Project:
             "git", "rev-parse", "HEAD", "HEAD^{tree}", cwd=self.repo
         ).split()
         (self.extern / "VERSIONS.txt").write_text(
-            f"# a comment\nrawlight_repo={self.repo}\nrawlight_commit={commit}\nrawlight_tree={tree or right}\n"
+            f"# a comment\nbolide_repo={self.repo}\nbolide_commit={commit}\nbolide_tree={tree or right}\n"
         )
 
     def vendor(self, *arguments: object) -> subprocess.CompletedProcess[str]:
@@ -90,7 +90,7 @@ def test_the_pinned_commit_is_fetched_once(project: Project) -> None:
     shutil.rmtree(project.repo)
     done = project.vendor()
     assert (done.returncode, done.stdout) == (0, "")
-    assert [path.name for path in project.extern.glob(".rawlight*")] == []
+    assert [path.name for path in project.extern.glob(".bolide*")] == []
 
 
 def test_another_tree_is_refused_and_replaces_nothing(project: Project) -> None:
@@ -124,4 +124,4 @@ def test_a_folder_from_elsewhere_is_not_replaced(project: Project) -> None:
 def test_the_repository_names_a_commit_and_a_tree() -> None:
     text = (ROOT / "extern" / "VERSIONS.txt").read_text()
     for name in ("commit", "tree"):
-        assert re.search(rf"^rawlight_{name}=[0-9a-f]{{40}}$", text, re.MULTILINE)
+        assert re.search(rf"^bolide_{name}=[0-9a-f]{{40}}$", text, re.MULTILINE)

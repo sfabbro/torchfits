@@ -178,46 +178,46 @@ message(STATUS "torchfits: core build id = ${TORCHFITS_CORE_BUILD_ID}")
 find_package(Threads REQUIRED)
 
 # ---------------------------------------------------------------------------
-# rawlight reads and writes the files. It is written in Rust, and has the
+# bolide reads and writes the files. It is written in Rust, and has the
 # functions of CFITSIO that the sources here call (compat/README.md in it).
 # cargo builds it into one shared library, which exports these functions and
 # nothing else, and which all native targets link.
 # ---------------------------------------------------------------------------
 get_filename_component(TORCHFITS_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
-set(RAWLIGHT_SOURCE_DIR "${TORCHFITS_REPO_ROOT}/extern/rawlight")
-# An sdist has the source of rawlight, and never needs the network.
+set(BOLIDE_SOURCE_DIR "${TORCHFITS_REPO_ROOT}/extern/bolide")
+# An sdist has the source of bolide, and never needs the network.
 if(EXISTS "${TORCHFITS_REPO_ROOT}/.git")
     execute_process(COMMAND bash "${TORCHFITS_REPO_ROOT}/extern/vendor.sh" COMMAND_ERROR_IS_FATAL ANY)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TORCHFITS_REPO_ROOT}/extern/VERSIONS.txt")
 endif()
-if(NOT EXISTS "${RAWLIGHT_SOURCE_DIR}/compat/Cargo.toml")
+if(NOT EXISTS "${BOLIDE_SOURCE_DIR}/compat/Cargo.toml")
     message(FATAL_ERROR
-        "There is no source of rawlight in ${RAWLIGHT_SOURCE_DIR}. Use a git checkout or a release sdist of torchfits")
+        "There is no source of bolide in ${BOLIDE_SOURCE_DIR}. Use a git checkout or a release sdist of torchfits")
 endif()
 find_program(CARGO_EXECUTABLE cargo PATHS "$ENV{HOME}/.cargo/bin" REQUIRED)
-set(_rawlight_dir "${CMAKE_BINARY_DIR}/rawlight")
+set(_bolide_dir "${CMAKE_BINARY_DIR}/bolide")
 # The compilers of conda set this variable. cargo then puts the results into a folder with the name of the target.
 if(DEFINED ENV{CARGO_BUILD_TARGET})
-    string(APPEND _rawlight_dir "/$ENV{CARGO_BUILD_TARGET}")
+    string(APPEND _bolide_dir "/$ENV{CARGO_BUILD_TARGET}")
 endif()
-set(_rawlight_library
-    "${_rawlight_dir}/release/${CMAKE_SHARED_LIBRARY_PREFIX}rawlight_compat${CMAKE_SHARED_LIBRARY_SUFFIX}")
+set(_bolide_library
+    "${_bolide_dir}/release/${CMAKE_SHARED_LIBRARY_PREFIX}bolide_compat${CMAKE_SHARED_LIBRARY_SUFFIX}")
 # This runs at every build, because only cargo knows whether something changed. The folder in which it runs tells cargo
 # where the crates are.
-add_custom_target(rawlight_build
-    COMMAND "${CARGO_EXECUTABLE}" build --release --locked --package rawlight-compat --lib
-            --target-dir "${CMAKE_BINARY_DIR}/rawlight"
-    WORKING_DIRECTORY "${RAWLIGHT_SOURCE_DIR}"
-    BYPRODUCTS "${_rawlight_library}"
+add_custom_target(bolide_build
+    COMMAND "${CARGO_EXECUTABLE}" build --release --locked --package bolide-compat --lib
+            --target-dir "${CMAKE_BINARY_DIR}/bolide"
+    WORKING_DIRECTORY "${BOLIDE_SOURCE_DIR}"
+    BYPRODUCTS "${_bolide_library}"
     USES_TERMINAL
     VERBATIM
 )
-add_library(rawlight SHARED IMPORTED)
-set_target_properties(rawlight PROPERTIES
-    IMPORTED_LOCATION "${_rawlight_library}"
-    INTERFACE_INCLUDE_DIRECTORIES "${RAWLIGHT_SOURCE_DIR}/compat/include;${RAWLIGHT_SOURCE_DIR}/include"
+add_library(bolide SHARED IMPORTED)
+set_target_properties(bolide PROPERTIES
+    IMPORTED_LOCATION "${_bolide_library}"
+    INTERFACE_INCLUDE_DIRECTORIES "${BOLIDE_SOURCE_DIR}/compat/include;${BOLIDE_SOURCE_DIR}/include"
 )
-add_dependencies(rawlight rawlight_build)
+add_dependencies(bolide bolide_build)
 
 # Source files
 set(SOURCES
@@ -282,7 +282,7 @@ add_library(torchfits_core SHARED
 )
 
 target_include_directories(torchfits_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(torchfits_core PUBLIC rawlight PRIVATE Threads::Threads)
+target_link_libraries(torchfits_core PUBLIC bolide PRIVATE Threads::Threads)
 target_compile_definitions(torchfits_core PRIVATE
     TORCHFITS_CORE_BUILDING=1
     TORCHFITS_CORE_BUILD_ID="${TORCHFITS_CORE_BUILD_ID}"
@@ -366,7 +366,7 @@ target_compile_definitions(_C PRIVATE TORCHFITS_CORE_BUILD_ID="${TORCHFITS_CORE_
 if(SKBUILD)
     # scikit-build-core (wheels): install to the package directory
     install(TARGETS _C _core torchfits_core DESTINATION torchfits)
-    install(PROGRAMS "${_rawlight_library}" DESTINATION torchfits)
+    install(PROGRAMS "${_bolide_library}" DESTINATION torchfits)
 else()
     # Bare-cmake installs (conda packages via pixi-build-cmake / rattler-build)
     # skip scikit-build-core, so mirror its wheel layout: the compiled
@@ -387,7 +387,7 @@ else()
         )
         if(_TORCHFITS_PURELIB)
             install(TARGETS _C _core torchfits_core DESTINATION "${_TORCHFITS_PURELIB}/torchfits")
-            install(PROGRAMS "${_rawlight_library}" DESTINATION "${_TORCHFITS_PURELIB}/torchfits")
+            install(PROGRAMS "${_bolide_library}" DESTINATION "${_TORCHFITS_PURELIB}/torchfits")
             get_filename_component(_TORCHFITS_PKG_DIR
                 "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
             install(

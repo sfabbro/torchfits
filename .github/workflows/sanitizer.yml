@@ -2,7 +2,7 @@ name: Sanitizers
 
 # ASan+UBSan over torchfits' own C++ on every PR: the standalone C++
 # self-checks (tests/cpp), the native-heavy pytest modules and the PR seeds of
-# the fuzz lane. rawlight is Rust and is not instrumented, but memory that it
+# the fuzz lane. bolide is Rust and is not instrumented, but memory that it
 # gets from the C++ and that is too small still shows up here.
 
 # Never at a push to main (seb, 2026-12-24): tests run on CANFAR or narval first,

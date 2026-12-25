@@ -3,7 +3,7 @@
 The native reader reads an ASCII table's row span at once and converts each
 field with CFITSIO's own converters (64-bit integer fields are parsed exactly,
 where CFITSIO rounds them past 2**53). The rows come from one ``pread`` on a
-local file, and through rawlight (``fits_read_tblbytes``) with
+local file, and through bolide (``fits_read_tblbytes``) with
 ``TORCHFITS_TABLE_BUFFERED=0`` or for a gzipped file. Both must give the same
 values, dtypes and errors for every TFORM an ASCII table may carry.
 """

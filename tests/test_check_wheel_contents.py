@@ -30,19 +30,19 @@ LAYOUTS = {
         "_C.cpython-313-x86_64-linux-gnu.so",
         "_core.cpython-313-x86_64-linux-gnu.so",
         "libtorchfits_core.so",
-        "librawlight_compat.so",
+        "libbolide_compat.so",
     ),
     "manylinux_2_28_aarch64": (
         "_C.cpython-313-aarch64-linux-gnu.so",
         "_core.cpython-313-aarch64-linux-gnu.so",
         "libtorchfits_core.so",
-        "librawlight_compat.so",
+        "libbolide_compat.so",
     ),
     "macosx_14_0_arm64": (
         "_C.cpython-313-darwin.so",
         "_core.cpython-313-darwin.so",
         "libtorchfits_core.dylib",
-        "librawlight_compat.dylib",
+        "libbolide_compat.dylib",
     ),
 }
 
@@ -93,7 +93,7 @@ def _make_wheel(tmp_path: Path, tag: str, native: tuple[str, ...]) -> Path:
         **{
             f"{dist_info}/licenses/extern/licenses/{name}": f"{name}\n"
             for name in (
-                "RAWLIGHT-LICENSES.txt",
+                "BOLIDE-LICENSES.txt",
                 "NANOBIND-LICENSE.txt",
                 "ROBIN-MAP-LICENSE.txt",
             )

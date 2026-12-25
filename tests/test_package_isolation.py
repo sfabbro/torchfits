@@ -144,7 +144,7 @@ def test_torch_support_range_is_consistent() -> None:
     assert (REPO_ROOT / "scripts" / "cibw_test.sh").is_file()
     assert (REPO_ROOT / "scripts" / "cibuildwheel.sh").is_file()
     assert pyproject["tool"]["scikit-build"]["sdist"]["force-include"] == {
-        "extern/rawlight": "extern/rawlight"
+        "extern/bolide": "extern/bolide"
     }
     assert "bash extern/vendor.sh" in wheel_workflow
 
@@ -221,7 +221,7 @@ def _native_artifacts() -> list[Path]:
 
     paths = {Path(native.__file__), Path(core.__file__)}
     lib_dir = Path(native.__file__).parent
-    for library in ("libtorchfits_core.*", "librawlight_compat.*"):
+    for library in ("libtorchfits_core.*", "libbolide_compat.*"):
         paths.update(lib_dir.glob(library))
     return sorted(paths)
 

@@ -35,7 +35,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <fitsio.h>
-#include <rawlight_core.h>
+#include <bolide_core.h>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -207,24 +207,24 @@ bool rice_ok(char letter) { return letter == 'B' || letter == 'I' || letter == '
 
 // Unpack a gzip (or zlib) stream into exactly `want` bytes.
 void gunzip(const uint8_t* src, int64_t n, uint8_t* dst, int64_t want, const std::string& what) {
-    if (rl_gunzip(src, n, dst, want) != RL_OK) corrupt(what + ": " + rl_error());
+    if (bl_gunzip(src, n, dst, want) != BL_OK) corrupt(what + ": " + bl_error());
 }
 
 // Decode `want` bytes of big-endian numbers of `elem_bytes` (1, 2, 4).
 void rice_decode(const uint8_t* src, int64_t n, uint8_t* dst, int64_t want, int64_t elem_bytes,
                  const std::string& what) {
-    if (rl_rice_decode(src, n, static_cast<int32_t>(elem_bytes), dst, want) != RL_OK) corrupt(what + ": " + rl_error());
+    if (bl_rice_decode(src, n, static_cast<int32_t>(elem_bytes), dst, want) != BL_OK) corrupt(what + ": " + bl_error());
 }
 
 // Compress `n` bytes with RICE_1 as big-endian numbers of `rice_bytes`, or with gzip when that is 0.
 std::vector<uint8_t> compress(const uint8_t* src, size_t n, int64_t rice_bytes) {
-    std::vector<uint8_t> out(RL_PACKED_ROOM(n));
+    std::vector<uint8_t> out(BL_PACKED_ROOM(n));
     const auto len = static_cast<int64_t>(n), room = static_cast<int64_t>(out.size());
     int64_t used = 0;
     const int32_t code =
-        rice_bytes == 0 ? rl_gzip(src, len, out.data(), room, &used)
-                        : rl_rice_encode(src, len, static_cast<int32_t>(rice_bytes), out.data(), room, &used);
-    if (code != RL_OK) throw std::runtime_error(std::string("cannot compress a table: ") + rl_error());
+        rice_bytes == 0 ? bl_gzip(src, len, out.data(), room, &used)
+                        : bl_rice_encode(src, len, static_cast<int32_t>(rice_bytes), out.data(), room, &used);
+    if (code != BL_OK) throw std::runtime_error(std::string("cannot compress a table: ") + bl_error());
     out.resize(static_cast<size_t>(used));
     return out;
 }

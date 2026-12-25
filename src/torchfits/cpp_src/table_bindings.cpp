@@ -61,7 +61,7 @@ using ReaderPtr = std::unique_ptr<torchfits::TableReader>;
 // with many columns takes longer than to read a few rows. A write lets those of its file go.
 //
 // Readers are opened and closed without the lock. The child of a process that forks can go on with them, because
-// nobody was reading from them, and rawlight does not use the position of a descriptor.
+// nobody was reading from them, and bolide does not use the position of a descriptor.
 class IdleReaders {
 public:
     IdleReaders();

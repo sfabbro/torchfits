@@ -1,7 +1,7 @@
 # Upgrading to 2.0
 
 torchfits 2.0 does not contain CFITSIO any more:
-[rawlight](https://github.com/astroai/rawlight), written in Rust, reads and
+[bolide](https://github.com/astroai/bolide), written in Rust, reads and
 writes the files. Pixels, tables and headers are the same as before.
 
 The public calls, their arguments and the environment variables are those of 1.4.1,

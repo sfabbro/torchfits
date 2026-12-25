@@ -3,7 +3,7 @@
 // nanobind ndarray helpers shared by the image and table write paths.
 //
 // These live apart from internal_utils.h so the torch-free core can include
-// the latter: libtorchfits_core links rawlight and std::thread, never Python or
+// the latter: libtorchfits_core links bolide and std::thread, never Python or
 // nanobind. Nothing in this file may be reachable from core/.
 
 #include <cstdint>

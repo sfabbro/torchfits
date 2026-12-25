@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Put the source of rawlight into extern/rawlight:
+# Put the source of bolide into extern/bolide:
 #
 #   extern/vendor.sh               the commit that extern/VERSIONS.txt names, and the crates that it needs
 #   extern/vendor.sh --from PATH   a link to your own copy of the repository, to work on both at once
@@ -9,7 +9,7 @@
 set -euo pipefail
 
 extern="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-target="$extern/rawlight"
+target="$extern/bolide"
 # This file holds the commit, and shows that the folder may be replaced.
 stamp="$target/.vendored"
 
@@ -27,24 +27,24 @@ check_replaceable() {
 }
 
 if [[ $# == 2 && "$1" == --from ]]; then
-  [[ -f "$2/compat/Cargo.toml" ]] || fail "there is no rawlight in $2"
+  [[ -f "$2/compat/Cargo.toml" ]] || fail "there is no bolide in $2"
   check_replaceable
   source="$(cd "$2" && pwd)"
   rm -rf "$target"
   ln -s "$source" "$target"
-  echo "extern/rawlight is a link to $source"
+  echo "extern/bolide is a link to $source"
   exit
 fi
 [[ $# == 0 ]] || fail "usage: extern/vendor.sh [--from PATH]"
 
 if [[ -L "$target" ]]; then
-  echo "extern/rawlight is a link to $(readlink "$target"). Remove it to get the commit of extern/VERSIONS.txt"
+  echo "extern/bolide is a link to $(readlink "$target"). Remove it to get the commit of extern/VERSIONS.txt"
   exit
 fi
-repo="$(pinned rawlight_repo)"
-commit="$(pinned rawlight_commit)"
-tree="$(pinned rawlight_tree)"
-[[ -n "$repo" && -n "$commit" && -n "$tree" ]] || fail "extern/VERSIONS.txt needs rawlight_repo, _commit and _tree"
+repo="$(pinned bolide_repo)"
+commit="$(pinned bolide_commit)"
+tree="$(pinned bolide_tree)"
+[[ -n "$repo" && -n "$commit" && -n "$tree" ]] || fail "extern/VERSIONS.txt needs bolide_repo, _commit and _tree"
 if [[ -f "$stamp" && "$(<"$stamp")" == "$commit" ]]; then
   exit
 fi
@@ -55,17 +55,17 @@ done
 
 # "owner/name" is on GitHub. Everything else is something that git can fetch from.
 [[ "$repo" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] && repo="https://github.com/$repo"
-echo "Fetching rawlight $commit from $repo"
-work="$(mktemp -d "$extern/.rawlight.XXXXXX")"
+echo "Fetching bolide $commit from $repo"
+work="$(mktemp -d "$extern/.bolide.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 git init -q "$work/git"
 git -C "$work/git" fetch -q --depth 1 "$repo" "$commit"
 found="$(git -C "$work/git" rev-parse "$commit^{tree}")"
 [[ "$found" == "$tree" ]] || fail "commit $commit has the tree $found, and not $tree"
-mkdir "$work/rawlight"
-git -C "$work/git" archive "$commit" | tar -x -C "$work/rawlight"
+mkdir "$work/bolide"
+git -C "$work/git" archive "$commit" | tar -x -C "$work/bolide"
 (
-  cd "$work/rawlight"
+  cd "$work/bolide"
   # cargo compares the crates with the hashes in Cargo.lock.
   cargo vendor --quiet --locked vendor >/dev/null
   mkdir -p .cargo
@@ -79,4 +79,4 @@ CONFIG
   echo "$commit" >.vendored
 )
 rm -rf "$target"
-mv "$work/rawlight" "$target"
+mv "$work/bolide" "$target"
