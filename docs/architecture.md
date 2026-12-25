@@ -13,7 +13,7 @@ flowchart TB
   eng["_io_engine · _table<br/>dispatch · edits · remote files · caches"]
   core_mod["torchfits._core<br/>headers and file structure"]
   c_mod["torchfits._C<br/>pixels and rows as tensors"]
-  core["libtorchfits_core<br/>SharedReadMeta · thread pool"]
+  core["libtorchfits_core<br/>what is known about files · thread pool"]
   raw["librawlight_compat<br/>rawlight: FITS files, codecs"]
   py --> eng
   eng --> core_mod --> core
@@ -28,9 +28,9 @@ flowchart TB
   HDU edits, atomic writes, partial remote reads and the in-process caches.
 - **`torchfits._core` and `torchfits._C`** are nanobind extensions for the
   CPython stable ABI: `_core` for metadata by path, `_C` for data.
-- **`libtorchfits_core`** is C++ that both share: what is known about each file
-  (`SharedReadMeta`), and the thread pool. It is one library because two caches
-  would both return correct answers and quietly disagree after a file is
+- **`libtorchfits_core`** is C++ that both share: what is known about each file,
+  the images that stay open, and the thread pool. It is one library because two
+  caches would both return correct answers and quietly disagree after a file is
   rewritten.
 - **`librawlight_compat`** is [rawlight](https://github.com/astroai/rawlight),
   written in Rust. It reads and writes the files: headers, HDUs, tables, tiles
@@ -202,22 +202,41 @@ writes them) with the codecs of rawlight.
 |---|---|---|
 | Downloads | `torchfits.cache` | Remote files and samples on disk, see [Remote sources and caching](api-remote.md) |
 | Python | `_io_engine/caches.py` | Headers, metadata and results by path, and the registry of open `HDUList`s that a write closes first |
-| Native | `SharedReadMeta` in `libtorchfits_core` | What is known about each file, and the images that stay open |
+| Native | `core/fits_core.cpp`, `core/image.cpp`, `table_bindings.cpp` | What is known about each file, and the images and tables that stay open |
 
 `clear_file_cache()` clears what is in the process, `clear_all_caches()` also
 what is on disk, and `get_cache_performance()` counts hits. See
 [Cache Utilities](api-core-io.md#cache-utilities).
 
-**Handles are not shared.** Each read opens the file for itself and closes it
-again, so threads and `DataLoader` workers never wait for each other. Images that
-stay open are shared, because any number of threads can use one at the same time.
+### Files that stay open
 
-### SharedReadMeta
+A read opens the file by its name, and closes it afterwards. Two things stay open
+for the next read, because opening them takes longer than reading a few pixels or
+rows:
 
-One entry per file, by its real path: shapes, types, scaling, the names of HDUs,
-and where their headers start, so that reaching HDU *n* does not take a walk over
-the *n*-1 headers before it. An entry describes exactly one version of the file
-(device, inode, size, mtime and ctime):
+- **Images** (`TORCHFITS_MAX_CACHED_FDS`). Any number of threads use one at the
+  same time.
+- **Tables**, at most 32 in a process (`IdleReaders`). A read takes one out and
+  puts it back at the end. A second read of the same table meanwhile opens the
+  file for itself, so reads never wait for each other.
+
+Both are used again only if the name still leads to the same version of the file,
+and a write in this process closes them.
+
+Each read returns one version of a file as a whole, also when another program
+replaces the file at that moment. `table.scan`, `table.scan_torch`,
+`read_torch(where=)` and what is built on them keep their table open from the
+header to the last batch (`_C.OpenTable`), and so go on with the version that they
+began with. A program that changes a file in place,
+instead of replacing it, can still be seen halfway.
+
+### What is known about a file
+
+`SharedReadMeta` is an entry per file, by its real path: shapes, types, scaling,
+the names of HDUs, and where their headers start, so that reaching HDU *n* does
+not take a walk over the *n*-1 headers before it. One lock protects all entries,
+and nobody opens or reads a file while holding it. An entry describes exactly one
+version of the file (device, inode, size, mtime and ctime):
 
 - A reader uses an entry only if the file that it has opened has that version,
   and publishes only under that version. So it does not matter whether a writer
@@ -241,6 +260,24 @@ system with coarse time stamps; a server whose clock is far behind; and a single
 **The GIL is released** while native code reads, decodes, compresses or writes.
 Writers convert the Python payload first, and keep references to the arrays.
 
+**Reads** share nothing that they would have to wait for. A `FITSFile`, an open
+`HDUList` or a table reader that several threads use lets one of them read at a
+time.
+
+**Changes.** Functions that change a file (`append_rows`, `update_header`,
+`write_subset`, `insert_hdu`, ...) wait for each other when they get the same
+file (`one_change_at_a_time` in `_io_engine/_file_ops.py`): handles that write to
+one file share its state in rawlight, as in CFITSIO. Changes of other files go on
+at the same time. Nothing keeps two *processes* apart that change one file.
+
+**Forks.** A child has only the thread that forked, and a lock that another
+thread held at that moment would stay locked in it for ever. So every lock of the
+library is taken before a fork and released on both sides (`pthread_atfork` in
+C++, `_posix.hold_over_fork` in Python), and a child can read and write whatever
+the other threads did. It begins without open images and with a pool of its own.
+Only an object that another thread was just using (a `SubsetReader`, an open
+`HDUList`) is of no use in the child: open the file again there.
+
 **One number of threads.** `libtorchfits_core` has a pool of threads
 (`core/parallel.cpp`) for tables, for batches of files, and for whatever else is
 split. For the tiles of one image rawlight starts threads itself, as many as
@@ -257,8 +294,7 @@ has no influence:
 The calling thread works too, so a nested `parallel_for` cannot wait for workers
 that the outer call owns. Work that is too small runs on the calling thread
 alone. Idle workers look for work for about 2 ms before they sleep, because
-waking a thread for every column of a table costs more than the column. A forked
-child starts a pool of its own.
+waking a thread for every column of a table costs more than the column.
 
 `read_images_batch` spreads the files over the pool. When there are fewer files
 than threads, it reads one after the other, each with all threads. The first file
