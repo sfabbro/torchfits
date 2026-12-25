@@ -880,10 +880,23 @@ std::vector<HeaderCard> header_cards_path(const std::string& path, int hdu) {
     });
 }
 
-std::string header_text_path(const std::string& path, int hdu) {
-    return with_open(path, [hdu](fitsfile* fptr) {
-        move_to(fptr, hdu, "read_header_string");
-        return d::blank_non_ascii_bytes(header_text(fptr));
+std::pair<std::string, std::optional<d::FileVersion>> header_text_path(const std::string& path,
+                                                                       const d::HduKey& hdu) {
+    const std::string* name = std::get_if<std::string>(&hdu);
+    // Before the file is opened, so that a write after that leaves this entry behind. A header by its number needs none.
+    std::shared_ptr<d::SharedReadMeta> meta;
+    if (name && !has_cfitsio_extended_filename_syntax(path)) meta = d::get_shared_meta_for_path(path);
+    return with_open(path, [&](fitsfile* fptr) {
+        const auto version = d::version_of(fptr, path);
+        int number = name ? 0 : std::get<int>(hdu);
+        if (name) {
+            int first = 1, status = 0;
+            fits_get_hdu_num(fptr, &first);
+            number = d::find_hdu(fptr, first, *name, meta, version);
+            fits_movabs_hdu(fptr, first, nullptr, &status);
+        }
+        move_to(fptr, number, "read_header_string");
+        return std::pair(d::blank_non_ascii_bytes(header_text(fptr)), version);
     });
 }
 

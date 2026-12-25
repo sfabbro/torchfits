@@ -12,6 +12,7 @@
 
 #include "table_reader.h"
 #include "checked_arithmetic.h"
+#include "core/metadata_api.h"
 #include "fits_detail.h"
 #include "security.h"
 #include "column_names.h"
@@ -29,13 +30,13 @@ uint64_t generation_of(const std::string& filename) {
 TableReader::TableReader(const std::string& filename, int hdu_num)
     : filename_(filename), hdu_num_(hdu_num) {
     check_fits_filename_security(filename);
-    open_file();
+    generation_ = generation_of(filename_);
+    use_file(detail::open_for_reading(filename_));
 }
 
-// Opens the file by its name, with a handle that no other thread uses.
-void TableReader::open_file() {
-    generation_ = generation_of(filename_);
-    handle_ = detail::open_for_reading(filename_);
+// Takes a handle that no other thread uses, and looks at the table.
+void TableReader::use_file(std::shared_ptr<fitsfile> handle) {
+    handle_ = std::move(handle);
     try {
         version_ = detail::version_of(handle_.get(), filename_);
         ensure_table_hdu();
@@ -52,24 +53,32 @@ void TableReader::open_file() {
 // and opens the file again. A file that lost its name to another one did not
 // change, so the reader goes on with it.
 void TableReader::follow_changes() {
-    if (handle_) {
-        if (data_fd() < 0 || !version_) return;
-        const auto now = detail::version_of(handle_.get(), filename_);
-        if (!now) return;
-        const uint64_t generation = generation_of(filename_);
-        struct stat named {};
-        // The time of a file is too coarse to show every change, but the
-        // writers in this process also start a new generation.
-        const bool is_changed =
-            now->size != version_->size || now->mtime_ns != version_->mtime_ns ||
-            (generation != generation_ &&
-             ::stat(cfitsio_stat_path(filename_).c_str(), &named) == 0 &&
-             named.st_dev == now->dev && named.st_ino == now->ino);
-        generation_ = generation;
-        if (!is_changed) return;
-        handle_.reset();
+    if (!handle_) {
+        generation_ = generation_of(filename_);
+        use_file(detail::open_for_reading(filename_));
+        return;
     }
-    open_file();
+    if (data_fd() < 0 || !version_) return;
+    const auto now = detail::version_of(handle_.get(), filename_);
+    if (!now) return;
+    const bool has_changed = now->size != version_->size || now->mtime_ns != version_->mtime_ns;
+    // The time of a file is too coarse to show every change, but the writers
+    // in this process also start a new generation.
+    const uint64_t generation = generation_of(filename_);
+    if (!has_changed && generation == generation_) return;
+    generation_ = generation;
+    std::shared_ptr<fitsfile> handle;
+    try {
+        handle = detail::open_for_reading(filename_);
+    } catch (const std::runtime_error&) {
+        // Nothing has the name now.
+    }
+    const auto named = handle ? detail::version_of(handle.get(), filename_) : std::nullopt;
+    if (named && named->dev == now->dev && named->ino == now->ino) {
+        use_file(std::move(handle));
+    } else if (has_changed) {
+        throw std::runtime_error(filename_ + " was changed, and then replaced, while its table was read");
+    }
 }
 
 TableReader::TableReader(std::shared_ptr<fitsfile> handle, int hdu_num, IoGuard guard)
@@ -86,6 +95,16 @@ TableReader::TableReader(std::shared_ptr<fitsfile> handle, int hdu_num, IoGuard 
         if (fits_file_name(handle_.get(), name, &status) == 0) filename_ = name;
         analyze_table();
     });
+}
+
+std::pair<std::string, std::optional<detail::FileVersion>> TableReader::header() {
+    std::string text;
+    std::optional<detail::FileVersion> version;
+    run_io([&] {
+        text = detail::blank_non_ascii_bytes(core::header_text(handle_.get()));
+        version = version_;
+    });
+    return {std::move(text), version};
 }
 
 bool TableReader::is_current() const {

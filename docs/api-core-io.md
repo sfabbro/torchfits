@@ -340,8 +340,7 @@ torchfits.read_tensor(
 **Returns:** `torch.Tensor` (or tuple if `return_header=True`).
 
 The live signature also has a `fallback_get_header=None` parameter: an
-internal hook that builds the returned header (`read_header()` by default).
-Do not pass it.
+internal hook that builds the returned header. Do not pass it.
 
 !!! info "When to use"
     Read an IMAGE HDU as a single tensor (spectrum, image, or cube). For

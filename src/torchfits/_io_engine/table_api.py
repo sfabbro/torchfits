@@ -131,7 +131,7 @@ def _thin_read_table_torch(
 
 
 def _thin_read_table_to_device(
-    path: str,
+    path: Any,
     hdu: int,
     col_names: list[str],
     start_row: int,
@@ -177,10 +177,10 @@ def _thin_read_table_to_device(
 
 
 def _thin_read_table_filtered(
-    path: str,
+    path: Any,
     *,
     hdu: int,
-    columns: Optional[list[str]],
+    columns: list[str],
     where: str,
     device: str,
     compile_predicates: Callable[[str], Any],
@@ -195,14 +195,8 @@ def _thin_read_table_filtered(
     filters = compile_predicates(where)
     if filters is None:
         return None
-    target_cols = list(columns) if columns is not None else []
-    if not target_cols:
-        # Filtered binding needs explicit columns; pull colnames skinny.
-        from .hdu_api import read_colnames
-
-        target_cols = read_colnames(path, hdu=hdu)
     try:
-        data = cpp.read_fits_table_filtered(path, int(hdu), target_cols, list(filters))
+        data = cpp.read_fits_table_filtered(path, int(hdu), columns, list(filters))
     except (RuntimeError, ValueError, TypeError) as exc:
         # Binding-level failure (bad predicate form, read error surfaced as
         # RuntimeError): keep the established error contract but preserve the
@@ -524,7 +518,7 @@ class _WherePlan(NamedTuple):
 
 
 # Plans of recent read_torch(where=) calls, keyed by request and validated
-# against the file version (size, mtime, ctime, inode): a repeated small
+# against the version of the file (path_version): a repeated small
 # filtered read (a training loop's catalog cut) skips the header parse and
 # the planner, which cost more than the scan itself.
 _WHERE_PLANS: dict[Any, _WherePlan] = {}
@@ -536,7 +530,22 @@ _WHERE_PLANS_MAX = 64
 _WHERE_PLANS_LOCK = hold_over_fork(threading.Lock())
 
 
+def _open_table(path: str, hdu: int) -> Any:
+    """The table, which stays open, or None if it cannot be opened.
+
+    Another program can replace the file at any time. So the header and all
+    windows of a where= read come from one open table.
+    """
+    import torchfits._C as cpp
+
+    try:
+        return cpp.OpenTable(path, hdu)
+    except (RuntimeError, OSError, ValueError):
+        return None
+
+
 def _where_plan(
+    table: Any,
     path: str,
     hdu: int,
     columns: Optional[list[str]],
@@ -547,22 +556,27 @@ def _where_plan(
     """The cached plan of a read_torch(where=) request.
 
     ``read_cols`` and ``predicates`` derive from ``columns`` and ``where``,
-    which (with the file version) key the plan.
+    which (with the file version) key the plan. Without a ``table`` the plan is
+    for what the path names, and the read that follows says what is wrong.
     """
     import torchfits
     from torchfits.fits_schema import column_null_sentinel_map
     from torchfits._table._read_schema import _validate_where_columns
     from torchfits._table._read_where import _native_where_output_columns
+    from torchfits._table.cache import header_of
 
     from .caches import path_version
 
     key = (path, hdu, where, tuple(columns) if columns is not None else None)
-    version = path_version(path)
+    version = path_version(path) if table is None else table.version
     with _WHERE_PLANS_LOCK:
         plan = _WHERE_PLANS.get(key)
     if plan is not None and version is not None and plan.version == version:
         return plan
-    header = torchfits.read_header(path, hdu=hdu)
+    if table is None:
+        header = torchfits.read_header(path, hdu=hdu)
+    else:
+        header, version = header_of(table)
     # Checked once per plan: an unknown or variable-length column raises the
     # error every other read path raises, before any row is read.
     _validate_where_columns(header, where, path=path, hdu=hdu)
@@ -584,26 +598,6 @@ def _where_plan(
                 del _WHERE_PLANS[next(iter(_WHERE_PLANS))]
             _WHERE_PLANS[key] = plan
     return plan
-
-
-def _open_for_plan(
-    path: str, hdu: int, plan_for_file: Callable[[], _WherePlan]
-) -> tuple[Any, _WherePlan]:
-    """What the windows of a where= read come from, and the plan for it.
-
-    That is a table which stays open, because somebody can replace the file at
-    any time, or the path if it cannot be opened: then the read says why.
-    """
-    import torchfits._C as cpp
-
-    while True:
-        plan = plan_for_file()
-        try:
-            table = cpp.OpenTable(path, hdu)
-        except (RuntimeError, OSError, ValueError):
-            return path, plan
-        if not isinstance(plan.version, tuple) or table.version == plan.version:
-            return table, plan
 
 
 def _read_where_native(
@@ -726,19 +720,15 @@ def read_table(
         # a different population for the same query depending on API shape.
         window_requested = start_row > 1 or num_rows != -1
 
-        import torchfits
-
         index = int(hdu)
-        source, plan = _open_for_plan(
-            path,
-            index,
-            lambda: _where_plan(
-                path, index, columns, str(where), read_cols, predicates
-            ),
+        table = _open_table(path, index)
+        plan = _where_plan(
+            table, path, index, columns, str(where), read_cols, predicates
         )
+        source = path if table is None else table
         tnull_map = plan.tnull_map
         # The caller owns a returned header: never hand out the cached one.
-        header = torchfits.read_header(path, hdu=hdu) if return_header else plan.header
+        header = plan.header._clone() if return_header else plan.header
         data = None
         if _resolve_mmap(mmap):
             # Native windowed scan where it evaluates the predicate exactly
@@ -774,7 +764,7 @@ def read_table(
         if window_requested:
             try:
                 data = _thin_read_table_torch(
-                    path,
+                    source,
                     hdu=hdu,
                     columns=read_cols or None,
                     start_row=start_row,
@@ -787,7 +777,7 @@ def read_table(
             if data is None:
                 try:
                     data = _thin_read_table_torch(
-                        path,
+                        source,
                         hdu=hdu,
                         columns=read_cols or None,
                         start_row=1,
@@ -809,7 +799,7 @@ def read_table(
                 # predicate-only column rather than the requested window.
                 try:
                     data = _thin_read_table_torch(
-                        path,
+                        source,
                         hdu=hdu,
                         columns=None,
                         start_row=1,
@@ -828,7 +818,7 @@ def read_table(
             # is several× faster and also beats Astropy's numpy mask path.
             try:
                 data = _thin_read_table_torch(
-                    path,
+                    source,
                     hdu=hdu,
                     columns=read_cols or None,
                     start_row=1,
@@ -846,9 +836,9 @@ def read_table(
                     f"for where={where!r} on table HDU {hdu!r}"
                 )
             pushed = _thin_read_table_filtered(
-                path,
+                source,
                 hdu=hdu,
-                columns=columns,
+                columns=plan.native_cols,
                 where=str(where),
                 device=device,
                 compile_predicates=_compile_where_to_simple_predicates,
@@ -858,18 +848,14 @@ def read_table(
                     f"Failed to apply where={where!r} on table HDU {hdu!r}"
                 )
             if return_header:
-                import torchfits
-
-                return pushed, torchfits.read_header(path, hdu=hdu)
+                return pushed, header
             return pushed
 
         data = _move_table_dict(
             _filter_where_rows(data, predicates, tnull_map, columns), device
         )
         if return_header:
-            import torchfits
-
-            return data, torchfits.read_header(path, hdu=hdu)
+            return data, header
         return data
 
     if not return_header:

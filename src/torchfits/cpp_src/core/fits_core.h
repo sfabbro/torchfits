@@ -14,6 +14,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <sys/stat.h>
@@ -88,6 +89,16 @@ struct FileVersion {
 
 TORCHFITS_CORE_API FileVersion file_version_of(const struct stat& st);
 
+// A version as Python gets it: (st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns), to compare with os.stat().
+using VersionTuple = std::tuple<unsigned long long, unsigned long long, long long, long long, long long>;
+inline std::optional<VersionTuple> version_tuple(const std::optional<FileVersion>& version) {
+    if (!version) return std::nullopt;
+    return VersionTuple(version->dev, version->ino, version->size, version->mtime_ns, version->ctime_ns);
+}
+
+// An HDU: its number, from 0, or its name.
+using HduKey = std::variant<int, std::string>;
+
 // What the header of an HDU says, as far as somebody asked.
 struct HduFacts {
     std::optional<std::string> type;
@@ -142,6 +153,13 @@ TORCHFITS_CORE_API uint64_t generation_of(const std::shared_ptr<SharedReadMeta>&
 // Where the header of an HDU (from 0) starts in that version, or -1 if nobody has been there.
 TORCHFITS_CORE_API int64_t known_hdu_start(const std::shared_ptr<SharedReadMeta>& meta, int hdu,
                                            const FileVersion& version);
+// The number of the first HDU with a name (EXTNAME or HDUNAME) in that version, if somebody has looked for it.
+TORCHFITS_CORE_API std::optional<int> known_hdu(const std::shared_ptr<SharedReadMeta>& meta, const std::string& name,
+                                                const FileVersion& version);
+// The same in the file of a handle, which started at the HDU `first` (from 1), and may be at another one afterwards.
+// Throws if there is none. `meta` and `version` describe the file, as far as something does.
+TORCHFITS_CORE_API int find_hdu(fitsfile* fptr, int first, const std::string& name,
+                                const std::shared_ptr<SharedReadMeta>& meta, const std::optional<FileVersion>& version);
 
 // Whether a version that a file had at `wall_ns` (CLOCK_REALTIME) will never name other bytes: it was not young any
 // more, and the clock and the file system can be trusted. `path` names the file.

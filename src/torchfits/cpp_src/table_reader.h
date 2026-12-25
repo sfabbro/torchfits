@@ -74,6 +74,8 @@ public:
         std::lock_guard<std::mutex> io_lock(io_mutex_);
         return version_;
     }
+    // The text of the header, and the version of the file that it is from.
+    std::pair<std::string, std::optional<detail::FileVersion>> header();
 
     // The values of a column. Those of a column with arrays of variable length
     // come one array after the other, and array i is
@@ -105,7 +107,7 @@ public:
 
 private:
     // --- layout (table_reader_layout.cpp) ---
-    void open_file();
+    void use_file(std::shared_ptr<fitsfile> handle);
     void follow_changes();
     void analyze_table();
     void ensure_column_scale(int col_idx);

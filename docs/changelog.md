@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and with `fill=` also where a cutout reaches out of the image. The reader of
   `open_subset_reader()` has the same method. The batches of `FitsCutoutDataset`
   and `FitsStagedCutoutIterableDataset` use it.
+- `FitsCutoutDataset(fill=)` takes windows that reach over the edges of an image.
+- `where=` takes the `=` of SQL as well as `==`.
 - Every build reads and writes bzip2: `.fits.bz2` files and `BZIP2_1` tiles.
 
 ### Changed
@@ -20,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and writes all files. [Upgrading to 2.0](migrate-2.0.md) lists the file names
   and URLs that are refused now. Building from source needs Rust and a C compiler,
   and no zlib, bzip2 or libcurl.
+- `torchfits cutout` takes the first image of a file unless `-e` names an HDU. It
+  took HDU 0, which is empty in a `.fits.fz` file.
+- An HDU without data raises `HDUTypeError` in `read_subset()`,
+  `open_subset_reader()` and the image datasets, whose items were empty tensors
+  before. The message names the HDU that has the first image.
 - A table can be changed while `open_table_reader()` has its file open, which
   raised an error before. The reader sees the change at its next read.
 - Images and tables that are compressed with GZIP have other bytes than in 1.4,
@@ -41,6 +48,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - cache: Keep pinned and offline entries in cleanup_downloaded_file
+- A read returns one version of a file when another program replaces the file at
+  that moment. Before, a table could have the rows of one version and the length or
+  types of the other, an image the header of the other, and an HDU that was asked
+  for by its name could be another one.
+  [Files that stay open](architecture.md#files-that-stay-open) lists the exceptions.
+- Threads that change one file wait for each other. Before, changes could get lost.
+- Children of a process that has read files can read after `os.fork()`, also when
+  other threads were reading at that moment.
 
 ## [1.4.1] — 2026-12-15
 

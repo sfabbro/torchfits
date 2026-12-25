@@ -178,56 +178,10 @@ std::shared_ptr<const detail::Image> FITSFile::image(int hdu_num, bool copies) {
     return image;
 }
 
-namespace {
-
-// Names are the same without the blanks around them, and with small or capital letters.
-std::string hdu_name_key(const std::string& name) {
-    if (name.empty()) throw std::runtime_error("HDU name cannot be empty");
-    const auto is_space = [](unsigned char c) { return std::isspace(c) != 0; };
-    const auto first = std::find_if_not(name.begin(), name.end(), is_space);
-    const auto last = std::find_if_not(name.rbegin(), std::make_reverse_iterator(first), is_space).base();
-    std::string key(first, last);
-    for (char& c : key) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    return key;
-}
-
-std::optional<int> known_name(const detail::LockedFacts& facts, const std::string& key) {
-    if (!facts) return std::nullopt;
-    const auto known = facts->hdus_by_name.find(key);
-    if (known == facts->hdus_by_name.end()) return std::nullopt;
-    return known->second;
-}
-
-}  // namespace
-
-std::optional<int> FITSFile::known_hdu(const std::string& path, const std::string& name) {
-    const std::string key = hdu_name_key(name);
-    if (has_cfitsio_extended_filename_syntax(path)) return std::nullopt;
-    return known_name(detail::facts_of(detail::get_shared_meta_for_path(path)), key);
-}
-
 int FITSFile::resolve_hdu_name(const std::string& name) {
-    const std::string key = hdu_name_key(name);
     std::lock_guard<std::recursive_mutex> lock(io_mutex_);
     if (!fptr_) throw std::runtime_error("FITSFile is closed");
-    if (meta_ && version_) {
-        if (const auto known = known_name(detail::facts_of(meta_, *version_), key)) return *known;
-    }
-    int status = 0;
-    fits_movnam_hdu(fptr_, ANY_HDU, const_cast<char*>(name.c_str()), 0, &status);
-    if (status != 0) {
-        char err_text[FLEN_STATUS];
-        fits_get_errstatus(status, err_text);
-        throw std::runtime_error(
-            "Could not resolve HDU name '" + name + "': " + std::string(err_text));
-    }
-    int current = 0;
-    fits_get_hdu_num(fptr_, &current);
-    const int resolved = current - start_hdu_;
-    if (meta_ && version_) {
-        if (const auto facts = detail::facts_of(meta_, *version_)) facts->hdus_by_name[key] = resolved;
-    }
-    return resolved;
+    return detail::find_hdu(fptr_, start_hdu_, name, meta_, version_);
 }
 
 namespace {
@@ -867,7 +821,9 @@ std::string FITSFile::read_header_to_string(int hdu_num) {
     int status = 0;
     ensure_hdu(hdu_num, &status);
     if (status != 0) throw std::runtime_error("Could not move to HDU");
-    return core::header_text(fptr_);
+    // A stray high-bit byte would make nanobind's str conversion raise, and the
+    // caller fall back on strings where every value loses its type.
+    return detail::blank_non_ascii_bytes(core::header_text(fptr_));
 }
 
 } // namespace torchfits

@@ -25,13 +25,6 @@ namespace detail {
 class Image;
 }
 
-// A version as Python gets it: (st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns), to compare with os.stat().
-using VersionTuple = std::tuple<unsigned long long, unsigned long long, long long, long long, long long>;
-inline std::optional<VersionTuple> version_tuple(const std::optional<detail::FileVersion>& version) {
-    if (!version) return std::nullopt;
-    return VersionTuple(version->dev, version->ino, version->size, version->mtime_ns, version->ctime_ns);
-}
-
 class FITSFile {
 public:
     FITSFile(const char* filename, int mode);
@@ -98,8 +91,6 @@ public:
     // The number of the first HDU with a name (EXTNAME or HDUNAME) in the file
     // that this handle opened.
     int resolve_hdu_name(const std::string& name);
-    // The same for the file that a path names now, if somebody asked before.
-    static std::optional<int> known_hdu(const std::string& path, const std::string& name);
 
     void ensure_hdu(int hdu_num, int* status);
 

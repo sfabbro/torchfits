@@ -26,8 +26,8 @@ from ._hdu_lookup import (
     call_with_lookup,
     raise_hdu_index_error,
     raise_lookup_failures,
-    resolve_hdu_name,
 )
+from .hdu_api import header_from_text
 from .paths import (
     coerce_fits_path,
     guard_fits_path,
@@ -57,6 +57,22 @@ def validate_read_image_args(
     validate_device(device)
 
 
+def _read_images_and_headers(
+    path: str, hdus: Sequence[int | str], raw_scale: bool = False
+) -> tuple[list[Tensor], list[Header]]:
+    """The images in some HDUs, and their headers as ``read_header`` gives them.
+
+    All from one version of the file, which another program can replace at any time.
+    """
+    images, texts, version = _cpp.read_images_and_headers(
+        path, list(hdus), raw=raw_scale
+    )
+    headers = [
+        header_from_text(path, hdu, text, version) for hdu, text in zip(hdus, texts)
+    ]
+    return images, headers
+
+
 def read_image(
     path: str,
     hdu: int | str = 0,
@@ -66,7 +82,7 @@ def read_image(
     bf16: bool = False,
     raw_scale: bool = False,
     return_header: bool = False,
-    fallback_get_header: Callable[[str, int], Header] | None = None,
+    fallback_get_header: Callable[[str, Any], Header] | None = None,
 ) -> Union[Tensor, Tuple[Tensor, Header]]:
     """Read image data through a direct low-level path."""
     path = coerce_fits_path(path)
@@ -77,12 +93,13 @@ def read_image(
 
         path, hdu = localize_read(path, hdu, mode="image")
 
-    if isinstance(hdu, str):
-        hdu = resolve_hdu_name(path, hdu)
+    def read() -> tuple[Tensor, Header | None]:
+        if return_header and fallback_get_header is None:
+            images, headers = _read_images_and_headers(path, [hdu], raw_scale)
+            return images[0], headers[0]
+        return _cpp.read_full(path, hdu, raw=raw_scale), None
 
-    data = call_with_lookup(
-        path, hdu, lambda: _cpp.read_full(path, hdu, raw=raw_scale), expect="image"
-    )
+    data, header = call_with_lookup(path, hdu, read, expect="image")
 
     if fp16:
         data = data.to(torch.float16)
@@ -92,15 +109,9 @@ def read_image(
     if str(device) != "cpu" and data.device.type == "cpu":
         data = to_device(data, device)
 
-    if return_header:
-        # Prefer the typed getter. read_header_dict() hands back raw CFITSIO
-        # strings, so using it first made read_tensor(..., return_header=True)
-        # report '17'/'T'/'2.5' for a file whose read_header() reports
-        # 17/True/2.5 -- same file, same process, different types.
-        if fallback_get_header is not None:
-            return data, fallback_get_header(path, hdu)
-        return data, Header(_cpp.read_header_dict(path, hdu))
-    return data
+    if fallback_get_header is not None and return_header:
+        header = fallback_get_header(path, hdu)
+    return data if header is None else (data, header)
 
 
 def read_hdus(
@@ -110,7 +121,6 @@ def read_hdus(
     device: str = "cpu",
     mmap: bool | str = "auto",
     return_header: bool = False,
-    fallback_get_header: Callable[[str, int], Header] | None = None,
 ) -> Any:
     """Read multiple image HDUs from one file in one native call."""
     path = coerce_fits_path(path)
@@ -132,41 +142,21 @@ def read_hdus(
         path, localized = localize_read(path, list(hdus), mode="image")
         hdus = list(localized)
 
-    resolved_hdus: list[int] = []
     for hdu in hdus:
-        if isinstance(hdu, int):
-            if hdu < 0:
-                raise_hdu_index_error(path, hdu)
-            resolved_hdus.append(int(hdu))
-            continue
-        if isinstance(hdu, str):
-            resolved_hdus.append(resolve_hdu_name(path, hdu))
-            continue
-        raise ValueError("each item in hdus must be an int or str")
+        if not isinstance(hdu, (int, str)):
+            raise ValueError("each item in hdus must be an int or str")
+        if isinstance(hdu, int) and hdu < 0:
+            raise_hdu_index_error(path, hdu)
 
+    headers: list[Header] = []
     try:
-        data = _cpp.read_hdus_batch(path, resolved_hdus)
+        if return_header:
+            data, headers = _read_images_and_headers(path, hdus)
+        else:
+            data = _cpp.read_hdus_batch(path, list(hdus))
     except Exception as exc:
-        raise_lookup_failures(path, resolved_hdus, exc)
+        raise_lookup_failures(path, hdus, exc)
         raise
-    if len(data) != len(resolved_hdus):
-        # Never pair tensors with the wrong headers.
-        raise RuntimeError(
-            f"read_hdus_batch returned {len(data)} of {len(resolved_hdus)} "
-            f"results for {path!r} hdus={resolved_hdus}"
-        )
     if str(device) != "cpu":
         data = batch_to_device(data, device)
-
-    if not return_header:
-        return data
-
-    if fallback_get_header is not None:
-        headers = [fallback_get_header(path, hdu_num) for hdu_num in resolved_hdus]
-    else:
-        # Raw-dict last resort: only reached when the caller supplied no typed
-        # getter. Values here are CFITSIO strings, not real header types.
-        headers = [
-            Header(_cpp.read_header_dict(path, hdu_num)) for hdu_num in resolved_hdus
-        ]
-    return data, headers
+    return (data, headers) if return_header else data

@@ -225,10 +225,19 @@ Both are used again only if the name still leads to the same version of the file
 and a write in this process closes them.
 
 Each read returns one version of a file as a whole, also when another program
-replaces the file at that moment. `table.scan`, `table.scan_torch`,
-`read_torch(where=)` and what is built on them keep their table open from the
-header to the last batch (`_C.OpenTable`), and so go on with the version that they
-began with.
+replaces the file at that moment: an image with its header, a list of images or
+many cutouts, by the number or the name of the HDU, and the rows of a table.
+`table.scan`, `table.scan_torch`, `read_torch(where=)` and what is built on them
+keep their table open from the header to the last batch (`_C.OpenTable`), and so go
+on with the version that they began with. These look at a file twice, and can join
+two versions:
+
+- `torchfits.open` reads all headers at once, but the pixels and rows of an HDU
+  only when they are asked for, from the file that has the name then.
+- `table.read` takes null values, units and other metadata from the header, which
+  it reads before the rows.
+- The number of a table that is asked for by name is looked up before the table is
+  read.
 
 A program that changes a file in place, instead of replacing it, can be seen
 halfway. If it makes the file shorter while this process copies from a mapping of

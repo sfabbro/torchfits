@@ -7,6 +7,7 @@ import operator
 import os
 import threading
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import TYPE_CHECKING, Any, Optional, Tuple, Type, TypeVar, cast
 
 if TYPE_CHECKING:
@@ -35,15 +36,16 @@ def redact_uri(uri: str) -> str:
     return redact(uri)
 
 
-def _cut(path: str, hdu: int, func: Callable[..., _T], *args: Any) -> _T:
+def _cut(path: str, hdu: int | str, func: Callable[..., _T], *args: Any) -> _T:
     """``func(*args)`` for a local file, with errors that name the file."""
     try:
         return call_with_lookup(path, hdu, func, *args, expect="image")
     except RuntimeError as exc:
         if isinstance(exc, TorchFitsError):
             raise
-        error = no_image_error(path, hdu, 2)
-        raise error or RuntimeError(f"HDU {hdu} of {path}: {exc}") from exc
+        index = resolve_hdu_name(path, hdu) if isinstance(hdu, str) else hdu
+        error = no_image_error(path, index, 2)
+        raise error or RuntimeError(f"HDU {index} of {path}: {exc}") from exc
 
 
 def _open_cached_copy(url: str, path: str, hdu: int | str) -> Any:
@@ -51,9 +53,7 @@ def _open_cached_copy(url: str, path: str, hdu: int | str) -> Any:
     import torchfits._C as cpp
 
     try:
-        if isinstance(hdu, str):
-            hdu = int(cpp.resolve_hdu_name_cached(path, hdu))
-        return cpp.SubsetReader(path, int(hdu))
+        return cpp.SubsetReader(path, hdu)
     except OSError as exc:
         exc.add_note(f"while reading the cached copy of {redact_uri(url)} at {path}")
         raise
@@ -185,9 +185,7 @@ class SubsetReader:
             if self._remote is None:
                 self._reader = _open_cached_copy(path, fetch_whole(path), hdu)
         else:
-            if isinstance(hdu, str):
-                hdu = resolve_hdu_name(path, hdu)
-            self._reader = _cut(path, int(hdu), cpp.SubsetReader, path, int(hdu))
+            self._reader = _cut(path, hdu, cpp.SubsetReader, path, hdu)
         # What reads the pixels.
         self._source: Any = self._reader if self._remote is None else self._remote
 
@@ -285,9 +283,7 @@ def read_subset(
     if is_remote_read_url(path):
         with SubsetReader(path, hdu) as reader:
             return reader.read_subset(*box)
-    if isinstance(hdu, str):
-        hdu = resolve_hdu_name(path, hdu)
-    return _cut(path, int(hdu), cpp.read_subset, path, int(hdu), *box)
+    return _cut(path, hdu, cpp.read_subset, path, hdu, *box)
 
 
 def read_cutouts(
@@ -311,21 +307,27 @@ def read_cutouts(
                 corners, size, out=out, fill=fill, threads=threads
             )
     validate_device(device)
-    index = resolve_hdu_name(path, hdu) if isinstance(hdu, str) else int(hdu)
-    return _cut(
-        path,
-        index,
-        lambda: _read_cutouts(
-            lambda *args: cpp.read_cutouts(path, index, *args),
-            lambda: cpp.read_shape(path, index)[1][-2:],
+    corners = _as_corners(corners)
+
+    def cut() -> Tensor:
+        read: Callable[..., Any] = partial(cpp.read_cutouts, path, hdu)
+        shape: Sequence[int] = ()
+        if fill is not None or len(corners) == 0:
+            # The shape and the pixels come from one version of the file.
+            image = cpp.SubsetReader(path, hdu, shares=True)
+            read, shape = image.read_cutouts, (image.height, image.width)
+        return _read_cutouts(
+            read,
+            lambda: shape,
             corners,
             size,
             out=out,
             fill=fill,
             device=device,
             threads=threads,
-        ),
-    )
+        )
+
+    return _cut(path, hdu, cut)
 
 
 def _read_cutouts(
