@@ -27,7 +27,7 @@ Typical stack: `read_tensor` / `table.read` → optional
 | One table HDU | In-memory catalog | `FitsTableDataset` |
 | One table HDU | Streaming catalog | `FitsTableIterableDataset` |
 | Stamps of a catalog, patches of a mosaic: `(path, hdu, x, y, size)` | Map-style | `FitsCutoutDataset` |
-| Survey mosaics (remote/local) | Async staged cutouts | `FitsStagedCutoutIterableDataset` |
+| Random patches of large mosaics, which are downloaded one after the other | Streaming | `FitsStagedCutoutIterableDataset` |
 | SCI/IVAR/MASK/DQ per band, one MEF or several files per sample | Map-style | `FitsMultiBandDataset` |
 
 **Recommended entry points.** For images and cubes, start from
@@ -986,7 +986,8 @@ MegaPipe). Each remote mosaic is downloaded to local scratch (e.g.
 `$SLURM_TMPDIR`), the next two in the background while the current one is
 sampled; `cutouts_per_file` random windows are read from it, many in one call,
 and with `cleanup=True` the staged copy is deleted once
-its cutouts have been read. Local files are read in place.
+its cutouts have been read. Local files are read in place. For windows that you
+choose yourself, see [Stamps of a catalog](examples-ml.md#catalog-stamps).
 
 ```python
 from torchfits.data import FitsStagedCutoutIterableDataset
