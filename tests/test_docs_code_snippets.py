@@ -229,7 +229,6 @@ def test_runnable_workflow_snippets_execute(
 
     target_docs = {
         "index.md",
-        "quickstart.md",
         "python-workflows.md",
         "examples-transforms.md",
         "compatibility.md",

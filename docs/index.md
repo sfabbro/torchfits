@@ -59,6 +59,21 @@ title: FITS I/O for PyTorch Tensors and Tables
     print("Object:", header.get("OBJECT"))
     ```
 
+=== "Stamps around Positions"
+
+    ```python
+    import torch
+
+    import torchfits
+
+    # 64 x 64 pixels around each (x, y); zeros where a stamp leaves the image
+    centers = torch.tensor([[100, 200], [1000, 40]])
+    stamps = torchfits.read_cutouts("science.fits", "SCI", centers - 32, 64, fill=0)
+    print(stamps.shape)  # torch.Size([2, 64, 64])
+    ```
+
+    From RA and Dec to training batches: [Stamps of a catalog](examples-ml.md#catalog-stamps).
+
 === "Catalogs to DataFrames"
 
     ```python
@@ -101,7 +116,7 @@ side by side. Benchmarks against them are in
     - [Quick Start](quickstart.md) — Install, read an image and a table, the CLI.
     - [Cookbook](cookbook.md) — The common FITS tasks as runnable recipes, with the CLI, astropy and fitsio equivalents.
     - [Coming from astropy](migrate-astropy.md) / [fitsio, CFITSIO and the FITS tools](migrate-fitsio.md) — What changes besides the calls.
-    - [Upgrading to 2.0](migrate-2.0.md) — File names and URLs that 1.4 passed on to CFITSIO.
+    - [Upgrading to 2.0](migrate-2.0.md) — What changes, and what replaces the names and URLs that 1.4 passed on to CFITSIO.
     - [Compatibility Matrix](compatibility.md) — Python, PyTorch, platforms, FITS format coverage, upgrading.
 
 -   **User Guides**
