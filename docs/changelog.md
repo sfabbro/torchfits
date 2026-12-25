@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FitsCutoutDataset(fill=)` takes windows that reach over the edges of an image.
 - `where=` takes the `=` of SQL as well as `==`.
 - Every build reads and writes bzip2: `.fits.bz2` files and `BZIP2_1` tiles.
+- table: Accept the equals sign of SQL in where=
+- cli: Cut out of the first image of a file by default
+- data: Cut windows over the edges with FitsCutoutDataset(fill=)
+- **Breaking:** Read and write all files with rawlight, without CFITSIO
+- **Breaking:** io: Open only files by name, and fetch every URL with torchfits' own sources
 
 ### Changed
 - torchfits does not contain CFITSIO any more: rawlight, written in Rust, reads
@@ -62,6 +67,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Threads that change one file wait for each other. Before, changes could get lost.
 - Children of a process that has read files can read after `os.fork()`, also when
   other threads were reading at that moment.
+- io: Return one version of a file that is replaced while it is read
+- core: Count the HDUs of a file with an absurd size without an overflow
+- io: Let threads that change one file wait for each other
+- io: Take odd arguments of read_cutouts, or say what is wrong with them
+- core: Let forked children read, and keep one file open over a scan
+- table: Read the rows of a table through the handle that read its header
+- cli: Name a missing file or a table when cutout looks for the image
+- table: Name the column that cannot be written
+- errors: Say where the image is when a cutout or a dataset gets no image
+
+### Performance
+- Read a cutout from an open image without a second look at the file
+
+### Docs
+- Say that rawlight's lock is held over a fork too
+- io: Say how far rawlight keeps threads apart
+- Give the speed of the stamps under heavy load too
+- Say which files stay open, and what threads and forks may do
+- Point to read_cutouts() and to the stamps of a catalog
+- examples: Cut many stamps with read_cutouts()
+- Say what is true of 2.0
+- Go from RA and Dec to stamps and training batches
+- Begin with pages that run as they stand
+- Describe the file names and URLs of 2.0
 
 ## [1.4.1] — 2026-12-15
 
