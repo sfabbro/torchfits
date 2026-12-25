@@ -8,7 +8,7 @@ import torch
 
 import torchfits
 from torchfits.cli.main import main
-from torchfits.data import FitsCutoutDataset, FitsImageDataset
+from torchfits.data import FitsCutoutDataset, FitsImageDataset, FitsTableDataset
 
 IMAGE = torch.arange(100 * 80, dtype=torch.float32).reshape(80, 100)
 
@@ -79,3 +79,12 @@ def test_cutout_command_takes_the_first_image(packed, tmp_path):
     out = str(tmp_path / "stamp.fits")
     assert main(["cutout", packed, out, "--box", "10,20,30,36"]) == 0
     assert torch.equal(torchfits.read(out), IMAGE[20:36, 10:30])
+
+
+def test_where_takes_the_equals_sign_of_sql(catalog):
+    table = torchfits.table
+    for where in ("TYPE = 'PSF'", "TYPE='PSF'", "TYPE == 'PSF' AND ID <= 2"):
+        assert table.read(catalog, where=where)["ID"].to_pylist() == [0, 2]
+    assert table.read(catalog, where="TYPE = 'a=b'").num_rows == 0
+    assert table.read_torch(catalog, where="ID = 3")["ID"].tolist() == [3]
+    assert len(FitsTableDataset(catalog, where="NOT TYPE = 'PSF'")) == 2
