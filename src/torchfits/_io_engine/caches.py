@@ -636,12 +636,6 @@ def clear_file_cache(
         hdu_types=hdu_types,
         stats=stats,
     )
-    if data:
-        # Decoded copies of tile-compressed tables.
-        from .._table import ztable
-
-        ztable.clear_cache()
-
     if not cpp:
         return
 

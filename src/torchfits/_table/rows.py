@@ -215,18 +215,9 @@ class OpenTable:
                 )
 
 
-def open_table(path: str, hdu: int | str = 1, **request: Any) -> OpenTable:
-    """Open the table with this number or name.
-
-    ``request`` has the rows and columns that somebody wants, in the words of
-    :func:`._table.ztable.localize`, which unpacks that much of a compressed table.
-    """
+def open_table(path: str, hdu: int | str = 1) -> OpenTable:
+    """Open the table with this number or name, compressed or not."""
     table = call_with_lookup(path, hdu, _native.Table, path, hdu, expect="table")
-    if table.is_packed:
-        from . import ztable
-
-        path, index = ztable.localize(path, table.hdu, **request)
-        table = _native.Table(path, index)
     return OpenTable(table, path)
 
 

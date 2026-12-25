@@ -357,10 +357,11 @@ def _compressed_table_indices(path: str) -> list[int]:
     """HDU indices of the tile-compressed tables (ZTABLE) in ``path``."""
     from torchfits import _core_api as core
 
+    headers = enumerate(core.read_headers(path))
     return [
         index
-        for index in range(1, int(core.read_num_hdus(path)))
-        if ztable.ztable_info(path, index) is not None
+        for index, (_, header) in headers
+        if index > 0 and ztable.is_ztable_header(header)
     ]
 
 

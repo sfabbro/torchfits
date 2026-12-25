@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -314,6 +315,15 @@ def _row_bounds(
 _RAW_CHUNK_BYTES = 8 << 20
 
 
+def _uncompressed(path: str, hdu: int, folder: str) -> tuple[str, int]:
+    """The table, or a copy of it in ``folder`` if it is compressed."""
+    from torchfits._table import ztable
+
+    if not ztable.is_ztable_header(torchfits.read_header(path, hdu)):
+        return path, hdu
+    return ztable.plain_copy(path, hdu, folder), hdu
+
+
 def _convert_table_to_fits(
     path: str,
     output: str,
@@ -596,7 +606,7 @@ def _convert_table_to_fits_materialized(
 
     rows = None
     if where:
-        rows = _where_row_indices(open_table(path, target_hdu, where=where), where)
+        rows = _where_row_indices(open_table(path, target_hdu), where)
     if row_range is not None:
         first, last = _row_bounds(row_range, int(header_map.get("NAXIS2", 0) or 0))
         if rows is None:
@@ -656,11 +666,7 @@ def _convert_table(args: argparse.Namespace, fmt: str) -> int:
     row_range = _parse_row_slice(args.row_slice)
     if row_range is not None and len(args.inputs) > 1:
         raise UsageError("--row-slice applies to a single input table")
-    # A tile-compressed table (ZTABLE) converts from its decoded copy, which
-    # holds the same table at the same HDU index.
-    from torchfits._table import ztable
-
-    tables = [ztable.localize(src, hdu) for src in args.inputs]
+    tables = [(src, hdu) for src in args.inputs]
     for src, src_hdu in tables:
         if columns or where:
             # A bad --columns / --where is a usage error (exit 2), raised
@@ -669,9 +675,12 @@ def _convert_table(args: argparse.Namespace, fmt: str) -> int:
             _validate_selection(src, src_hdu, columns, where)
     path, hdu = tables[0]
     if fmt == "fits":
-        _convert_table_to_fits(
-            path, args.output, hdu, columns, where, row_range, tables[1:]
-        )
+        with tempfile.TemporaryDirectory(prefix="torchfits-") as folder:
+            # The rows are copied as they are stored.
+            (path, hdu), *more = [_uncompressed(*table, folder) for table in tables]
+            _convert_table_to_fits(
+                path, args.output, hdu, columns, where, row_range, more
+            )
         return EXIT_OK
     if fmt in ("csv", "tsv"):
         _refuse_vector_columns_for_csv(path, hdu, columns, fmt)
@@ -786,7 +795,7 @@ def _validate_selection(
     from torchfits._table.rows import open_table
 
     # Opening the table first keeps an unreadable file or HDU an I/O error.
-    table = open_table(path, hdu, row_ranges=[])
+    table = open_table(path, hdu)
     known = table.native.columns
     missing = [name for name in columns or [] if name not in known]
     if missing:

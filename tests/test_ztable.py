@@ -275,7 +275,6 @@ def test_tile_boundaries_and_partial_decode(tmp_path):
     data = {"a": np.arange(1000, dtype=np.int32), "b": np.arange(1000.0) * 1.5}
     path = str(tmp_path / "t.fits")
     torchfits.table.write(path, data, compress=True, tile_rows=100)
-    ztable.clear_cache()
     for a, b in [(0, 1), (99, 101), (199, 200), (950, 1000), (0, 1000), (333, 667)]:
         got = torchfits.table.read(path, 1, columns=["b"], row_slice=(a, b))
         assert got.column("b").to_pylist() == list(np.arange(a, b) * 1.5)
@@ -650,7 +649,6 @@ def test_theap_at_the_compressed_rows_end_reads(tmp_path):
     out = str(tmp_path / "theap.fits")
     with open(out, "wb") as f:
         f.write(blob)
-    torchfits.table.clear_cache()
     _same_torch(
         torchfits.table.read_torch(plain, 1), torchfits.table.read_torch(out, 1)
     )
@@ -675,12 +673,10 @@ def test_a_cut_heap_serves_a_tile_that_is_most_of_it(tmp_path):
         blob = f.read(end - 40)
     with open(cut, "wb") as f:
         f.write(blob)
-    torchfits.table.clear_cache()
     got = torchfits.table.read_torch(cut, 1, start_row=1, num_rows=80)["a"]
     assert np.array_equal(got.numpy(), rows[:80])
     with pytest.raises(ValueError):
         torchfits.table.read_torch(cut, 1)
-    torchfits.table.clear_cache()
 
 
 def test_fpack_theap_gap_layout_reads(tmp_path):
@@ -751,7 +747,6 @@ _FUZZ_SCRIPT = textwrap.dedent(
                         text = text[:i] + card + text[i + 80:]
             data[:start] = text.encode("ascii")
         open(out, "wb").write(data)
-        torchfits.table.clear_cache()
         try:
             torchfits.table.read(out, 1)
             torchfits.table.read(out, 1, row_slice=(3, 9))
@@ -853,15 +848,13 @@ def test_a_cut_file_serves_the_tiles_it_holds(tmp_path):
         blob = f.read(17280)
     with open(cut, "wb") as f:
         f.write(blob)
-    torchfits.table.clear_cache()
     got = torchfits.table.read_torch(cut, 1, start_row=1, num_rows=1024)["z"]
     assert got.shape == (1024, 2048) and int(got.sum()) == 0
     with pytest.raises(ValueError, match="cannot come from 17280"):
         torchfits.table.read_torch(cut, 1)
-    torchfits.table.clear_cache()
 
 
-def test_p_descriptors_past_2_gib_are_unsigned(tmp_path, monkeypatch):
+def test_p_descriptors_past_2_gib_are_unsigned(tmp_path):
     # A 'P' heap between 2 and 4 GiB is valid (CFITSIO writes the 32-bit
     # descriptors unsigned and the table readers read them so); the codec
     # read them signed and refused the table as "negative array descriptor".
@@ -897,13 +890,8 @@ def test_p_descriptors_past_2_gib_are_unsigned(tmp_path, monkeypatch):
         pytest.skip("no sparse files on this filesystem")
     packed = str(tmp_path / "bigheap_z.fits")
     ztable.compress_file(plain, packed)
-    # A mostly-hole heap is far beyond any codec ratio: lift that check to
-    # exercise the decoder.
-    monkeypatch.setattr(ztable, "_check_plausible", lambda *a, **k: None)
-    torchfits.table.clear_cache()
     got = torchfits.table.read_torch(packed, 1)["v"]
     assert [bytes(t.tolist()) for t in got] == [b"hello", b"world"] * 2
-    torchfits.table.clear_cache()
 
 
 def test_table_info_names_a_missing_zform(pair, tmp_path):
@@ -920,24 +908,6 @@ def test_table_info_names_a_missing_zform(pair, tmp_path):
     name = torchfits.read_table_info(packed, 2)["colnames"][1]
     with pytest.raises(ValueError, match=f"no ZFORM2 card .*{name}"):
         torchfits.read_table_info(bad, 2)
-
-
-def test_a_copy_just_handed_out_survives_the_entry_budget(pair, monkeypatch):
-    # Another thread's read sits between localize() and its open: evicting
-    # (unlinking) the copy it was just given made that read fail with
-    # FITSFileNotFoundError. Copies handed out within the grace period stay.
-    _plain, packed = pair
-    torchfits.table.clear_cache()
-    monkeypatch.setattr(ztable, "_MAX_ENTRIES", 2)
-    first, _ = ztable.localize(packed, 2, row_ranges=[(0, 1)])
-    for tile in range(1, 6):
-        ztable.localize(packed, 2, row_ranges=[(tile * TILE, tile * TILE + 1)])
-    assert os.path.exists(first)
-    # Past the grace period the budget applies again.
-    monkeypatch.setattr(ztable, "_GRACE_NS", 0)
-    ztable.localize(packed, 2, row_ranges=[(7 * TILE, 7 * TILE + 1)])
-    assert not os.path.exists(first)
-    torchfits.table.clear_cache()
 
 
 def test_gzip_wrapped_compressed_table_still_reads(pair, tmp_path):
@@ -1156,10 +1126,7 @@ _WORKER_SCRIPT = textwrap.dedent(
     import numpy as np
     import torch
     import torchfits
-    from torchfits._table import ztable
     from torchfits.data import FitsTableIterableDataset
-
-    ztable._MIN_AGE_NS = 0  # trust the just-written file's version
 
     # The platform's default start method: fork on Linux, spawn on macOS
     # (where forking a process that already runs torch's threads can hang).
@@ -1174,7 +1141,7 @@ _WORKER_SCRIPT = textwrap.dedent(
 )
 
 
-def test_worker_processes_remove_their_decoded_copies(tmp_path):
+def test_worker_processes_read_and_leave_no_files(tmp_path):
     path = str(tmp_path / "w.fits")
     torchfits.table.write(
         path, {"a": np.arange(1000, dtype=np.int64)}, compress=True, tile_rows=128
@@ -1194,7 +1161,7 @@ def test_worker_processes_remove_their_decoded_copies(tmp_path):
         )
         assert proc.returncode == 0, proc.stderr[-2000:]
         assert proc.stdout.strip().endswith("ok")
-        assert list(Path(tmp).glob("torchfits-ztable*")) == []
+        assert list(Path(tmp).glob("torchfits*")) == []
 
 
 def test_streaming_writer_compress_keeps_quantize_and_refuses_append(tmp_path):

@@ -194,11 +194,6 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
         # The entry's own HDU index, row count and header: a read it serves
         # needs no copy of the source.
         meta = _blocks_table_meta(blocks, hdu)
-        if blocks is None:
-            # A tile-compressed table (ZTABLE) is served from its decoded
-            # copy, kept for the life of the process (DataLoader workers read
-            # it too). A blocks entry that covers the read spares that decode.
-            self.path, self.hdu = _localized(self.path, hdu, columns, where, row_slice)
         self.columns = columns
         self.where = where
         self.transform = transform
@@ -258,9 +253,6 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
             else None
         )
         if mapped is None and blocks is not None:  # the entry went away meanwhile
-            self.path, self.hdu = _localized(
-                self.path, self.hdu, columns, where, row_slice
-            )
             read_hdu = (
                 resolve_hdu_name(self.path, self.hdu)
                 if isinstance(self.hdu, str)
@@ -573,13 +565,8 @@ class _TableBlockCache(_LazyLocalPath):
         self.first, self.stop = (0, self.total_rows) if window is None else window
         self.row_index: torch.Tensor | None = None
         # A blocks entry (cache_layout="blocks"): blocks are sliced from its
-        # mapped columns instead of read from the file, which is then not yet
-        # localized (a ZTABLE is decoded only for a read the entry cannot
-        # serve; see _localize).
+        # mapped columns instead of read from the file.
         self.blocks = blocks
-        self._unlocalized = blocks is not None
-        self.where = where
-        self.row_slice = row_slice
         self._reset()
         if where is not None:
             self.row_index = self._where_rows(where)
@@ -623,15 +610,12 @@ class _TableBlockCache(_LazyLocalPath):
         chunk = {k: v[self.first : self.stop] for k, v in mapped.items()}
         header = self._header
         if header is None:
-            from .._table import ztable
-
-            header = ztable.stored_table_header(self.path, self.hdu)
+            header = open_table(self.path, self.hdu).header()
         return matching_rows(chunk, where, header) + self.first
 
     def _table(self) -> OpenTable:
         """The table, which stays open. A child process opens it again."""
         if self._open is None:
-            self._localize()
             self._open = open_table(self.path, self.hdu)
         return self._open
 
@@ -654,16 +638,6 @@ class _TableBlockCache(_LazyLocalPath):
                     self.device,
                 )
         return self._table().tensors(self.columns, start, start + n, device=self.device)
-
-    def _localize(self) -> None:
-        """Read a tile-compressed table (ZTABLE) from its decoded copy (a
-        blocks entry spares that decode until a read it cannot serve)."""
-        if not self._unlocalized:
-            return
-        self.path, self.hdu = _localized(
-            self.path, self.hdu, self.columns or None, self.where, self.row_slice
-        )
-        self._unlocalized = False
 
     def row(self, idx: int) -> dict[str, Any]:
         """Row *idx* (0-based, after any ``where=`` selection)."""
@@ -690,19 +664,6 @@ class _TableBlockCache(_LazyLocalPath):
                 while len(self._blocks) > self.cache_blocks:
                     self._blocks.popitem(last=False)
         return {k: v[offset] for k, v in chunk.items()}
-
-
-def _localized(
-    path: str, hdu: Any, columns: Any, where: Any, row_slice: Any = None
-) -> tuple[str, Any]:
-    """``(path, hdu)`` to read: a tile-compressed table's decoded copy (the
-    projection's and the predicate's columns, the tiles of *row_slice*; kept
-    for the process)."""
-    from .._table import ztable
-
-    return ztable.localize(
-        path, hdu, columns=columns, where=where, row_slice=row_slice, pin=True
-    )
 
 
 def _mapped_columns(entry: str, hdu: Any, names: Any) -> dict[str, Any] | None:

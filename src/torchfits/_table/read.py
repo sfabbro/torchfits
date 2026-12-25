@@ -265,10 +265,7 @@ def _scan(
         where=where,
         batch_size=batch_size,
     )
-    request = {"columns": columns, "row_slice": row_slice, "where": where}
-    table = open_table(path, hdu, **request)
-    if table.path != path:
-        remote = None  # a copy of the rows, which was not compressed
+    table = open_table(path, hdu)
     batches = _Batches(table, columns, where, text, nulls, **options)
     empty = batches.get(0, 0)
     if remote is None:
@@ -317,15 +314,11 @@ def read(
         raise ValueError("Only one of rows or row_slice may be provided")
     text = Text(decode_bytes, DecodeSpec(encoding, decode_errors), strip)
     start, stop = row_window(row_slice)
-    request: dict[str, Any] = {
-        "columns": columns,
-        "row_slice": row_slice,
-        "rows": rows,
-        "where": where,
-    }
-    path, hdu = _localize_remote_table(path, hdu, **request)
+    path, hdu = _localize_remote_table(
+        path, hdu, columns=columns, row_slice=row_slice, rows=rows, where=where
+    )
     batches = _Batches(
-        open_table(path, hdu, **request),
+        open_table(path, hdu),
         columns,
         where,
         text,
@@ -397,13 +390,11 @@ def read_torch(
         )
     path = coerce_fits_path(path)
     guard_fits_path(path)
-    request: dict[str, Any] = {
-        "columns": columns,
-        "row_slice": (start, stop) if stop is not None else slice(start, None),
-        "where": where,
-    }
-    path, hdu = _localize_remote_table(path, hdu, **request)
-    table = open_table(path, hdu, **request)
+    window = (start, stop) if stop is not None else slice(start, None)
+    path, hdu = _localize_remote_table(
+        path, hdu, columns=columns, row_slice=window, where=where
+    )
+    table = open_table(path, hdu)
     data = table.tensors(columns, start, stop, where=where, device=device)
     if shape_cells:
         from ._cell_shape import shape_torch_columns
@@ -456,10 +447,7 @@ def scan_torch(
         where=where,
         batch_size=batch_size,
     )
-    request = {"columns": columns, "row_slice": row_slice, "where": where}
-    table = open_table(path, hdu, **request)
-    if table.path != path:
-        remote = None  # a copy of the rows, which was not compressed
+    table = open_table(path, hdu)
     table.tensors(columns, 0, 0, where=where)  # says what is wrong
     shapes = _cell_shapes(table, columns) if shape_cells else {}
 
