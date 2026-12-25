@@ -1,6 +1,8 @@
 """Portable low-level file I/O: POSIX calls, with a fallback where they are missing.
 
-On POSIX these are the ``os`` functions themselves (no wrapper, no cost). On
+On Linux these are the ``os`` functions themselves (no wrapper, no cost).
+macOS refuses to move more than ``INT_MAX`` bytes in one call, so there they
+move the first GiB, as the kernel of Linux moves the first 2 GiB. On
 Windows ``os.pread`` / ``os.pwrite`` / ``os.preadv`` do not exist and
 ``os.open`` defaults to text mode (CRLF translation would corrupt FITS
 bytes): ``open`` adds ``O_BINARY``, and positional I/O is emulated with
@@ -13,6 +15,7 @@ Torch-free and import-free, like :mod:`torchfits._errors`.
 from __future__ import annotations
 
 import os
+import sys
 import threading
 from typing import Any, Sequence
 
@@ -49,7 +52,23 @@ else:  # pragma: no cover - exercised by tests/test_posix_fallback.py
             return os.write(fd, data)
 
 
-if hasattr(os, "preadv"):
+if sys.platform == "darwin":  # exercised by tests/test_posix_fallback.py
+    _MOST = 1 << 30
+
+    def pread(fd: int, n: int, offset: int) -> bytes:
+        return os.pread(fd, min(n, _MOST), offset)
+
+    def pwrite(fd: int, data: Any, offset: int) -> int:
+        return os.pwrite(fd, memoryview(data).cast("B")[:_MOST], offset)
+
+    def preadv(fd: int, buffers: Sequence[Any], offset: int) -> int:
+        views, room = [], _MOST
+        for buffer in buffers:
+            views.append(memoryview(buffer).cast("B")[:room])
+            room -= len(views[-1])
+        return os.preadv(fd, views, offset)
+
+elif hasattr(os, "preadv"):
     preadv = os.preadv
 else:  # pragma: no cover - exercised by tests/test_posix_fallback.py
 
@@ -64,6 +83,20 @@ else:  # pragma: no cover - exercised by tests/test_posix_fallback.py
             if len(data) < len(view):
                 break
         return total
+
+
+def pread_all(fd: int, n: int, offset: int) -> bytes:
+    """Bytes ``[offset, offset + n)``: fewer only where the file ends."""
+    data = pread(fd, n, offset)
+    if len(data) == n:
+        return data
+    parts = [data]
+    done = len(data)
+    while data:
+        data = pread(fd, n - done, offset + done)
+        parts.append(data)
+        done += len(data)
+    return b"".join(parts)
 
 
 def pwrite_all(fd: int, data: Any, offset: int) -> None:
@@ -104,6 +137,7 @@ __all__ = [
     "open",
     "owned_by_other_user",
     "pread",
+    "pread_all",
     "preadv",
     "pwrite",
     "pwrite_all",

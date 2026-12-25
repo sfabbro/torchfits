@@ -113,13 +113,7 @@ class FileSource(Source):
             return b""
         fd = _posix.open(self.path, os.O_RDONLY)
         try:
-            out = bytearray()
-            while len(out) < length:
-                chunk = _posix.pread(fd, length - len(out), offset + len(out))
-                if not chunk:
-                    break
-                out += chunk
-            return bytes(out)
+            return _posix.pread_all(fd, length, offset)
         finally:
             os.close(fd)
 

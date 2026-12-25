@@ -50,6 +50,9 @@ inline int64_t env_nonnegative_int(const char* name, int64_t default_value) {
     }
 }
 
+/// For one read() or write(): macOS refuses to move more than INT_MAX bytes.
+constexpr size_t kMostBytesPerCall = size_t{1} << 30;
+
 /// Monotonic clock in nanoseconds (steady_clock).
 inline int64_t monotonic_now_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(

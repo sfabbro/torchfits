@@ -54,6 +54,7 @@
 #include "core/fits_core.h"
 #include "core/parallel.h"
 #include "fits_handle.h"
+#include "internal_utils.h"
 
 namespace nb = nanobind;
 
@@ -368,7 +369,7 @@ struct Block {
 
 void pwrite_all(int fd, const uint8_t* p, size_t n, int64_t pos) {
     while (n > 0) {
-        const ssize_t w = ::pwrite(fd, p, n, static_cast<off_t>(pos));
+        const ssize_t w = ::pwrite(fd, p, std::min(n, internal::kMostBytesPerCall), static_cast<off_t>(pos));
         if (w < 0) {
             if (errno == EINTR) continue;
             throw std::runtime_error(std::string("cannot write the table: ") + std::strerror(errno));

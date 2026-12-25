@@ -1094,7 +1094,7 @@ class RangeEntry:
             if not _covered(self.ranges, offset, end):
                 self.ensure([(offset, min(size, offset + max(n, readahead)))], gap=0)
             fd = self._open_fd()
-            return _posix.pread(fd, end - offset, offset)
+            return _posix.pread_all(fd, end - offset, offset)
 
     def reader(self, *, readahead: int = 64 * 1024) -> RangeReader:
         return RangeReader(self, readahead=readahead)

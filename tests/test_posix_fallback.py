@@ -1,12 +1,14 @@
-"""The Windows fallbacks of torchfits._posix, exercised on POSIX.
+"""What torchfits._posix does on Windows and on macOS, exercised on Linux.
 
-The module is re-imported with ``os.pread`` / ``os.pwrite`` / ``os.preadv``
-removed and ``os.O_BINARY`` defined, as on Windows; the emulation must give
-the same bytes as the real calls.
+For Windows, the module is re-imported with ``os.pread`` / ``os.pwrite`` /
+``os.preadv`` removed and ``os.O_BINARY`` defined; the emulation must give
+the same bytes as the real calls. For macOS, the real calls refuse to move
+many bytes at once.
 """
 
 from __future__ import annotations
 
+import errno
 import importlib
 import os
 import sys
@@ -30,8 +32,51 @@ def windows_posix(monkeypatch):
     torchfits._posix = _posix  # type: ignore[attr-defined]
 
 
+@pytest.fixture
+def macos_posix(monkeypatch):
+    """The calls refuse more than 10 bytes, as macOS refuses more than INT_MAX."""
+
+    def limited(call, size):
+        def checked(fd, what, offset):
+            if size(what) > 10:
+                raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+            return call(fd, what, offset)
+
+        return checked
+
+    monkeypatch.setattr(os, "pread", limited(os.pread, int))
+    monkeypatch.setattr(os, "pwrite", limited(os.pwrite, len))
+    monkeypatch.setattr(
+        os, "preadv", limited(os.preadv, lambda views: sum(map(len, views)))
+    )
+    monkeypatch.setattr(sys, "platform", "darwin")
+    sys.modules.pop("torchfits._posix", None)
+    module = importlib.import_module("torchfits._posix")
+    monkeypatch.setattr(module, "_MOST", 10)
+    yield module
+    sys.modules["torchfits._posix"] = _posix
+    torchfits._posix = _posix  # type: ignore[attr-defined]
+
+
+@pytest.mark.skipif(not hasattr(os, "preadv"), reason="POSIX calls")
+def test_more_bytes_than_macos_moves_in_one_call(macos_posix, tmp_path):
+    data = bytes(range(64))
+    fd = os.open(tmp_path / "f.bin", os.O_RDWR | os.O_CREAT)
+    try:
+        macos_posix.pwrite_all(fd, data, 3)
+        assert macos_posix.pread(fd, 64, 3) == data[:10]
+        assert macos_posix.pread_all(fd, 64, 3) == data
+        assert macos_posix.pread_all(fd, 99, 60) == data[57:]  # until the end
+        assert macos_posix.pread_all(fd, 5, 99) == b""
+        a, b, c = bytearray(4), bytearray(9), bytearray(2)
+        assert macos_posix.preadv(fd, [a, b, c], 3) == 10
+        assert bytes(a + b[:6]) == data[:10] and not any(b[6:] + c)
+    finally:
+        os.close(fd)
+
+
 def test_posix_uses_the_os_functions():
-    if hasattr(os, "pread") and not getattr(os, "O_BINARY", 0):
+    if sys.platform.startswith("linux"):
         assert _posix.pread is os.pread
         assert _posix.pwrite is os.pwrite
         assert _posix.open is os.open
