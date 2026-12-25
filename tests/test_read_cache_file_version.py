@@ -46,7 +46,7 @@ def _run(body: str, *args: str) -> str:
 
 _PRELUDE = """
 import os, sys, time
-import torch, torchfits
+import bolide._native, torch, torchfits
 
 def blob(path, hdus):
     torchfits.write(path, hdus, overwrite=True)
@@ -82,7 +82,7 @@ def test_same_size_inplace_rewrite_inside_window_is_read_as_new_file(
             got.dtype, tuple(got.shape), got.flatten()[:3].tolist())
         assert torch.equal(got, torch.full((5, 20), 2.5)), got.flatten()[:3].tolist()
     # The native entry point directly.
-    got = torchfits._C.read_full(p, 0)
+    got = bolide._native.read_image(p, 0)
     assert got.dtype == torch.float32 and tuple(got.shape) == (5, 20), (
         got.dtype, tuple(got.shape))
     print("OK")
@@ -219,7 +219,6 @@ def test_hard_link_setkey_on_other_name_is_seen(tmp_path) -> None:
 _RACE = """
 import os, sys, threading, time
 import torch, torchfits
-import torchfits.io as tio
 
 p = sys.argv[1]
 A = {"X": torch.full((10, 10), 1, dtype=torch.int16),
@@ -252,19 +251,10 @@ KINDS = {
     "name header": (lambda: [torchfits.read(p, hdu="X", return_header=True)[0]], ["X"]),
 }
 
-class NoPlans(dict):
-    def __setitem__(self, key, value):
-        pass
-
 torn, reads, samples = 0, 0, []
-plans = tio._small_read_plans
-phases = [(k, True) for k in KINDS] + [(k, False) for k in
-                                         ("int nocache", "name nocache", "names list")]
-budget = float(sys.argv[2]) / len(phases)
+budget = float(sys.argv[2]) / len(KINDS)
 write("A")
-for kind, with_plans in phases:
-    tio._small_read_plans = plans if with_plans else NoPlans()
-    fn, keys = KINDS[kind]
+for kind, (fn, keys) in KINDS.items():
     stop = threading.Event()
 
     def writer():
@@ -286,7 +276,7 @@ for kind, with_plans in phases:
                 if not ok(t, cands):
                     torn += 1
                     if len(samples) < 5:
-                        samples.append((kind, with_plans, key, str(t.dtype), tuple(t.shape)))
+                        samples.append((kind, key, str(t.dtype), tuple(t.shape)))
 
     threads = [threading.Thread(target=writer)] + [threading.Thread(target=reader)
                                                      for _ in range(2)]
@@ -296,7 +286,6 @@ for kind, with_plans in phases:
     stop.set()
     for t in threads:
         t.join()
-tio._small_read_plans = plans
 print("reads", reads, "torn", torn, samples)
 assert reads > 0
 sys.exit(1 if torn else 0)

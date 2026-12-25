@@ -163,30 +163,21 @@ def test_existing_column_name_is_column_exists_error(tmp_path, op):
     assert torchfits.table.schema(path, hdu=1).names == ["A", "B"]
 
 
-def _corrupt_naxis2(monkeypatch):
-    """Make read_header report a non-integer NAXIS2 for whatever HDU it reads."""
-    import torchfits._C as cpp
-
-    orig = cpp.read_header
-
-    def bad(handle, hdu_num):
-        out = []
-        for c in orig(handle, hdu_num):
-            key = c[0] if isinstance(c, (list, tuple)) else getattr(c, "key", None)
-            if key is not None and str(key).strip().upper() == "NAXIS2":
-                out.append(("NAXIS2", "garbage", ""))
-            else:
-                out.append(c)
-        return out
-
-    monkeypatch.setattr(cpp, "read_header", bad)
+def _corrupt_naxis2(path):
+    """Give the table of a file a NAXIS2 that is no number."""
+    with open(path, "r+b") as file:
+        data = file.read()
+        file.seek(data.rindex(b"NAXIS2  ="))
+        file.write(b"NAXIS2  =              garbage")
+        file.seek(0)
+        return file.read()
 
 
 @pytest.mark.parametrize(
     "op",
     ["delete_rows", "insert_rows", "insert_column", "replace_column"],
 )
-def test_malformed_naxis2_raises_not_silent_noop(tmp_path, monkeypatch, op):
+def test_malformed_naxis2_raises_not_silent_noop(tmp_path, op):
     """A malformed NAXIS2 must raise, not be coerced to 0 rows.
 
     Before the fix NAXIS2 parse failures became 0 rows: ``delete_rows`` then
@@ -195,7 +186,7 @@ def test_malformed_naxis2_raises_not_silent_noop(tmp_path, monkeypatch, op):
     """
     path = str(tmp_path / "t.fits")
     _write_table(path)
-    _corrupt_naxis2(monkeypatch)
+    damaged = _corrupt_naxis2(path)
     calls = {
         "delete_rows": lambda: torchfits.table.delete_rows(path, slice(0, 2)),
         "insert_rows": lambda: torchfits.table.insert_rows(
@@ -208,8 +199,10 @@ def test_malformed_naxis2_raises_not_silent_noop(tmp_path, monkeypatch, op):
             path, "A", np.array([1, 2, 3], dtype=np.int32)
         ),
     }
-    with pytest.raises((ValueError, TypeError)):
+    with pytest.raises((ValueError, TypeError, RuntimeError)):
         calls[op]()
+    with open(path, "rb") as file:
+        assert file.read() == damaged
 
 
 def test_delete_rows_rejects_none_row_slice(tmp_path):

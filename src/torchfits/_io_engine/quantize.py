@@ -12,13 +12,12 @@ as a default — it is the failure mode this helper avoids. Torch-only (no numpy
 from __future__ import annotations
 
 import math
-import os
 import sys
 from dataclasses import dataclass
-from types import FrameType
-from typing import TYPE_CHECKING, Any, Collection, Final, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Collection, Final, Mapping
 
 from .._native_arrays import LazyModule, is_tensor
+from .._warn import warn_caller
 
 if TYPE_CHECKING:
     import torch
@@ -482,26 +481,6 @@ def dequantize_int16(
 _QUANTIZE_OWNED_CARDS = ("TNULL", "TSCAL", "TZERO")
 
 
-_PACKAGE_DIR: Final = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-def _caller_stacklevel() -> int:
-    """``stacklevel`` of the first frame outside torchfits, as seen from the
-    function that calls this one and then ``warnings.warn``.
-
-    The writers reach the warning below through call chains of different
-    depths (``table.write``, ``torchfits.write`` of a dict, its compressed
-    form), so no fixed level names the caller's line.
-    """
-    frame: Optional[FrameType] = sys._getframe(1)
-    level = 1
-    prefix = _PACKAGE_DIR + os.sep
-    while frame is not None and frame.f_code.co_filename.startswith(prefix):
-        frame = frame.f_back
-        level += 1
-    return level
-
-
 def without_quantized_column_cards(
     header: Any, columns: list[str], quantized: Any
 ) -> Any:
@@ -528,15 +507,12 @@ def without_quantized_column_cards(
     dropped = [k for k in header.keys() if written_key_name(k) in owned]
     if not dropped:
         return header
-    import warnings
-
     from ..hdu import Header
 
-    warnings.warn(
+    warn_caller(
         f"quantize= writes its own scale and null cards; ignoring header "
         f"{', '.join(str(k) for k in dropped)}",
         UserWarning,
-        stacklevel=_caller_stacklevel(),
     )
     out = Header(header)
     for key in dropped:

@@ -29,6 +29,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Callable, NoReturn, Optional, Self
 
 from .._native_arrays import dtype_name, is_tensor
+from .._warn import warn_caller
 
 __all__ = ["TableWriter", "is_batch_stream", "write_batches"]
 
@@ -1195,9 +1196,7 @@ class _StreamTableWriter(TableWriter):
                     values, lo_q=opts.lo_q, hi_q=opts.hi_q, keep_zero=opts.keep_zero
                 )
                 if packed.hi <= packed.lo:
-                    import warnings
-
-                    warnings.warn(
+                    warn_caller(
                         f"quantize=: column {name!r} holds a single value "
                         f"({packed.lo:g}) in the first batch, which fixes the "
                         "column's scale for the whole stream: every later value "
@@ -1205,7 +1204,6 @@ class _StreamTableWriter(TableWriter):
                         "representative batch, or leave the column out of "
                         "quantize=",
                         UserWarning,
-                        stacklevel=4,
                     )
                 params[name] = (
                     packed.scale,
@@ -1307,7 +1305,7 @@ class _StreamTableWriter(TableWriter):
         ):
             raise unwritable_columns_error(prepared)
         data, nulls = split_logical_nulls(_normalize_cpp_table_data(prepared))
-        _warn_clipped_string_columns(data, schema, stacklevel=5)
+        _warn_clipped_string_columns(data, schema)
         header = self._header
         if self._qparams:
             from .._io_engine.quantize import without_quantized_column_cards

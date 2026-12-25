@@ -1,4 +1,4 @@
-"""Repeated small reads replay a resolved plan instead of full dispatch."""
+"""A plain image is read without the full dispatcher, from the first read on."""
 
 from __future__ import annotations
 
@@ -8,8 +8,7 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as native
-from torchfits._io_engine import _read_pipeline, caches
+from torchfits._io_engine import _read_pipeline
 from torchfits.vos_uri import is_vos_path
 
 
@@ -26,32 +25,28 @@ def _write(path, data):
 
 def _forbid_dispatch(monkeypatch):
     def boom(**_kwargs):
-        raise AssertionError("full read dispatcher ran on a planned read")
+        raise AssertionError("full read dispatcher ran for a plain image")
 
     monkeypatch.setattr(_read_pipeline, "read_unified", boom)
 
 
-def test_repeated_plain_read_skips_full_dispatch(tmp_path, monkeypatch):
+def test_plain_read_skips_full_dispatch(tmp_path, monkeypatch):
     path = str(tmp_path / "tiny.fits")
     data = torch.arange(100, dtype=torch.float32).reshape(10, 10)
     _write(path, data)
 
-    assert torch.equal(torchfits.read(path), data)  # resolves and records
-    assert (path, 0) in caches.small_read_plans
-
     _forbid_dispatch(monkeypatch)
-    again = torchfits.read(path)
-    assert torch.equal(again, data)
+    first = torchfits.read(path)
+    assert torch.equal(first, data)
     # A distinct tensor each call, never a shared cached buffer.
-    again[0, 0] = -1.0
+    first[0, 0] = -1.0
     assert torchfits.read(path)[0, 0] == 0.0
 
 
-def test_dataset_style_read_is_planned(tmp_path, monkeypatch):
+def test_dataset_style_read_skips_full_dispatch(tmp_path, monkeypatch):
     path = str(tmp_path / "img.fits")
     data = torch.randn(16, 16)
     _write(path, data)
-    torchfits.read(path, hdu=0, mode="image", device="cpu", mmap=True)
     _forbid_dispatch(monkeypatch)
     out = torchfits.read(path, hdu=0, mode="image", device="cpu", mmap=True)
     assert torch.equal(out, data)
@@ -66,23 +61,19 @@ def _accelerator() -> str | None:
 
 
 @pytest.mark.skipif(_accelerator() is None, reason="needs CUDA or MPS")
-def test_device_read_replays_the_host_plan(tmp_path, monkeypatch):
-    """A device read takes the planned host read and one transfer: the full
-    dispatcher (tens of us a call on a GPU host) runs once per file."""
+def test_device_read_is_a_host_read_and_a_transfer(tmp_path, monkeypatch):
+    """The full dispatcher takes tens of us a call on a GPU host."""
     device = _accelerator()
     path = str(tmp_path / "dev.fits")
     data = torch.arange(64, dtype=torch.int16).reshape(8, 8)
     _write(path, data)
-    first = torchfits.read(path, device=device)
-    assert first.device.type == device
     _forbid_dispatch(monkeypatch)
-    again = torchfits.read(path, device=device)
-    assert again.device.type == device
-    assert torch.equal(again.cpu(), data)
-    assert torch.equal(torchfits.read(path), data)  # the same plan serves CPU
+    image = torchfits.read(path, device=device)
+    assert image.device.type == device
+    assert torch.equal(image.cpu(), data)
 
 
-def test_invalid_device_still_raises_with_a_plan(tmp_path):
+def test_invalid_device_raises_for_a_plain_image(tmp_path):
     path = str(tmp_path / "img.fits")
     _write(path, torch.zeros(4, 4))
     torchfits.read(path)
@@ -93,7 +84,7 @@ def test_invalid_device_still_raises_with_a_plan(tmp_path):
     assert torch.equal(torchfits.read(path), torch.zeros(4, 4))
 
 
-def test_plan_retired_by_torchfits_rewrite(tmp_path):
+def test_plain_read_follows_a_rewrite(tmp_path):
     path = str(tmp_path / "img.fits")
     _write(path, torch.zeros(4, 4))
     torchfits.read(path)
@@ -104,37 +95,14 @@ def test_plan_retired_by_torchfits_rewrite(tmp_path):
     assert torch.equal(out, torch.ones(6, 3, dtype=torch.float64))
 
 
-def test_plan_retired_when_generation_changes(tmp_path, monkeypatch):
-    path = str(tmp_path / "img.fits")
-    _write(path, torch.zeros(4, 4))
-    torchfits.read(path)
-    generation, is_plain = caches.small_read_plans[(path, 0)]
-    assert is_plain
-
-    calls = []
-    real = _read_pipeline.read_unified
-
-    def counting(**kwargs):
-        calls.append(kwargs["path"])
-        return real(**kwargs)
-
-    monkeypatch.setattr(_read_pipeline, "read_unified", counting)
-    native.clear_shared_read_meta_cache()  # rotates the native generation
-    assert native.shared_meta_generation(path) != generation
-    assert torch.equal(torchfits.read(path), torch.zeros(4, 4))
-    assert calls == [path]
-
-
-def test_plan_falls_back_to_typed_errors(tmp_path):
+def test_plain_read_raises_typed_errors(tmp_path):
     path = str(tmp_path / "img.fits")
     _write(path, torch.zeros(4, 4))
     torchfits.read(path)
     os.unlink(path)
-    for _ in range(2):  # the failed replay is remembered, not retried
+    for _ in range(2):
         with pytest.raises(FileNotFoundError):
             torchfits.read(path)
-    plan = caches.small_read_plans.get((path, 0))
-    assert plan is None or not plan[1]
 
 
 def _mef(path, n=3):
@@ -146,16 +114,14 @@ def _mef(path, n=3):
     HDUList(hdus).write(str(path), overwrite=True)
 
 
-def test_extname_read_is_planned(tmp_path, monkeypatch):
+def test_extname_read_skips_full_dispatch(tmp_path, monkeypatch):
     path = str(tmp_path / "mef.fits")
     _mef(path)
-    assert torchfits.read(path, hdu="E2")[0] == 2.0
-    assert caches.small_read_plans[(path, "E2")][1]
     _forbid_dispatch(monkeypatch)
     assert torch.equal(torchfits.read(path, hdu="E2"), torch.full((5,), 2.0))
 
 
-def test_extname_plan_follows_a_rewrite_that_moves_the_name(tmp_path):
+def test_extname_read_follows_a_rewrite_that_moves_the_name(tmp_path):
     from torchfits.hdu import HDUList, TensorHDU
 
     path = str(tmp_path / "mef.fits")
@@ -172,19 +138,26 @@ def test_extname_plan_follows_a_rewrite_that_moves_the_name(tmp_path):
 
 
 @pytest.mark.parametrize("hdus", [[1, 2, 3], ["E1", "E3"], (3, "E1")])
-def test_multi_hdu_read_is_planned(tmp_path, monkeypatch, hdus):
+def test_multi_hdu_read_takes_one_native_call(tmp_path, monkeypatch, hdus):
     path = str(tmp_path / "mef.fits")
     _mef(path)
-    first = torchfits.read(path, hdu=hdus, mode="image", mmap=True)
-    assert caches.small_read_plans[(path, tuple(hdus))][1]
-    _forbid_dispatch(monkeypatch)
-    again = torchfits.read(path, hdu=hdus, mode="image", mmap=True)
-    assert isinstance(again, list) and len(again) == len(hdus)
-    for a, b in zip(first, again):
+    each = [torchfits.read(path, hdu=hdu) for hdu in hdus]
+    calls = []
+    read_hdus = _read_pipeline._native.read_hdus
+
+    def spy(path, hdus):
+        calls.append(hdus)
+        return read_hdus(path, hdus)
+
+    monkeypatch.setattr(_read_pipeline._native, "read_hdus", spy)
+    out = torchfits.read(path, hdu=hdus, mode="image", mmap=True)
+    assert calls == [list(hdus)]
+    assert isinstance(out, list) and len(out) == len(hdus)
+    for a, b in zip(each, out):
         assert torch.equal(a, b)
 
 
-def test_multi_hdu_read_with_a_table_is_not_planned(tmp_path):
+def test_multi_hdu_read_with_a_table(tmp_path):
     from torchfits.hdu import HDUList, TableHDU, TensorHDU
 
     path = str(tmp_path / "mixed.fits")
@@ -198,8 +171,6 @@ def test_multi_hdu_read_with_a_table_is_not_planned(tmp_path):
         out = torchfits.read(path, hdu=[0, 1], mmap=True)
         assert torch.equal(out[0], torch.zeros(3))
         assert torch.equal(out[1]["A"], torch.arange(3))
-    plan = caches.small_read_plans.get((path, (0, 1)))
-    assert plan is None or not plan[1]
 
 
 def test_spectrum_dataset_reads_companions_in_one_call(tmp_path, monkeypatch):
@@ -218,9 +189,16 @@ def test_spectrum_dataset_reads_companions_in_one_call(tmp_path, monkeypatch):
         ]
     ).write(path, overwrite=True)
     ds = FitsSpectrumDataset([path], hdu="FLUX", ivar_hdu="IVAR", mask_hdu="MASK")
-    expected = ds[0]
-    _forbid_dispatch(monkeypatch)
+    calls = []
+    read = torchfits.read
+
+    def spy(*args, **kwargs):
+        calls.append(kwargs)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(torchfits, "read", spy)
     item = ds[0]
+    assert len(calls) <= 1
     assert set(item) == {"flux", "ivar", "mask"}
     assert torch.equal(item["flux"], torch.arange(6.0))
     assert item["mask"].dtype == torch.bool and item["mask"].tolist() == [
@@ -231,39 +209,23 @@ def test_spectrum_dataset_reads_companions_in_one_call(tmp_path, monkeypatch):
         True,
         True,
     ]
-    for key in expected:
-        assert torch.equal(expected[key], item[key])
 
 
-def test_table_hdu_is_never_planned(tmp_path):
+def test_table_hdu_reads_as_a_table_each_time(tmp_path):
     path = str(tmp_path / "cat.fits")
     torchfits.write(path, {"A": torch.arange(5)}, overwrite=True)
     for _ in range(2):
         out = torchfits.read(path, hdu=1)
         assert torch.equal(out["A"], torch.arange(5))
-    assert not any(
-        key[0] == path and plan[1] for key, plan in caches.small_read_plans.items()
-    )
 
 
-def test_non_default_options_take_full_dispatch(tmp_path, monkeypatch):
+def test_other_options_after_a_plain_read(tmp_path):
     path = str(tmp_path / "img.fits")
     _write(path, torch.zeros(4, 4))
     torchfits.read(path)
-    torchfits.read(path, fp16=True)
     assert torchfits.read(path, fp16=True).dtype == torch.float16
     out, header = torchfits.read(path, return_header=True)
     assert out.shape == (4, 4) and header["NAXIS"] == 2
-    assert all(key == (path, 0) for key in caches.small_read_plans)
-
-
-def test_clear_file_cache_drops_plans(tmp_path):
-    path = str(tmp_path / "img.fits")
-    _write(path, torch.zeros(2, 2))
-    torchfits.read(path)
-    assert caches.small_read_plans
-    torchfits.clear_file_cache()
-    assert not caches.small_read_plans
 
 
 @pytest.mark.parametrize(
@@ -287,23 +249,19 @@ def test_is_vos_path_contract(path, expected):
     assert is_vos_path(path) is expected
 
 
-def test_options_without_effect_on_the_pixels_share_a_plan(tmp_path, monkeypatch):
+def test_options_without_effect_on_the_pixels(tmp_path):
     path = str(tmp_path / "i16.fits")
     data = torch.arange(64 * 64, dtype=torch.int16).reshape(64, 64)
     _write(path, data)
-    assert torch.equal(torchfits.read(path, use_cache=False), data)
-    _forbid_dispatch(monkeypatch)
     assert torch.equal(torchfits.read(path, use_cache=False), data)
     assert torch.equal(torchfits.read(path, mmap=False), data)
     assert torch.equal(torchfits.read(path), data)
 
 
-def test_vos_uri_read_is_not_replayed_from_a_same_named_local_file(
-    tmp_path, monkeypatch
-):
+def test_vos_uri_read_never_takes_a_same_named_local_file(tmp_path, monkeypatch):
     # read("vault:img.fits") returned the localized image (sum 144) once,
-    # then the local file named "vault:img.fits" (sum 16): the plan recorded
-    # for the URI replayed a native read of that local name.
+    # then the local file named "vault:img.fits" (sum 16), from the native
+    # reader.
     from torchfits._io_engine import remote_partial
 
     monkeypatch.chdir(tmp_path)
@@ -317,7 +275,7 @@ def test_vos_uri_read_is_not_replayed_from_a_same_named_local_file(
     assert sums == [144.0, 144.0, 144.0]
 
 
-def test_a_scheme_inside_a_local_path_is_planned(tmp_path, monkeypatch):
+def test_a_scheme_inside_a_local_path_is_a_local_path(tmp_path, monkeypatch):
     # Only a leading scheme is a URL: "d/http://img.fits" reads the local
     # file d/http:/img.fits, which any "://" kept off the fast path.
     monkeypatch.chdir(tmp_path)
@@ -325,6 +283,5 @@ def test_a_scheme_inside_a_local_path_is_planned(tmp_path, monkeypatch):
     data = torch.arange(16, dtype=torch.float32).reshape(4, 4)
     _write("d/http:/img.fits", data)
     path = "d/http://img.fits"
-    assert torch.equal(torchfits.read(path), data)
     _forbid_dispatch(monkeypatch)
     assert torch.equal(torchfits.read(path), data)

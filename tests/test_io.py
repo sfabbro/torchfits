@@ -1,28 +1,43 @@
-import pytest
-import torch
+from contextlib import contextmanager
 from unittest import mock
 
+import pytest
+import torch
+from bolide import _native
+
+import torchfits
 from torchfits import io
+
+STORED = [[-4, 0, 2], [3, 100, 7]]
+VALUES = [[8.0, 10.0, 11.0], [11.5, 60.0, 13.5]]
 
 
 @pytest.fixture
-def mock_cpp():
-    with mock.patch("torchfits.io.cpp") as m_cpp:
-        # Set default return values for the mock methods
-        m_cpp.read_full.return_value = torch.zeros((10, 10))
-        m_cpp.read_hdus_batch.return_value = [
-            torch.zeros((10, 10)),
-            torch.zeros((10, 10)),
-        ]
-        m_cpp.read_images_batch.return_value = [
-            torch.zeros((10, 10)),
-            torch.zeros((10, 10)),
-        ]
-        yield m_cpp
+def scaled(tmp_path):
+    """BSCALE and BZERO turn the stored numbers into the values."""
+    path = str(tmp_path / "scaled.fits")
+    scale = {"BSCALE": 0.5, "BZERO": 10.0}
+    first = {"data": torch.tensor(STORED, dtype=torch.int16), "header": scale}
+    torchfits.write(path, [first, torch.tensor([7, 8, 9], dtype=torch.int32)])
+    return path
+
+
+@contextmanager
+def count(name):
+    """The arguments of all calls of a native function."""
+    calls = []
+    function = getattr(_native, name)
+
+    def spy(*args):
+        calls.append(args)
+        return function(*args)
+
+    with mock.patch.object(_native, name, spy):
+        yield calls
 
 
 class TestIORead:
-    """Test the low-level torchfits.io.read function directly with mocked cpp."""
+    """What torchfits.io.read refuses, and what it does with its options."""
 
     def test_read_empty_path(self):
         """Test read with empty path raises ValueError."""
@@ -62,50 +77,39 @@ class TestIORead:
         ):
             io.read("file.fits", device="invalid_device")
 
-    def test_read_basic(self, mock_cpp):
-        """One image is one native read."""
-        io.read("file.fits", hdu=0, scale_on_device=False)
-        mock_cpp.read_full.assert_called_once_with("file.fits", 0, raw=False)
-
     @pytest.mark.parametrize("mmap", ["auto", True, False])
-    def test_read_batch_paths(self, mock_cpp, mmap):
+    def test_read_batch_paths(self, scaled, mmap):
         """A list of paths is one native read."""
-        io.read(["file1.fits", "file2.fits"], hdu=0, mmap=mmap)
-        mock_cpp.read_images_batch.assert_called_once_with(
-            ["file1.fits", "file2.fits"], 0
-        )
+        with count("read_images") as calls:
+            images = io.read([scaled, scaled], hdu=0, mmap=mmap)
+        assert calls == [([scaled, scaled], 0)]
+        assert [image.tolist() for image in images] == [VALUES, VALUES]
 
     @pytest.mark.parametrize("mmap", ["auto", True, False])
-    def test_read_batch_hdus(self, mock_cpp, mmap):
+    def test_read_batch_hdus(self, scaled, mmap):
         """Several HDUs of one path are one native read, which opens it once."""
-        io.read("file.fits", hdu=[0, 1], mmap=mmap)
-        mock_cpp.read_hdus_batch.assert_called_once_with("file.fits", [0, 1])
+        with count("read_hdus") as calls:
+            images = io.read(scaled, hdu=[1, 0], mmap=mmap)
+        assert calls == [(scaled, [1, 0])]
+        assert [image.tolist() for image in images] == [[7, 8, 9], VALUES]
 
-    def test_read_fp16(self, mock_cpp):
-        """Test fp16 conversion."""
-        res = io.read("file.fits", hdu=0, fp16=True, scale_on_device=False)
-        assert res.dtype == torch.float16
+    @pytest.mark.parametrize("scale_on_device", [True, False])
+    @pytest.mark.parametrize(
+        ("option", "dtype"),
+        [("fp16", torch.float16), ("bf16", torch.bfloat16), (None, torch.float32)],
+    )
+    def test_read_scaled(self, scaled, option, dtype, scale_on_device):
+        options = {option: True} if option else {}
+        image = io.read(scaled, scale_on_device=scale_on_device, **options)
+        assert image.dtype == dtype
+        assert image.tolist() == VALUES
 
-    def test_read_bf16(self, mock_cpp):
-        """Test bf16 conversion."""
-        res = io.read("file.fits", hdu=0, bf16=True, scale_on_device=False)
-        assert res.dtype == torch.bfloat16
-
-    def test_read_scale_on_device(self, mock_cpp):
-        """The native read applies the scale, also with scale_on_device."""
-        mock_cpp.read_full.return_value = torch.full((10, 10), 3.0)
-        res = io.read("file.fits", hdu=0, scale_on_device=True, raw_scale=False)
-        mock_cpp.read_full.assert_called_once_with("file.fits", 0, raw=False)
-        assert res.dtype == torch.float32
-        assert torch.all(res == 3.0)
-
-    @pytest.mark.parametrize("raw_scale", [True, False])
     @pytest.mark.parametrize("use_cache", [True, False])
     @pytest.mark.parametrize("mmap", ["auto", True, False])
-    def test_read_raw_scale(self, mock_cpp, raw_scale, use_cache, mmap):
+    def test_read_raw_scale(self, scaled, use_cache, mmap):
         """raw_scale asks for the stored numbers, whatever else is set."""
-        io.read("file.fits", hdu=0, use_cache=use_cache, raw_scale=raw_scale, mmap=mmap)
-        mock_cpp.read_full.assert_called_once_with("file.fits", 0, raw=raw_scale)
-
-    # No device-placement test here: with ``cpp`` mocked, ``to_device`` is the
-    # only thing a device= test could reach, and it needs a real device.
+        raw = io.read(scaled, use_cache=use_cache, raw_scale=True, mmap=mmap)
+        assert raw.dtype == torch.int16
+        assert raw.tolist() == STORED
+        image = io.read(scaled, use_cache=use_cache, raw_scale=False, mmap=mmap)
+        assert image.tolist() == VALUES

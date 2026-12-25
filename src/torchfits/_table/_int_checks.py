@@ -13,6 +13,7 @@ from typing import Any
 from .._int_codes import CODE_RANGE, CONVENTION_OFFSET, ascii_iw_bounds
 from ..fits_schema import parse_tform
 from ._scaled_int import count_outside_int64, exact_stored_codes
+from .._warn import warn_caller
 
 _ASCII_INTEGER_TFORM = re.compile(r"\s*I\s*(\d+)\s*", re.IGNORECASE)
 
@@ -34,7 +35,6 @@ def _check_numeric_coercion(
     scaling: tuple[float, float] | None = None,
     *,
     ascii_table: bool = False,
-    stacklevel: int = 3,
 ) -> Any:
     """Check *arr* against an integer-TFORM column before anything is written.
 
@@ -138,14 +138,10 @@ def _check_numeric_coercion(
             how = "truncated toward zero" if truncates else "rounded to an integer"
             parts.append(f"{non_integral} non-integral value(s) will be {how}")
     if parts:
-        import warnings
-
-        warnings.warn(
+        warn_caller(
             f"Column '{col_name}' has integer FITS format '{tform}': "
             + " and ".join(parts)
             + ". Cast explicitly to silence this warning.",
-            RuntimeWarning,
-            stacklevel=stacklevel,
         )
     return None
 
@@ -187,14 +183,8 @@ def _check_vla_integers(name: str, cells: list[Any], dtype: Any) -> None:
 def _warn_vla_fractions(name: str, dtype: Any, count: int, how: str) -> None:
     """The ``RuntimeWarning`` for *count* non-integral values written to the
     *dtype* integer cells of variable-length column *name*."""
-    import warnings
-
-    from .._io_engine.quantize import _caller_stacklevel
-
-    warnings.warn(
+    warn_caller(
         f"Column '{name}' has {dtype} variable-length cells: {count} "
         f"non-integral value(s) will be {how}. Cast explicitly to silence "
         "this warning.",
-        RuntimeWarning,
-        stacklevel=_caller_stacklevel(),
     )
