@@ -27,15 +27,6 @@
 
 namespace nb = nanobind;
 
-// CFITSIO internals (fitsio2.h, which has no C++ linkage guards) used to
-// rewrite a table's rows in place when its descriptors widen to 'Q'.
-extern "C" {
-int ffgbyt(fitsfile* fptr, LONGLONG nbytes, void* buffer, int* status);
-int ffpbyt(fitsfile* fptr, LONGLONG nbytes, void* buffer, int* status);
-int ffiblk(fitsfile* fptr, long nblock, int headdata, int* status);
-int ffshft(fitsfile* fptr, LONGLONG firstbyte, LONGLONG nbytes, LONGLONG nshift, int* status);
-}
-
 namespace {
 
 // Shared ndarray/string helpers live in internal_utils.h (single definition
@@ -291,7 +282,7 @@ bool promote_vla_descriptors_to_q(fitsfile* fptr, int* status) {
         for (LONGLONG end_row = naxis2; end_row > 0 && *status <= 0;) {
             const LONGLONG first = std::max<LONGLONG>(0, end_row - chunk_rows);
             const LONGLONG n = end_row - first;
-            ffmbyt(fptr, f->datastart + first * naxis1, /*REPORT_EOF*/ 0, status);
+            ffmbyt(fptr, f->datastart + first * naxis1, REPORT_EOF, status);
             ffgbyt(fptr, n * naxis1, in.data(), status);
             if (*status > 0) break;
             for (LONGLONG r = 0; r < n; ++r) {
@@ -312,7 +303,7 @@ bool promote_vla_descriptors_to_q(fitsfile* fptr, int* status) {
                     }
                 }
             }
-            ffmbyt(fptr, f->datastart + first * new_naxis1, /*IGNORE_EOF*/ 1, status);
+            ffmbyt(fptr, f->datastart + first * new_naxis1, IGNORE_EOF, status);
             ffpbyt(fptr, n * new_naxis1, out.data(), status);
             end_row = first;
         }

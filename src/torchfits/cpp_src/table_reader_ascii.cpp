@@ -26,20 +26,6 @@
 #include "table_reader.h"
 #include "checked_arithmetic.h"
 
-// CFITSIO's string-to-number converters (getcol[bijkejd].c, declared in its
-// private fitsio2.h). The vendored CFITSIO is linked into this extension.
-extern "C" {
-int fffstri2(char* input, long ntodo, double scale, double zero, long twidth,
-             double implipower, int nullcheck, char* snull, short nullval,
-             char* nullarray, int* anynull, short* output, int* status);
-int fffstrint(char* input, long ntodo, double scale, double zero, long twidth,
-              double implipower, int nullcheck, char* snull, int nullval,
-              char* nullarray, int* anynull, int* output, int* status);
-int fffstri8(char* input, long ntodo, double scale, double zero, long twidth,
-             double implipower, int nullcheck, char* snull, LONGLONG nullval,
-             char* nullarray, int* anynull, LONGLONG* output, int* status);
-}
-
 namespace torchfits {
 
 namespace {

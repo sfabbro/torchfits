@@ -28,10 +28,6 @@
 #include "internal_utils.h"
 #include "security.h"
 
-// CFITSIO's parser for a numeric keyword value (fitsio2.h, not included
-// here): the one ffgphd reads an image's BSCALE and BZERO with.
-extern "C" int ffc2dd(const char* cval, double* dval, int* status);
-
 namespace torchfits {
 namespace detail {
 
