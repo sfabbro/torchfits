@@ -16,9 +16,9 @@ the built-in types shown, so an `except` clause on any of them catches it:
 | `FileNotFoundError` | a local path does not exist, or a write's directory does not | `OSError`, `RuntimeError`, `TorchFitsError` |
 | `PermissionError` | a write's directory is not writable | `OSError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.HDUNotFoundError` | an EXTNAME or index the file does not have | `KeyError`, `IndexError`, `ValueError`, `RuntimeError`, `TorchFitsError` |
-| `torchfits.HDUTypeError` | an image HDU given to a table call (`read_nrows`, `read_colnames`, `read_table_info`, `table.*`, `read(mode="table")`) or a table HDU given to an image call (`read_shape`, `read(mode="image")`) | `TypeError`, `RuntimeError`, `TorchFitsError` |
+| `torchfits.HDUTypeError` | an image HDU given to a table call (`read_nrows`, `read_colnames`, `read_table_info`, `table.*`, `read(mode="table")`) or a table HDU given to an image call (`read_shape`, `read_tensor`, `read_subset`, `read_cutouts`, `read(mode="image")`), or an HDU without data given to a cutout or an image dataset | `TypeError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.KeywordNotFoundError` | `read_keys`, `header[key]` or `update_header(delete=/rename=)` names a keyword the HDU does not carry | `KeyError`, `RuntimeError`, `TorchFitsError` |
-| `torchfits.FITSFormatError` | the file is empty, does not start with `SIMPLE`, has an unparseable header, or is compressed as a whole in a format CFITSIO cannot read (zip, pack, LZH) | `OSError`, `RuntimeError`, `TorchFitsError` |
+| `torchfits.FITSFormatError` | the file is empty, does not start with `SIMPLE`, has an unparseable header, or is compressed as a whole with something else than gzip, bzip2 or `compress` (zip, pack, LZH), or is a directory | `OSError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.TruncatedFITSError` | the file ends inside a header or data unit (an interrupted download or copy); an edit made in place of such a data unit raises it before it writes. A file that ends inside the fill after its last data unit holds all its data, reads and takes edits | `FITSFormatError` |
 | `torchfits.UnknownColumnError` / `torchfits.ColumnExistsError` | see [Column errors](api-tables.md#column-errors) | `KeyError`, `ValueError`, `TorchFitsError` |
 | `UnsupportedURLSchemeError` | a `scheme://` path that torchfits does not read (`ftp://`, `sftp://`, a typo); the message names the scheme and the supported ones. Not exported: catch `ValueError` | `ValueError`, `OSError`, `RuntimeError`, `TorchFitsError` |
@@ -732,8 +732,9 @@ returns the image's header as funpack restores it: `XTENSION = 'IMAGE'`,
 in order without the table and compression cards (`ZIMAGE`, `ZCMPTYPE`,
 `ZTILEn`, `TTYPEn`, ...) and without the default `EXTNAME =
 'COMPRESSED_IMAGE'`; `ZHECKSUM`/`ZDATASUM` come back as `CHECKSUM`/`DATASUM`.
-Build a WCS or size a cutout from this header. Other HDUs read the same
-either way.
+Build a WCS or size a cutout from this header: `astropy.wcs.WCS(header)` takes it as
+it is ([Cut out sky positions](cookbook.md#cut-out-sky-positions)). Other HDUs read
+the same either way.
 
 ```python
 hdr = torchfits.read_header("calexp.fits.fz", 1, decompress=True)
@@ -745,7 +746,7 @@ the skinny helpers below — they skip the full header dump.
 
 ## `read_nrows()`
 
-Table row count via CFITSIO `fits_get_num_rows` (no full header materialize).
+The number of rows of a table, without building its header.
 
 ```python
 torchfits.read_nrows(path, hdu=1)
@@ -791,7 +792,7 @@ meta = torchfits.read_keys("image.fits", ["BITPIX", "NAXIS1", "NAXIS2"], hdu=0)
 
 ## `read_shape()`
 
-Image BITPIX + shape via CFITSIO image params (no full header).
+`BITPIX` and shape of an image, without building its header.
 
 ```python
 torchfits.read_shape(path, hdu=0)
@@ -888,8 +889,8 @@ torchfits.write(
 | `checksum` | `bool` | `False` | Stamp `DATASUM`/`CHECKSUM` on every HDU of the new file (see [Checksums](#checksums)) |
 | `tile_shape` | sequence of `int` or `None` | `None` | Compression tile size per image axis, in **tensor axis order** (`(rows, cols)` for a 2-D image), like `fpack -t`. It covers the trailing axes; leading axes it leaves out get size 1. `-1` (or a size past the axis length) means the whole axis. Default: one image row per tile (16 rows for `HCOMPRESS_1`). `HCOMPRESS_1` tiles must span exactly two axes of at least 4 pixels. Applies to every image HDU written; requires `compress=`. Keyword-only. |
 | `quantize_level` | `float` or `None` | `None` | How float images are quantized in a tile-compressed write, like `fpack -q`. `> 0`: step = tile noise sigma / level (larger = finer); `< 0`: absolute step `abs(level)`; `0`: lossless (only `GZIP_1`/`GZIP_2`). `None`: lossless for `GZIP_1`, `4.0` for the other codecs. Not the same as `quantize=`. Keyword-only. |
-| `quantize_method` | `str` or `None` | `None` | `"subtractive_dither_1"` (CFITSIO default), `"subtractive_dither_2"` (also keeps exact zeros; not with `HCOMPRESS_1`) or `"no_dither"` (default level `16`). Recorded as `ZQUANTIZ`. Keyword-only. |
-| `dither_seed` | `int` or `None` | `None` | Dither seed `1..10000`, recorded as `ZDITHER0`; fixing it makes repeated writes byte-identical. `None`: CFITSIO picks one from the clock. Keyword-only. |
+| `quantize_method` | `str` or `None` | `None` | `"subtractive_dither_1"` (the default), `"subtractive_dither_2"` (also keeps exact zeros; not with `HCOMPRESS_1`) or `"no_dither"` (default level `16`). Recorded as `ZQUANTIZ`. Keyword-only. |
+| `dither_seed` | `int` or `None` | `None` | Dither seed `1..10000`, recorded as `ZDITHER0`; fixing it makes repeated writes byte-identical. `None`: one is taken from the clock. Keyword-only. |
 | `int_to_float` | `bool` | `False` | Compress integer images as quantized `float32`, like `fpack -i2f`: physical values (`BSCALE`/`BZERO` applied, `BLANK` pixels as NaN) are quantized at `quantize_level` (default `4.0`, even with `GZIP_1`), so the image is stored and read back as `float32` (`ZBITPIX = -32`, no `BSCALE`/`BZERO`/`BLANK`). Lossy. Float images are unaffected. Not with `PLIO_1` or `quantize_level=0`; requires `compress=`. Keyword-only. |
 
 `write()` publishes the file atomically; see [Atomic writes](#atomic-writes).
@@ -914,8 +915,8 @@ torchfits.write(
     The pixel data is written without the GIL and without a copy. Another
     thread must not resize, `set_()` or modify a tensor (or the array it
     came from) while `write()`, `write_tensor()`, `insert_hdu()` or
-    `replace_hdu()` is writing it: a resize frees the buffer CFITSIO is
-    reading and can crash the process. This is the same contract as
+    `replace_hdu()` is writing it: a resize frees the buffer that is
+    being written and can crash the process. This is the same contract as
     PyTorch's own operations. NumPy arrays refuse a resize while exported.
 
 !!! note "The `write()` data-type convention"
@@ -967,7 +968,7 @@ torchfits.write(
 !!! note "Byte order"
     Big-endian numpy arrays and table columns (what astropy returns) are
     written as their values: they are converted to native byte order (one
-    copy) before CFITSIO stores them big-endian.
+    copy) before they are stored big-endian.
 
 !!! note "Unsigned integers"
     `uint16`, `uint32` and `uint64` images and table columns are written with
@@ -998,7 +999,7 @@ or `"r"`), `GZIP_1` (`"gzip"`, `"g"`), `GZIP_2`, `HCOMPRESS_1`
 - Integer images are lossless with every codec.
 - Float images are lossless only with `GZIP_1` (or `GZIP_2` with
   `quantize_level=0`); float `GZIP_2`, `BZIP2_1`, `RICE_1` and `HCOMPRESS_1`
-  use CFITSIO's default quantization (lossy) unless `quantize_level=` says
+  use fpack's default quantization (lossy) unless `quantize_level=` says
   otherwise. astropy quantizes `GZIP_1` floats as well by default, so a
   float image it writes with that codec is lossy.
 - NaN pixels survive every codec (quantized codecs store them as `ZBLANK`
@@ -1061,7 +1062,7 @@ Runnable, with the matching `torchfits compress` flags:
 [`example_fpack_compression.py`](published-examples/example_fpack_compression.py).
 
 !!! note "No tile compression for 64-bit integers"
-    CFITSIO has no tile codec for `BITPIX = 64`. `write()`, `write_tensor()`,
+    No codec for tiles takes `BITPIX = 64`, as in CFITSIO. `write()`, `write_tensor()`,
     `HDUList` writes and `insert_hdu()`/`replace_hdu()` with `compress=` raise
     `ValueError("tile compression does not support 64-bit integer images; ...")`
     for an `int64` or `uint64` image, before anything is written. Write it
@@ -1260,7 +1261,7 @@ torchfits.write_subset("exp.fits", cut, (200, 1000), hdu="SCI")
 - **Checksums.** When the HDU has `DATASUM`, it is updated from the bytes the
   box replaced (the rest of the data unit is not read again), and `CHECKSUM`
   is re-derived from the header. An HDU with only `CHECKSUM` gets both
-  recomputed by CFITSIO (one pass over its data).
+  computed again (one pass over its data).
 - **Caches.** Every in-process cache of the file (headers, read plans, cached
   data, native metadata) is dropped, and so are cached and decoded copies of
   it in the managed cache tiers.
@@ -1462,11 +1463,11 @@ leaves the file unchanged:
 | a structural keyword (`SIMPLE`, `XTENSION`, `BITPIX`, `NAXIS`/`NAXISn`, `EXTEND`, `PCOUNT`, `GCOUNT`, `TFIELDS`, `TFORMn`, `TBCOLn`, `THEAP`, `END`), or a tile-compression card (`ZCMPTYPE`, `ZBITPIX`, `ZTILEn`, ...) on a compressed HDU | `ValueError` naming the file, HDU and keyword |
 | deleting or renaming a keyword the HDU does not carry | `KeywordNotFoundError` (attributes `keywords`, `path`, `hdu`) |
 | renaming onto a keyword that exists; deleting or renaming `CHECKSUM`/`DATASUM` | `ValueError` |
-| `HISTORY`/`COMMENT` in `updates` (use `history=` / `comment=`), a keyword CFITSIO would rewrite (`BAD=K`) or that is not printable ASCII, a non-finite float, non-ASCII text | `ValueError` |
+| `HISTORY`/`COMMENT` in `updates` (use `history=` / `comment=`), a keyword that a card cannot hold (`BAD=K`) or that is not printable ASCII, a non-finite float, non-ASCII text | `ValueError` |
 | a value of another type (a list, bytes, ...) | `TypeError` |
 | an HDU the file does not have | `HDUNotFoundError` |
 | an HDU whose data unit the file ends inside of (an interrupted download or copy) | `TruncatedFITSError` (attribute `hdu`) |
-| a whole-file compressed file (`.gz`, `.bz2`, `.Z`, `.zip`), a remote URL, or a path with a CFITSIO `[...]` filter | `ValueError`: decompress or download the file first |
+| a whole-file compressed file (`.gz`, `.bz2`, `.Z`, `.zip`), a remote URL, or a path that ends in `[...]` | `ValueError`: decompress or download the file first |
 
 `update_header()`, [`write_checksums()`](#checksums) and
 [`torchfits setkey`](cli.md#setkey) edit a header the same way. When the new
@@ -1482,7 +1483,7 @@ half-shifted file. Reads made after the call (`read_header`, `read_keys`,
 
 ## Checksums
 
-Stamp CFITSIO `DATASUM`/`CHECKSUM` while writing with `checksum=True`
+Stamp `DATASUM`/`CHECKSUM` while writing with `checksum=True`
 (applies to every HDU), or add them afterwards per HDU:
 
 ```python

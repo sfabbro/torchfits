@@ -105,7 +105,7 @@ loops such as dataset iterators.
 | `0` | Success | Command completed successfully |
 | `1` | Difference found | `torchfits diff` found header, pixel, or table-data discrepancies |
 | `2` | Usage error | Missing arguments, invalid flags, or unknown syntax; an `-e`/`--hdu` (or `--bands`) index the file does not have, in every subcommand |
-| `3` | I/O error | File not found, permission denied, download failed, or invalid FITS structure (a truncated file, or a `.gz` / `.bz2` stream that ends early, is reported as such, not as a bare CFITSIO status) |
+| `3` | I/O error | File not found, permission denied, download failed, or invalid FITS structure (a truncated file, or a `.gz` / `.bz2` stream that ends early, is reported as such) |
 | `4` | Verification failure | `torchfits verify` detected an invalid `DATASUM` or `CHECKSUM`, or (with `--strict`) a FITS standard error; also `torchfits cache verify` / `cache derive` failures |
 | `5` | Internal error | Unexpected exception; traceback printed to stderr |
 | `130` | Interrupted | `KeyboardInterrupt` / Ctrl-C |
@@ -253,7 +253,7 @@ reports them only when it selects that HDU. In text output each finding is an
 indented `  error: ...` / `  warning: ...` line under its HDU; with
 `-f json` / `jsonl` each record gains an `issues` list of
 `{"severity", "message"}` objects and its `ok` is false when there is an
-error. A file CFITSIO cannot open at all is still an I/O error (exit `3`); with
+error. A file that cannot be opened at all is still an I/O error (exit `3`); with
 `--strict` the message also lists the standard violations that explain it
 (for example a mandatory keyword out of order).
 
@@ -366,7 +366,7 @@ The preview (in every output format) is strict JSON:
 
 ### `cutout`
 
-Extracts a sub-region from an image HDU and writes it to a new FITS file. The output header is a copy of the source header with the reference pixel moved to the cutout origin: `CRPIX1` / `CRPIX2` (and alternate-WCS `CRPIX1a` / `CRPIX2a`) are shifted by the cutout's offset in both coordinate formats, so the stamp stays on the sky. Other WCS cards are copied unchanged, except that a section with a step or a reversed axis (`[1:200:2,-*]`) has CFITSIO rescale or flip `CDELTn` / `CDi_j` and the reference pixel to match, as `imcopy` does. `DATAMIN` / `DATAMAX` describe the full source image and are dropped.
+Extracts a sub-region from an image HDU and writes it to a new FITS file. The output header is a copy of the source header with the reference pixel moved to the cutout origin: `CRPIX1` / `CRPIX2` (and alternate-WCS `CRPIX1a` / `CRPIX2a`) are shifted by the cutout's offset in both coordinate formats, so the stamp stays on the sky. Other WCS cards are copied unchanged, except that a section with a step or a reversed axis (`[1:200:2,-*]`) rescales or flips `CDELTn` / `CDi_j` and the reference pixel to match, as `imcopy` does. `DATAMIN` / `DATAMAX` describe the full source image and are dropped.
 
 Supports two coordinate formats:
 
@@ -379,8 +379,10 @@ Supports two coordinate formats:
    A bare section always applies to the primary HDU, so combining it with `-e N` (N ≠ 0) is a usage error (exit 2).
 2. **Bounding Box Syntax (0-based half-open `x1,y1,x2,y2`):**
    ```bash
-   torchfits cutout science.fits -o cutout.fits -e 0 --box 100,100,256,256
+   torchfits cutout science.fits -o cutout.fits --box 100,100,256,256
    ```
+   Without `-e` it takes the first image of the file: HDU 0, or HDU 1 of a
+   compressed `.fits.fz` file. For a URL, name the HDU.
 
 `--box` values must be integers with non-negative `x1,y1` and `x1 < x2`, `y1 < y2` (0-based, half-open); an empty, inverted, or negative-origin box is a usage error (exit 2). A box that extends past the image edge is clamped to the image, so the output region is the box intersected with the image. A box that misses the image entirely — `x1 >= NAXIS1` or `y1 >= NAXIS2` — selects no pixels and is also a usage error (exit 2) rather than a silently written 0x0 image. On 3D+ cubes the box addresses the trailing `(y, x)` axes, so it is checked against `NAXIS2 x NAXIS1`. For a tile-compressed image HDU the check uses the image size (`ZNAXIS2 x ZNAXIS1`), not the tile table's `NAXIS*`.
 
@@ -639,7 +641,7 @@ without writing the output.
 | `--table-rows N` | about 10 MB of rows | Rows per table tile; requires `--table` or `--table-only` (alone it is a usage error, exit `2`) |
 | `-F`, `--in-place` | off | Rewrite each INPUT under its own name, like `fpack -F`: the compressed file replaces it atomically once complete. Takes one or more INPUTs and no output (`-o`/`--out-dir` are a usage error, exit `2`); a gzip- or bzip2-wrapped INPUT is a usage error too (rewritten under its own `.gz` / `.bz2` name, the file would no longer be what the name says): use `-D` or `-o` |
 | `-D`, `--delete-input` | off | Delete each INPUT once its output is complete, like `fpack -D`; an INPUT whose output failed, or that was still running when the command was interrupted, is kept. Every path is an INPUT: without `-o`/`--out-dir` each is written beside itself as `NAME.fz`. Not with `-F` |
-| `-T`, `--test` | off | Write nothing: compress each INPUT with every codec, exactly as `compress` would (honouring `-t`, `-q`, `--table`, `--table-only` and the other options), in a scratch directory and report the ratio (input bytes / output bytes, where the input is a gzip/bzip2 one unwrapped and its compressed images expanded; tile-compressed tables stay as they are, as `compress` copies them), output size and time, like `fpack -T`; `-f json`/`--json`/`--jsonl` emit records (`file`, `algorithm`, `ratio`, `bytes`, `seconds`, or `error` for a codec the input cannot use). `-e`, `--split` and a CFITSIO section are usage errors; an input no codec can compress is exit `3` |
+| `-T`, `--test` | off | Write nothing: compress each INPUT with every codec, exactly as `compress` would (honouring `-t`, `-q`, `--table`, `--table-only` and the other options), in a scratch directory and report the ratio (input bytes / output bytes, where the input is a gzip/bzip2 one unwrapped and its compressed images expanded; tile-compressed tables stay as they are, as `compress` copies them), output size and time, like `fpack -T`; `-f json`/`--json`/`--jsonl` emit records (`file`, `algorithm`, `ratio`, `bytes`, `seconds`, or `error` for a codec the input cannot use). `-e`, `--split` and a section in the file name are usage errors; an input no codec can compress is exit `3` |
 
 ```bash
 # Compress losslessly with default GZIP_1
@@ -683,7 +685,7 @@ torchfits compress -D *.fits --out-dir packed
 ```
 
 `-F`, `-D` (here and on `decompress`) act on local files only: a URL or a
-CFITSIO extended name (`file.fits[1]`), or either flag with `--split hdu`, is
+name with an extension (`file.fits[1]`), or either flag with `--split hdu`, is
 a usage error (exit `2`).
 
 With `--out-dir`, each output is named like `fpack` names it: the input's file
