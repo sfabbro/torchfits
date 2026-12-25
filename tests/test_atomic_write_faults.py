@@ -1,12 +1,13 @@
 """A write that fails part-way leaves the original file byte-identical.
 
 Every whole-file writer and HDU edit writes to a hidden sibling temp file and
-publishes it only on success. These tests inject a failure after some bytes
-already reached the temp file (a native writer that dies mid-write, or a
-splice copy that dies mid-stream) and check that the target is unchanged and
-no temp file is left behind.
+publishes it only on success. Here no file may get longer than a few blocks,
+as if the disk were full, so that a write fails after some bytes already
+reached the temp file. The target is unchanged then, and no temp file is left
+behind.
 """
 
+import contextlib
 import os
 import tempfile
 
@@ -15,46 +16,25 @@ import pytest
 import torch
 
 import torchfits
-from bolide import _native
 from torchfits import table
-from torchfits._io_engine import _hdu_splice
+
+resource = pytest.importorskip("resource")
 
 
-class InjectedFault(RuntimeError):
-    pass
+@contextlib.contextmanager
+def _files_up_to(size):
+    """No write of this process gets past the first ``size`` bytes of a file
+    (EFBIG; Python ignores the signal that comes with it)."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (size, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
 
 
-def _dying_writer(monkeypatch, name):
-    """Replace native writer *name* with one that writes junk, then raises."""
-    calls = []
-
-    def fake(path, *args, **kwargs):
-        calls.append(path)
-        with open(os.fspath(path).lstrip("!"), "wb") as fh:
-            fh.write(b"SIMPLE  =                    T" + b" " * 2000)
-        raise InjectedFault(f"injected failure in {name}")
-
-    monkeypatch.setattr(_native, name, fake)
-    return calls
-
-
-def _dying_splice(monkeypatch):
-    real = _hdu_splice._copy_range
-    calls = []
-
-    def fake(src, dst, start, end):
-        calls.append((start, end))
-        real(src, dst, start, end)
-        raise InjectedFault("injected failure while splicing")
-
-    monkeypatch.setattr(_hdu_splice, "_copy_range", fake)
-    return calls
-
-
-def _scratch_dirs():
-    return {
-        d for d in os.listdir(tempfile.gettempdir()) if d.startswith("torchfits-hdu-")
-    }
+# Enough for a header and a few pixels, and for a file with one small HDU.
+HEADER, SMALL = 3000, 9000
 
 
 @pytest.fixture
@@ -82,82 +62,68 @@ def _assert_untouched(path, before):
     )
 
 
+@pytest.mark.parametrize("compress", [False, "GZIP_1"])
 @pytest.mark.parametrize(
-    ("native", "data"),
+    "data",
     [
-        ("write_file", torch.zeros(4, 4)),
-        ("write_file", torchfits.HDUList([torchfits.TensorHDU(torch.zeros(2))])),
-        ("write_table", {"B": torch.arange(3)}),
+        torch.rand(100, 100),
+        torchfits.HDUList([torchfits.TensorHDU(torch.rand(100, 100))]),
+        {"B": torch.arange(30_000)},
     ],
+    ids=["image", "hdulist", "table"],
 )
-def test_write_overwrite_failure_keeps_original(monkeypatch, original, native, data):
+def test_write_overwrite_failure_keeps_original(original, data, compress):
     before = original.read_bytes()
-    calls = _dying_writer(monkeypatch, native)
-    with pytest.raises(RuntimeError, match="injected failure"):
-        torchfits.write(str(original), data, overwrite=True)
-    assert calls and os.fspath(calls[0]).lstrip("!") != str(original)
+    with _files_up_to(HEADER), pytest.raises(RuntimeError, match="File too large"):
+        torchfits.write(str(original), data, overwrite=True, compress=compress)
     _assert_untouched(original, before)
 
 
-def test_table_write_overwrite_failure_keeps_original(monkeypatch, original):
+@pytest.mark.parametrize("compress", [False, True])
+def test_table_write_overwrite_failure_keeps_original(original, compress):
     before = original.read_bytes()
-    calls = _dying_writer(monkeypatch, "write_table")
-    with pytest.raises(RuntimeError, match="injected failure"):
-        table.write(str(original), {"B": np.arange(3)}, overwrite=True)
-    assert calls
+    with _files_up_to(HEADER), pytest.raises((RuntimeError, OSError), match="File too large"):
+        table.write(
+            str(original), {"B": np.arange(30_000)}, overwrite=True, compress=compress
+        )
     _assert_untouched(original, before)
 
 
-def test_write_new_file_failure_creates_nothing(monkeypatch, tmp_path):
-    _dying_writer(monkeypatch, "write_file")
-    with pytest.raises(RuntimeError, match="injected failure"):
-        torchfits.write(str(tmp_path / "new.fits"), torch.zeros(2))
+def test_write_new_file_failure_creates_nothing(tmp_path):
+    with _files_up_to(HEADER), pytest.raises(RuntimeError, match="File too large"):
+        torchfits.write(str(tmp_path / "new.fits"), torch.zeros(100, 100))
     assert os.listdir(tmp_path) == []
 
 
 EDITS = {
-    "insert": lambda p: torchfits.insert_hdu(p, torch.zeros(2, 2), index=1),
-    "insert_primary": lambda p: torchfits.insert_hdu(p, torch.zeros(2, 2), index=0),
-    "replace": lambda p: torchfits.replace_hdu(p, 2, torch.zeros(3)),
-    "replace_table": lambda p: torchfits.replace_hdu(p, 1, {"A": torch.arange(2)}),
+    "insert": lambda p: torchfits.insert_hdu(p, torch.zeros(20, 20), index=1),
+    "insert_primary": lambda p: torchfits.insert_hdu(p, torch.zeros(20, 20), index=0),
+    "replace": lambda p: torchfits.replace_hdu(p, 2, torch.zeros(300)),
+    "replace_table": lambda p: torchfits.replace_hdu(p, 1, {"A": torch.arange(200)}),
+    "delete": lambda p: torchfits.delete_hdu(p, 1),
+    "delete_primary": lambda p: torchfits.delete_hdu(p, 0),
 }
 
 
-@pytest.mark.parametrize("edit", sorted(EDITS))
-def test_hdu_edit_native_failure_keeps_original(monkeypatch, original, edit):
-    before = original.read_bytes()
-    scratch_before = _scratch_dirs()
-    calls = _dying_writer(monkeypatch, "write_file")
-    with pytest.raises(RuntimeError, match="injected failure"):
-        EDITS[edit](str(original))
-    assert calls
-    _assert_untouched(original, before)
-    assert _scratch_dirs() == scratch_before
-
-
 @pytest.mark.parametrize(
-    "edit",
+    ("edit", "room"),
     [
-        *sorted(EDITS),
-        "delete",
-        "delete_primary",
+        *((edit, HEADER) for edit in sorted(EDITS)),
+        # The new HDU is written, and the file that gets it is not.
+        *((edit, SMALL) for edit in sorted(EDITS) if edit != "delete_primary"),
     ],
 )
-def test_hdu_edit_splice_failure_keeps_original(monkeypatch, tmp_path, original, edit):
+def test_hdu_edit_failure_keeps_original(
+    tmp_path_factory, monkeypatch, original, edit, room
+):
+    scratch = tmp_path_factory.mktemp("scratch")
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     if edit == "delete_primary":
         # Deleting HDU 0 needs an IMAGE extension at index 1.
         torchfits.delete_hdu(str(original), 1)
     before = original.read_bytes()
-    scratch_before = _scratch_dirs()
-    calls = _dying_splice(monkeypatch)
-    action = {
-        "delete": lambda p: torchfits.delete_hdu(p, 1),
-        "delete_primary": lambda p: torchfits.delete_hdu(p, 0),
-        **EDITS,
-    }[edit]
-    with pytest.raises(InjectedFault):
-        action(str(original))
-    assert calls
+    with _files_up_to(room), pytest.raises(RuntimeError, match="File too large"):
+        EDITS[edit](str(original))
     assert original.read_bytes() == before
-    assert sorted(os.listdir(tmp_path)) == [original.name], "temp file left behind"
-    assert _scratch_dirs() == scratch_before
+    assert os.listdir(original.parent) == [original.name], "temp file left behind"
+    assert os.listdir(scratch) == []

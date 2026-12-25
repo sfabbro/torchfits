@@ -207,7 +207,7 @@ class _Target:
     """Where an image HDU's pixels live and how they are stored."""
 
     def __init__(self, path: str, hdu: Union[int, str]) -> None:
-        from ._hdu_edit import _file_hdus, _file_headers, _resolve_target
+        from ._hdu_edit import _file_hdus, _resolve_target
         from ._hdu_splice import (
             _header_cards,
             _int_card,
@@ -216,11 +216,9 @@ class _Target:
             xtension_of,
         )
 
-        headers = _file_headers(path)
-        self.index = _resolve_target(path, headers, hdu)
-        _start, self.data_start, self.end, raw = _file_hdus(path, len(headers))[
-            self.index
-        ]
+        hdus = _file_hdus(path)
+        self.index = _resolve_target(path, len(hdus), hdu)
+        _start, self.data_start, self.end, raw = hdus[self.index]
         cards = _header_cards(raw)
         if self.index > 0:
             if header_has_card(raw, "ZIMAGE") and _logical_card(cards, "ZIMAGE"):

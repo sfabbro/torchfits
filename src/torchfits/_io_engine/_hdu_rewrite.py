@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import shutil
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -44,7 +43,7 @@ from ._file_ops import one_change_at_a_time
 from ._hdu_edit import (
     _CHECKSUM_KEYS,
     _file_hdus,
-    _file_headers,
+    _file_header,
     _has_checksums,
     _nonempty,
     _resolve_target,
@@ -702,8 +701,9 @@ def _scratch_hdu(
     """Write ``new_hdu`` alone to a scratch file; yield ``(path, start, end)``
     of its bytes (the primary HDU, or the extension behind an empty primary).
     """
-    scratch_dir = tempfile.mkdtemp(prefix="torchfits-hdu-")
-    scratch = os.path.join(scratch_dir, "hdu.fits")
+    # The writer creates it, and only if nothing has the name.
+    name = f"torchfits-hdu-{os.urandom(8).hex()}.fits"
+    scratch = os.path.join(tempfile.gettempdir(), name)
     try:
         if primary:
             hdus = [new_hdu]
@@ -719,7 +719,8 @@ def _scratch_hdu(
         yield scratch, start, end
     finally:
         _invalidate_path_caches(scratch)
-        shutil.rmtree(scratch_dir, ignore_errors=True)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(scratch)
 
 
 @one_change_at_a_time
@@ -755,7 +756,7 @@ def insert_hdu(
     )
     new_hdu = _new_hdu_from_args(data, header)
     path = edit_path(path)
-    hdus = _file_hdus(path, len(_file_headers(path)))
+    hdus = _file_hdus(path)
     if index < 0 or index > len(hdus):
         error = HDUNotFoundError.for_request(path, index, len(hdus))
         error.add_note(f"insert_hdu positions are 0..{len(hdus)}")
@@ -822,8 +823,8 @@ def replace_hdu(
     )
     new_hdu = _new_hdu_from_args(data, header)
     path = edit_path(path)
-    headers = _file_headers(path)
-    target = _resolve_target(path, headers, hdu)
+    hdus = _file_hdus(path)
+    target = _resolve_target(path, len(hdus), hdu)
 
     if preserve_header:
         # Keep the original header (e.g. EXTNAME/WCS) unless the caller
@@ -831,13 +832,12 @@ def replace_hdu(
         # payload's storage: replaying e.g. an unsigned-convention BZERO=32768
         # over different data makes every reader misinterpret the new bytes,
         # so they are dropped and the writer emits canonical keywords.
-        preserved = without_storage_cards(headers[target])
+        preserved = without_storage_cards(_file_header(path, target))
         if isinstance(new_hdu, TensorHDU):
             new_hdu._header = preserved
         else:
             new_hdu.header = preserved
 
-    hdus = _file_hdus(path, len(headers))
     stamp = _has_checksums(hdus)
     primary = target == 0
     if primary:

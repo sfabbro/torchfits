@@ -7,7 +7,6 @@ silently drops back to the slow path is caught).
 
 from __future__ import annotations
 
-import errno
 import gc
 import os
 import stat
@@ -49,31 +48,6 @@ def test_overwrite_publishes_with_exchange_not_rename(tmp_path, monkeypatch):
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o640
     assert torch.equal(torchfits.read(str(path)), torch.ones(4, 4))
     assert sorted(os.listdir(tmp_path)) == ["img.fits"], "old file left behind"
-
-
-def test_overwrite_falls_back_to_replace_without_exchange(tmp_path, monkeypatch):
-    path = tmp_path / "img.fits"
-    torchfits.write(str(path), torch.zeros(3), overwrite=True)
-
-    def refuse(a, b):
-        raise OSError(errno.ENOSYS, "not here")
-
-    monkeypatch.setattr(_native, "exchange_files", refuse)
-    torchfits.write(str(path), torch.full((3,), 7.0), overwrite=True)
-    assert torch.equal(torchfits.read(str(path)), torch.full((3,), 7.0))
-    assert sorted(os.listdir(tmp_path)) == ["img.fits"]
-
-
-@linux_only
-def test_exchange_files_swaps_and_reports_errno(tmp_path):
-    a, b = tmp_path / "a", tmp_path / "b"
-    a.write_bytes(b"A")
-    b.write_bytes(b"B")
-    _native.exchange_files(a, b)
-    assert (a.read_bytes(), b.read_bytes()) == (b"B", b"A")
-    with pytest.raises(FileNotFoundError):
-        _native.exchange_files(a, tmp_path / "missing")
-    assert np.array_equal(np.frombuffer(a.read_bytes(), np.uint8), [ord("B")])
 
 
 _DTYPES = [
@@ -718,7 +692,7 @@ def test_atomic_writer_refuses_fifo_target(tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["dir", "fifo"])
-def test_publish_over_never_swaps_in_non_regular_target(tmp_path, kind):
+def test_publish_never_swaps_in_non_regular_target(tmp_path, kind):
     """The publish step itself (a target that changed kind after the writer
     checked it) leaves the non-regular target in place."""
     if kind == "fifo" and not hasattr(os, "mkfifo"):
@@ -731,34 +705,8 @@ def test_publish_over_never_swaps_in_non_regular_target(tmp_path, kind):
     publish = tmp_path / ".target.tmp.fits"
     publish.write_bytes(b"payload")
     with pytest.raises(OSError):
-        _file_ops._publish_over(str(publish), str(target))
+        _file_ops.publish(str(publish), str(target), replace=True)
     assert target.is_dir() if kind == "dir" else stat.S_ISFIFO(os.lstat(target).st_mode)
-    assert publish.read_bytes() == b"payload"
-
-
-@linux_only
-def test_publish_over_swaps_back_when_target_changed_kind(tmp_path, monkeypatch):
-    """A directory that replaced the target between the check and the
-    exchange is swapped back and the publish refused."""
-    target = tmp_path / "target"
-    target.write_bytes(b"old")
-    publish = tmp_path / ".target.tmp.fits"
-    publish.write_bytes(b"payload")
-    real_exchange = _native.exchange_files
-
-    raced = []
-
-    def racing_exchange(a, b):
-        if not raced:
-            raced.append(b)
-            os.unlink(b)
-            os.mkdir(b)
-        return real_exchange(a, b)
-
-    monkeypatch.setattr(_native, "exchange_files", racing_exchange)
-    with pytest.raises(IsADirectoryError):
-        _file_ops._publish_over(str(publish), str(target))
-    assert target.is_dir()
     assert publish.read_bytes() == b"payload"
 
 

@@ -19,7 +19,9 @@ from typing import Any
 
 from .._fits_structure import iter_fits_hdus
 from .._hdu.card import written_key_name, written_values
+from .._hdu.groups import GroupsHDU, RandomGroups
 from .._int_codes import CODE_BITPIX
+from ..hdu import Header, HDUList, TensorHDU
 
 _DTYPE_BITPIX = {
     "uint8": 8,
@@ -48,14 +50,9 @@ _BLOCK = 2880
 
 
 def is_random_groups_payload(data: Any) -> bool:
-    from .._hdu.groups import GroupsHDU, RandomGroups
-    from ..hdu import HDUList
-
-    if isinstance(data, RandomGroups):
-        return True
-    return (
-        isinstance(data, HDUList) and len(data) > 0 and isinstance(data[0], GroupsHDU)
-    )
+    if isinstance(data, HDUList):
+        return len(data) > 0 and isinstance(data[0], GroupsHDU)
+    return isinstance(data, RandomGroups)
 
 
 def _card(key: str, value: Any, comment: str = "") -> str:
@@ -117,8 +114,6 @@ def write_random_groups(
     """Write *data* (``RandomGroups`` or a groups ``HDUList``) to *path*."""
     import numpy as np
 
-    from .._hdu.groups import RandomGroups
-    from ..hdu import Header, HDUList, TensorHDU
     from ._write_helpers import (
         _convention_storage,
         _fold_key_comments,

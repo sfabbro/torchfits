@@ -21,7 +21,7 @@ from typing import Any, Optional, TypeVar, Union, cast
 from torchfits import _posix
 from torchfits._compression import STREAMED, open_wrapped, sniff
 from torchfits._env import durable
-from .caches import invalidate_path_caches as _invalidate_io_path_caches
+from .caches import invalidate_path_caches as _invalidate_path_caches
 from .paths import refuse_clobber_prefix
 
 
@@ -82,14 +82,6 @@ def _cut_off(path: Any, error: RuntimeError) -> Optional[Exception]:
     return cut_off
 
 
-def _invalidate_path_caches(path: str) -> None:
-    """Invalidate Python-side caches and native metadata for a modified path."""
-    _invalidate_io_path_caches(path)
-    import torchfits._C as cpp
-
-    cpp.invalidate_path_caches(path)
-
-
 @contextlib.contextmanager
 def _atomic_replace_target(
     path: str,
@@ -136,63 +128,33 @@ def _atomic_replace_target(
     original_mode = stat.S_IMODE(target_stat.st_mode)
     wrapper = _body_wrapper(target) if gzip_gz and keep_gzip_body else None
     temp_path = _sibling_temp_path(target)
-    publish = temp_path
+    finished = temp_path
     try:
         yield temp_path
-        publish = (
+        finished = (
             _publishable_temp(temp_path, target, wrapper) if gzip_gz else temp_path
         )
-        os.chmod(publish, original_mode)
-        durable = _sync_before_publish(publish)
-        _publish_over(publish, target)
-        _after_publish(target, durable)
+        os.chmod(finished, original_mode)
+        publish(finished, target, replace=True)
     finally:
-        for leftover in {temp_path, publish}:
+        for leftover in {temp_path, finished}:
             if os.path.exists(leftover):
                 os.unlink(leftover)
 
 
-def _publish_over(publish: str, target: str) -> None:
-    """Atomically put ``publish`` in place of the existing ``target``.
+def publish(path: str, target: str, *, replace: bool) -> None:
+    """Give the finished file ``path`` the name ``target`` in one step.
 
-    On Linux the two names are swapped (``renameat2(RENAME_EXCHANGE)``) and
-    the old file, now under the temp name, is unlinked; elsewhere, or where
-    the filesystem refuses the swap, ``os.replace``. Readers see the old or
-    the new file under ``target``, never neither and never a partial one,
-    either way. The swap exists because ext4 (``auto_da_alloc``) and btrfs
-    start writeback of the new file on a rename *over* an existing one --
-    about 1 ms per MB, so an overwrite cost 2-3x a fresh write. Without that
-    flush a power loss soon after an overwrite can leave ``target`` empty
-    with the old contents gone; ``TORCHFITS_FSYNC=1`` (``_fsync_requested``)
-    syncs the file before and the directory after the publish instead.
+    With ``replace``, a file at ``target`` goes; without it, a file there is a
+    ``FileExistsError``. A directory, FIFO or device stays in any case.
+    Readers find the old or the new file under ``target``, never neither and
+    never a part of one. ``TORCHFITS_FSYNC=1`` makes it last through a power
+    failure too. Then temp files that crashed writers left there are removed.
     """
     from bolide import _native
 
-    try:
-        target_mode: Optional[int] = os.lstat(target).st_mode
-    except FileNotFoundError:
-        target_mode = None
-    # Only a regular file is swapped: the exchange swaps *any* two names, so
-    # a directory (or FIFO, device, symlink) at ``target`` would end up under
-    # the hidden temp name with the payload at its path. Anything else takes
-    # ``os.replace``, which refuses a directory without changing anything.
-    if target_mode is not None and stat.S_ISREG(target_mode):
-        try:
-            _native.exchange_files(publish, target)
-        except OSError:
-            pass  # not every file system can
-        else:
-            # ``publish`` now names the old file -- unless ``target`` was
-            # replaced by something else after the lstat above: swap back.
-            old_mode = os.lstat(publish).st_mode
-            if not stat.S_ISREG(old_mode):
-                _native.exchange_files(publish, target)
-                _require_regular_target(old_mode, target)
-            os.unlink(publish)
-            return
-    elif target_mode is not None:
-        _require_regular_target(target_mode, target)
-    os.replace(publish, target)
+    _native.publish_file(path, target, replace=replace, lasts=durable())
+    _reclaim_stale_temps(os.path.dirname(target) or ".")
 
 
 def _require_regular_target(mode: int, path: str) -> None:
@@ -210,40 +172,6 @@ def _require_regular_target(mode: int, path: str) -> None:
     )
 
 
-def _fsync_requested() -> bool:
-    """Whether ``TORCHFITS_FSYNC`` asks for durable publishes (read per write,
-    so setting ``os.environ`` at run time takes effect)."""
-    return durable()
-
-
-def _sync_before_publish(publish: str) -> bool:
-    """``fsync`` the finished temp file when durability is requested, so the
-    name published next never points at data still only in the page cache.
-    Returns whether durability is requested, for ``_after_publish``."""
-    if not _fsync_requested():
-        return False
-    fd = _posix.open(publish, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    return True
-
-
-def _after_publish(target: str, durable: bool) -> None:
-    """Make a publish durable (``fsync`` of the directory, which records the
-    new name and the removal of the old file) when requested, then reclaim
-    temp files that crashed writers left in that directory."""
-    directory = os.path.dirname(target) or "."
-    if durable and os.name != "nt":  # Windows cannot open a directory
-        fd = _posix.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    _reclaim_stale_temps(directory)
-
-
 # ``_sibling_temp_path`` names; the 16 hex digits make a user file unlikely
 # to match. ``.gz`` and ``.bz2`` are the wrapped variants from
 # ``_publishable_temp``.
@@ -255,9 +183,8 @@ _reclaimed_dirs: set[str] = set()
 def _reclaim_stale_temps(directory: str) -> None:
     """Remove temp files a crashed or killed writer left in ``directory``.
 
-    A crash mid-write leaves the hidden temp file; one between the exchange
-    and the unlink in ``_publish_over`` leaves the *old* file under the temp
-    name. Neither is ever renamed again, so the first publish into a
+    A crash mid-write leaves the hidden temp file; one while ``publish``
+    replaces a file can leave the *old* file under the temp name. Neither is ever renamed again, so the first publish into a
     directory in each process removes those whose name matches
     ``_sibling_temp_path`` and whose newer of mtime and ctime is older than
     ``STALE_TEMP_AGE_S`` (a day: a live writer's temp file is written to, or
@@ -349,42 +276,30 @@ def _atomic_create_target(
     """Yield a temp path published at ``path`` on clean exit, for a new file.
 
     The payload is written to a sibling temp file, so a failed write never
-    creates -- or deletes -- anything at ``path``. With ``replace=False`` the
-    temp file is published with ``os.link``, which refuses an existing target:
-    a file another writer created after the caller's existence check is never
-    clobbered and raises ``FileExistsError`` instead. ``replace=True``
-    (overwrite requested) publishes with ``os.replace``.
+    creates -- or deletes -- anything at ``path``. With ``replace=False`` a file
+    another writer created after the caller's existence check is never
+    clobbered and raises ``FileExistsError`` instead.
     """
     target = os.path.realpath(path) if target is None else target
     temp_path = _sibling_temp_path(target)
-    publish = temp_path
+    finished = temp_path
     try:
         yield temp_path
-        publish = _publishable_temp(temp_path, target) if gzip_gz else temp_path
-        durable = _sync_before_publish(publish)
-        if replace:
-            os.replace(publish, target)
-        else:
-            try:
-                os.link(publish, target)
-            except FileExistsError:
-                raise FileExistsError(
-                    f"File '{path}' already exists. Use overwrite=True to overwrite."
-                ) from None
-            except OSError:
-                # No hard links on this filesystem: best effort, still never
-                # replacing a file that is already there.
-                if os.path.lexists(target):
-                    raise FileExistsError(
-                        f"File '{path}' already exists. "
-                        "Use overwrite=True to overwrite."
-                    ) from None
-                os.rename(publish, target)
-        _after_publish(target, durable)
+        finished = _publishable_temp(temp_path, target) if gzip_gz else temp_path
+        try:
+            publish(finished, target, replace=replace)
+        except FileExistsError:
+            raise already_exists(path) from None
     finally:
-        for leftover in {temp_path, publish}:
+        for leftover in {temp_path, finished}:
             if os.path.exists(leftover):
                 os.unlink(leftover)
+
+
+def already_exists(path: str) -> FileExistsError:
+    return FileExistsError(
+        f"File '{path}' already exists. Use overwrite=True to overwrite."
+    )
 
 
 @contextlib.contextmanager
