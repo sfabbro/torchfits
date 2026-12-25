@@ -186,6 +186,13 @@ def _print_timing_table(path: Path, boxes: list[Box]) -> list[tuple[str, float]]
     measure cutout throughput, not extension import cost.
     """
     workers = {
+        "torchfits.read_cutouts": (
+            "import torchfits\n"
+            "corners = [b[:2] for b in boxes]\n"
+            "size = boxes[0][2] - boxes[0][0]\n"
+            "torchfits.read_cutouts(path, 0, corners[:1], size)\n",
+            "torchfits.read_cutouts(path, 0, corners, size)\n",
+        ),
         "torchfits.read_subset": (
             "import torchfits\ntorchfits.read_subset(path, 0, *boxes[0])\n",
             "for b in boxes:\n    torchfits.read_subset(path, 0, *b)\n",
@@ -194,7 +201,7 @@ def _print_timing_table(path: Path, boxes: list[Box]) -> list[tuple[str, float]]
             "import torchfits\n"
             "reader = torchfits.open_subset_reader(path, hdu=0)\n"
             "reader.read_subset(*boxes[0])\n",
-            "for b in boxes:\n    reader.read_subset(*b)\nreader.close()\n",
+            "for b in boxes:\n    reader.read_subset(*b)\n",
         ),
         "fitsio": (
             "import fitsio\n"
@@ -204,8 +211,7 @@ def _print_timing_table(path: Path, boxes: list[Box]) -> list[tuple[str, float]]
             "x1,y1,x2,y2 = boxes[0]\n"
             "_ = np.array(ext[y1:y2, x1:x2], copy=True)\n",
             "for x1, y1, x2, y2 in boxes:\n"
-            "    _ = np.array(ext[y1:y2, x1:x2], copy=True)\n"
-            "handle.close()\n",
+            "    _ = np.array(ext[y1:y2, x1:x2], copy=True)\n",
         ),
         "astropy": (
             "from astropy.io import fits as af\n"
@@ -213,10 +219,8 @@ def _print_timing_table(path: Path, boxes: list[Box]) -> list[tuple[str, float]]
             "hdul = af.open(path, memmap=True)\n"
             "data = hdul[0].data\n"
             "x1,y1,x2,y2 = boxes[0]\n"
-            "_ = np.array(data[y1:y2, x1:x2], copy=True)\n",
-            "for x1, y1, x2, y2 in boxes:\n"
-            "    _ = np.array(data[y1:y2, x1:x2], copy=True)\n"
-            "hdul.close()\n",
+            "_ = data[y1:y2, x1:x2].astype('=f4')\n",
+            "for x1, y1, x2, y2 in boxes:\n    _ = data[y1:y2, x1:x2].astype('=f4')\n",
         ),
     }
 
@@ -234,9 +238,12 @@ def _print_timing_table(path: Path, boxes: list[Box]) -> list[tuple[str, float]]
                 + "except ImportError as exc:\n"
                 "    print('IMPORT_ERROR', exc)\n"
                 "    raise SystemExit(2) from exc\n"
-                "t0 = time.perf_counter()\n"
-                + body
-                + "print(time.perf_counter() - t0)\n"
+                "times = []\n"
+                "for _ in range(5):\n"
+                "    t0 = time.perf_counter()\n"
+                + "".join(f"    {line}\n" for line in body.splitlines())
+                + "    times.append(time.perf_counter() - t0)\n"
+                "print(min(times))\n"
             )
             proc = subprocess.run(
                 [sys.executable, "-c", script],
@@ -259,7 +266,7 @@ def _print_timing_table(path: Path, boxes: list[Box]) -> list[tuple[str, float]]
     n = len(boxes)
     print(
         f"\ntiming: {n} {SIZE}x{SIZE} cutouts, G band, one subprocess per backend "
-        f"(setup+warm outside timer; owned copies):"
+        f"(setup+warm outside timer; best of 5; native floats that torch can take):"
     )
     for name, secs in rows:
         print(f"  {name:<30s} {secs:7.3f}s  ({secs / n * 1e3:6.3f} ms/cutout)")
@@ -307,16 +314,13 @@ def main() -> int:
     timing_rows = _print_timing_table(g_path, timing_boxes)
 
     t0 = time.perf_counter()
-    with (
-        torchfits.open_subset_reader(str(g_path), hdu=0) as gr,
-        torchfits.open_subset_reader(str(r_path), hdu=0) as rr,
-        torchfits.open_subset_reader(str(i_path), hdu=0) as ir,
-    ):
-        g_cuts = [gr.read_subset(*b) for b in collage_boxes]
-        r_cuts = [rr.read_subset(*b) for b in collage_boxes]
-        i_cuts = [ir.read_subset(*b) for b in collage_boxes]
+    corners = [(x1, y1) for x1, y1, _x2, _y2 in collage_boxes]
+    g_cuts, r_cuts, i_cuts = (
+        torchfits.read_cutouts(str(path), 0, corners, SIZE)
+        for path in (g_path, r_path, i_path)
+    )
     print(
-        f"  read {3 * len(collage_boxes)} cutouts via open_subset_reader in "
+        f"  read {3 * len(collage_boxes)} cutouts via read_cutouts in "
         f"{time.perf_counter() - t0:.2f}s"
     )
 

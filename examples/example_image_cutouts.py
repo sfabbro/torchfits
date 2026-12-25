@@ -1,6 +1,6 @@
 """
-Example: extract image cutouts with read_subset, open_subset_reader for
-repeated reads, and FitsCutoutDataset for a fixed list of boxes.
+Example: extract image cutouts with read_subset, many of one size with
+read_cutouts, and FitsCutoutDataset for a list of boxes.
 """
 
 import os
@@ -53,13 +53,19 @@ def main() -> None:
             )
         print("tensor slice matches read_subset: True")
 
-        # open_subset_reader: reuse file handle for many cutouts
-        with torchfits.open_subset_reader(path, hdu=0) as reader:
-            stamp_a = reader(0, 0, 16, 16)
-            stamp_b = reader(16, 16, 32, 32)
-            print(f"subset_reader stamps: {stamp_a.shape}, {stamp_b.shape}")
+        # read_cutouts: many cutouts of one size, given by their first column
+        # and row. fill= is the value of the pixels outside of the image.
+        corners = [(0, 0), (16, 16), (-4, 28)]
+        stamps = torchfits.read_cutouts(path, 0, corners, 16, fill=0)
+        print(f"read_cutouts shape: {stamps.shape}")  # (3, 16, 16)
+        if not torch.equal(stamps[1], full[16:32, 16:32]):
+            raise RuntimeError("read_cutouts disagrees with the full read")
 
-        # Dataset wrapper for a fixed cutout list (see example_data_catalogs.py)
+        # open_subset_reader: keeps one file open until it is closed
+        with torchfits.open_subset_reader(path, hdu=0) as reader:
+            print(f"subset_reader stamp: {reader(0, 0, 16, 16).shape}")
+
+        # Dataset for a list of cutouts (see example_data_catalogs.py)
         from torchfits.data import FitsCutoutDataset
 
         patch_ds = FitsCutoutDataset(
