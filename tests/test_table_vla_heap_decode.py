@@ -209,7 +209,9 @@ def test_p_descriptor_fields_are_unsigned(tmp_path, field):
         lambda: T.read(path, hdu=1),
         lambda: T.read_torch(path, hdu=1, start_row=1, num_rows=1),
     ):
-        with pytest.raises(RuntimeError, match="exceeds HDU extent") as info:
+        with pytest.raises(
+            RuntimeError, match="Invalid VLA geometry.*not in a heap"
+        ) as info:
             read()
         assert "negative" not in str(info.value)
 
@@ -227,7 +229,9 @@ def test_descriptors_sharing_the_heap_cannot_force_a_huge_allocation(tmp_path):
         lambda: T.read(path, hdu=1),
         lambda: T.read_torch(path, hdu=1, start_row=100, num_rows=19_000),
     ):
-        with pytest.raises(RuntimeError, match="Invalid VLA geometry.*decode to"):
+        with pytest.raises(
+            RuntimeError, match="Invalid VLA geometry.*more than there are"
+        ):
             read()
     # A window that fits under the cap still reads.
     rows = T.read_torch(path, hdu=1, start_row=1, num_rows=3)["V"]

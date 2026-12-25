@@ -395,7 +395,6 @@ def read_torch(
             "hdu must be a non-negative integer or EXTNAME string "
             "(not None/'auto'); pass an explicit table HDU"
         )
-    device = validate_device(device)
     path = coerce_fits_path(path)
     guard_fits_path(path)
     request: dict[str, Any] = {

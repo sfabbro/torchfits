@@ -175,7 +175,7 @@ def test_failure_mid_stream_keeps_output(catalog, tmp_path, monkeypatch):
     out = tmp_path / "out.fits"
     out.write_bytes(b"keep")
     monkeypatch.setattr(cmds_convert, "_RAW_CHUNK_BYTES", 500)
-    real = cmds_convert._chunk_where_mask
+    real = cmds_convert._where_row_indices
     calls = []
 
     def flaky(*args, **kwargs):
@@ -184,7 +184,7 @@ def test_failure_mid_stream_keeps_output(catalog, tmp_path, monkeypatch):
             raise cmds_convert.UsageError("--where: boom")
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(cmds_convert, "_chunk_where_mask", flaky)
+    monkeypatch.setattr(cmds_convert, "_where_row_indices", flaky)
     assert (
         main(["convert", str(catalog), str(out), "--to", "fits", "-w", "ID >= 0"]) == 2
     )
