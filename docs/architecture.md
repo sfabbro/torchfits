@@ -278,8 +278,8 @@ at the same time. Nothing keeps two *processes* apart that change one file.
 **Forks.** A child has only the thread that forked, and a lock that another
 thread held at that moment would stay locked in it for ever. So every lock of the
 library is taken before a fork and released on both sides (`pthread_atfork` in
-C++, `_posix.hold_over_fork` in Python), and a child can read and write whatever
-the other threads did. It begins without open images and with a pool of its own.
+C++ and in rawlight, `_posix.hold_over_fork` in Python), and a child can read and
+write whatever the other threads did. It begins without open images and with a pool of its own.
 Only an object that another thread was just using (a `SubsetReader`, an open
 `HDUList`) is of no use in the child: open the file again there.
 
