@@ -48,6 +48,7 @@ from .datasets import (
     _resolve_rank_and_world_size,
     discover_bands,
 )
+from .._table.rows import OpenTable, matching_rows, open_table, take_rows
 from .._worker_threads import share_cpus_in_worker
 from .collate import ShapeBucketBatchSampler, fits_collate_fn
 from ._packed import PackingCollate
@@ -271,14 +272,11 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
             else call_with_lookup(
                 self.path,
                 read_hdu,
-                lambda: _eager_table_columns(
-                    self.path,
-                    hdu=read_hdu,
-                    columns=self.columns,
+                lambda: open_table(self.path, read_hdu).tensors(
+                    self.columns,
+                    *(window or (0, None)),
                     where=self.where,
                     device=self.device,
-                    mmap=self.mmap,
-                    window=window,
                 ),
             )
         )
@@ -563,9 +561,6 @@ class _TableBlockCache(_LazyLocalPath):
         self.hdu = hdu
         self.columns = list(columns) if columns else []
         self.device = device
-        # One mmap of the whole file per small block costs more than a
-        # pread of the block, so "auto" means the buffered reader here.
-        self.use_mmap = mmap if isinstance(mmap, bool) else False
         _resolve_table_mmap(mmap)  # validates the value
         self.block_rows = block_rows
         self.cache_blocks = cache_blocks
@@ -598,10 +593,11 @@ class _TableBlockCache(_LazyLocalPath):
         self._lock = threading.Lock()
         self._pid = os.getpid()
         self._mapped: dict[str, Any] | None = None  # this process's mapping
+        self._open: OpenTable | None = None
 
     def __getstate__(self) -> dict[str, Any]:
         state = self.__dict__.copy()
-        for key in ("_blocks", "_lock", "_pid", "_mapped"):
+        for key in ("_blocks", "_lock", "_pid", "_mapped", "_open"):
             state.pop(key, None)
         return state
 
@@ -615,63 +611,29 @@ class _TableBlockCache(_LazyLocalPath):
         return self.stop - self.first
 
     def _where_rows(self, where: str) -> torch.Tensor:
-        """0-based table rows selected by *where*, resolved a window at a time."""
-        import torchfits
-        from .._table._read_schema import _all_table_columns
-        from .._table._read_where import _where_mask_for_table
+        """0-based table rows selected by *where*."""
         from .._where import parse_where_expression, where_columns_from_ast
 
-        from .._table import ztable
-
-        header = self._header
-        if header is None:
-            header = ztable.stored_table_header(self.path, self.hdu)
         pred_cols = where_columns_from_ast(parse_where_expression(where))
-        known = {col.name for col in _all_table_columns(header)}
-        for name in pred_cols:
-            if name not in known:
-                raise KeyError(f"Column '{name}' not found")
         mapped = None
         if self.blocks is not None:
             mapped = _mapped_columns(self.blocks, self.hdu, pred_cols)
         if mapped is None:
-            self._localize()
-        picked: list[torch.Tensor] = []
-        step = self._WHERE_WINDOW_ROWS
-        for start in range(self.first, self.stop, step):
-            n = min(step, self.stop - start)
-            chunk = (
-                {k: v[start : start + n] for k, v in mapped.items()}
-                if mapped is not None
-                else _native_table_read(
-                    self.path, self.hdu, pred_cols, self.use_mmap, window=(start, n)
-                )
-            )
-            if chunk:
-                mask = _where_mask_for_chunk(
-                    self._shown_path(), self.hdu, header, chunk, where, pred_cols
-                )
-            else:
-                import numpy as np
-                import torchfits.table
+            return self._table().find(where, self.first, self.stop)
+        chunk = {k: v[self.first : self.stop] for k, v in mapped.items()}
+        header = self._header
+        if header is None:
+            from .._table import ztable
 
-                pa_mask: Any = _where_mask_for_table(
-                    torchfits.table.read(
-                        self.path,
-                        hdu=self.hdu,
-                        columns=pred_cols,
-                        row_slice=(start, start + n),
-                        mmap=self.use_mmap,
-                    ),
-                    where,
-                )
-                mask = torch.from_numpy(
-                    np.asarray(pa_mask.to_numpy(zero_copy_only=False), dtype=bool)
-                )
-            picked.append(mask.nonzero().flatten() + start)
-        if not picked:
-            return torch.zeros(0, dtype=torch.int64)
-        return torch.cat(picked)
+            header = ztable.stored_table_header(self.path, self.hdu)
+        return matching_rows(chunk, where, header) + self.first
+
+    def _table(self) -> OpenTable:
+        """The table, which stays open. A child process opens it again."""
+        if self._open is None:
+            self._localize()
+            self._open = open_table(self.path, self.hdu)
+        return self._open
 
     def _read_block(self, block: int) -> dict[str, Any]:
         start = block * self.block_rows
@@ -691,21 +653,7 @@ class _TableBlockCache(_LazyLocalPath):
                     {k: v[start : start + n].clone() for k, v in self._mapped.items()},
                     self.device,
                 )
-        self._localize()
-        chunk = _native_table_read(
-            self.path, self.hdu, self.columns, self.use_mmap, window=(start, n)
-        )
-        if chunk:
-            return _move_table_chunk(chunk, self.device)
-        return _pyarrow_table_columns(
-            self.path,
-            hdu=self.hdu,
-            columns=self.columns or None,
-            where=None,
-            use_mmap=self.use_mmap,
-            device=self.device,
-            row_slice=(start, start + n),
-        )
+        return self._table().tensors(self.columns, start, start + n, device=self.device)
 
     def _localize(self) -> None:
         """Read a tile-compressed table (ZTABLE) from its decoded copy (a
@@ -869,8 +817,7 @@ def _blocks_rows(
         chunk = {k: v[window[0] : window[1]] for k, v in chunk.items()}
     if where is None:
         return {k: v.clone() for k, v in chunk.items()}
-    mask = _where_mask_for_chunk(path, hdu, header, chunk, where, pred_cols)
-    chunk = _select_table_rows(chunk, mask)  # a copy of the selected rows
+    chunk = take_rows(chunk, matching_rows(chunk, where, header))
     if columns:
         chunk = {k: v for k, v in chunk.items() if k in columns}
     return chunk
@@ -933,270 +880,6 @@ def _move_table_chunk(chunk: dict[str, Any], device: str) -> dict[str, Any]:
     # VLA columns (lists of row tensors) follow their sibling columns, as
     # they do in scan_torch / FitsTableIterableDataset.
     return move_table_columns(chunk, device)
-
-
-def _eager_table_columns(
-    path: str,
-    *,
-    hdu: int,
-    columns: list[str] | None,
-    where: str | None,
-    device: str,
-    mmap: bool | str,
-    window: tuple[int, int] | None = None,
-) -> dict[str, Any]:
-    """Load a full table into columnar storage (tensors or python lists).
-
-    ``window`` (a 0-based ``(start, stop)``) reads only those rows; ``where=``
-    then selects among them.
-
-    ``where=`` selects rows but never changes the representation: the
-    selected rows come back exactly as an unfiltered read returns them
-    (stored TNULL sentinels, raw ``uint8`` character bytes, VLA columns as
-    lists of tensors -- the representation ``FitsTableIterableDataset``
-    yields). Only when the native reader rejects the table does it fall back
-    to pyarrow (logged at WARNING), where character columns become ``str``.
-    """
-    use_mmap = _resolve_table_mmap(mmap)
-    col_list = list(columns) if columns else []
-    pred_cols: list[str] = []
-    drop: set[str] = set()
-    header: Any = None
-    if where is not None:
-        # One read either way: the native predicate scan when it can serve the
-        # request, else the projection plus the predicate columns, masked in
-        # memory (the predicate columns used to be read a second time).
-        import torchfits
-        from .._table._read_schema import _all_table_columns
-        from .._where import parse_where_expression, where_columns_from_ast
-
-        header = torchfits.read_header(path, hdu)
-        pred_cols = where_columns_from_ast(parse_where_expression(where))
-        known = {col.name for col in _all_table_columns(header)}
-        for name in pred_cols:
-            if name not in known:
-                raise KeyError(f"Column '{name}' not found")
-        pushed = (
-            _native_filtered_columns(path, hdu, header, col_list, where, use_mmap)
-            if window is None
-            else None
-        )
-        if pushed is not None:
-            return _move_table_chunk(pushed, device)
-        if col_list:
-            drop = {name for name in pred_cols if name not in col_list}
-            col_list = list(dict.fromkeys(col_list + pred_cols))
-    span = None if window is None else (window[0], window[1] - window[0])
-    chunk = _native_table_read(path, hdu, col_list, use_mmap, window=span)
-    if chunk:
-        if where is not None:
-            row_mask = _where_mask_for_chunk(path, hdu, header, chunk, where, pred_cols)
-            if drop:
-                chunk = {k: v for k, v in chunk.items() if k not in drop}
-            chunk = _select_table_rows(chunk, row_mask)
-        return _move_table_chunk(chunk, device)
-    return _pyarrow_table_columns(
-        path,
-        hdu=hdu,
-        columns=columns,
-        where=where,
-        use_mmap=use_mmap,
-        device=device,
-        row_slice=window,
-    )
-
-
-def _native_table_read(
-    path: str,
-    hdu: int,
-    col_list: list[str],
-    use_mmap: bool,
-    window: tuple[int, int] | None = None,
-) -> dict[str, Any] | None:
-    """Columns of the table (or of a ``(start, num_rows)`` window, 0-based start)
-    from the native reader, or None when it rejects the table."""
-    import torchfits._C as cpp
-    from torchfits._table._read_scan import _reraise_invalid_geometry
-
-    def read(mmap: bool) -> Any:
-        if window is None:
-            return cpp.read_fits_table(path, hdu, col_list, mmap)
-        return cpp.read_fits_table_rows(
-            path, hdu, col_list, window[0] + 1, window[1], mmap
-        )
-
-    # Only the native reader's own failures (RuntimeError / OSError, the
-    # family _read_scan catches) select a fallback; anything else -- a
-    # MemoryError, a binding TypeError -- is a bug and must surface.
-    try:
-        return dict(read(use_mmap))
-    except (RuntimeError, OSError) as exc:
-        _reraise_invalid_geometry(exc)
-        failure: BaseException | None = exc
-        if use_mmap:
-            # The mmap reader refuses some layouts (e.g. VLA columns); the
-            # handle reader serves them in the same representation the
-            # iterable dataset's scan_torch uses (VLA -> list of tensors).
-            _log.debug("mmap table read failed for %r, retrying: %s", path, exc)
-            try:
-                return dict(read(False))
-            except (RuntimeError, OSError) as retry_exc:
-                _reraise_invalid_geometry(retry_exc)
-                failure = retry_exc
-        _log.warning(
-            "native table read failed for %r (%s); falling back to pyarrow, "
-            "which returns character columns as str instead of uint8 bytes",
-            path,
-            failure,
-        )
-    return None
-
-
-def _pyarrow_table_columns(
-    path: str,
-    *,
-    hdu: int,
-    columns: list[str] | None,
-    where: str | None,
-    use_mmap: bool,
-    device: str,
-    row_slice: tuple[int, int] | None = None,
-) -> dict[str, Any]:
-    import torchfits.table
-    import pyarrow.types as pt
-
-    pa_table = torchfits.table.read(
-        path,
-        hdu=hdu,
-        columns=columns,
-        where=where,
-        row_slice=row_slice,
-        mmap=use_mmap,
-    )
-    result: dict[str, Any] = {}
-    for col_name in pa_table.column_names:
-        col = pa_table.column(col_name)
-        col_type = col.type
-        if (
-            pt.is_integer(col_type)
-            or pt.is_floating(col_type)
-            or pt.is_boolean(col_type)
-        ):
-            # Writable copy: Arrow buffers are often read-only for torch.from_numpy.
-            result[col_name] = torch.as_tensor(
-                col.to_numpy(zero_copy_only=False).copy()
-            )
-            if str(device) != "cpu":
-                result[col_name] = to_device(result[col_name], device)
-        else:
-            result[col_name] = col.to_pylist()
-    return result
-
-
-def _native_filtered_columns(
-    path: str,
-    hdu: int,
-    header: Any,
-    columns: list[str],
-    where: str,
-    use_mmap: bool,
-) -> dict[str, Any] | None:
-    """*where* served by the native predicate scan, or None when it cannot be.
-
-    The scan (``mmap=True`` only) gathers the selected rows as raw cells, in
-    the representation ``read_fits_table`` gives an unfiltered read; requests
-    it does not serve exactly (scaled or VLA columns, a predicate beyond a
-    conjunction of numeric comparisons) return None for the in-memory mask.
-    """
-    if not use_mmap:
-        return None
-    import torchfits._C as cpp
-    from .._table._read_where import (
-        _native_read_failed,
-        _native_where_filters,
-        _native_where_output_columns,
-    )
-
-    out_cols = _native_where_output_columns(header, columns or None)
-    if not out_cols:
-        return None
-    filters = _native_where_filters(header, where, out_cols, apply_fits_nulls=True)
-    if filters is None:
-        return None
-    try:
-        return dict(cpp.read_fits_table_filtered(path, hdu, out_cols, filters, 1, -1))
-    except (RuntimeError, OSError, ValueError, TypeError) as exc:
-        _native_read_failed(exc)
-        return None
-
-
-def _where_mask_for_chunk(
-    path: str,
-    hdu: int,
-    header: Any,
-    chunk: dict[str, Any],
-    where: str,
-    pred_cols: list[str],
-) -> torch.Tensor:
-    """Boolean row mask for *where* over an already-read columnar chunk.
-
-    The predicate columns are converted to Arrow the way ``table.read``
-    converts them (TNULL is NULL, character columns decoded as strict ASCII)
-    and evaluated with its full predicate dialect.
-    """
-    import numpy as np
-    import pyarrow as pa
-
-    from .._string_decode import DecodeSpec
-    from .._table._read_schema import (
-        _build_fits_metadata,
-        _column_tforms_for_decode,
-        _is_ascii_table,
-        _unsigned_column_dtypes,
-    )
-    from .._table._read_where import _where_mask_for_table
-    from .._table.arrow_convert import _chunk_to_record_batch
-    from .._where import parse_where_expression
-
-    pred_set = set(pred_cols)
-    try:
-        null_meta = _build_fits_metadata(path, hdu, pred_set, header=header)[0]
-    except ValueError:
-        null_meta = {}
-    batch = _chunk_to_record_batch(
-        {name: chunk[name] for name in pred_cols if name in chunk},
-        True,
-        DecodeSpec("ascii", "strict"),
-        True,
-        null_meta=null_meta,
-        apply_fits_nulls=True,
-        column_tforms=_column_tforms_for_decode(path, hdu, pred_set, header=header),
-        unsigned_dtypes=_unsigned_column_dtypes(path, hdu, pred_set, header=header),
-        ascii_table=_is_ascii_table(header),
-    )
-    # A pyarrow BooleanArray (the annotation says ndarray).
-    mask: Any = _where_mask_for_table(
-        pa.Table.from_batches([batch]), where, parsed_ast=parse_where_expression(where)
-    )
-    values = mask.to_numpy(zero_copy_only=False)
-    return torch.from_numpy(np.asarray(values, dtype=bool).copy())
-
-
-def _select_table_rows(chunk: dict[str, Any], row_mask: torch.Tensor) -> dict[str, Any]:
-    """Keep the rows of a columnar chunk where *row_mask* is True."""
-    keep = row_mask.nonzero().flatten()
-    picked = keep.tolist()
-    out: dict[str, Any] = {}
-    for name, value in chunk.items():
-        if isinstance(value, torch.Tensor):
-            # Advanced indexing, not index_select: torch < 2.14 has no
-            # index_select kernel for uint16/uint32/uint64 columns.
-            out[name] = value[keep.to(value.device)]
-        elif isinstance(value, list):
-            out[name] = [value[i] for i in picked]
-        else:
-            out[name] = value
-    return out
 
 
 def _row_from_torch_chunk(chunk: dict[str, Any], row_idx: int) -> dict[str, Any]:

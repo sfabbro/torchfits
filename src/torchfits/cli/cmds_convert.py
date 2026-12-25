@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import math
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torchfits
 from torchfits._errors import HDUNotFoundError
@@ -18,6 +18,9 @@ from .common import (
     reject_same_path,
     staged_output,
 )
+
+if TYPE_CHECKING:
+    from torchfits._table.rows import OpenTable
 
 _TABLE_FORMATS = ("parquet", "csv", "tsv", "arrow", "votable", "fits")
 _ALL_FORMATS = (*_TABLE_FORMATS, "png")
@@ -285,20 +288,15 @@ def _select_rows(values: Any, rows: Any) -> Any:
     return np.ascontiguousarray(np.asarray(values)[rows])
 
 
-def _where_row_indices(path: str, hdu: int, where: str) -> Any:
-    """Indices of the rows ``where`` selects (same predicate as table.read)."""
-    import numpy as np
-
-    from torchfits import table as tf_table
-    from torchfits._table._read_where import _where_mask_for_table
-    from torchfits._where import parse_where_expression, where_columns_from_ast
-
-    ast = parse_where_expression(where)
-    referenced = sorted(set(where_columns_from_ast(ast)))
-    predicate_table = tf_table.read(path, hdu=hdu, columns=referenced or None)
-    mask = _where_mask_for_table(predicate_table, where, parsed_ast=ast)
-    flags: Any = mask
-    return np.flatnonzero(np.asarray(flags.to_numpy(zero_copy_only=False), dtype=bool))
+def _where_row_indices(
+    table: OpenTable, where: str, start: int = 0, stop: int | None = None
+) -> Any:
+    """Which rows of ``start:stop`` pass the test of ``--where``, from ``start`` on."""
+    try:
+        return (table.find(where, start, stop) - start).numpy()
+    except (KeyError, ValueError) as exc:
+        detail = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
+        raise UsageError(f"--where: {detail}") from exc
 
 
 def _row_bounds(
@@ -464,27 +462,6 @@ def _empty_stored_column(fmt: str) -> Any:
     return np.zeros(0, dtype=np.float64)
 
 
-def _chunk_where_mask(
-    path: str, hdu: int, start: int, stop: int, where: str, ast: Any, refs: list[str]
-) -> Any:
-    """Rows ``start:stop`` that ``where`` keeps (same predicate as table.read)."""
-    import numpy as np
-
-    from torchfits import table as tf_table
-    from torchfits._table._read_where import _where_mask_for_table
-
-    try:
-        predicate_table = tf_table.read(
-            path, hdu=hdu, columns=refs or None, row_slice=(start, stop)
-        )
-        mask = _where_mask_for_table(predicate_table, where, parsed_ast=ast)
-    except (KeyError, ValueError) as exc:
-        detail = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
-        raise UsageError(f"--where: {detail}") from exc
-    flags: Any = mask
-    return np.asarray(flags.to_numpy(zero_copy_only=False), dtype=bool)
-
-
 def _convert_table_to_fits_streamed(
     sources: list[tuple[str, int, dict[str, Any]]],
     output: str,
@@ -504,14 +481,11 @@ def _convert_table_to_fits_streamed(
         _table_column_spans,
     )
     from torchfits._table.write_stream import _StreamTableWriter
-    from torchfits._where import parse_where_expression, where_columns_from_ast
 
     path, hdu, header_map = sources[0]
     schema = _stored_column_schema(header_map, selected)
     header = _rewrite_table_header(path, hdu, header_map, selected)
     ascii_table = str(header_map.get("XTENSION", "")).strip().upper() == "TABLE"
-    ast = parse_where_expression(where) if where else None
-    refs = sorted(set(where_columns_from_ast(ast))) if ast is not None else []
 
     with _StreamTableWriter(
         output,
@@ -536,7 +510,7 @@ def _convert_table_to_fits_streamed(
                 dst_spans,
                 out_width,
                 ascii_table,
-                (where, ast, refs),
+                where,
                 row_range,
             )
 
@@ -550,15 +524,15 @@ def _append_stored_rows(
     dst_spans: dict[str, tuple[int, int]],
     out_width: int,
     ascii_table: bool,
-    predicate: tuple[str | None, Any, list[str]],
+    where: str | None,
     row_range: tuple[int, int | None] | None,
 ) -> None:
     """Copy one source table's selected rows/columns into ``writer``."""
     import numpy as np
 
     from torchfits._io_engine._hdu_splice import hdu_byte_spans, open_fits_bytes
+    from torchfits._table.rows import open_table
 
-    where, ast, refs = predicate
     src_spans = _raw_copy_spans(header_map, selected) or {}
     nrows = int(header_map.get("NAXIS2", 0) or 0)
     width = int(header_map.get("NAXIS1", 0) or 0)
@@ -571,6 +545,7 @@ def _append_stored_rows(
     if first >= last or width == 0:
         return
     chunk = max(1, _RAW_CHUNK_BYTES // width)
+    table = open_table(path, hdu)
     data_start = hdu_byte_spans(path)[hdu][1]
     with open_fits_bytes(path) as fh:
         fh.seek(data_start + first * width)
@@ -580,12 +555,8 @@ def _append_stored_rows(
             if len(raw) != count * width:
                 raise IoError(f"{path}: table HDU {hdu} data is truncated")
             rows = np.frombuffer(raw, dtype=np.uint8).reshape(count, width)
-            if ast is not None:
-                rows = rows[
-                    _chunk_where_mask(
-                        path, hdu, start, start + count, where or "", ast, refs
-                    )
-                ]
+            if where:
+                rows = rows[_where_row_indices(table, where, start, start + count)]
             if not len(rows):
                 continue
             if identity:
@@ -611,6 +582,7 @@ def _convert_table_to_fits_materialized(
     row_range: tuple[int, int | None] | None = None,
 ) -> None:
     """Whole-table rewrite for selections the byte copy cannot stream."""
+    from torchfits._table.rows import open_table
     import numpy as np
 
     from torchfits.io import _write_header_cards_if_supported
@@ -624,11 +596,7 @@ def _convert_table_to_fits_materialized(
 
     rows = None
     if where:
-        try:
-            rows = _where_row_indices(path, target_hdu, where)
-        except (KeyError, ValueError) as exc:
-            detail = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
-            raise UsageError(f"--where: {detail}") from exc
+        rows = _where_row_indices(open_table(path, target_hdu, where=where), where)
     if row_range is not None:
         first, last = _row_bounds(row_range, int(header_map.get("NAXIS2", 0) or 0))
         if rows is None:
@@ -814,54 +782,17 @@ def _refuse_vector_columns_for_csv(
 def _validate_selection(
     path: str, hdu: int, columns: list[str] | None, where: str | None
 ) -> None:
-    """Check --columns / --where against the table schema without reading rows.
+    """Check --columns and --where without reading rows."""
+    from torchfits._table.rows import open_table
 
-    Complex (``C``/``M``) columns have no Arrow type, so the Arrow schema is
-    taken over the other columns; they can still be selected with --columns
-    (a FITS output copies them as stored), but not filtered on.
-    """
-    import torchfits
-    from torchfits import fits_schema
-    from torchfits import table as tf_table
-    from torchfits._table._read_where import _where_mask_for_table
-    from torchfits._where import parse_where_expression, where_columns_from_ast
-
-    # Reading the schema first keeps an unreadable file or HDU an I/O error.
-    try:
-        arrow_schema = tf_table.schema(path, hdu=hdu)
-        complex_names: set[str] = set()
-        known = set(arrow_schema.names)
-    except NotImplementedError:
-        header = torchfits.read_header(path, hdu)
-        complex_names = fits_schema.complex_column_names(header)
-        names = fits_schema.table_column_names(header)
-        known = set(names)
-        plain = [name for name in names if name not in complex_names]
-        if plain:
-            arrow_schema = tf_table.schema(path, hdu=hdu, columns=plain)
-        else:
-            import pyarrow as pa
-
-            arrow_schema = pa.schema([])
-    if columns:
-        missing = [name for name in columns if name not in known]
-        if missing:
-            raise UsageError(f"--columns: Column '{missing[0]}' not found")
+    # Opening the table first keeps an unreadable file or HDU an I/O error.
+    table = open_table(path, hdu, row_ranges=[])
+    known = table.native.columns
+    missing = [name for name in columns or [] if name not in known]
+    if missing:
+        raise UsageError(f"--columns: Column '{missing[0]}' not found")
     if where:
-        try:
-            ast = parse_where_expression(where)
-            touching = sorted(set(where_columns_from_ast(ast)) & complex_names)
-            if touching:
-                raise ValueError(
-                    "complex columns cannot be compared in a predicate: "
-                    + ", ".join(touching)
-                )
-            # Evaluating on a zero-row table of the same schema surfaces
-            # unknown columns and type mismatches as well as syntax errors.
-            _where_mask_for_table(arrow_schema.empty_table(), where, parsed_ast=ast)
-        except (KeyError, ValueError) as exc:
-            detail = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
-            raise UsageError(f"--where: {detail}") from exc
+        _where_row_indices(table, where, 0, 0)
 
 
 def _read_band(path: str, hdu: int) -> object:

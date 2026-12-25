@@ -681,7 +681,7 @@ def _write_table_columns(
     """
     import torch
 
-    from torchfits.data import _native_table_read
+    from torchfits._table.rows import open_table
     from torchfits.fits_schema import iter_table_columns
 
     from torchfits._table import ztable
@@ -702,17 +702,14 @@ def _write_table_columns(
         nrows = int(header.get("NAXIS2", 0))
         window = max(1, _TABLE_WINDOW_BYTES // max(int(header.get("NAXIS1", 0)), 1))
 
-        def rows(start: int) -> dict[str, Any] | None:
-            span = (start, min(window, nrows - start)) if nrows else None
-            # The buffered reader: a mapping of the source would keep every
-            # page read so far resident for the whole derivation.
-            return _native_table_read(str(path), int(hdu), fixed, False, window=span)
+        table = open_table(str(path), int(hdu))
+
+        def rows(start: int) -> dict[str, Any]:
+            return table.tensors(fixed, start, start + window)
 
         first = rows(0) if fixed else {}
     except Exception as exc:  # a table the native reader refuses: not stored
         _log.debug("blocks layout: table HDU %d of %s not stored: %s", index, src, exc)
-        return {"columns": {}, "complete": False}, cursor
-    if first is None:
         return {"columns": {}, "complete": False}, cursor
     columns: dict[str, Any] = {}
     row_bytes: dict[str, int] = {}

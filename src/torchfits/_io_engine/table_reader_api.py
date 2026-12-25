@@ -2,28 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
-from ._hdu_lookup import call_with_lookup, raise_hdu_index_error, resolve_hdu_name
 from .device import validate_device
+
+if TYPE_CHECKING:
+    from .._table.rows import OpenTable
 
 
 class TableReaderHandle:
-    """Persistent table reader for repeated column/row reads on one HDU.
+    """A table that stays open for repeated reads of its rows and columns.
 
-    Thin wrapper over nanobind ``cpp.TableReader``: opens the file once and
-    keeps the CFITSIO handle alive for multiple :meth:`read_torch` calls,
-    instead of reopening the file on every call (the "cold" path used by
-    :func:`torchfits.table.read_torch`).
-
-    There is no handle-based filtered/``where=`` read on ``cpp.TableReader``
-    (only a path-based ``read_fits_table_filtered`` that reopens the file
-    itself). Filtered reads should keep using
-    ``torchfits.table.read_torch(path, hdu, where=...)``.
+    It saves the time that opening the file takes, which
+    :func:`torchfits.table.read_torch` spends for each call.
     """
 
     def __init__(self, path: str, hdu: int | str = 1):
-        import torchfits._C as cpp
+        from .._table.rows import open_table
         from .paths import coerce_fits_path, fetch_whole, guard_fits_path
 
         path = coerce_fits_path(path)
@@ -32,17 +27,7 @@ class TableReaderHandle:
         guard_fits_path(path)
         if not isinstance(hdu, (int, str)):
             raise ValueError("hdu must be an integer or string")
-        path = fetch_whole(path)
-        if isinstance(hdu, str):
-            hdu = resolve_hdu_name(path, hdu)
-        if hdu < 0:
-            raise_hdu_index_error(path, hdu)
-        self._path = path
-        self._hdu = int(hdu)
-        self._reader: cpp.TableReader | None = call_with_lookup(
-            path, self._hdu, cpp.TableReader, path, self._hdu, expect="table"
-        )
-        self._closed = False
+        self._table: OpenTable = open_table(fetch_whole(path), hdu)
 
     def __enter__(self) -> TableReaderHandle:
         return self
@@ -51,20 +36,19 @@ class TableReaderHandle:
         self.close()
 
     def close(self) -> None:
-        self._reader = None
-        self._closed = True
+        self._table.native.close()
 
     @property
     def hdu(self) -> int:
-        return self._hdu
+        return self._table.hdu
 
-    def _ensure_open(self) -> Any:
-        if self._closed or self._reader is None:
+    def _ensure_open(self) -> OpenTable:
+        if self._table.native.closed:
             raise RuntimeError("TableReaderHandle is closed")
-        return self._reader
+        return self._table
 
     def num_rows(self) -> int:
-        return int(self._ensure_open().num_rows)
+        return self._ensure_open().num_rows
 
     def read_torch(
         self,
@@ -74,17 +58,11 @@ class TableReaderHandle:
         device: str = "cpu",
     ) -> dict[str, Any]:
         """Read rows for ``columns`` (all columns if ``None``) as tensors."""
-        from .table_api import _move_table_dict
+        from .._table.read import _window_of
 
-        dev_str = validate_device(device)
-        reader = self._ensure_open()
-        col_names = list(columns) if columns is not None else []
-        data = dict(reader.read_rows(col_names, int(start_row), int(num_rows)))
-        # _move_table_dict also moves the tensors *inside* row-aligned list
-        # payloads (VLA / string lists). The hand-written comprehension that
-        # used to live here only saw top-level tensors, so a VLA column stayed
-        # on the CPU while its sibling columns moved.
-        return _move_table_dict(data, dev_str)
+        start, stop = _window_of(start_row, num_rows)
+        device = validate_device(device)
+        return self._ensure_open().tensors(columns, start, stop, device=device)
 
 
 def open_table_reader(path: str, hdu: int | str = 1) -> TableReaderHandle:

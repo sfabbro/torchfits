@@ -1,41 +1,21 @@
-"""Table read path: scans, reads, WHERE filtering, schema inference, torch streaming."""
+"""Reads of tables: as tensors, for Arrow, whole or in batches."""
 
 from __future__ import annotations
 
-import itertools
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, Optional
 
-from .._io_engine.paths import (
-    coerce_fits_path,
-    guard_fits_path,
-    has_url_scheme,
-    is_remote_read_url,
-)
+from .._io_engine.device import validate_device
+from .._io_engine.paths import coerce_fits_path, guard_fits_path, is_remote_read_url
 
 if TYPE_CHECKING:
     from .time_columns import TimeColumnsSpec
     from .._io_engine.remote_partial import RemoteScan
 from .._string_decode import DecodeSpec
 from .._table.utils import _require_pyarrow
-from .._table.write import _resolve_table_hdu_index_and_columns
-from .._table_engine import should_skip_cpp_for_where, validate_table_backend
+from .._table_engine import validate_table_backend
 
-from ._read_scan import (
-    _read_cpp_table_chunk,
-    _read_table_from_scan_batches,
-    _scan_iter,
-    _scan_torch_iter,
-    _validate_scan_request,
-)
-from ._read_schema import (
-    _empty_table_with_schema,
-    _time_header,
-    _validate_projection_columns,
-    _validate_where_columns,
-    schema,
-)
-from ._read_where import _read_table_with_where
+from .rows import OpenTable, Text, open_table, row_window, windows
 from .._worker_threads import share_cpus_in_worker
 
 
@@ -129,149 +109,19 @@ def _localize_remote_scan(
     return found.path, found.index, found
 
 
-def _localize_compressed_table(path: Any, hdu: Any, **request: Any) -> tuple[Any, Any]:
-    """``(path, hdu)`` of a decoded copy of a tile-compressed (``ZTABLE``)
-    table HDU, holding the row tiles and columns the read needs; anything
-    else is unchanged (see :mod:`._table.ztable`)."""
-    from . import ztable
+def _header(table: OpenTable) -> Any:
+    import torchfits
 
-    return ztable.localize(path, hdu, **request)
-
-
-_COMPLEX_ERR = (
-    "complex table columns (TFORM 'C'/'M') are not supported by the Arrow "
-    "table APIs (pyarrow has no complex type); use torchfits.table.read_torch() "
-    "or torchfits.read(..., mode='table') for torch complex tensors"
-)
-
-
-def _reject_complex_columns(
-    header: Any,
-    columns: Optional[list[str]] = None,
-    where: Optional[str] = None,
-) -> None:
-    """Raise a clear error when the read would surface complex columns.
-
-    Column projection past complex columns is fine — only columns the result
-    would actually contain (projection plus WHERE predicates) are checked.
-    """
-    from .._where import parse_where_expression, where_columns_from_ast
-    from ..fits_schema import complex_column_names
-
-    names = complex_column_names(header)
-    if not names:
-        return
-    if columns is None:
-        touching = names
-    else:
-        wanted = set(columns)
-        if where is not None:
-            try:
-                wanted |= set(where_columns_from_ast(parse_where_expression(where)))
-            except ValueError:
-                pass  # unparseable predicates fail in the read bodies
-        touching = names & wanted
-    if touching:
-        raise NotImplementedError(f"{_COMPLEX_ERR} (columns: {sorted(touching)})")
+    return torchfits.read_header(table.path, table.hdu)
 
 
 def _cell_shapes(
-    path: str, hdu: Any, header: Any, columns: Optional[list[str]]
+    table: OpenTable, columns: Optional[list[str]]
 ) -> dict[str, tuple[int, ...]]:
     """TDIM cell shapes of the projected columns (``shape_cells=True``)."""
     from ._cell_shape import header_cell_shapes
 
-    if header is None:
-        import torchfits
-
-        header = torchfits.read_header(path, hdu)
-    return header_cell_shapes(header, set(columns) if columns else None)
-
-
-def _raw_shaped_strings(
-    path: str,
-    hdu: Any,
-    header: Any,
-    shapes: dict[str, tuple[int, ...]],
-    where: Optional[str],
-    decode_bytes: bool,
-) -> bool:
-    """Whether a ``shape_cells`` read takes its string columns raw.
-
-    A shaped string column is cut into elements from its raw bytes (a plain
-    decode stops at the first ASCII NUL, which pads astropy's elements), and
-    decoded after the cut. ``where=`` compares decoded strings, so a
-    predicate on a string column keeps the decoded read.
-    """
-    from .. import fits_schema
-
-    if not decode_bytes or not shapes:
-        return False
-    if header is None:
-        import torchfits
-
-        header = torchfits.read_header(path, hdu)
-    strings = {
-        col.name
-        for col in fits_schema.iter_table_columns(header)
-        if col.tform_info.code == "A" and not col.tform_info.vla
-    }
-    if not strings & set(shapes):
-        return False
-    if where is None:
-        return True
-    from .._where import parse_where_expression, where_columns_from_ast
-
-    try:
-        referenced = set(where_columns_from_ast(parse_where_expression(where)))
-    except ValueError:
-        return False
-    return not referenced & strings
-
-
-def _read_prelude(
-    path: str,
-    hdu: int | str,
-    columns: Optional[list[str]],
-    where: Optional[str] = None,
-    *,
-    arrow_api: bool = True,
-) -> tuple[Any, Optional[list[str]]]:
-    """One eager header read validates the projection and rejects complex columns.
-
-    Returns the header for reuse by the read bodies (one header read per
-    call). Unknown projected columns raise ``KeyError`` naming the
-    column, identically for empty and non-empty results.
-    ``columns=[]`` projects like ``columns=None``. Header decode
-    failures skip the checks (the read bodies surface them); IO errors
-    propagate.
-    """
-    import torchfits
-
-    from .._errors import HDUNotFoundError
-    from .._io_engine._hdu_lookup import raise_hdu_index_error
-
-    # Same contract as read()/read_header(): a negative index is an
-    # HDUNotFoundError, not CFITSIO's "illegal HDU number" RuntimeError.
-    if isinstance(hdu, int) and not isinstance(hdu, bool) and hdu < 0:
-        raise_hdu_index_error(path, hdu)
-    if not columns:
-        columns = None
-    else:
-        # A repeated name selects the column once, on every read path (the
-        # unfiltered read already did; filtered reads returned it twice).
-        columns = list(dict.fromkeys(columns))
-    try:
-        header = torchfits.read_header(path, hdu)
-    except HDUNotFoundError:
-        raise
-    except (ValueError, RuntimeError, TypeError):
-        return None, columns
-    columns = _validate_projection_columns(header, columns, path=path, hdu=hdu)
-    _validate_where_columns(header, where, path=path, hdu=hdu)
-    if arrow_api:
-        _reject_complex_columns(header, columns, where)
-    return header, columns
+    return header_cell_shapes(_header(table), set(columns) if columns else None)
 
 
 def _time_spec(spec: Any) -> Any:
@@ -279,6 +129,73 @@ def _time_spec(spec: Any) -> Any:
     from .time_columns import resolved_spec
 
     return resolved_spec(spec)
+
+
+class _Batches:
+    """The rows of a table that is open, as the readers for Arrow give them."""
+
+    def __init__(
+        self,
+        table: OpenTable,
+        columns: Optional[list[str]],
+        where: Optional[str],
+        text: Text,
+        nulls: bool,
+        *,
+        has_metadata: bool = False,
+        shape_cells: bool = False,
+        time_columns: Any = None,
+    ) -> None:
+        self.table = table
+        self.columns = columns
+        self.where = where
+        self.text = text
+        self.nulls = nulls
+        self.header = None
+        if has_metadata or time_columns is not None:
+            self.header = _header(table)
+        self.has_metadata = has_metadata
+        self.time_columns = time_columns
+        self.shapes = _cell_shapes(table, columns) if shape_cells else {}
+
+    def get(self, start: int = 0, stop: Optional[int] = None, rows: Any = None) -> Any:
+        """A ``RecordBatch``. One without rows has the types of all others."""
+        text = self.text
+        if self.shapes:
+            # A cell with several strings is cut before they lose the blanks and
+            # zeros at their ends.
+            text = text._replace(decodes=False)
+        batch = self.table.arrow(
+            self.columns,
+            start,
+            stop,
+            rows=rows,
+            where=self.where,
+            text=text,
+            nulls=self.nulls,
+            header=self.header if self.has_metadata else None,
+        )
+        if self.shapes:
+            from ._cell_shape import shape_batch
+
+            batch = shape_batch(_require_pyarrow(), batch, self.shapes, self.text)
+        if self.time_columns is not None:
+            from .time_columns import convert_time_columns
+
+            batch = convert_time_columns(batch, self.header, self.time_columns)
+        return batch
+
+    def scan(self, start: int, stop: Optional[int], size: int, empty: Any) -> Any:
+        """The rows in batches. Those in which no row passes the test are left out,
+        but if that are all, there is ``empty``."""
+        found = False
+        for first, last in windows(self.table, start, stop, size):
+            batch = self.get(first, last)
+            if batch.num_rows or self.where is None:
+                found = True
+                yield batch
+        if not found and self.where is not None:
+            yield empty
 
 
 def scan(
@@ -300,109 +217,73 @@ def scan(
     shape_cells: bool = False,
     time_columns: TimeColumnsSpec = None,
 ) -> Iterator[Any]:
-    # Eager guard: a generator body would defer this until first next().
+    """The rows of a table as ``pyarrow.RecordBatch`` objects of ``batch_size`` rows.
+
+    The arguments are those of :func:`read`. A wrong one raises here, and not
+    when the first batch is asked for.
+    """
+    _batches, batches = _scan(
+        path,
+        hdu,
+        columns,
+        row_slice,
+        where,
+        batch_size,
+        Text(decode_bytes, DecodeSpec(encoding, decode_errors), strip),
+        apply_fits_nulls,
+        backend,
+        has_metadata=include_fits_metadata,
+        shape_cells=shape_cells,
+        time_columns=time_columns,
+    )
+    return batches
+
+
+def _scan(
+    path: Any,
+    hdu: Any,
+    columns: Optional[list[str]],
+    row_slice: Any,
+    where: Optional[str],
+    batch_size: int,
+    text: Text,
+    nulls: bool,
+    backend: str,
+    *,
+    time_columns: Any,
+    **options: Any,
+) -> tuple[Any, Iterator[Any]]:
+    """A batch without rows, and the batches."""
     share_cpus_in_worker()
+    _require_pyarrow()
     path = coerce_fits_path(path)
     guard_fits_path(path)
-    time_columns = _time_spec(time_columns)
-    if time_columns is not None:
-        header = _time_header(path, hdu)
-        batches = scan(
-            path,
-            hdu=hdu,
-            columns=columns,
-            row_slice=row_slice,
-            where=where,
-            batch_size=batch_size,
-            mmap=mmap,
-            decode_bytes=decode_bytes,
-            encoding=encoding,
-            strip=strip,
-            include_fits_metadata=include_fits_metadata,
-            apply_fits_nulls=apply_fits_nulls,
-            backend=backend,
-            decode_errors=decode_errors,
-            shape_cells=shape_cells,
-        )
-        from .time_columns import convert_time_columns
-
-        return (convert_time_columns(b, header, time_columns) for b in batches)
-    _validate_scan_request(row_slice=row_slice, batch_size=batch_size, backend=backend)
-    encoding = DecodeSpec(encoding, decode_errors)
-    path, hdu, windows = _localize_remote_scan(
+    options["time_columns"] = _time_spec(time_columns)
+    if batch_size <= 0:
+        raise ValueError("batch_size must be > 0")
+    validate_table_backend(backend)
+    start, stop = row_window(row_slice)
+    path, hdu, remote = _localize_remote_scan(
         path,
         hdu,
         columns=columns,
         row_slice=row_slice,
         where=where,
         batch_size=batch_size,
-        # The shape_cells branch re-enters scan() on the local copy.
-        lazy=not shape_cells,
     )
-    local, hdu = _localize_compressed_table(
-        path, hdu, columns=columns, row_slice=row_slice, where=where
-    )
-    if local is not path:
-        path, windows = local, None
-    if isinstance(hdu, str):
-        hdu = _resolve_table_hdu_index_and_columns(path, hdu)[0]
-    header, columns = _read_prelude(path, hdu, columns, where)
-    if shape_cells:
-        shapes = _cell_shapes(path, hdu, header, columns)
-        if shapes:
-            from ._cell_shape import shape_arrow_data
+    request = {"columns": columns, "row_slice": row_slice, "where": where}
+    table = open_table(path, hdu, **request)
+    if table.path != path:
+        remote = None  # a copy of the rows, which was not compressed
+    batches = _Batches(table, columns, where, text, nulls, **options)
+    empty = batches.get(0, 0)
+    if remote is None:
+        return empty, batches.scan(start, stop, batch_size, empty)
 
-            pa = _require_pyarrow()
-            raw = _raw_shaped_strings(path, hdu, header, shapes, where, decode_bytes)
-            batches = scan(
-                path,
-                hdu=hdu,
-                columns=columns,
-                row_slice=row_slice,
-                where=where,
-                batch_size=batch_size,
-                mmap=mmap,
-                decode_bytes=decode_bytes and not raw,
-                encoding=encoding,
-                strip=strip,
-                include_fits_metadata=include_fits_metadata,
-                apply_fits_nulls=apply_fits_nulls,
-                backend=backend,
-                decode_errors=decode_errors,
-            )
-            return (
-                shape_arrow_data(
-                    pa,
-                    batch,
-                    shapes,
-                    encoding=encoding,
-                    strip=strip,
-                    decode_bytes=decode_bytes,
-                )
-                for batch in batches
-            )
+    def run(rows: Any) -> Iterator[Any]:
+        return batches.scan(*row_window(rows), batch_size, empty)
 
-    def run(rows: Optional[slice | tuple[int, int]]) -> Iterator[Any]:
-        return _scan_iter(
-            path,
-            hdu=hdu,
-            columns=columns,
-            row_slice=rows,
-            where=where,
-            batch_size=batch_size,
-            mmap=mmap,
-            decode_bytes=decode_bytes,
-            encoding=encoding,
-            strip=strip,
-            include_fits_metadata=include_fits_metadata,
-            apply_fits_nulls=apply_fits_nulls,
-            backend=backend,
-            header=header,
-        )
-
-    if windows is not None:
-        return windows.iterate(run, row_slice)
-    return run(row_slice)
+    return empty, remote.iterate(run, row_slice)
 
 
 def read(
@@ -425,133 +306,41 @@ def read(
     shape_cells: bool = False,
     time_columns: TimeColumnsSpec = None,
 ) -> Any:
+    """The rows of a table as a ``pyarrow.Table``.
+
+    ``row_slice`` is a window and ``rows`` has the numbers of any rows, counted
+    from 0; ``where`` keeps those of them that pass a test. ``batch_size``,
+    ``mmap`` and ``backend`` have no effect on a read: they are checked, and kept
+    for programs that were written for earlier versions.
+    """
     share_cpus_in_worker()
+    pa = _require_pyarrow()
     path = coerce_fits_path(path)
     guard_fits_path(path)
     time_columns = _time_spec(time_columns)
-    if time_columns is not None:
-        from .time_columns import convert_time_columns
-
-        header = _time_header(path, hdu)
-        table = read(
-            path,
-            hdu=hdu,
-            columns=columns,
-            row_slice=row_slice,
-            rows=rows,
-            where=where,
-            batch_size=batch_size,
-            mmap=mmap,
-            decode_bytes=decode_bytes,
-            encoding=encoding,
-            strip=strip,
-            include_fits_metadata=include_fits_metadata,
-            apply_fits_nulls=apply_fits_nulls,
-            backend=backend,
-            decode_errors=decode_errors,
-            shape_cells=shape_cells,
-        )
-        return convert_time_columns(table, header, time_columns)
-    backend = validate_table_backend(backend)
-    encoding = DecodeSpec(encoding, decode_errors)
-    pa = _require_pyarrow()
-    path, hdu = _localize_remote_table(
-        path, hdu, columns=columns, row_slice=row_slice, rows=rows, where=where
+    validate_table_backend(backend)
+    if rows is not None and row_slice is not None:
+        raise ValueError("Only one of rows or row_slice may be provided")
+    text = Text(decode_bytes, DecodeSpec(encoding, decode_errors), strip)
+    start, stop = row_window(row_slice)
+    request: dict[str, Any] = {
+        "columns": columns,
+        "row_slice": row_slice,
+        "rows": rows,
+        "where": where,
+    }
+    path, hdu = _localize_remote_table(path, hdu, **request)
+    batches = _Batches(
+        open_table(path, hdu, **request),
+        columns,
+        where,
+        text,
+        apply_fits_nulls,
+        has_metadata=include_fits_metadata,
+        shape_cells=shape_cells,
+        time_columns=time_columns,
     )
-    path, hdu = _localize_compressed_table(
-        path, hdu, columns=columns, row_slice=row_slice, rows=rows, where=where
-    )
-    if isinstance(hdu, str):
-        hdu = _resolve_table_hdu_index_and_columns(path, hdu)[0]
-    header, columns = _read_prelude(path, hdu, columns, where)
-    if shape_cells:
-        from ._cell_shape import shape_arrow_data
-
-        shapes = _cell_shapes(path, hdu, header, columns)
-        raw = _raw_shaped_strings(path, hdu, header, shapes, where, decode_bytes)
-        return shape_arrow_data(
-            pa,
-            read(
-                path,
-                hdu=hdu,
-                columns=columns,
-                row_slice=row_slice,
-                rows=rows,
-                where=where,
-                batch_size=batch_size,
-                mmap=mmap,
-                decode_bytes=decode_bytes and not raw,
-                encoding=encoding,
-                strip=strip,
-                include_fits_metadata=include_fits_metadata,
-                apply_fits_nulls=apply_fits_nulls,
-                backend=backend,
-                decode_errors=decode_errors,
-            ),
-            shapes,
-            encoding=encoding,
-            strip=strip,
-            decode_bytes=decode_bytes,
-        )
-
-    # rows= is a scatter selection only the C++ range engine can honor —
-    # route it there for every backend.
-    if (
-        backend in {"auto", "cpp"} or rows is not None
-    ) and not should_skip_cpp_for_where(backend, where):
-        single = _read_cpp_table_chunk(
-            path=path,
-            hdu=hdu,
-            columns=columns,
-            row_slice=row_slice,
-            rows=rows,
-            where=where,
-            mmap=mmap,
-            decode_bytes=decode_bytes,
-            encoding=encoding,
-            strip=strip,
-            include_fits_metadata=include_fits_metadata,
-            apply_fits_nulls=apply_fits_nulls,
-            header=header,
-        )
-        if single is not None:
-            return single
-
-    if where is not None:
-        return _read_table_with_where(
-            pa=pa,
-            path=path,
-            hdu=hdu,
-            columns=columns,
-            row_slice=row_slice,
-            rows=rows,
-            where=where,
-            batch_size=batch_size,
-            mmap=mmap,
-            decode_bytes=decode_bytes,
-            encoding=encoding,
-            strip=strip,
-            include_fits_metadata=include_fits_metadata,
-            apply_fits_nulls=apply_fits_nulls,
-            backend=backend,
-            header=header,
-        )
-
-    return _read_table_from_scan_batches(
-        path=path,
-        hdu=hdu,
-        columns=columns,
-        row_slice=row_slice,
-        batch_size=batch_size,
-        mmap=mmap,
-        decode_bytes=decode_bytes,
-        encoding=encoding,
-        strip=strip,
-        include_fits_metadata=include_fits_metadata,
-        apply_fits_nulls=apply_fits_nulls,
-        backend=backend,
-        header=header,
-    )
+    return pa.Table.from_batches([batches.get(start, stop, rows)])
 
 
 def read_torch(
@@ -581,10 +370,9 @@ def read_torch(
     (``row_slice=(a, b)`` is ``start_row=a + 1, num_rows=b - a``); pass one
     form or the other.
 
-    ``hdu`` is an index or EXTNAME (not ``None`` / ``\"auto\"``). Optional
-    ``where`` accepts only simple numeric predicates (compare / ``BETWEEN`` /
-    ``AND``). ``OR`` / ``IN`` / ``NOT`` / ``IS NULL`` raise ``ValueError``;
-    use :func:`read` for the full dialect. TNULL sentinels never match.
+    ``hdu`` is an index or EXTNAME (not ``None`` / ``"auto"``). ``where`` keeps
+    the rows of the window that pass a test, as in :func:`read`. A missing
+    number (TNULL) passes none but ``IS NULL``.
 
     TNULL is *not* applied to the returned values: a torch integer tensor has no
     null, so the sentinel comes back verbatim (astropy's ``getdata`` behaves the
@@ -593,71 +381,52 @@ def read_torch(
     ``shape_cells=True`` reads a column with a multi-axis ``TDIMn`` as a
     tensor of shape ``(nrows, *cell)``: ``TDIM = '(a,b)'`` gives
     ``(nrows, b, a)``.
+
+    ``mmap``, ``cache_capacity`` and ``fast_header`` have no effect, and are kept
+    for programs that were written for earlier versions.
     """
     share_cpus_in_worker()
+    if not (isinstance(mmap, bool) or str(mmap).strip().lower() == "auto"):
+        raise ValueError("mmap must be bool or 'auto'")
     if row_slice is not None:
         if start_row != 1 or num_rows != -1:
             raise ValueError(
                 "read_torch() takes row_slice= or start_row=/num_rows=, not both"
             )
-        from .utils import _normalize_row_slice
-
-        start_row, num_rows = _normalize_row_slice(row_slice)
+        start, stop = row_window(row_slice)
+    else:
+        start, stop = _window_of(start_row, num_rows)
+    if hdu is None or (isinstance(hdu, str) and hdu.strip().lower() == "auto"):
+        raise ValueError(
+            "hdu must be a non-negative integer or EXTNAME string "
+            "(not None/'auto'); pass an explicit table HDU"
+        )
+    device = validate_device(device)
     path = coerce_fits_path(path)
     guard_fits_path(path)
-    path, hdu = _localize_remote_table(
-        path,
-        hdu,
-        columns=columns,
-        where=where,
-        start_row=start_row,
-        num_rows=num_rows,
-    )
-    path, hdu = _localize_compressed_table(
-        path,
-        hdu,
-        columns=columns,
-        where=where,
-        start_row=start_row,
-        num_rows=num_rows,
-    )
-    if not (isinstance(hdu, int) and columns is None):
-        # A where= on an int HDU without columns= is checked by the engine's
-        # cached plan, which a repeated filtered read reuses.
-        _header, columns = _read_prelude(path, hdu, columns, where, arrow_api=False)
-    import torchfits
+    request: dict[str, Any] = {
+        "columns": columns,
+        "row_slice": (start, stop) if stop is not None else slice(start, None),
+        "where": where,
+    }
+    path, hdu = _localize_remote_table(path, hdu, **request)
+    table = open_table(path, hdu, **request)
+    data = table.tensors(columns, start, stop, where=where, device=device)
+    if shape_cells:
+        from ._cell_shape import shape_torch_columns
 
-    if row_slice is not None and start_row > 1:
-        # A window that starts past the last row is empty, as in read() and
-        # scan(); the engine's 1-based reader refuses it.
-        if start_row > torchfits.read_nrows(path, hdu):
-            start_row, num_rows = 1, 0
+        data = shape_torch_columns(data, _cell_shapes(table, columns))
+    return (data, _header(table)) if return_header else data
 
-    # Lazy import: table_api path must not pull hdu during _table.read import.
-    from .._io_engine.table_api import read_table as _engine_read_table
 
-    result = _engine_read_table(
-        torchfits.read,
-        path,
-        hdu=hdu,
-        columns=columns,
-        start_row=start_row,
-        num_rows=num_rows,
-        device=device,
-        mmap=mmap,
-        cache_capacity=cache_capacity,
-        fast_header=fast_header,
-        return_header=return_header,
-        where=where,
-    )
-    if not shape_cells:
-        return result
-    from ._cell_shape import shape_torch_columns
-
-    shapes = _cell_shapes(path, hdu, None, columns)
-    if isinstance(result, tuple):
-        return (shape_torch_columns(result[0], shapes), *result[1:])
-    return shape_torch_columns(result, shapes)
+def _window_of(start_row: int, num_rows: int) -> tuple[int, Optional[int]]:
+    """The rows that ``start_row`` (from 1) and ``num_rows`` mean, counted from 0."""
+    if int(start_row) < 1:
+        raise ValueError("start_row must be >= 1 (FITS uses 1-based indexing)")
+    if int(num_rows) < -1:
+        raise ValueError("num_rows must be >= 0, or -1 for all rows")
+    start = int(start_row) - 1
+    return start, None if num_rows == -1 else start + int(num_rows)
 
 
 def scan_torch(
@@ -674,16 +443,19 @@ def scan_torch(
     where: Optional[str] = None,
     shape_cells: bool = False,
 ) -> Iterator[dict[str, Any]]:
-    # Eager guard: a generator body would defer this until first next().
+    """The rows of a table in batches, each as :func:`read_torch` gives it.
+
+    ``where`` keeps the rows that pass a test. A batch without any is left out. A
+    wrong argument raises here, and not when the first batch is asked for.
+    """
     share_cpus_in_worker()
     path = coerce_fits_path(path)
     guard_fits_path(path)
-    _validate_scan_request(row_slice=row_slice, batch_size=batch_size, device=device)
-    if where is not None:
-        from .._where import parse_where_expression
-
-        parse_where_expression(where)  # a malformed predicate fails here
-    path, hdu, windows = _localize_remote_scan(
+    if batch_size <= 0:
+        raise ValueError("batch_size must be > 0")
+    device = validate_device(device)
+    start, stop = row_window(row_slice)
+    path, hdu, remote = _localize_remote_scan(
         path,
         hdu,
         columns=columns,
@@ -691,39 +463,32 @@ def scan_torch(
         where=where,
         batch_size=batch_size,
     )
-    local, hdu = _localize_compressed_table(
-        path, hdu, columns=columns, row_slice=row_slice, where=where
-    )
-    if local is not path:
-        path, windows = local, None
-    if isinstance(hdu, str):
-        hdu = _resolve_table_hdu_index_and_columns(path, hdu)[0]
-    # Torch dict scans serve complex columns, so only the projection and the
-    # where= columns are validated here.
-    header, columns = _read_prelude(path, hdu, columns, where, arrow_api=False)
-    shapes = _cell_shapes(path, hdu, header, columns) if shape_cells else {}
+    request = {"columns": columns, "row_slice": row_slice, "where": where}
+    table = open_table(path, hdu, **request)
+    if table.path != path:
+        remote = None  # a copy of the rows, which was not compressed
+    empty = table.tensors(columns, 0, 0, where=where)
+    shapes = _cell_shapes(table, columns) if shape_cells else {}
+    if not empty:
+        return iter(())
 
-    def run(rows: Optional[slice | tuple[int, int]]) -> Iterator[dict[str, Any]]:
-        return _scan_torch_iter(
-            path,
-            hdu=hdu,
-            columns=columns,
-            row_slice=rows,
-            batch_size=batch_size,
-            mmap=mmap,
-            device=device,
-            non_blocking=non_blocking,
-            pin_memory=pin_memory,
-            header=header,
-            where=where,
-        )
+    def run(rows: Any) -> Iterator[dict[str, Any]]:
+        from ._cell_shape import shape_torch_columns
 
-    batches = windows.iterate(run, row_slice) if windows is not None else run(row_slice)
-    if not shapes:
-        return batches
-    from ._cell_shape import shape_torch_columns
+        for first, last in windows(table, *row_window(rows), batch_size):
+            batch = table.tensors(
+                columns,
+                first,
+                last,
+                where=where,
+                device=device,
+                non_blocking=non_blocking,
+                pin_memory=pin_memory,
+            )
+            if where is None or len(next(iter(batch.values()))):
+                yield shape_torch_columns(batch, shapes)
 
-    return (shape_torch_columns(batch, shapes) for batch in batches)
+    return run((start, stop)) if remote is None else remote.iterate(run, row_slice)
 
 
 def reader(
@@ -745,70 +510,57 @@ def reader(
     shape_cells: bool = False,
     time_columns: TimeColumnsSpec = None,
 ) -> Any:
-    share_cpus_in_worker()
+    """The batches of :func:`scan` as a ``pyarrow.RecordBatchReader``."""
     pa = _require_pyarrow()
-    backend = validate_table_backend(backend)
-    path = coerce_fits_path(path)
-    time_columns = _time_spec(time_columns)
-    time_header = _time_header(path, hdu) if time_columns is not None else None
-    # A compressed table is decoded here, so the empty-result fallback below
-    # types its schema from the uncompressed header.
-    if not (isinstance(path, str) and has_url_scheme(path)):  # URLs: scan() decodes
-        path, hdu = _localize_compressed_table(
-            path, hdu, columns=columns, row_slice=row_slice, where=where
-        )
-    if isinstance(hdu, str):
-        # Resolve now: the empty-result fallback must type the schema from
-        # the requested HDU, not from HDU 1.
-        hdu = _resolve_table_hdu_index_and_columns(path, hdu)[0]
-    scan_backend = backend
-    batches = scan(
+    empty, batches = _scan(
         path,
-        hdu=hdu,
-        columns=columns,
-        row_slice=row_slice,
-        where=where,
-        batch_size=batch_size,
-        mmap=mmap,
-        decode_bytes=decode_bytes,
-        encoding=encoding,
-        strip=strip,
-        include_fits_metadata=include_fits_metadata,
-        apply_fits_nulls=apply_fits_nulls,
-        backend=scan_backend,
-        decode_errors=decode_errors,
+        hdu,
+        columns,
+        row_slice,
+        where,
+        batch_size,
+        Text(decode_bytes, DecodeSpec(encoding, decode_errors), strip),
+        apply_fits_nulls,
+        backend,
+        has_metadata=include_fits_metadata,
         shape_cells=shape_cells,
+        time_columns=time_columns,
     )
-    if time_header is not None:
-        from .time_columns import convert_time_columns
+    return pa.RecordBatchReader.from_batches(empty.schema, batches)
 
-        batches = (convert_time_columns(b, time_header, time_columns) for b in batches)
-    it = iter(batches)
-    first = next(it, None)
-    if first is None:
-        empty = _empty_table_with_schema(
-            pa,
-            path,
-            int(hdu),
-            columns,
-            decode_bytes,
-            include_fits_metadata,
-        )
-        schema = empty.schema if empty is not None else pa.schema([])
-        if shape_cells:
-            from ._cell_shape import shape_arrow_schema
 
-            schema = shape_arrow_schema(
-                pa, schema, _cell_shapes(path, int(hdu), None, columns)
-            )
-        if time_header is not None:
-            from .time_columns import convert_time_columns
-
-            schema = convert_time_columns(
-                schema.empty_table(), time_header, time_columns
-            ).schema
-        return pa.RecordBatchReader.from_batches(schema, [])
-    return pa.RecordBatchReader.from_batches(first.schema, itertools.chain([first], it))
+def schema(
+    path: str,
+    hdu: int | str = 1,
+    columns: Optional[list[str]] = None,
+    where: Optional[str] = None,
+    decode_bytes: bool = True,
+    encoding: str = "ascii",
+    strip: bool = True,
+    include_fits_metadata: bool = False,
+    apply_fits_nulls: bool = False,
+    backend: str = "auto",
+    *,
+    decode_errors: str = "strict",
+    shape_cells: bool = False,
+    time_columns: TimeColumnsSpec = None,
+) -> Any:
+    """The names and types of the columns that :func:`read` gives, from the header."""
+    empty, _batches = _scan(
+        path,
+        hdu,
+        columns,
+        (0, 0),
+        where,
+        1,
+        Text(decode_bytes, DecodeSpec(encoding, decode_errors), strip),
+        apply_fits_nulls,
+        backend,
+        has_metadata=include_fits_metadata,
+        shape_cells=shape_cells,
+        time_columns=time_columns,
+    )
+    return empty.schema
 
 
 def dataset(

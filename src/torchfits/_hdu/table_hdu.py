@@ -33,53 +33,18 @@ def _row_aligned_count(value: Any) -> Optional[int]:
     return None
 
 
-def _is_sequence_cell(value: Any) -> bool:
-    """Whether a list-column entry is itself a sequence (VLA / vector cell)."""
-    return isinstance(value, (list, tuple)) or hasattr(value, "ndim")
-
-
-def _predicate_array(value: Any, text: bool = True) -> Any:
-    """The array a ``where`` predicate may compare a column against.
-
-    Returns ``None`` when the grammar has nothing to compare: a vector (TDIM)
-    or variable-length column, whose per-row cells are sequences rather than
-    scalars. A packed FITS string column is a ``(rows, width)`` uint8 tensor,
-    which ``pyarrow.array`` rejects, so it is decoded to text and a predicate
-    sees the same strings the file holds. ``text=False`` (the header says the
-    column is not a string, e.g. ``2B``) keeps a uint8 column as bytes.
-    """
-    import numpy as np
-
-    if isinstance(value, (list, tuple)):
-        if any(_is_sequence_cell(item) for item in value):
-            return None
-        return np.asarray(value, dtype=object)
-    if isinstance(value, torch.Tensor):
-        tensor = value.detach()
-        if tensor.device.type != "cpu":
-            tensor = tensor.cpu()
-        if text and tensor.dtype == torch.uint8 and tensor.dim() == 2:
-            from .._string_decode import decode_byte_tensor
-
-            return np.asarray(
-                decode_byte_tensor(tensor, encoding="ascii", strip=True),
-                dtype=object,
-            )
-        arr: Any = tensor.numpy()
-    else:
-        arr = value
-        if text and arr.dtype == np.uint8 and arr.ndim == 2:
-            from .._string_decode import decode_byte_tensor
-
-            return np.asarray(
-                decode_byte_tensor(torch.as_tensor(arr), encoding="ascii", strip=True),
-                dtype=object,
-            )
-    if arr.ndim == 2 and arr.shape[1] == 1:
-        return arr[:, 0]
-    if arr.ndim > 1:
-        return None
-    return arr
+def _squeeze_scalar_columns(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Columns with one value in each row have one axis, except for text, which has
+    as many bytes in each row as it is wide."""
+    return {
+        name: value.reshape(-1)
+        if isinstance(value, torch.Tensor)
+        and value.dim() == 2
+        and value.shape[1] == 1
+        and value.dtype != torch.uint8
+        else value
+        for name, value in data.items()
+    }
 
 
 class TableDataAccessor:
@@ -378,8 +343,6 @@ class TableHDU:
         )
 
     def filter(self, condition: str) -> "TableHDU":
-        import numpy as np
-
         if not isinstance(condition, str) or not condition.strip():
             raise ValueError("condition must be a non-empty string")
 
@@ -398,93 +361,34 @@ class TableHDU:
         if num_rows <= 0:
             return self
 
-        from .._where import parse_where_expression, where_columns_from_ast
-        from ..fits_schema import column_null_sentinel_map, iter_table_columns
+        from .._table.rows import matching_rows, take_rows
 
-        # Compare what table.read(where=...) compares: only the named
-        # columns (a complex column elsewhere has no Arrow type), a uint8
-        # column as text only when the header says it is a string, and a
-        # TNULL cell as null rather than as its sentinel value.
-        referenced = set(where_columns_from_ast(parse_where_expression(condition)))
-        missing = sorted(name for name in referenced if name not in data_map)
-        if missing:
+        # The columns that have a value for each row. The others stay as they are.
+        rows_of = {
+            name: value
+            for name, value in data_map.items()
+            if _row_aligned_count(value) == num_rows
+        }
+        try:
+            rows = matching_rows(rows_of, condition, self.header)
+        except UnknownColumnError as exc:
+            missing = list(exc.columns)
+            if any(name in data_map for name in missing):
+                raise ValueError(
+                    "No row-aligned columns available for filtering"
+                ) from exc
             raise UnknownColumnError.for_names(
                 missing,
                 self.columns,
                 path=self._source_path,
                 hdu=self._source_hdu,
                 prefix=f"where={condition!r}: ",
-            )
-        described = {col.name: col for col in iter_table_columns(self.header)}
-        sentinels = column_null_sentinel_map(self.header)
-        eval_locals: Dict[str, Any] = {}
-        row_aligned: set[str] = set()
-        for name, value in data_map.items():
-            if _row_aligned_count(value) != num_rows:
-                continue
-            row_aligned.add(str(name))
-            if str(name) not in referenced:
-                continue
-            col = described.get(str(name))
-            text = col is None or col.tform_info.is_string
-            comparable = _predicate_array(value, text=text)
-            if comparable is not None:
-                eval_locals[str(name)] = comparable
-
-        if not eval_locals:
-            if row_aligned & referenced:
-                raise ValueError(
-                    "no column in this table can be used in a where condition "
-                    "(vector and variable-length columns are not comparable)"
-                )
-            raise ValueError("No row-aligned columns available for filtering")
-
-        # Build a minimal Arrow table and delegate to pyarrow.compute predicates.
-        import pyarrow as pa
-
-        pa_arrays = {}
-        for name, arr in eval_locals.items():
-            sentinel = sentinels.get(name)
-            if isinstance(arr, np.ndarray) and arr.dtype.kind == "O":
-                pa_arrays[name] = pa.array(arr.tolist())
-            elif isinstance(sentinel, int) and arr.dtype.kind in "iu":
-                pa_arrays[name] = pa.array(arr, mask=arr == sentinel)
-            else:
-                pa_arrays[name] = pa.array(arr)
-        pa_table = pa.table(pa_arrays)
-
-        from .._table._read_where import _where_mask_for_table
-
-        mask_chunked = _where_mask_for_table(pa_table, condition)
-        mask_arr = mask_chunked.to_numpy()  # type: ignore[attr-defined]
-        if mask_arr.ndim == 0:
-            mask = np.full(num_rows, bool(mask_arr.item()), dtype=bool)
-        else:
-            mask = mask_arr.astype(bool, copy=False).reshape(-1)
-            if mask.shape[0] != num_rows:
-                raise ValueError(
-                    f"Filter produced mask of length {mask.shape[0]}, expected {num_rows}"
-                )
-
-        filtered: Dict[str, Any] = {}
-        mask_t = torch.from_numpy(mask)
-        for name, value in data_map.items():
-            if str(name) not in row_aligned:
-                filtered[name] = value
-            elif isinstance(value, (list, tuple)):
-                filtered[name] = type(value)(
-                    item for item, keep in zip(value, mask) if keep
-                )
-            elif isinstance(value, torch.Tensor):
-                filtered[name] = value[
-                    mask_t if value.device.type == "cpu" else mask_t.to(value.device)
-                ]
-            else:
-                filtered[name] = value[mask]
+            ) from exc
+        filtered = {**data_map, **take_rows(rows_of, rows)}
 
         return TableHDU(
             filtered,
-            header=self._derived_header(int(mask.sum())),
+            header=self._derived_header(len(rows)),
             source_path=self._source_path,
             source_hdu=self._source_hdu,
         )
@@ -742,7 +646,7 @@ class TableHDU:
                 and value.dtype != torch.uint8
             ):
                 # Same scalar-column normalization as every reader boundary
-                # (see _io_engine.table_api._squeeze_scalar_columns).
+                # (see _squeeze_scalar_columns).
                 return value.reshape(-1)
             return value
         raise self._unknown([col_name])
@@ -757,8 +661,6 @@ class TableHDU:
         return self
 
     def to_tensor_dict(self) -> Dict[str, Any]:
-        from .._io_engine.table_api import _squeeze_scalar_columns
-
         squeezed = _squeeze_scalar_columns(dict(self._raw_data))
         return {str(k): v for k, v in squeezed.items() if isinstance(v, torch.Tensor)}
 
@@ -768,8 +670,6 @@ class TableHDU:
         # refuses the same argument with this message (stream_table's guard).
         if batch_size < 1:
             raise ValueError("batch_size must be > 0")
-
-        from .._io_engine.table_api import _squeeze_scalar_columns
 
         if self._raw_data:
             total_rows = self.num_rows
