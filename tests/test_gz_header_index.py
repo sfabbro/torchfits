@@ -10,6 +10,7 @@ import gzip
 import os
 import shutil
 import struct
+import sys
 import time
 import zlib
 
@@ -64,21 +65,27 @@ def test_a_packed_file_says_what_the_plain_one_says(gz_mef):
     ]
 
 
+def _bytes_read() -> int:
+    with open("/proc/self/io") as counters:
+        return int(dict(line.split(":") for line in counters)["rchar"])
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs /proc")
 def test_metadata_calls_share_one_decompression(gz_mef):
     # A file that changed a moment ago could change again within one tick of
     # the clock, and is looked at anew each time.
-    old = os.stat(gz_mef).st_mtime - 60
-    time.sleep(max(0.0, os.stat(gz_mef).st_ctime + 3.1 - time.time()))
-    os.utime(gz_mef, (old, old))
+    with open(gz_mef, "ab") as file:
+        file.write(b"\0" * 100_000)
     time.sleep(3.1)
-    kept = _native.open_files()
+    before = _bytes_read()
     assert torchfits.read_header(gz_mef, 2)["EXTNAME"] == "AUX"
-    assert _native.open_files() == kept + 1
-    # The bytes are gone, and the answers are still there.
-    with _native.Metadata(gz_mef) as meta:
-        os.truncate(gz_mef, 0)
-        assert meta.num_hdus() == 5
-        assert meta.colnames(3) == ["x"]
+    once = _bytes_read()
+    assert once - before > 100_000
+    assert torchfits.read_num_hdus(gz_mef) == 5
+    assert torchfits.read_shape(gz_mef, 1) == (-32, (3, 4))
+    assert torchfits.read_nrows(gz_mef, 3) == 3
+    assert torchfits.read(gz_mef, hdu=2).tolist() == [1] * 5
+    assert _bytes_read() - once < 10_000
 
 
 def test_changed_file_is_never_served_stale(gz_mef, tmp_path):

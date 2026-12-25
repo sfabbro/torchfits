@@ -9,6 +9,7 @@ import re
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 import torch
+from .._warn import warn_caller
 
 if TYPE_CHECKING:
     import numpy as np
@@ -552,7 +553,6 @@ def _numeric_column_payload(
     scaling: tuple[float, float] | None,
     *,
     binary_table: bool,
-    stacklevel: int,
 ) -> tuple[Any, bool]:
     """``(payload, stored)`` of a fixed-width numeric row-mutation column:
     *arr* checked against the column (``_check_numeric_coercion``, on the
@@ -575,7 +575,6 @@ def _numeric_column_payload(
             unsigned_dtype,
             scaling,
             ascii_table=not binary_table,
-            stacklevel=stacklevel + 1,
         )
     if nulls is None:
         return (arr, False) if exact is None else (exact, True)
@@ -687,9 +686,7 @@ def _check_column_codes(
         convention = OFFSET_CONVENTION.get(arr.dtype.name)
         if convention is not None and not info.vla and convention[0] == info.code:
             unsigned = arr.dtype.name
-    _check_numeric_coercion(
-        name, arr, fmt, unsigned, None, ascii_table=ascii_table, stacklevel=4
-    )
+    _check_numeric_coercion(name, arr, fmt, unsigned, None, ascii_table=ascii_table)
 
 
 def _picked_tnull(values: Any, nulls: Any, fmt: str, *, ascii_table: bool) -> Any:
@@ -959,7 +956,6 @@ def _normalize_mutation_rows(
                 (unsigned_dtypes or {}).get(col_name),
                 (scaling or {}).get(col_name),
                 binary_table=binary_table,
-                stacklevel=4,  # user -> append_rows/insert_rows -> here -> payload
             )
             if as_stored:
                 stored.append(col_name)
@@ -1139,7 +1135,6 @@ def _normalize_update_rows(
                 unsigned_names.get(col_name),
                 scaling.get(col_name),
                 binary_table=not ascii_table,
-                stacklevel=4,  # user -> update_rows -> here -> payload
             )
             if as_stored:
                 stored.append(col_name)
@@ -1471,16 +1466,12 @@ def _coerce_table_string_values(
 
 def _clip_strings_to_width(name: str, values: list[str], width: int) -> list[str]:
     """Clip ASCII values to a fixed-width 'A' column, warning when any is cut."""
-    import warnings
-
     clipped = sum(1 for text in values if len(text) > width)
     if clipped:
-        warnings.warn(
+        warn_caller(
             f"Column '{name}' has width {width}: "
             f"{clipped} value(s) were silently clipped to fit. "
             "Shorten values or widen the column to silence.",
-            RuntimeWarning,
-            stacklevel=4,
         )
         return [text[:width] for text in values]
     return values

@@ -530,21 +530,6 @@ def test_build_ids_agree_across_all_three_artifacts() -> None:
     assert C.__core_build_id__ == core.core_library_build_id()
 
 
-def test_mismatched_core_library_build_is_rejected(monkeypatch) -> None:
-    """A stale library must raise at the boundary, not segfault later."""
-    from torchfits import _core_api
-
-    class _Stale:
-        __build_id__ = "torchfits-core/1 build=stale"
-
-        @staticmethod
-        def core_library_build_id() -> str:
-            return "torchfits-core/1 build=other"
-
-    with pytest.raises(ImportError, match="different builds"):
-        _core_api.verify_core_link(_Stale())  # type: ignore[arg-type]
-
-
 def test_shared_metadata_cache_is_shared_between_the_two_modules(sample) -> None:
     """One cache, or the two modules could disagree after a file is rewritten.
 

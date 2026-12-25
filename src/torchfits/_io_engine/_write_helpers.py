@@ -8,7 +8,6 @@ import math
 import numbers
 import re
 import sys
-import warnings
 from operator import itemgetter
 from typing import Any, Dict, Iterator, List, NamedTuple, Optional, TYPE_CHECKING
 
@@ -29,6 +28,7 @@ from .._int_codes import (
     shifted_range,
 )
 from .._native_arrays import LazyModule, dtype_name, is_floating, is_tensor, numel
+from .._warn import warn_caller
 
 if TYPE_CHECKING:
     import numpy as np
@@ -1830,11 +1830,10 @@ def _without_float_blank(header: Any) -> Any:
     except (TypeError, ValueError):
         integer_source = False
     if not integer_source:
-        warnings.warn(
+        warn_caller(
             "dropped BLANK from the header of a floating-point image: FITS "
             "allows BLANK only on integer images (NaN marks undefined pixels)",
             UserWarning,
-            stacklevel=4,
         )
     return _without_cards(header, ("BLANK",))
 
@@ -3367,7 +3366,8 @@ def _string_column_width(value: Any) -> Optional[int]:
 
 
 def _warn_clipped_string_columns(
-    data: Dict[str, Any], schema: Optional[Dict[str, Any]], *, stacklevel: int = 3
+    data: Dict[str, Any],
+    schema: Optional[Dict[str, Any]],
 ) -> None:
     """Warn when a string value is longer than its column's schema width.
 
@@ -3378,8 +3378,6 @@ def _warn_clipped_string_columns(
     silently. ``data`` is the normalized payload (string columns are
     lists of ``str``).
     """
-    import warnings
-
     from ..fits_schema import parse_tform
 
     if not schema:
@@ -3403,12 +3401,10 @@ def _warn_clipped_string_columns(
                 1 for text in value if isinstance(text, str) and len(text) > width
             )
         if clipped:
-            warnings.warn(
+            warn_caller(
                 f"Column '{name}' has width {width}: "
                 f"{clipped} value(s) were silently clipped to fit. "
                 "Shorten values or widen the column to silence.",
-                RuntimeWarning,
-                stacklevel=stacklevel,
             )
 
 
@@ -4492,7 +4488,6 @@ def _check_integer_payload(
 
     from ..fits_schema import parse_tform
     from .._table._int_checks import _check_numeric_coercion, _check_vla_integers
-    from .quantize import _caller_stacklevel
 
     info = parse_tform(str(tform))
     code = (info.code or "").upper()
@@ -4542,7 +4537,6 @@ def _check_integer_payload(
             arr,
             str(tform),
             ascii_table=ascii_table,
-            stacklevel=_caller_stacklevel() + 1,
         )
     except ValueError as exc:
         if shifted is None:
@@ -4888,11 +4882,10 @@ def _ascii_table_header(header: Any) -> Any:
     stale = [k for k in header.keys() if _ASCII_TDIM_RE.match(written_key_name(k))]
     if not stale:
         return header
-    warnings.warn(
+    warn_caller(
         f"dropped {', '.join(str(k) for k in stale)} from the header: ASCII "
         "tables have no TDIM (cell shape) keywords",
         UserWarning,
-        stacklevel=3,
     )
     out = Header(header)
     for key in stale:

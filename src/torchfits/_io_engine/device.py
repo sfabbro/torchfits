@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import warnings
 from typing import TYPE_CHECKING, Any
+from .._warn import warn_caller
 
 if TYPE_CHECKING:
     import torch
@@ -52,10 +52,10 @@ def to_device(
         )
     if dev_str == "mps" or dev_str.startswith("mps:"):
         if tensor.dtype == torch.float64:
-            warnings.warn(_MPS_F64_WARNING, UserWarning, stacklevel=2)
+            warn_caller(_MPS_F64_WARNING, UserWarning)
             tensor = tensor.float()
         elif tensor.dtype == torch.complex128:
-            warnings.warn(_MPS_C128_WARNING, UserWarning, stacklevel=2)
+            warn_caller(_MPS_C128_WARNING, UserWarning)
             tensor = tensor.to(torch.complex64)
     return tensor.to(dev_str, non_blocking=non_blocking)
 
@@ -81,12 +81,12 @@ def batch_to_device(tensors: list[Tensor], device: str | torch.device) -> list[T
             if t.dtype == torch.float64:
                 if not warn_f64:
                     warn_f64 = True
-                    warnings.warn(_MPS_F64_WARNING, UserWarning, stacklevel=2)
+                    warn_caller(_MPS_F64_WARNING, UserWarning)
                 downcast.append(t.float())
             elif t.dtype == torch.complex128:
                 if not warn_c128:
                     warn_c128 = True
-                    warnings.warn(_MPS_C128_WARNING, UserWarning, stacklevel=2)
+                    warn_caller(_MPS_C128_WARNING, UserWarning)
                 downcast.append(t.to(torch.complex64))
             else:
                 downcast.append(t)

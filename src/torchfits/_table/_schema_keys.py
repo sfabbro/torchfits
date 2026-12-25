@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from typing import Any, Optional
+from .._warn import warn_caller
 
 # Each key of a schema entry, and the setting it names.
 SCHEMA_KEYS: dict[str, str] = {
@@ -114,19 +115,14 @@ def warn_unknown_schema_columns(
     missing = [str(name) for name in schema if str(name) not in have]
     if not missing:
         return
-    import warnings
-
-    from .._io_engine.quantize import _caller_stacklevel
-
     folded: dict[str, list[str]] = {}
     for column in names:
         folded.setdefault(column.strip().lower(), []).append(column)
     for name in missing:
         near = folded.get(name.strip().lower(), [])
         hint = f" (names match exactly: {near[0]!r}?)" if len(near) == 1 else ""
-        warnings.warn(
+        warn_caller(
             f"schema= has an entry for column {name!r}, which the table does "
             f"not have{hint}; its settings are not applied",
             UserWarning,
-            stacklevel=_caller_stacklevel(),
         )

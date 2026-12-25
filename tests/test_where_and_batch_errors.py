@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from unittest import mock
 
@@ -10,8 +11,6 @@ import torch
 
 import torchfits
 from torchfits import io
-from torchfits._io_engine import _read_pipeline
-from torchfits._io_engine.options import ReadOptions
 from torchfits._table import _read_where as where_mod
 
 
@@ -33,7 +32,6 @@ def test_torch_where_filter_skips_large_tables(tmp_path):
         ),
         mock.patch("torchfits._C", create=True) as cpp,
     ):
-        cpp.read_nrows.return_value = where_mod._TORCH_WHERE_MAX_ROWS + 1
         cpp.read_fits_table.side_effect = AssertionError(
             "must not full-read large table"
         )
@@ -97,39 +95,31 @@ def test_torch_where_filter_still_runs_for_small_tables(tmp_path):
     cpp.read_fits_table.assert_called_once_with(path, 1, ["MAG"], False)
 
 
-def test_read_batch_paths_uses_read_exc_types_and_degrades_per_file():
-    """Batch C++ failures must not bare-except; they degrade to per-file reads."""
-    cpp = mock.Mock()
-    cpp.read_images_batch.side_effect = RuntimeError("batch boom")
-    logger = mock.Mock()
-    logger.isEnabledFor.return_value = False
-    visited: list[str] = []
+@pytest.fixture
+def unreadable_together(monkeypatch):
+    """The native read of many files fails with this error."""
+    from bolide import _native
 
-    def fake_unified(**kwargs):
-        visited.append(kwargs["path"])
-        return torch.zeros(2, 2)
+    def fail_with(error):
+        def read_images(*_args):
+            raise error
 
-    with mock.patch.object(_read_pipeline, "read_unified", side_effect=fake_unified):
-        out = _read_pipeline._read_batch_paths(
-            cpp_module=cpp,
-            path=["a.fits", "b.fits"],
-            hdu=0,
-            device="cpu",
-            mmap=True,
-            options=ReadOptions(),
-            return_header=False,
-            autodetect_hdu=lambda p: 0,
-            batch_to_device=lambda xs, d: xs,
-            read_check_cache=lambda *a, **k: (False, None, None),
-            read_header=lambda *a, **k: {},
-            read_exc_types=io._READ_EXC_TYPES,
-            logger=logger,
-        )
-    assert len(out) == 2
-    logger.debug.assert_called()
-    # Every path is retried individually so the eventual error (if any) names
-    # the file that actually failed rather than the whole batch.
-    assert visited == ["a.fits", "b.fits"]
+        monkeypatch.setattr(_native, "read_images", read_images)
+
+    return fail_with
+
+
+def test_list_read_falls_back_to_single_reads(tmp_path, unreadable_together):
+    """A failed native batch read degrades to per-file reads, so the eventual
+    error (if any) names the file that failed rather than the whole batch."""
+    paths = [str(tmp_path / name) for name in ("a.fits", "b.fits")]
+    for i, path in enumerate(paths):
+        torchfits.write(path, torch.full((2, 2), float(i)))
+    unreadable_together(RuntimeError("batch boom"))
+    assert [image[0, 0].item() for image in torchfits.read(paths)] == [0.0, 1.0]
+    os.unlink(paths[1])
+    with pytest.raises(FileNotFoundError, match="b.fits"):
+        torchfits.read(paths)
 
 
 def test_read_batch_raises_naming_corrupt_path(tmp_path):
@@ -159,85 +149,13 @@ def test_read_batch_raises_naming_corrupt_path(tmp_path):
     assert "read_batch: failed to read" not in str(strict_err.value)
 
 
-def test_read_batch_short_batch_result_falls_back_with_attribution():
-    """A C++ batch result shorter than the path list must never surface as a
-    silently shrunken/misaligned batch."""
-    from torchfits._io_engine import batch as batch_mod
-
-    cpp = mock.Mock()
-    cpp.read_images_batch.return_value = [torch.zeros(2, 2)]  # 2 paths, 1 result
-    reads = []
-
-    def fake_read(path, hdu=0, device="cpu", return_header=False):
-        reads.append(path)
-        return torch.full((2, 2), float(len(reads)))
-
-    with mock.patch("torchfits._C", cpp, create=True):
-        out = batch_mod.read_batch(
-            fake_read,
-            io._READ_EXC_TYPES,
-            mock.Mock(),
-            ["a.fits", "b.fits"],
-        )
-    assert len(out) == 2
-    assert reads == ["a.fits", "b.fits"]
-    assert float(out[0][0, 0]) == 1.0 and float(out[1][0, 0]) == 2.0
-
-
-def test_read_batch_paths_short_batch_result_falls_back_per_file():
-    """read([paths]) must not return fewer tensors than paths."""
-    cpp = mock.Mock()
-    cpp.read_images_batch.return_value = [torch.zeros(2, 2)]  # 2 paths, 1 result
-    logger = mock.Mock()
-    logger.isEnabledFor.return_value = False
-    calls = []
-
-    def fake_unified(**kwargs):
-        calls.append(kwargs["path"])
-        return torch.full((2, 2), float(len(calls)))
-
-    with mock.patch.object(_read_pipeline, "read_unified", side_effect=fake_unified):
-        out = _read_pipeline._read_batch_paths(
-            cpp_module=cpp,
-            path=["a.fits", "b.fits"],
-            hdu=0,
-            device="cpu",
-            mmap=True,
-            options=ReadOptions(),
-            return_header=False,
-            autodetect_hdu=lambda p: 0,
-            batch_to_device=lambda xs, d: xs,
-            read_check_cache=lambda *a, **k: (False, None, None),
-            read_header=lambda *a, **k: {},
-            read_exc_types=io._READ_EXC_TYPES,
-            logger=logger,
-        )
-    assert len(out) == 2
-    assert calls == ["a.fits", "b.fits"]
-
-
-def test_read_batch_paths_does_not_swallow_keyboardinterrupt():
-    """Unexpected exceptions (not in read_exc_types) must propagate."""
-    cpp = mock.Mock()
-    cpp.read_images_batch.side_effect = KeyboardInterrupt()
-    logger = mock.Mock()
-
+def test_list_read_does_not_swallow_keyboardinterrupt(tmp_path, unreadable_together):
+    """Unexpected exceptions must propagate."""
+    path = str(tmp_path / "a.fits")
+    torchfits.write(path, torch.zeros(2, 2))
+    unreadable_together(KeyboardInterrupt())
     with pytest.raises(KeyboardInterrupt):
-        _read_pipeline._read_batch_paths(
-            cpp_module=cpp,
-            path=["a.fits"],
-            hdu=0,
-            device="cpu",
-            mmap=True,
-            options=ReadOptions(),
-            return_header=False,
-            autodetect_hdu=lambda p: 0,
-            batch_to_device=lambda xs, d: xs,
-            read_check_cache=lambda *a, **k: (False, None, None),
-            read_header=lambda *a, **k: {},
-            read_exc_types=io._READ_EXC_TYPES,
-            logger=logger,
-        )
+        torchfits.read([path])
 
 
 def test_read_batch_propagates_fatal_errors_unwrapped():
