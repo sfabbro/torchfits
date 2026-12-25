@@ -236,7 +236,11 @@ def _filter_where_rows(
         if not isinstance(values, torch.Tensor):
             values = torch.as_tensor(values)
         if values.dim() != 1:
-            raise ValueError(f"where does not support fixed-size vector column '{col}'")
+            raise ValueError(
+                f"where does not support fixed-size vector column '{col}'; for a "
+                "column of text, use torchfits.table.read or "
+                "torchfits.table.scan_torch"
+            )
         try:
             part = _torch_cmp_mask(values, op, lit)
         except TypeError as exc:
@@ -679,7 +683,11 @@ def read_table(
 
         predicates = _compile_where_to_simple_predicates(str(where))
         if predicates is None:
-            raise ValueError(f"Unsupported where expression for read_torch: {where!r}")
+            raise ValueError(
+                f"Unsupported where expression for read_torch: {where!r}; it takes "
+                "comparisons with numbers, BETWEEN and AND. torchfits.table.read and "
+                "torchfits.table.scan_torch take every expression"
+            )
 
         pred_cols = [col for col, _op, _lit in predicates]
         # columns=None means "return every column" (same contract as the Arrow

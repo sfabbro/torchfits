@@ -113,7 +113,7 @@ def _tokenize_where_expression(where: str) -> List[Tuple[str, str]]:
 
 
 def _normalize_where_syntax(where: str) -> str:
-    """Translate C-style logical operators to SQL/Python style before parsing.
+    """Translate C-style logical operators, and SQL's ``=``, before parsing.
 
     Rewrites apply only *outside* quoted literals, so values such as
     ``'AT&T'`` or ``'x||y'`` survive verbatim instead of being silently
@@ -161,6 +161,14 @@ def _normalize_where_syntax(where: str) -> str:
         if two == "||":
             out.append(" OR ")
             i += 2
+            continue
+        if two in ("==", "!=", "<=", ">="):
+            out.append(two)
+            i += 2
+            continue
+        if ch == "=":
+            out.append("==")
+            i += 1
             continue
         if ch == "&":
             out.append(" AND ")
