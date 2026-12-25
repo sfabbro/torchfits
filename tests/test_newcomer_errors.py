@@ -81,6 +81,14 @@ def test_cutout_command_takes_the_first_image(packed, tmp_path):
     assert torch.equal(torchfits.read(out), IMAGE[20:36, 10:30])
 
 
+def test_cutout_command_without_an_image(catalog, tmp_path, capsys):
+    out = str(tmp_path / "stamp.fits")
+    assert main(["cutout", catalog, out, "--box", "0,0,2,2"]) == 3
+    assert "is a binary table, not an image" in capsys.readouterr().err
+    assert main(["cutout", str(tmp_path / "no.fits"), out, "--box", "0,0,2,2"]) == 3
+    assert "FITS file not found" in capsys.readouterr().err
+
+
 def test_where_takes_the_equals_sign_of_sql(catalog):
     table = torchfits.table
     for where in ("TYPE = 'PSF'", "TYPE='PSF'", "TYPE == 'PSF' AND ID <= 2"):
