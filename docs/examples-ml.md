@@ -148,7 +148,8 @@ Corresponding script: [`example_megacam_cr_denoise.py`](published-examples/examp
 Train on 64 × 64 stamps around the objects of a catalog, in several bands, with their
 weights and their mask. The files are those of a
 [Legacy Surveys brick](https://www.legacysurvey.org/dr10/files/): one compressed image
-per band, all on the same pixels, and the catalog `tractor.fits`.
+per band, all on the same pixels, and the catalog `tractor.fits` (the names are
+shortened here).
 
 [`FitsCutoutDataset`](api-data.md#fitscutoutdataset) has the stamps of one image, and
 PyTorch's `StackDataset` puts several datasets, and the labels, side by side:
@@ -202,7 +203,7 @@ optimizer = torch.optim.AdamW(model.parameters())
 
 if __name__ == "__main__":  # needed as soon as num_workers > 0
     for batch in loader:
-        flux = torch.cat([batch["g"], batch["r"], batch["z"]], dim=1)  # (256, 3, 64, 64)
+        flux = torch.cat([batch[band] for band in "grz"], dim=1)  # (256, 3, 64, 64)
         good = (batch["maskbits"] == 0) & (batch["ivar_r"] > 0)  # (256, 1, 64, 64)
         logits = model(torch.asinh(10 * flux * good)).squeeze(1)
         loss = torch.nn.functional.binary_cross_entropy_with_logits(

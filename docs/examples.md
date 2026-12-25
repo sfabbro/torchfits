@@ -79,17 +79,18 @@ Mosaic cameras such as CFHT MegaCam and DECam write each exposure as one Multi-E
 
 ### Extracting Cutouts from Multi-CCD Exposures
 
-Select a CCD by its `EXTNAME` (`ccd00`, `ccd01`, ... in MegaCam files) and keep one subset reader open for repeated cutouts:
+Select a CCD by its `EXTNAME` (`ccd00`, `ccd01`, ... in MegaCam files) and cut many stamps out of it in one call:
 
 ```python
 import torchfits
 
-# One open handle for many cutouts from the same CCD;
-# boxes are (x1, y1, x2, y2), 0-based and half-open
-with torchfits.open_subset_reader("1722795p.fits.fz", hdu="ccd00") as reader:
-    stamp1 = reader.read_subset(100, 100, 228, 228)
-    stamp2 = reader.read_subset(500, 500, 628, 628)
+# (x, y) of the first pixel of each stamp, counted from 0
+corners = [(100, 100), (500, 500)]
+stamps = torchfits.read_cutouts("1722795p.fits.fz", "ccd00", corners, 128)
 ```
+
+Older files of the archive have `COMPRESSED_IMAGE` as the first `EXTNAME` of every CCD,
+as `torchfits info` shows. Take the number of the HDU for these.
 
 - **Script:** [`example_megacam_mef_cutouts.py`](published-examples/example_megacam_mef_cutouts.py)
 - **Cutout collage from CFHTLS stacks:** [`example_megapipe_cutout_collage.py`](published-examples/example_megapipe_cutout_collage.py)
@@ -210,7 +211,7 @@ torchfits.write("packed_int16.fits", image_float, quantize="robust", overwrite=T
 | Script | Purpose & Key APIs |
 |---|---|
 | [`example_image.py`](published-examples/example_image.py) | Basic read and write round-trip for 2D images |
-| [`example_image_cutouts.py`](published-examples/example_image_cutouts.py) | Bounding box cutouts with `read_subset`, `open_subset_reader` and `FitsCutoutDataset` |
+| [`example_image_cutouts.py`](published-examples/example_image_cutouts.py) | Bounding box cutouts with `read_subset`, `read_cutouts` and `FitsCutoutDataset` |
 | [`example_cube.py`](published-examples/example_cube.py) | Synthetic 3D velocity cube and 4D Stokes hypercube: write, read and slice |
 | [`example_image_mef.py`](published-examples/example_image_mef.py) | Multi-extension inspection and named HDU extraction |
 | [`example_m13_stack.py`](published-examples/example_m13_stack.py) | Multi-frame exposure stacking and mean coaddition |

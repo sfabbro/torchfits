@@ -6,6 +6,8 @@ import os
 import tempfile
 
 import numpy as np
+import torch
+from torch.utils.data import StackDataset
 
 import torchfits
 from torchfits.data import (
@@ -57,16 +59,22 @@ def main() -> None:
         batch = next(iter(loader))
         print(f"  loader batch flux shape: {batch['flux'].shape}")
 
-        # Cutout dataset: many windows from one mosaic
+        # Cutout dataset: many windows from one mosaic, as (path, hdu, x, y, size)
         cutout_ds = FitsCutoutDataset(
             [
-                (image_path, 0, 0, 0, 8, 8),
-                (image_path, 0, 8, 8, 16, 16),
-            ]
+                (image_path, 0, 0, 0, 8),
+                (image_path, 0, 8, 8, 8),
+                (image_path, 0, 28, -4, 8),  # over two edges: filled with 0
+            ],
+            fill=0,
         )
         print(f"FitsCutoutDataset cutouts: {len(cutout_ds)}")
         print(f"  cutout0 sum={cutout_ds[0].sum().item():.0f}")
-        print(f"  cutout1 sum={cutout_ds[1].sum().item():.0f}")
+
+        # With labels: StackDataset puts datasets of one length side by side
+        samples = StackDataset(image=cutout_ds, label=torch.tensor([0, 1, 1]))
+        batch = next(iter(make_loader(samples, batch_size=3, shuffle=False)))
+        print(f"  batch: image {tuple(batch['image'].shape)}, label {batch['label']}")
 
 
 if __name__ == "__main__":
