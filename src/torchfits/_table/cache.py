@@ -20,7 +20,6 @@ def header_of(table: Any) -> tuple[Any, Any]:
     one, because a program may replace the file at any time.
     """
     from .._hdu.header import Header
-    from ..header_parser import fast_parse_header_cards
 
     text, version = table.header()
-    return Header(fast_parse_header_cards(text)), version
+    return Header._from_text(text), version

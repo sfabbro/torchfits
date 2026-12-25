@@ -26,9 +26,11 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as cpp
-from torchfits._io_engine.image_meta import _parse_image_meta, get_image_meta
-from torchfits.hdu import Header
+from torchfits._hdu.dataview import scale_card_values, scale_pair
+
+
+def _scale(path: str) -> tuple[float, float]:
+    return scale_pair(*scale_card_values(torchfits.read_header(path, 0)))
 
 
 STORED = {8: ">u1", 16: ">i2", 32: ">i4", 64: ">i8"}
@@ -60,11 +62,10 @@ def test_logical_bscale_is_not_a_zero_scale(tmp_path: Path) -> None:
         [1, 2, 3, 4],
     )
     with pytest.warns(UserWarning, match="BSCALE = F is not a number"):
-        meta = get_image_meta(path, 0)
-    assert meta is not None
+        scale = _scale(path)
     # CFITSIO reads the pixels with BSCALE = 1 and BZERO = 5 (ffgphd); the
     # readers and the metadata say the same.
-    assert meta[3:5] == (1.0, 5.0)
+    assert scale == (1.0, 5.0)
     pixels = torchfits.read(path, mmap=False, use_cache=False)
     assert pixels.dtype == torch.float32
     assert pixels.tolist() == [[6.0, 7.0], [8.0, 9.0]]
@@ -131,8 +132,7 @@ def test_scale_card_that_is_no_number_reads_as_cfitsio_does(
     for source in (path, str(gz)):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            meta = get_image_meta(source, 0)
-        assert meta is not None and meta[3:5] == scale, source
+            assert _scale(source) == scale, source
         said = [str(w.message) for w in caught]
         if warned is None:
             assert not said, source
@@ -178,7 +178,6 @@ def test_d_exponent_scale_is_a_fits_float(tmp_path: Path) -> None:
         ],
         [1, 2, 3, -999],
     )
-    meta = _parse_image_meta(Header(cpp.read_header_dict(path, 0)))
-    assert meta[3:5] == (2.5, 10.0)
+    assert _scale(path) == (2.5, 10.0)
     pixels = torchfits.read(path, use_cache=False).flatten().tolist()
     assert pixels[:3] == [12.5, 15.0, 17.5]

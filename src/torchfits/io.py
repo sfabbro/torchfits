@@ -27,14 +27,13 @@ if TYPE_CHECKING:
 # modules (image payloads, the read pipeline, subset/table readers, writes) are
 # imported inside the functions that need them.  ``import torchfits.io`` is
 # therefore cheap even though most of its calls are not.
+from bolide import _native
+
 from ._io_engine.caches import (
-    SMALL_READ_PLANS_MAX as _SMALL_READ_PLANS_MAX,
     cache_lock as _cache_lock,
     cache_stats as _cache_stats,
-    small_read_plans as _small_read_plans,
     cache_subsystem_policy as _cache_subsystem_policy_impl,
     clear_cache_subsystem as _clear_cache_subsystem_impl,
-    check_read_cache as _check_read_cache_impl,
     clear_file_cache as _clear_file_cache_impl,
     get_cache_performance as _get_cache_performance_impl,
     invalidate_path_caches as _invalidate_path_caches_impl,
@@ -45,7 +44,6 @@ from ._io_engine.hdu_api import autodetect_hdu as _autodetect_hdu_impl
 from ._io_engine.hdu_api import get_header as _get_header_impl
 
 from ._io_engine.hdu_api import open_hdulist as _open_hdulist_impl
-from ._io_engine.hdu_api import read_header_fast as _read_header_fast_impl
 from ._io_engine.hdu_api import read_colnames as _read_colnames_impl
 from ._io_engine.hdu_api import read_extname as _read_extname_impl
 from ._io_engine.hdu_api import read_hdu_type as _read_hdu_type_impl
@@ -54,7 +52,6 @@ from ._io_engine.hdu_api import read_nrows as _read_nrows_impl
 from ._io_engine.hdu_api import read_num_hdus as _read_num_hdus_impl
 from ._io_engine.hdu_api import read_shape as _read_shape_impl
 from ._io_engine.hdu_api import read_table_info as _read_table_info_impl
-from ._io_engine.paths import has_url_scheme, is_remote_read_url
 from ._worker_threads import share_cpus_in_worker
 
 _log = _stdlib_logging.getLogger(__name__)
@@ -88,35 +85,6 @@ cpp = _LazyNativeModule()
 
 def _invalidate_path_caches(path: str) -> None:
     _invalidate_path_caches_impl(path)
-
-
-def _cpp_module() -> Any:
-    """Return the handle to the native extension used by the read pipelines.
-
-    Resolving it is deferred to attribute access, so importing this module does
-    not initialize native state.  Individual metadata operations may still
-    resolve the extension for their CFITSIO access, but not Python torch.
-    """
-    return cpp
-
-
-def _read_check_cache(*args: Any, **kwargs: Any) -> Any:
-    return _check_read_cache_impl(
-        path=args[0],
-        hdu=args[1],
-        device=args[2],
-        fp16=args[3],
-        bf16=args[4],
-        columns=args[5],
-        start_row=args[6],
-        num_rows=args[7],
-        return_header=args[8],
-        cache_capacity=args[9],
-        invalidate_path=_invalidate_path_caches,
-        mmap=kwargs.get("mmap", args[10] if len(args) > 10 else "auto"),
-        raw_scale=kwargs.get("raw_scale", args[11] if len(args) > 11 else False),
-        mode=kwargs.get("mode", args[12] if len(args) > 12 else "auto"),
-    )
 
 
 def read(
@@ -163,159 +131,48 @@ def read(
                 "read() takes row_slice= or start_row=/num_rows=, not both"
             )
         start_row, num_rows = _rows_of_slice(path, hdu, row_slice)
-    # Small-read fast path: a plain image read goes straight to the native call
-    # that served a previous identical read, while the file's native metadata
-    # generation is unchanged. Option parsing, path guards and HDU-type
-    # dispatch were all settled by that read.
-    # A device read replays the same host read, then moves the tensor in one
-    # transfer (the dispatcher's own device route).
-    plan_key: Any = None
+    # Most calls want an image on the CPU, without options. Whatever is not one
+    # or cannot be read goes the long way, which also knows what is wrong.
     if (
-        type(path) is str
-        # A URL is read through its partial local copy: there is no local
-        # file generation to replay on.
-        # ``vos:``/``vault:`` URIs have no "://" but are localized too; the
-        # local file that shares their name is not the file they read.
-        and not has_url_scheme(path)
-        and not is_remote_read_url(path)
-        and (device == "cpu" or (type(device) is str and _plannable_device(device)))
+        device == "cpu"
         and (mode == "auto" or mode == "image")
+        and not (return_header or fp16 or bf16 or raw_scale)
         and (mmap is True or mmap is False or mmap == "auto")
-        and not return_header
-        and not fp16
-        and not bf16
-        and not raw_scale
-        and scale_on_device is True
-        and (use_cache is None or use_cache is False)
+        and (use_cache is None or use_cache is True or use_cache is False)
         and columns is None
         and start_row == 1
         and num_rows == -1
-        and type(cache_capacity) is int
-        and fast_header is True
-        and (
-            (type(hdu) is int and hdu >= 0)
-            or (type(hdu) is str and hdu.strip().lower() not in ("", "auto"))
-            or (
-                (type(hdu) is list or type(hdu) is tuple)
-                and device == "cpu"
-                and (type(mmap) is bool or mmap == "auto")
-                and 0 < len(hdu) <= 64
-                and all(
-                    (type(h) is int and h >= 0) or (type(h) is str and h) for h in hdu
-                )
-            )
-        )
     ):
-        plan_key = (path, hdu if type(hdu) is not list else tuple(hdu))
-        native: Any = cpp
-        if type(native) is _LazyNativeModule:
-            native = sys.modules.get("torchfits._C") or _import_native_module()
-        plan = _small_read_plans.get(plan_key)
-        try:
-            generation = native.shared_meta_generation(path)
-        except _READ_EXC_TYPES:
-            plan, plan_key = None, None
-        if plan is not None and plan[0] == generation:
-            if not plan[1]:
-                # This file generation already failed a replay: read it the
-                # long way without trying to plan it again.
-                plan_key = None
-            else:
-                try:
-                    if type(hdu) is int or type(hdu) is str:
-                        data = native.read_full(path, hdu)
-                    else:
-                        data = list(native.read_hdus_batch(path, list(plan_key[1])))
-                    _count_plain_read()
-                    if device == "cpu":
-                        return data
-                except _READ_EXC_TYPES:
-                    # The full dispatcher below raises the typed error (or
-                    # serves what the replay could not); remember not to
-                    # replay this generation again.
-                    _small_read_plans[plan_key] = (generation, False)
-                    plan_key = None
-                else:
-                    # Outside the try: a device that cannot take the tensor
-                    # raises its own error and leaves the plan intact.
-                    from ._io_engine.device import to_device
+        image = _native.read_if_image(path, hdu)
+        if image is not None:
+            with _cache_lock:
+                _cache_stats["total_requests"] += 1
+                _cache_stats["misses"] += 1
+            return image
 
-                    return to_device(data, device)
+    from ._io_engine._read_pipeline import read_unified
+    from ._io_engine.options import ReadOptions
 
-    from ._io_engine._read_pipeline import read_unified as _read_unified_impl
-    from ._io_engine.image import batch_to_device as _batch_to_device_impl
-
-    plan_sink: list[bool] | None = [] if plan_key is not None else None
-    result = _read_unified_impl(
-        cpp_module=_cpp_module(),
+    return read_unified(
         path=path,
         hdu=hdu,
         device=device,
         mmap=mmap,
-        options=None,
+        options=ReadOptions(
+            fp16=fp16,
+            bf16=bf16,
+            raw_scale=raw_scale,
+            scale_on_device=scale_on_device,
+            use_cache=use_cache,
+            columns=columns,
+            start_row=start_row,
+            num_rows=num_rows,
+            cache_capacity=cache_capacity,
+            fast_header=fast_header,
+            mode=mode,
+        ),
         return_header=return_header,
-        kwargs={
-            "mode": mode,
-            "fp16": fp16,
-            "bf16": bf16,
-            "raw_scale": raw_scale,
-            "scale_on_device": scale_on_device,
-            "use_cache": use_cache,
-            "columns": columns,
-            "start_row": start_row,
-            "num_rows": num_rows,
-            "cache_capacity": cache_capacity,
-            "fast_header": fast_header,
-        },
-        autodetect_hdu=_autodetect_hdu_impl,
-        batch_to_device=_batch_to_device_impl,
-        read_check_cache=_read_check_cache,
-        read_header=_read_header_fast_impl,
-        read_exc_types=_READ_EXC_TYPES,
-        logger=_log,
-        plan_sink=plan_sink,
     )
-    if plan_key is not None:
-        _record_small_read_plan(plan_key, generation, plan_sink, result)
-    return result
-
-
-def _plannable_device(device: str) -> bool:
-    """A device string the dispatcher accepts, for replayed device reads.
-
-    Anything else takes the dispatcher, which raises its ``ValueError``.
-    """
-    if device in ("cuda", "mps"):
-        return True
-    kind, _, index = device.partition(":")
-    return kind in ("cuda", "mps") and index.isascii() and index.isdigit()
-
-
-def _record_small_read_plan(
-    plan_key: tuple[str, Any],
-    generation: int,
-    plan_sink: list[bool] | None,
-    result: Any,
-) -> None:
-    hdu = plan_key[1]
-    torch_mod = sys.modules.get("torch")
-    if type(hdu) is str:
-        # A name goes through the generic route, which leaves the sink empty.
-        # Only what came out as a plain image may be read as one.
-        if torch_mod is None or type(result) is not torch_mod.Tensor:
-            return
-    elif not plan_sink:
-        return  # any route but the one native read
-    if len(_small_read_plans) >= _SMALL_READ_PLANS_MAX:
-        _small_read_plans.clear()
-    _small_read_plans[plan_key] = (generation, True)
-
-
-def _count_plain_read() -> None:
-    # The same counters the dispatcher's CPU image fast path keeps.
-    with _cache_lock:
-        _cache_stats["total_requests"] += 1
-        _cache_stats["misses"] += 1
 
 
 def _rows_of_slice(path: Any, hdu: Any, row_slice: Any) -> tuple[int, int]:

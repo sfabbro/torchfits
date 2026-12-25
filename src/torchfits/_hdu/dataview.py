@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from typing import TYPE_CHECKING, Any, Tuple, cast
 
 from ..header_parser import _parse_fits_number
@@ -52,6 +53,37 @@ def bitpix_to_dtype(bitpix: int) -> torch.dtype | None:
 # A header lookup's default that no card value can be: tells a missing
 # BSCALE / BZERO card from one with an empty value.
 ABSENT: Any = object()
+
+
+def scale_pair(
+    bscale_raw: Any, bzero_raw: Any, *, compressed: bool = False
+) -> tuple[float, float]:
+    """BSCALE and BZERO as CFITSIO reads the pixels with them.
+
+    Each is a typed card value, or ABSENT when there is no card. A value
+    that is no number to CFITSIO (``BSCALE = F``) counts as that card's
+    default while the other card still applies, as every reader does; a
+    warning says so (see scale_card_number).
+    """
+    values = []
+    for name, raw, default in (
+        ("BSCALE", bscale_raw, 1.0),
+        ("BZERO", bzero_raw, 0.0),
+    ):
+        if raw is ABSENT:
+            values.append(default)
+            continue
+        number = scale_card_number(raw, compressed=compressed)
+        if number is None:
+            shown = ("T" if raw else "F") if isinstance(raw, bool) else repr(raw)
+            warnings.warn(
+                f"{name} = {shown} is not a number; the pixels are read with "
+                f"{name} = {default:g}",
+                stacklevel=3,
+            )
+            number = default
+        values.append(number)
+    return values[0], values[1]
 
 
 def scale_card_number(value: Any, *, compressed: bool = False) -> float | None:
@@ -225,11 +257,11 @@ class DataView:
 
     @property
     def shape(self) -> Tuple[int, ...]:
-        return tuple(self._handle.get_shape(self._index))
+        return tuple(self._handle.shape(self._index))
 
     @property
     def dtype(self) -> torch.dtype:
-        bitpix = self._handle.get_dtype(self._index)
+        bitpix = self._handle.bitpix(self._index)
         if bitpix_to_dtype(bitpix) is None:
             return _dtype("float32")
         return _dtype(decoded_kind(bitpix, self._header))
@@ -259,7 +291,7 @@ class DataView:
             if slice_spec is Ellipsis:
                 slice_spec = slice(None)
             x1, x2 = _normalize_index(slice_spec, shape[0])
-            return cast("Tensor", self._handle.read_subset(self._index, x1, 0, x2, 1))
+            return cast("Tensor", self._handle.read_window(self._index, x1, 0, x2, 1))
 
         if slice_spec is Ellipsis:
             slice_spec = (slice(None), slice(None))
@@ -278,4 +310,4 @@ class DataView:
         y1, y2 = _normalize_index(slice_spec[0], shape[-2])
         x1, x2 = _normalize_index(slice_spec[1], shape[-1])
 
-        return cast("Tensor", self._handle.read_subset(self._index, x1, y1, x2, y2))
+        return cast("Tensor", self._handle.read_window(self._index, x1, y1, x2, y2))

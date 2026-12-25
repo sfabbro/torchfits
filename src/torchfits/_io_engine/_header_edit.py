@@ -151,9 +151,7 @@ def _check_text(key: str, text: str) -> None:
 
 
 def _is_compressed_image(header: Any) -> bool:
-    from .hdu_api import _header_truthy
-
-    if _header_truthy(header.get("ZIMAGE")):
+    if header.get("ZIMAGE") is True:
         return True
     return any(card in header for card in _COMPRESSION_CARDS)
 

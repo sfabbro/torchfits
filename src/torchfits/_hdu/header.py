@@ -5,6 +5,8 @@ from __future__ import annotations
 from operator import itemgetter
 from typing import Any
 
+from bolide import _native
+
 from ._repr import render_html_table
 from .card import Card
 
@@ -151,17 +153,12 @@ class Header(dict[str, Any]):
     def __copy__(self) -> "Header":
         return type(self)(list(self._cards))
 
-    def _clone(self) -> "Header":
-        """A copy that shares the (immutable) cards instead of re-parsing them.
-
-        For a header whose mapping was built from its cards and never changed
-        since, such as the parsed-header cache's entries: about 1 us instead
-        of 6 us for a 17-card header.
-        """
-        new = type(self).__new__(type(self))
-        dict.update(new, self)
+    @classmethod
+    def _from_text(cls, text: str) -> "Header":
+        """The Header of header text, as read_header gives it for a file."""
+        new = cls.__new__(cls)
         new._version = 0
-        new._cards = list(self._cards)
+        new._cards = _native.parse_header(text, Card, new)
         return new
 
     @classmethod

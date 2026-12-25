@@ -693,11 +693,11 @@ class Localized:
                     pass
             raise HDUNotFoundError.for_request(self.shown, hdu, len(self.hdus))
         if isinstance(hdu, str):
-            import torchfits._C as cpp
+            from bolide import _native
 
             self.hdus  # a name may be on any HDU: every header must be cached
             try:
-                return int(cpp.resolve_hdu_name_cached(self.path, hdu))
+                return int(_native.find_hdu(self.path, hdu))
             except Exception as exc:  # noqa: BLE001 - re-raised typed
                 raise HDUNotFoundError.for_request(
                     self.shown, hdu, len(self.hdus)

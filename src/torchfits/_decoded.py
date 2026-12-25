@@ -897,12 +897,11 @@ def blocks_table_meta(path: Path | str, hdu: Any) -> tuple[int, int, Any] | None
     :func:`ztable.stored_table_header` gives it). ``None`` when the entry
     holds no such table, or was written before its index kept the header."""
     from torchfits._hdu.header import Header
-    from torchfits.header_parser import fast_parse_header_cards
 
     entry = open_blocks(path).table(hdu)
     if entry is None or not isinstance(entry.get("header"), str):
         return None
-    header = Header(fast_parse_header_cards(entry["header"]))
+    header = Header._from_text(entry["header"])
     return int(entry["index"]), int(entry.get("nrows", 0)), header
 
 

@@ -62,9 +62,9 @@ __all__ = [
 
 def _write_all_checksums(path: str) -> None:
     """Write DATASUM/CHECKSUM for every HDU of a freshly written file."""
-    import torchfits._C as cpp
+    from .. import _core_api
 
-    n_hdus = int(cpp.read_num_hdus(str(path)))
+    n_hdus = _core_api.read_num_hdus(str(path))
     for hdu in range(n_hdus):
         _write_checksums_impl(str(path), hdu=hdu)
 

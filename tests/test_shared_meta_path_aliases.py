@@ -83,22 +83,6 @@ def test_extended_syntax_entry_invalidated_by_base_path(in_tmp) -> None:
     assert torchfits.read_nrows("./" + extended, 0) == 4
 
 
-def test_aliases_share_one_registry_entry(in_tmp) -> None:
-    import torchfits._core as core
-
-    _write_table("x.fits", 3)
-    spellings = [
-        "x.fits",
-        "./x.fits",
-        os.path.abspath("x.fits"),
-        os.path.join("..", in_tmp.name, "x.fits"),
-    ]
-    core.clear_shared_read_meta_cache()
-    for spelling in spellings:
-        assert torchfits.read_nrows(spelling) == 3
-    assert core.shared_meta_entry_count() == 1
-
-
 def test_relative_name_follows_chdir(tmp_path, monkeypatch) -> None:
     # The name -> file resolution is remembered, but a relative name is
     # remembered together with the directory it was resolved in: after a chdir

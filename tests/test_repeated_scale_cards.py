@@ -23,7 +23,6 @@ import pytest
 import torch
 
 import torchfits
-from torchfits._io_engine.image_meta import _parse_image_meta, get_image_meta
 from torchfits.transforms import FITSHeaderNormalize, FITSHeaderScale
 
 
@@ -103,12 +102,9 @@ def test_the_dtype_metadata_and_transforms_take_the_scale_the_read_applies(
         assert (scaler.bscale, scaler.bzero) == pair
     for norm in (FITSHeaderNormalize(header), FITSHeaderNormalize.from_path(path, hdu)):
         assert (norm.bscale, norm.bzero) == pair
-    assert _parse_image_meta(header)[3:5] == pair
     gz = path + ".gz"
     Path(gz).write_bytes(gzip.compress(Path(path).read_bytes()))
-    for source in (path, gz):
-        meta = get_image_meta(source, hdu)
-        assert meta is not None and meta[3:5] == pair, source
+    assert torch.equal(torchfits.read(gz, hdu), torchfits.read(path, hdu))
 
 
 @pytest.mark.parametrize("compress", [False, "RICE"])

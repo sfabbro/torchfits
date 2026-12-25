@@ -25,12 +25,15 @@ def numpy_export() -> Iterator[None]:
     wrapper differs. Scoped to the calling thread and restored on exit.
     """
     import torchfits._C as cpp
+    from bolide import _native
 
-    previous = cpp.set_numpy_export(True)
+    previous = _native.set_library("numpy")
+    cpp.set_numpy_export(True)
     try:
         yield
     finally:
-        cpp.set_numpy_export(previous)
+        _native.set_library(previous)
+        cpp.set_numpy_export(previous == "numpy")
 
 
 def is_tensor(value: Any) -> bool:

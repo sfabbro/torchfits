@@ -194,7 +194,6 @@ __all__ = tuple(
 )
 
 _RUNTIME_INITIALIZED = False
-_ATTR_CACHE: dict[str, Any] = {}
 # RLock: loading a namespace (e.g. table) may re-enter __getattr__ via
 # ``from torchfits import fits_schema`` / similar relative imports.
 _ATTR_LOCK = threading.RLock()
@@ -242,14 +241,10 @@ def _check_core_build_id(native: Any) -> None:
 
 
 def __getattr__(name: str) -> Any:
-    cached = _ATTR_CACHE.get(name)
-    if cached is not None:
-        return cached
-
     with _ATTR_LOCK:
-        cached = _ATTR_CACHE.get(name)
-        if cached is not None:
-            return cached
+        known = globals().get(name)
+        if known is not None:
+            return known
 
         if name in _NAMESPACES:
             value: Any = import_module(_NAMESPACES[name])
@@ -264,12 +259,13 @@ def __getattr__(name: str) -> Any:
         else:
             raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-        _ATTR_CACHE[name] = value
+        # The next time, Python finds it without asking here.
+        globals()[name] = value
         return value
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__) | set(_ATTR_CACHE))
+    return sorted(set(globals()) | set(__all__))
 
 
 if TYPE_CHECKING:

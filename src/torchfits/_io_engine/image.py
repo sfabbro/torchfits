@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, Sequence, Tuple, Union
 
-import torchfits._C as _cpp
+from bolide import _native
 
 from .._native_arrays import LazyModule
 
@@ -16,6 +16,7 @@ else:
     # returns numpy (the CLI's pixel-moving commands never load torch).
     torch = LazyModule("torch")
 
+from .._hdu.card import Card
 from ..hdu import Header
 from .device import (
     batch_to_device as batch_to_device,
@@ -27,7 +28,6 @@ from ._hdu_lookup import (
     raise_hdu_index_error,
     raise_lookup_failures,
 )
-from .hdu_api import header_from_text
 from .paths import (
     coerce_fits_path,
     guard_fits_path,
@@ -64,13 +64,9 @@ def _read_images_and_headers(
 
     All from one version of the file, which another program can replace at any time.
     """
-    images, texts, version = _cpp.read_images_and_headers(
-        path, list(hdus), raw=raw_scale
+    return _native.read_images_and_headers(
+        path, list(hdus), Header, Card, raw=raw_scale
     )
-    headers = [
-        header_from_text(path, hdu, text, version) for hdu, text in zip(hdus, texts)
-    ]
-    return images, headers
 
 
 def read_image(
@@ -97,7 +93,7 @@ def read_image(
         if return_header and fallback_get_header is None:
             images, headers = _read_images_and_headers(path, [hdu], raw_scale)
             return images[0], headers[0]
-        return _cpp.read_full(path, hdu, raw=raw_scale), None
+        return _native.read_image(path, hdu, raw=raw_scale), None
 
     data, header = call_with_lookup(path, hdu, read, expect="image")
 
@@ -153,7 +149,7 @@ def read_hdus(
         if return_header:
             data, headers = _read_images_and_headers(path, hdus)
         else:
-            data = _cpp.read_hdus_batch(path, list(hdus))
+            data = _native.read_hdus(path, list(hdus))
     except Exception as exc:
         raise_lookup_failures(path, hdus, exc)
         raise
