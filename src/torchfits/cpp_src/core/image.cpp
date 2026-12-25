@@ -8,7 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include <pthread.h>
 #include <sys/stat.h>
 
 #include "internal_utils.h"
@@ -107,15 +106,6 @@ std::map<std::pair<uint64_t, int>, std::list<Kept>::iterator>& g_places =
     *new std::map<std::pair<uint64_t, int>, std::list<Kept>::iterator>;
 unsigned g_reads = 0;
 
-// A child process starts without images. A thread that does not exist there may have been reading from one of them, and
-// then nobody could ever use it again.
-[[maybe_unused]] const int g_forks = pthread_atfork([] { g_kept_mutex.lock(); }, [] { g_kept_mutex.unlock(); },
-                                                    [] {
-                                                        g_places.clear();
-                                                        g_kept.clear();
-                                                        g_kept_mutex.unlock();
-                                                    });
-
 // Move the first image into `gone`, for the caller to drop without the lock.
 void let_go(std::list<Kept>& gone) {
     g_places.erase({g_kept.front().generation, g_kept.front().hdu});
@@ -172,6 +162,16 @@ void forget_all_images() {
     std::lock_guard<std::mutex> lock(g_kept_mutex);
     g_places.clear();
     gone.swap(g_kept);
+}
+
+void lock_images() { g_kept_mutex.lock(); }
+
+void unlock_images() { g_kept_mutex.unlock(); }
+
+void unlock_images_in_child() {
+    g_places.clear();
+    g_kept.clear();
+    g_kept_mutex.unlock();
 }
 
 }  // namespace detail

@@ -62,7 +62,7 @@ private:
     bool copies_;
 };
 
-// The images that stay open, by the generation of what SharedReadMeta says about their file (uid) and by HDU. There are
+// The images that stay open, by the generation of the SharedReadMeta of their file and by HDU. There are
 // up to TORCHFITS_MAX_CACHED_FDS of them, and fewer when they take much memory. Whoever takes one has to make sure that
 // the file still has the version for which it was kept.
 TORCHFITS_CORE_API std::shared_ptr<const Image> kept_image(uint64_t generation, int hdu, const FileVersion& version);
@@ -70,6 +70,11 @@ TORCHFITS_CORE_API void keep_image(uint64_t generation, int hdu, const FileVersi
                                    std::shared_ptr<const Image> image);
 void forget_images(uint64_t generation);
 void forget_all_images();
+// For a process that forks (fits_core.cpp). The child starts without images: a thread that it does not have may have
+// been reading from one of them, and then nobody could ever use that one again.
+void lock_images();
+void unlock_images();
+void unlock_images_in_child();
 
 }  // namespace detail
 }  // namespace torchfits

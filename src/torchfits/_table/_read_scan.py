@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, NamedTuple, Optional
 
 from .._io_engine.device import validate_device
 from .._table.utils import _normalize_row_slice, _require_pyarrow
@@ -62,8 +62,10 @@ def _iter_chunks_cpp_table(
         # Open once: opening the file and parsing its header for each batch
         # would take most of the time.
         reader = cpp.TableReader(path, hdu)
-        for row in range(start_row, end_row + 1, batch_size):
-            size = min(batch_size, end_row - row + 1)
+        # The header may be that of a file which has been replaced since then.
+        last = min(end_row, reader.num_rows) if num_rows != -1 else reader.num_rows
+        for row in range(start_row, last + 1, batch_size):
+            size = min(batch_size, last - row + 1)
             yield reader.read_rows_raw(columns or [], row, size, mmap)
 
     return _generator()
@@ -184,6 +186,62 @@ def _table_row_range(header: Any, row_slice: Any) -> Optional[tuple[int, int]]:
     return start_row, end_row
 
 
+class _NativeScan(NamedTuple):
+    """A scan of which the native reader evaluates the ``where=`` itself."""
+
+    table: Any
+    header: Any
+    columns: list[str]
+    filters: list[tuple[str, str, Any]]
+    first: int  # row, from 1
+    last: int
+
+
+def _native_scan(
+    path: str,
+    hdu: int,
+    columns: Optional[list[str]],
+    row_slice: Optional[slice | tuple[int, int]],
+    where: str,
+    header: Any,
+    *,
+    apply_fits_nulls: bool,
+) -> Optional[_NativeScan]:
+    """What such a scan needs, or None when the evaluator has to do it.
+
+    The table stays open for the whole scan, because somebody can replace the
+    file at any time.
+    """
+    from ._read_where import (
+        _native_read_failed,
+        _native_where_filters,
+        _native_where_output_columns,
+    )
+    from .cache import open_table_and_header
+
+    def plan(header: Any) -> Any:
+        rows = _table_row_range(header, row_slice)
+        if rows is None or rows[1] < rows[0]:
+            return None
+        names = _native_where_output_columns(header, columns)
+        if not names:
+            return None
+        filters = _native_where_filters(
+            header, where, names, apply_fits_nulls=apply_fits_nulls
+        )
+        return None if filters is None else (names, filters, *rows)
+
+    if header is None or plan(header) is None:
+        return None
+    try:
+        table, header = open_table_and_header(path, hdu)
+    except (RuntimeError, OSError, ValueError, TypeError) as exc:
+        _native_read_failed(exc)
+        return None
+    found = plan(header)
+    return None if found is None else _NativeScan(table, header, *found)
+
+
 def _scan_where_iter(
     path: str,
     *,
@@ -212,11 +270,7 @@ def _scan_where_iter(
     """
     import torchfits
 
-    from ._read_where import (
-        _native_read_failed,
-        _native_where_filters,
-        _native_where_output_columns,
-    )
+    from ._read_where import _native_read_failed
 
     hdr = header
     if hdr is None:
@@ -225,23 +279,18 @@ def _scan_where_iter(
         except ValueError:
             hdr = None
 
-    filters = None
-    row_range = _table_row_range(hdr, row_slice)
-    out_cols: list[str] = []
-    if (
-        hdr is not None
-        and row_range is not None
-        and row_range[1] >= row_range[0]
-        and backend in {"auto", "cpp"}
-        and (mmap or backend == "cpp")
-    ):
-        out_cols = _native_where_output_columns(hdr, columns)
-        if out_cols:
-            filters = _native_where_filters(
-                hdr, where, out_cols, apply_fits_nulls=apply_fits_nulls
-            )
-
-    if filters is None or row_range is None:
+    native = None
+    if backend in {"auto", "cpp"} and (mmap or backend == "cpp"):
+        native = _native_scan(
+            path,
+            hdu,
+            columns,
+            row_slice,
+            where,
+            hdr,
+            apply_fits_nulls=apply_fits_nulls,
+        )
+    if native is None:
         yield from _scan_where_evaluator(
             path,
             hdu=hdu,
@@ -266,21 +315,21 @@ def _scan_where_iter(
         path,
         hdu,
         columns,
-        hdr,
+        native.header,
         decode_bytes=decode_bytes,
         encoding=encoding,
         strip=strip,
         include_fits_metadata=include_fits_metadata,
         apply_fits_nulls=apply_fits_nulls,
     )
-    row, end_row = row_range
+    row, end_row = native.first, native.last
     empty_batch = None
     yielded = False
     while row <= end_row:
         size = min(batch_size, end_row - row + 1)
         try:
             chunk = cpp.read_fits_table_filtered_raw(
-                path, hdu, out_cols, filters, row, size
+                native.table, hdu, native.columns, native.filters, row, size
             )
         except (RuntimeError, OSError, ValueError, TypeError) as exc:
             _native_read_failed(exc)
@@ -925,11 +974,7 @@ def _scan_torch_where_chunks(
     import torchfits
 
     from .._io_engine.table_api import _squeeze_scalar_columns
-    from ._read_where import (
-        _native_read_failed,
-        _native_where_filters,
-        _native_where_output_columns,
-    )
+    from ._read_where import _native_read_failed
 
     hdr = header
     if hdr is None:
@@ -937,14 +982,12 @@ def _scan_torch_where_chunks(
             hdr = torchfits.read_header(path, hdu)
         except ValueError:
             hdr = None
-    row_range = _table_row_range(hdr, row_slice)
-    filters = None
-    out_cols: list[str] = []
-    if mmap and hdr is not None and row_range is not None:
-        out_cols = _native_where_output_columns(hdr, columns)
-        if out_cols:
-            filters = _native_where_filters(hdr, where, out_cols, apply_fits_nulls=True)
-    if filters is None or row_range is None:
+    native = None
+    if mmap:
+        native = _native_scan(
+            path, hdu, columns, row_slice, where, hdr, apply_fits_nulls=True
+        )
+    if native is None:
         yield from _scan_torch_where_evaluator(
             path,
             hdu=hdu,
@@ -959,12 +1002,12 @@ def _scan_torch_where_chunks(
 
     import torchfits._C as cpp
 
-    row, end_row = row_range
+    row, end_row = native.first, native.last
     while row <= end_row:
         size = min(batch_size, end_row - row + 1)
         try:
             chunk = cpp.read_fits_table_filtered(
-                path, hdu, out_cols, filters, row, size
+                native.table, hdu, native.columns, native.filters, row, size
             )
         except (RuntimeError, OSError, ValueError, TypeError) as exc:
             _native_read_failed(exc)

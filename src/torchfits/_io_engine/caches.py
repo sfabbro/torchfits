@@ -11,6 +11,7 @@ from types import MappingProxyType
 from threading import RLock
 from typing import Any
 
+from .._posix import hold_over_fork
 from .device import move_table_columns, to_device
 from .paths import (
     cfitsio_base_path,
@@ -28,11 +29,12 @@ _CACHE_STATS_DEFAULT = {
     "cache_size": 0,
 }
 
+
 cache_stats: dict[str, int] = dict(_CACHE_STATS_DEFAULT)
 # OrderedDict operations are individually GIL-safe, but cache hit/move/evict
 # sequences are not atomic across reader threads. Keep one re-entrant lock so
 # callers can compose operations without exposing partially updated LRU state.
-cache_lock = RLock()
+cache_lock = hold_over_fork(RLock())
 file_cache: OrderedDict[Any, Any] = OrderedDict()
 image_meta_cache: OrderedDict[tuple[str, int], Any] = OrderedDict()
 # (path, hdu) -> (path_signature, parsed Header) for repeated read_header.

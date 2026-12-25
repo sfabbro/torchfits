@@ -17,8 +17,6 @@
 
 #include <Python.h>
 
-#include <array>
-
 #include "core/fits_core.h"
 #include "core/metadata_api.h"
 #include "core/parallel.h"
@@ -36,11 +34,7 @@ namespace {
 namespace c = torchfits::core;
 namespace d = torchfits::detail;
 
-// nanobind never releases the GIL on its own; every binding that wants it
-// released has to say so. The `Metadata` handle's accessors move the HDU cursor
-// and then ask CFITSIO, which is file I/O, and the module-level entry points
-// below already release it -- so the same read cost unrelated Python threads
-// roughly twice as much depending on which entry point you used.
+// Everything here reads files, and other Python threads can run meanwhile.
 using ReleaseGIL = nb::call_guard<nb::gil_scoped_release>;
 
 nb::dict key_values_to_dict(const std::vector<c::KeyValue>& values) {
@@ -183,18 +177,14 @@ NB_MODULE(_core, m) {
         .def("scale_info", &c::FitsReader::scale_info, nb::arg("hdu"), ReleaseGIL())
         .def("image_info",
              [](c::FitsReader& self, int hdu) {
-                 std::tuple<int, int, std::array<LONGLONG, 9>> info;
+                 std::pair<int, std::vector<LONGLONG>> info;
                  {
                      nb::gil_scoped_release release;
                      info = self.image_info(hdu);
                  }
-                 const int naxis = std::get<1>(info);
-                 const std::array<LONGLONG, 9>& naxes = std::get<2>(info);
-                 nb::list dims;
-                 for (int i = 0; i < naxis && i < 9; ++i) {
-                     dims.append(static_cast<long long>(naxes[static_cast<size_t>(i)]));
-                 }
-                 return nb::make_tuple(std::get<0>(info), naxis, nb::tuple(dims));
+                 nb::list axes;
+                 for (LONGLONG axis : info.second) axes.append(axis);
+                 return nb::make_tuple(info.first, info.second.size(), nb::tuple(axes));
              },               nb::arg("hdu"),
                "(bitpix, naxis, (NAXIS1 .. NAXISn)) in FITS order, NOT row-major.\n\n"
                "The axis tuple is *not* the shape: it is NAXIS1 first, so for a\n"
@@ -203,7 +193,7 @@ NB_MODULE(_core, m) {
                "NAXISn as written, e.g. to compare against a header.")
           .def("is_compressed_image", &c::FitsReader::is_compressed_image, nb::arg("hdu"), ReleaseGIL())
         .def("close", &c::FitsReader::close, ReleaseGIL())
-        .def("closed", &c::FitsReader::closed)
+        .def("closed", &c::FitsReader::closed, ReleaseGIL())
         .def("__enter__", [](c::FitsReader& self) -> c::FitsReader& { return self; },
              nb::rv_policy::reference_internal)
         // `.none(true)`: nanobind's object caster rejects None by default,
@@ -211,6 +201,7 @@ NB_MODULE(_core, m) {
         // Without it every `with Metadata(...)` raises TypeError.
         .def("__exit__",
              [](c::FitsReader& self, nb::object, nb::object, nb::object) {
+                 nb::gil_scoped_release release;
                  self.close();
                  return false;
              },
@@ -346,8 +337,5 @@ NB_MODULE(_core, m) {
     // of any public contract: it exists so a test can assert that _C and _core
     // really do resolve to the same registry (two caches would both "work" and
     // quietly disagree after a file is rewritten).
-    m.def("shared_meta_entry_count", []() {
-        std::lock_guard<std::mutex> lock(d::g_shared_meta_mutex);
-        return static_cast<long long>(d::g_shared_meta.size());
-    });
+    m.def("shared_meta_entry_count", &d::shared_meta_entry_count);
 }

@@ -21,13 +21,7 @@ namespace torchfits {
 namespace {
 
 uint64_t generation_of(const std::string& filename) {
-    return detail::get_shared_meta_for_path(filename)->uid.load(std::memory_order_relaxed);
-}
-
-std::optional<detail::FileVersion> version_of(fitsfile* fptr, const std::string& filename) {
-    detail::FileVersion version;
-    if (!detail::handle_file_version(fptr, filename, &version)) return std::nullopt;
-    return version;
+    return detail::get_shared_meta_for_path(filename)->generation;
 }
 
 }  // namespace
@@ -41,18 +35,9 @@ TableReader::TableReader(const std::string& filename, int hdu_num)
 // Opens the file by its name, with a handle that no other thread uses.
 void TableReader::open_file() {
     generation_ = generation_of(filename_);
-    fitsfile* fptr = nullptr;
-    const int status = detail::open_fits_readonly(&fptr, filename_);
-    if (status != 0 || !fptr) {
-        throw std::runtime_error(detail::open_failure_message(filename_, status));
-    }
-    handle_ = {fptr, [name = filename_](fitsfile* f) {
-                   detail::remember_hdu_offsets(f, name);
-                   int close_status = 0;
-                   fits_close_file(f, &close_status);
-               }};
+    handle_ = detail::open_for_reading(filename_);
     try {
-        version_ = version_of(fptr, filename_);
+        version_ = detail::version_of(handle_.get(), filename_);
         ensure_table_hdu();
         analyze_table();
     } catch (...) {
@@ -69,7 +54,7 @@ void TableReader::open_file() {
 void TableReader::follow_changes() {
     if (handle_) {
         if (data_fd() < 0 || !version_) return;
-        const auto now = version_of(handle_.get(), filename_);
+        const auto now = detail::version_of(handle_.get(), filename_);
         if (!now) return;
         const uint64_t generation = generation_of(filename_);
         struct stat named {};
@@ -103,12 +88,10 @@ TableReader::TableReader(std::shared_ptr<fitsfile> handle, int hdu_num, IoGuard 
     });
 }
 
-// True if the file at filename_ is still the one that was opened, as it was
-// then.
-bool TableReader::file_unchanged() const {
+bool TableReader::is_current() const {
     struct stat st {};
-    return version_ && ::stat(cfitsio_stat_path(filename_).c_str(), &st) == 0 &&
-           detail::file_version_of(st) == *version_;
+    return version_ && generation_ == generation_of(filename_) &&
+           ::stat(cfitsio_stat_path(filename_).c_str(), &st) == 0 && detail::file_version_of(st) == *version_;
 }
 
 void TableReader::analyze_table() {

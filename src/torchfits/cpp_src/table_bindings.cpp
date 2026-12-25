@@ -10,13 +10,21 @@
 #include <limits>
 #include <vector>
 #include <list>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <algorithm>
+#include <atomic>
 #include <unordered_map>
 #include <unordered_set>
+#include <variant>
+#include <pthread.h>
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
+#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 #include <nanobind/stl/unordered_map.h>
 #include <fitsio.h>
@@ -38,205 +46,75 @@ namespace native = torchfits::native;
 
 namespace {
 
-// One spelling per file for the reader cache: './x.fits', 'x.fits', a
-// symlink and the absolute path name the same file, and a writer evicts by
-// whichever spelling it was given. Readers also open the resolved path:
-// CFITSIO resolves a handle's relative name against the *current* directory
-// when it checks for an already-open file, so a reader cached as 'x.fits'
-// blocked writes to another directory's x.fits after a chdir. Names
-// realpath() cannot resolve (extended syntax, URLs) are kept as given.
-// The name is resolved after CFITSIO's open prefix: " x.fits" opens x.fits,
-// and resolved as given it named a file " x.fits" that CFITSIO never reads.
-std::string canonical_reader_path(const std::string& filename) {
-    std::string resolved;
-    if (torchfits::detail::resolve_existing_local_path(
-            filename.substr(torchfits::open_prefix_length(filename)), &resolved)) {
-        return resolved;
-    }
-    return filename;
+// The absolute path of a file on disk, which is the same for all its names. A reader has to keep that one, because the
+// current directory can change.
+std::string absolute_name(const std::string& filename) {
+    std::string file;
+    const std::string name = filename.substr(torchfits::open_prefix_length(filename));
+    return torchfits::detail::resolve_existing_local_path(name, &file) ? file : filename;
 }
 
-struct ReaderCacheKey {
-    std::string filename;
-    int hdu_num = 0;
-    bool operator==(const ReaderCacheKey& o) const {
-        return filename == o.filename && hdu_num == o.hdu_num;
-    }
-};
+using ReaderPtr = std::unique_ptr<torchfits::TableReader>;
 
-struct ReaderCacheKeyHash {
-    size_t operator()(const ReaderCacheKey& k) const noexcept {
-        size_t h = std::hash<std::string>()(k.filename);
-        return h ^ ((size_t)k.hdu_num * 0x9e3779b97f4a7c15ULL);
-    }
-};
-
-// Thread-local LRU of owned TableReader handles. Repeated cold table reads of
-// the same (file, hdu) reuse the CFITSIO handle, the ~16 MiB row scratch
-// buffer and the pread fd, so steady-state reads stop re-opening the file,
-// re-parsing the header and re-faulting ~24 MiB of anonymous memory per call
-// (mirrors fitsio's persistent-handle behavior).
+// The readers that nobody uses now, for the next read from the same table: to open a file and to understand a header
+// with many columns takes longer than to read a few rows. A write lets those of its file go.
 //
-// Every cache registers in a process-wide registry so writers can evict the
-// file's readers from ALL threads: they know a table that is about to change.
-// Cache entries are only ever inserted/removed by their owning thread, but
-// evict() from another thread may destroy an idle cached reader, so map_/lru_
-// are mutex-guarded.
-// Generation of a path's SharedReadMeta (its uid). The uid is minted anew
-// whenever the meta is invalidated (erased and recreated) or its stat check
-// rotates it on an out-of-band change, so a cache entry stamped with an older
-// generation knows its reader predates the invalidation even when the file's
-// stat identity did not change (r8b / R7-CPP2).
-uint64_t shared_meta_generation(const std::string& filename) {
-    return torchfits::detail::get_shared_meta_for_path(filename)
-        ->uid.load(std::memory_order_relaxed);
-}
+// Readers are opened and closed without the lock. The child of a process that forks can go on with them, because
+// nobody was reading from them, and rawlight does not use the position of a descriptor.
+class IdleReaders {
+public:
+    IdleReaders();
 
-// A TableReader handed out by the cache together with the SharedReadMeta
-// generation it was validated against. release() stamps that generation —
-// never a fresher one — so an invalidation landing during the read still
-// drops the handle at the next acquire.
-struct AcquiredReader {
-    std::unique_ptr<torchfits::TableReader> reader;
-    uint64_t generation = 0;
-};
-
-struct ThreadLocalReaderCache {
-    struct Entry {
-        std::unique_ptr<torchfits::TableReader> reader;
-        std::list<ReaderCacheKey>::iterator lru_it;
-        uint64_t meta_uid = 0;
-    };
-
-    ThreadLocalReaderCache() {
-        std::lock_guard<std::mutex> g(g_registry_mu);
-        g_registry.push_back(this);
+    // One that is as good as a new one, or null.
+    ReaderPtr take(const std::string& filename, int hdu) {
+        std::list<Idle> taken;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto is_wanted = [&](const Idle& idle) { return idle.hdu == hdu && idle.filename == filename; };
+            const auto found = std::find_if(idle_.begin(), idle_.end(), is_wanted);
+            if (found == idle_.end()) return nullptr;
+            taken.splice(taken.end(), idle_, found);
+        }
+        return taken.front().reader->is_current() ? std::move(taken.front().reader) : nullptr;
     }
 
-    ~ThreadLocalReaderCache() {
-        std::lock_guard<std::mutex> g(g_registry_mu);
-        auto it = std::find(g_registry.begin(), g_registry.end(), this);
-        if (it != g_registry.end()) {
-            g_registry.erase(it);
-        }
+    void put(const std::string& filename, int hdu, ReaderPtr reader) {
+        std::list<Idle> gone;
+        gone.push_back({filename, hdu, std::move(reader)});
+        std::lock_guard<std::mutex> lock(mutex_);
+        idle_.splice(idle_.end(), gone, gone.begin());
+        if (idle_.size() > kMost) gone.splice(gone.end(), idle_, idle_.begin());
     }
 
-    std::mutex mu_;
-    std::unordered_map<ReaderCacheKey, Entry, ReaderCacheKeyHash> map_;
-    std::list<ReaderCacheKey> lru_;
-    static constexpr size_t kCapacity = 8;
-
-    AcquiredReader acquire(const ReaderCacheKey& key) {
-        const uint64_t generation = shared_meta_generation(key.filename);
-        AcquiredReader slot;
-        slot.generation = generation;
-        std::lock_guard<std::mutex> l(mu_);
-        auto it = map_.find(key);
-        if (it == map_.end()) {
-            return slot;
-        }
-        const uint64_t entry_generation = it->second.meta_uid;
-        // The entry is consumed here and re-added by release(); dropping its
-        // LRU node keeps lru_ 1:1 with map_. Splicing it to the back instead
-        // left a ghost node per acquire: unbounded list growth, and capacity
-        // eviction could then destroy live entries through stale keys.
-        lru_.erase(it->second.lru_it);
-        auto reader = std::move(it->second.reader);
-        map_.erase(it);
-        if (generation != entry_generation || !reader->file_unchanged()) {
-            // Stale handle: either shared-meta invalidation minted a new
-            // generation for this path (the file was rewritten or replaced and
-            // the caches were told), or the file was replaced behind the
-            // caches' back (e.g. a writer on another thread whose eviction
-            // raced this thread's release). The handle, cached offsets and
-            // pread fd belong to the previous generation — drop it and let
-            // the caller open fresh.
-            return slot;
-        }
-        slot.reader = std::move(reader);
-        return slot;
-    }
-
-    void release(const ReaderCacheKey& key, AcquiredReader slot) {
-        if (!slot.reader) {
-            return;
-        }
-        std::lock_guard<std::mutex> l(mu_);
-        if (map_.size() >= kCapacity) {
-            const ReaderCacheKey victim = lru_.front();
-            lru_.pop_front();
-            map_.erase(victim);
-        }
-        lru_.push_back(key);
-        map_[key] = Entry{std::move(slot.reader), std::prev(lru_.end()), slot.generation};
-    }
-
-    // Drop any cached reader for `filename` from this cache. A reader is only
-    // destroyed here while idle (not acquired), so a concurrent read on the
-    // owning thread never touches an evicted reader.
-    void evict(const std::string& filename, const std::string& canonical) {
-        std::lock_guard<std::mutex> l(mu_);
-        for (auto it = map_.begin(); it != map_.end();) {
-            if (it->first.filename == filename || it->first.filename == canonical) {
-                lru_.erase(it->second.lru_it);
-                it = map_.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
-
-    // Drop every idle cached reader (and its two descriptors) in this cache.
-    void evict_all() {
-        std::lock_guard<std::mutex> l(mu_);
-        map_.clear();
-        lru_.clear();
-    }
-
-    static void evict_all_everywhere() {
-        std::lock_guard<std::mutex> g(g_registry_mu);
-        for (ThreadLocalReaderCache* cache : g_registry) {
-            cache->evict_all();
-        }
-    }
-
-    static void evict_everywhere(const std::string& filename) {
-        const std::string canonical = canonical_reader_path(filename);
-        std::lock_guard<std::mutex> g(g_registry_mu);
-        for (ThreadLocalReaderCache* cache : g_registry) {
-            cache->evict(filename, canonical);
+    // Without a name, all of them.
+    void forget(const std::optional<std::string>& filename = std::nullopt) {
+        std::list<Idle> gone;
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto next = idle_.begin(); next != idle_.end();) {
+            const auto idle = next++;
+            if (!filename || idle->filename == *filename) gone.splice(gone.end(), idle_, idle);
         }
     }
 
 private:
-    static std::mutex g_registry_mu;
-    static std::vector<ThreadLocalReaderCache*> g_registry;
+    struct Idle {
+        std::string filename;
+        int hdu;
+        ReaderPtr reader;
+    };
+    // Each has a file open.
+    static constexpr size_t kMost = 32;
+
+    std::mutex mutex_;
+    std::list<Idle> idle_;  // the one that was used last comes last
 };
 
-std::mutex ThreadLocalReaderCache::g_registry_mu;
-std::vector<ThreadLocalReaderCache*> ThreadLocalReaderCache::g_registry;
+// They stay until the process has ended, because other threads may run until then.
+IdleReaders& g_idle_readers = *new IdleReaders;
 
-static thread_local ThreadLocalReaderCache g_reader_cache;
-
-const char* tensor_dtype_name(native::ScalarType dtype) {
-    switch (dtype) {
-        case native::kBool: return "bool";
-        case native::kUInt8: return "uint8";
-        case native::kInt8: return "int8";
-        case native::kInt16: return "int16";
-        case native::kInt32: return "int32";
-        case native::kInt64: return "int64";
-        case native::kFloat16: return "float16";
-        case native::kFloat32: return "float32";
-        case native::kFloat64: return "float64";
-        case native::kBFloat16: return "bfloat16";
-        case native::kUInt16: return "uint16";
-        case native::kUInt32: return "uint32";
-        case native::kUInt64: return "uint64";
-        case native::kComplexFloat: return "complex64";
-        case native::kComplexDouble: return "complex128";
-        default: return nullptr;
-    }
+IdleReaders::IdleReaders() {
+    ::pthread_atfork([] { g_idle_readers.mutex_.lock(); }, [] { g_idle_readers.mutex_.unlock(); },
+                     [] { g_idle_readers.mutex_.unlock(); });
 }
 
 nb::list tensor_shape_to_python(const native::Tensor& tensor) {
@@ -382,13 +260,9 @@ nb::object tensor_buffer_to_python(const native::Tensor& tensor) {
 }
 
 nb::dict raw_fixed_column_to_python(const native::Tensor& tensor) {
-    const char* dtype = tensor_dtype_name(tensor.scalar_type());
-    if (dtype == nullptr) {
-        throw std::runtime_error("unsupported tensor dtype in raw table transport");
-    }
     nb::dict result;
     result["kind"] = "fixed";
-    result["dtype"] = dtype;
+    result["dtype"] = native::dtype_name(tensor.scalar_type());
     result["shape"] = tensor_shape_to_python(tensor);
     result["data"] = tensor_buffer_to_python(tensor);
     return result;
@@ -549,34 +423,61 @@ std::vector<torchfits::TableFilter> parse_table_filters(const nb::list& filters_
     return filters;
 }
 
-// One read with the reader that this thread keeps for the file, so a scan does
-// not open the file and parse its header for each window.
-TableColumns read_by_path(const std::string& filename, int hdu_num,
-                          const std::function<TableColumns(torchfits::TableReader&)>& read) {
-    nb::gil_scoped_release release;
-    ReaderCacheKey key{canonical_reader_path(filename), hdu_num};
-    AcquiredReader handle = g_reader_cache.acquire(key);
-    if (!handle.reader) {
-        handle.reader = std::make_unique<torchfits::TableReader>(key.filename, hdu_num);
+// A table that is open, for any number of reads from one and the same file, also when somebody replaces it meanwhile.
+// It takes an idle reader if there is one, and leaves its own one behind.
+class OpenTable {
+public:
+    OpenTable(const std::string& filename, int hdu)
+        : filename_(absolute_name(filename)), hdu_(hdu), reader_(g_idle_readers.take(filename_, hdu)) {
+        if (!reader_) reader_ = std::make_unique<torchfits::TableReader>(filename_, hdu);
     }
-    TableColumns result = read(*handle.reader);
-    g_reader_cache.release(key, std::move(handle));
-    return result;
+    ~OpenTable() {
+        if (!has_failed_) g_idle_readers.put(filename_, hdu_, std::move(reader_));
+    }
+    OpenTable(const OpenTable&) = delete;
+    OpenTable& operator=(const OpenTable&) = delete;
+
+    torchfits::TableReader& reader() { return *reader_; }
+
+    template <class Read>
+    TableColumns read(Read&& read) {
+        try {
+            TableColumns result;
+            reader_->run_io([&] { result = read(*reader_); });
+            return result;
+        } catch (...) {
+            has_failed_ = true;
+            throw;
+        }
+    }
+
+private:
+    std::string filename_;
+    int hdu_;
+    ReaderPtr reader_;
+    std::atomic<bool> has_failed_{false};
+};
+
+// Where rows come from: the file that has a name now, or a table that is open, and then the HDU is the one of that.
+using Source = std::variant<std::string, OpenTable*>;
+
+template <class Read>
+TableColumns read_from(const Source& source, int hdu_num, Read&& read) {
+    nb::gil_scoped_release release;
+    if (auto* const* open = std::get_if<OpenTable*>(&source)) return (*open)->read(read);
+    return OpenTable(std::get<std::string>(source), hdu_num).read(read);
 }
 
-TableColumns read_columns_by_path(const std::string& filename, int hdu_num,
-                                  const std::vector<std::string>& column_names,
-                                  long start_row, long num_rows, bool mmap) {
-    return read_by_path(filename, hdu_num, [&](torchfits::TableReader& reader) {
+TableColumns read_columns(const Source& source, int hdu_num, const std::vector<std::string>& column_names,
+                          long start_row, long num_rows, bool mmap) {
+    return read_from(source, hdu_num, [&](torchfits::TableReader& reader) {
         return reader.read_columns(column_names, start_row, num_rows, mmap);
     });
 }
 
-TableColumns read_filtered_by_path(const std::string& filename, int hdu_num,
-                                   const std::vector<std::string>& column_names,
-                                   const std::vector<torchfits::TableFilter>& filters,
-                                   long start_row, long num_rows) {
-    return read_by_path(filename, hdu_num, [&](torchfits::TableReader& reader) {
+TableColumns read_filtered(const Source& source, int hdu_num, const std::vector<std::string>& column_names,
+                           const std::vector<torchfits::TableFilter>& filters, long start_row, long num_rows) {
+    return read_from(source, hdu_num, [&](torchfits::TableReader& reader) {
         return reader.read_columns_mmap_filtered(column_names, filters, start_row, num_rows);
     });
 }
@@ -585,13 +486,9 @@ TableColumns read_filtered_by_path(const std::string& filename, int hdu_num,
 
 namespace torchfits {
 
-void evict_cached_reader(const std::string& filename) {
-    ThreadLocalReaderCache::evict_everywhere(filename);
-}
+void evict_cached_reader(const std::string& filename) { g_idle_readers.forget(absolute_name(filename)); }
 
-void evict_all_cached_readers() {
-    ThreadLocalReaderCache::evict_all_everywhere();
-}
+void evict_all_cached_readers() { g_idle_readers.forget(); }
 
 }  // namespace torchfits
 
@@ -622,8 +519,7 @@ struct InvalidateAround {
 };
 
 // One read of a reader that stays open.
-TableColumns read_open(torchfits::TableReader& reader,
-                       const std::vector<std::string>& column_names,
+TableColumns read_open(torchfits::TableReader& reader, const std::vector<std::string>& column_names,
                        long start_row, long num_rows, bool mmap) {
     nb::gil_scoped_release release;
     TableColumns result;
@@ -678,6 +574,7 @@ void bind_table(nb::module_& m) {
     });
     nb::class_<torchfits::TableReader>(m, "TableReader")
         .def("__init__", [](torchfits::TableReader* self, const std::string& filename, int hdu_num) {
+            nb::gil_scoped_release release;
             new (self) torchfits::TableReader(filename, hdu_num);
         }, nb::arg("filename"), nb::arg("hdu_num") = 1)
         .def("__init__", [](torchfits::TableReader* self, nb::object file_obj, int hdu_num) {
@@ -719,6 +616,16 @@ void bind_table(nb::module_& m) {
             int cols = 0;
             self.run_io([&] { cols = self.get_num_cols(); });
             return cols;
+        });
+
+    // The functions below take one instead of the name of a file.
+    nb::class_<OpenTable>(m, "OpenTable")
+        .def(nb::init<const std::string&, int>(), nb::arg("filename"), nb::arg("hdu_num"),
+             nb::call_guard<nb::gil_scoped_release>())
+        // Which file it is, and as it was when, as in handle_file_version.
+        .def_prop_ro("version", [](OpenTable& self) {
+            nb::gil_scoped_release release;
+            return torchfits::version_tuple(self.reader().version());
         });
 
     m.def("evict_cached_reader", &torchfits::evict_cached_reader, nb::arg("path"));
@@ -906,43 +813,43 @@ void bind_table(nb::module_& m) {
                                 const std::vector<std::string>& column_names,
                                 bool mmap) -> nb::object {
         return table_result_to_python(
-            read_columns_by_path(filename, hdu_num, column_names, 1, -1, mmap), false);
+            read_columns(filename, hdu_num, column_names, 1, -1, mmap), false);
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(), nb::arg("mmap") = false);
 
-    m.def("read_fits_table_rows", [](const std::string& filename, int hdu_num,
+    m.def("read_fits_table_rows", [](const Source& filename, int hdu_num,
                                      const std::vector<std::string>& column_names,
                                      long start_row, long num_rows, bool mmap) -> nb::object {
         return table_result_to_python(
-            read_columns_by_path(filename, hdu_num, column_names, start_row, num_rows, mmap), false);
+            read_columns(filename, hdu_num, column_names, start_row, num_rows, mmap), false);
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(),
        nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false);
 
-    m.def("read_fits_table_rows_raw", [](const std::string& filename, int hdu_num,
+    m.def("read_fits_table_rows_raw", [](const Source& filename, int hdu_num,
                                          const std::vector<std::string>& column_names,
                                          long start_row, long num_rows, bool mmap) -> nb::dict {
         return table_result_to_raw_python(
-            read_columns_by_path(filename, hdu_num, column_names, start_row, num_rows, mmap));
+            read_columns(filename, hdu_num, column_names, start_row, num_rows, mmap));
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(),
        nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false);
 
-    m.def("read_fits_table_rows_numpy", [](const std::string& filename, int hdu_num,
+    m.def("read_fits_table_rows_numpy", [](const Source& filename, int hdu_num,
                                            const std::vector<std::string>& column_names,
                                            long start_row, long num_rows, bool mmap) -> nb::object {
         return table_result_to_python(
-            read_columns_by_path(filename, hdu_num, column_names, start_row, num_rows, mmap), true);
+            read_columns(filename, hdu_num, column_names, start_row, num_rows, mmap), true);
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(),
        nb::arg("start_row") = 1, nb::arg("num_rows") = -1, nb::arg("mmap") = false);
 
-    m.def("read_fits_table_filtered", [](const std::string& filename, int hdu_num,
+    m.def("read_fits_table_filtered", [](const Source& filename, int hdu_num,
                                          const std::vector<std::string>& column_names,
                                          nb::list filters, long start_row,
                                          long num_rows) -> nb::object {
         return table_result_to_python(
-            read_filtered_by_path(filename, hdu_num, column_names, parse_table_filters(filters),
+            read_filtered(filename, hdu_num, column_names, parse_table_filters(filters),
                                   start_row, num_rows),
             false);
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
@@ -951,12 +858,12 @@ void bind_table(nb::module_& m) {
 
     // The same without tensors of torch, so that an Arrow read with where= does
     // not load torch.
-    m.def("read_fits_table_filtered_raw", [](const std::string& filename, int hdu_num,
+    m.def("read_fits_table_filtered_raw", [](const Source& filename, int hdu_num,
                                              const std::vector<std::string>& column_names,
                                              nb::list filters, long start_row,
                                              long num_rows) -> nb::dict {
         return table_result_to_raw_python(
-            read_filtered_by_path(filename, hdu_num, column_names, parse_table_filters(filters),
+            read_filtered(filename, hdu_num, column_names, parse_table_filters(filters),
                                   start_row, num_rows));
     }, nb::arg("filename"), nb::arg("hdu_num") = 1,
        nb::arg("column_names") = std::vector<std::string>(),

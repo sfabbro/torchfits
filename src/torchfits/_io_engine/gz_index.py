@@ -22,12 +22,13 @@ from collections import OrderedDict
 from typing import Any, List, Optional, Tuple
 
 from .._compression import sniff
+from .._posix import hold_over_fork
 from .paths import has_url_scheme, split_clobber_prefix
 
 _MAX_ENTRIES = 64
 _MAX_ENTRY_HEADER_BYTES = 8 * 1024 * 1024
 
-_lock = threading.Lock()
+_lock = hold_over_fork(threading.Lock())
 # path -> (signature, header strings, HDU type names)
 _index: "OrderedDict[str, Tuple[Any, List[str], List[str]]]" = OrderedDict()
 

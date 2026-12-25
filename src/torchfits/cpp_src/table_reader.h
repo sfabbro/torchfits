@@ -66,9 +66,14 @@ public:
         }
     }
 
-    // True if the file at filename_ still matches the identity captured at
-    // construction (see table_reader_layout.cpp).
-    bool file_unchanged() const;
+    // Whether the name of the file still means what this reader opened.
+    bool is_current() const;
+    // Which file this reader has open, and as it was when. Nothing for one on
+    // the handle of somebody else, and for a URL.
+    std::optional<detail::FileVersion> version() {
+        std::lock_guard<std::mutex> io_lock(io_mutex_);
+        return version_;
+    }
 
     // The values of a column. Those of a column with arrays of variable length
     // come one array after the other, and array i is
