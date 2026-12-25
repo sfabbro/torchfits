@@ -63,30 +63,6 @@ def _row_numbers(rows: Any, count: int) -> list[int]:
     return numbers
 
 
-def _encoded(ast: tuple[Any, ...], codec: str) -> tuple[Any, ...]:
-    """A filter that compares text in the encoding of the file."""
-
-    def encode(literal: Any) -> Any:
-        if not isinstance(literal, str):
-            return literal
-        try:
-            return literal.encode(codec)
-        except UnicodeEncodeError as exc:
-            raise ValueError(
-                f"where compares with {literal!r}, which no text in the encoding "
-                f"{codec} can be"
-            ) from exc
-
-    kind, first, *rest = ast
-    if kind in ("and", "or", "not"):
-        return (kind, *(_encoded(part, codec) for part in (first, *rest)))
-    if kind == "cmp":
-        return (kind, first, rest[0], encode(rest[1]))
-    if kind == "in":
-        return (kind, first, [encode(literal) for literal in rest[0]], rest[1])
-    return (kind, first, *(encode(part) for part in rest))
-
-
 class OpenTable:
     """A table that stays open, whatever its name leads to later."""
 
@@ -98,6 +74,11 @@ class OpenTable:
     @property
     def num_rows(self) -> int:
         return int(self.native.num_rows)
+
+    def header(self) -> Header:
+        from .._io_engine.hdu_api import header_with_comments
+
+        return header_with_comments(self.native.header_text())
 
     def tensors(
         self,
@@ -140,21 +121,23 @@ class OpenTable:
         them in the metadata."""
         import pyarrow as pa
 
-        codec = text.codec
-        batch = pa.record_batch(
-            self._ask(
-                self.native.read_arrow,
-                columns,
-                start,
-                stop,
-                rows,
-                where,
-                codec=codec,
-                nulls=nulls,
-                strip=text.strips,
-                encoding=_NATIVE_ENCODINGS.get(codec) if text.decodes else None,
+        encoding = _NATIVE_ENCODINGS.get(text.codec) if text.decodes else None
+        options = {"nulls": nulls, "strip": text.strips, "encoding": encoding}
+        window = (start, stop, rows)
+        try:
+            if where is not None and text.decodes and encoding is None:
+                raise UnicodeError(f"the filters do not know {text.codec}")
+            native = self._ask(
+                self.native.read_arrow, columns, *window, where, **options
             )
-        )
+        except UnicodeError:
+            if where is None:
+                raise
+            found = self._find_decoded(where, *window, text, nulls)
+            native = self._ask(
+                self.native.read_arrow, columns, 0, None, found, None, **options
+            )
+        batch = pa.record_batch(native)
         if text.decodes:
             batch = _decoded(pa, batch, text)
         return batch if header is None else _with_notes(pa, batch, header, self.hdu)
@@ -169,6 +152,29 @@ class OpenTable:
 
         return self._ask(find, None, start, stop, rows, where)
 
+    def _find_decoded(
+        self,
+        where: str,
+        start: int,
+        stop: int | None,
+        rows: Any,
+        text: Text,
+        nulls: bool,
+    ) -> list[int]:
+        """The same after Python has decoded the text that ``where`` compares."""
+        from ..fits_schema import iter_table_columns
+
+        names = where_columns_from_ast(parse_where_expression(where))
+        data = self.tensors(names, start, stop, rows=rows)
+        header = self.header()
+        described = iter_table_columns(header, selected=set(names))
+        texts = [column.name for column in described if column.tform_info.is_string]
+        if texts:
+            decoded = self.arrow(texts, start, stop, rows=rows, text=text)
+            data.update((name, decoded.column(name).to_pylist()) for name in texts)
+        found = matching_rows(data, where, header, nulls=nulls).tolist()
+        return [int(rows[at]) if rows is not None else start + at for at in found]
+
     def _ask(
         self,
         method: Any,
@@ -177,20 +183,16 @@ class OpenTable:
         stop: int | None,
         rows: Any,
         where: str | None,
-        *,
-        codec: str = "ascii",
         **options: Any,
     ) -> Any:
         names = list(columns) if columns else None
-        test = None
-        if where is not None:
-            test = parse_where_expression(where)
-            if codec not in ("ascii", "utf-8"):
-                test = _encoded(test, codec)
+        test = None if where is None else parse_where_expression(where)
         try:
             return method(names, start, stop, rows=rows, where=test, **options)
         except NotImplementedError as exc:
             raise NotImplementedError(f"{COMPLEX_ERROR}: {exc}") from exc
+        except UnicodeError:
+            raise
         except (ValueError, TypeError):
             self._check_names(names, where)
             if rows is None:
@@ -240,13 +242,17 @@ def windows(
 
 
 def matching_rows(
-    data: Mapping[str, Any], where: str, header: Mapping[str, Any] | None = None
+    data: Mapping[str, Any],
+    where: str,
+    header: Mapping[str, Any] | None = None,
+    *,
+    nulls: bool = True,
 ) -> Any:
     """The numbers of the rows of columns in memory that pass a test, as an int64
     tensor.
 
     A tensor of bytes with two axes is text, unless ``header`` says otherwise. The
-    header also says which numbers stand for missing values.
+    header also says which numbers stand for missing values, which counts with ``nulls``.
     """
     from ..fits_schema import column_null_sentinel_map, iter_table_columns
 
@@ -260,12 +266,12 @@ def matching_rows(
     described = iter_table_columns(header, selected=set(names))
     vectors = {col.name for col in described if not col.tform_info.is_string}
     columns = {name: _comparable(data[name], name, name in vectors) for name in names}
-    nulls = {
+    missing_values = {
         name: null
         for name, null in column_null_sentinel_map(header).items()
-        if name in columns and type(null) is int
+        if nulls and name in columns and type(null) is int
     }
-    return _native.matching_rows(columns, test, nulls)
+    return _native.matching_rows(columns, test, missing_values)
 
 
 def _comparable(value: Any, name: str, is_vector: bool) -> Any:

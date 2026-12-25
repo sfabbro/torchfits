@@ -580,9 +580,9 @@ class _TableBlockCache(_LazyLocalPath):
         self._unlocalized = blocks is not None
         self.where = where
         self.row_slice = row_slice
+        self._reset()
         if where is not None:
             self.row_index = self._where_rows(where)
-        self._reset()
 
     def _reset(self) -> None:
         import os
