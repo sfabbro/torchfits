@@ -522,7 +522,7 @@ def test_stage_batches_small_objects_and_continues_large_ones(
         result = torchfits.stage(
             urls, to=tmp_path / "out", workers=4, progress=events.append
         )
-        hits = range_server.read_log(log)
+        hits = range_server.wait_log(log, len(urls))
     finally:
         http_util.close_connection_pools()
         proc.kill()
