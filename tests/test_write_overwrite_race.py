@@ -12,7 +12,7 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as cpp
+from bolide import _native
 import torchfits.table as table
 from torchfits.transforms.rgb import write_rgb_image
 
@@ -22,12 +22,8 @@ OTHER = b"OTHER PROCESS DATA"
 def _racing(monkeypatch, target, fail=False):
     """Another process creates ``target`` after write()'s existence check,
     just before the native writer runs (which then fails if ``fail``)."""
-    for attr in (
-        "write_fits_file",
-        "write_fits_file_compressed_images",
-        "write_fits_table",
-    ):
-        original = getattr(cpp, attr)
+    for attr in ("write_file", "write_table"):
+        original = getattr(_native, attr)
 
         def racing(path, *args, _original=original, **kwargs):
             with open(target, "wb") as fh:
@@ -36,7 +32,7 @@ def _racing(monkeypatch, target, fail=False):
                 raise RuntimeError("native writer failed")
             return _original(path, *args, **kwargs)
 
-        monkeypatch.setattr(cpp, attr, racing)
+        monkeypatch.setattr(_native, attr, racing)
 
 
 @pytest.mark.parametrize(
@@ -191,30 +187,14 @@ def _hdus(n):
 @pytest.mark.parametrize(
     "call",
     [
-        lambda p: cpp.write_fits_file(p, _hdus(1), False, False),
-        lambda p: cpp.write_fits_file_compressed_images(p, _hdus(1), False, "RICE_1"),
-        lambda p: cpp.write_fits_table(p, {"A": torch.arange(3)}, {}, False),
+        lambda p: _native.write_file(p, _hdus(1)),
+        lambda p: _native.write_file(p, _hdus(1), algorithm="RICE_1"),
+        lambda p: _native.write_table(p, {"A": torch.arange(3)}),
     ],
 )
-def test_bang_prefix_without_overwrite_keeps_the_file(tmp_path, call):
-    # A leading '!' reached CFITSIO, which replaced the file: MARK=old became
-    # MARK=new (or vanished) although overwrite was False.
+def test_the_native_writers_never_replace_a_file(tmp_path, call):
     path = str(tmp_path / "f.fits")
     torchfits.write(path, torch.ones(2), header={"MARK": "old"})
-    with pytest.raises(ValueError, match="starts with '!'"):
-        call("!" + path)
+    with pytest.raises(RuntimeError, match="exists"):
+        call(path)
     assert torchfits.read_header(path)["MARK"] == "old"
-
-
-@pytest.mark.parametrize("prefix", ["!", " ", " ! "])
-def test_clobber_prefix_invalidates_the_written_file(tmp_path, prefix):
-    # The shared metadata of f.fits was keyed under "!f.fits" / " f.fits",
-    # so a write through that spelling left read_num_hdus at the old count
-    # (2 after the file had 1, 1 after it had 2).
-    path = str(tmp_path / "f.fits")
-    cpp.write_fits_file(path, _hdus(2), False, False)
-    assert cpp.read_num_hdus(path) == 2
-    cpp.write_fits_file(prefix + path, _hdus(1), True, False)
-    assert cpp.read_num_hdus(path) == 1
-    cpp.write_fits_file(prefix + path, _hdus(2), True, False)
-    assert cpp.read_num_hdus(path) == 2

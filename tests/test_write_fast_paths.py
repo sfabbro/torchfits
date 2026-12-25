@@ -18,7 +18,7 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as C
+from bolide import _native
 from torchfits._io_engine import _file_ops
 
 linux_only = pytest.mark.skipif(
@@ -54,20 +54,25 @@ def test_overwrite_publishes_with_exchange_not_rename(tmp_path, monkeypatch):
 def test_overwrite_falls_back_to_replace_without_exchange(tmp_path, monkeypatch):
     path = tmp_path / "img.fits"
     torchfits.write(str(path), torch.zeros(3), overwrite=True)
-    monkeypatch.setattr(C, "exchange_paths", lambda a, b: errno.ENOSYS)
+
+    def refuse(a, b):
+        raise OSError(errno.ENOSYS, "not here")
+
+    monkeypatch.setattr(_native, "exchange_files", refuse)
     torchfits.write(str(path), torch.full((3,), 7.0), overwrite=True)
     assert torch.equal(torchfits.read(str(path)), torch.full((3,), 7.0))
     assert sorted(os.listdir(tmp_path)) == ["img.fits"]
 
 
 @linux_only
-def test_exchange_paths_swaps_and_reports_errno(tmp_path):
+def test_exchange_files_swaps_and_reports_errno(tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
     a.write_bytes(b"A")
     b.write_bytes(b"B")
-    assert C.exchange_paths(str(a), str(b)) == 0
+    _native.exchange_files(a, b)
     assert (a.read_bytes(), b.read_bytes()) == (b"B", b"A")
-    assert C.exchange_paths(str(a), str(tmp_path / "missing")) == errno.ENOENT
+    with pytest.raises(FileNotFoundError):
+        _native.exchange_files(a, tmp_path / "missing")
     assert np.array_equal(np.frombuffer(a.read_bytes(), np.uint8), [ord("B")])
 
 
@@ -114,12 +119,12 @@ def test_raw_image_writer_round_trips_across_chunks(tmp_path, dtype):
 
 
 def test_native_writer_stores_unsigned_without_a_signed_copy(tmp_path):
-    """write_fits_file takes unsigned tensors itself (BZERO storage), so the
+    """write_file takes unsigned tensors itself (BZERO storage), so the
     Python layer no longer builds an int32 and an int16 copy of a uint16
     image; a payload without the cards gets them from the writer."""
     path = tmp_path / "u16.fits"
     data = torch.tensor([[0, 1, 32767, 32768, 65535]], dtype=torch.uint16)
-    C.write_fits_file(str(path), [{"data": data}], False)
+    _native.write_file(str(path), [{"data": data}])
     assert torch.equal(torchfits.read(str(path)), data)
     header = torchfits.read_header(str(path))
     assert int(header["BZERO"]) == 32768 and float(header["BSCALE"]) == 1.0
@@ -131,8 +136,8 @@ def test_header_cards_and_checksums_are_written_in_one_handle(tmp_path, monkeypa
     def reopened(*args, **kwargs):
         raise AssertionError("file reopened after the native write")
 
-    monkeypatch.setattr(C, "write_hdu_header_cards", reopened)
-    monkeypatch.setattr(C, "write_hdu_checksums", reopened)
+    monkeypatch.setattr(_native, "write_cards", reopened)
+    monkeypatch.setattr(_native, "write_checksums", reopened)
     header = torchfits.Header({"OBJECT": "M31"})
     header.add_history("calibrated")
     header.add_comment("one comment")
@@ -548,8 +553,8 @@ def test_table_cards_and_checksums_in_one_handle(tmp_path, monkeypatch, schema):
     def reopened(*args, **kwargs):
         raise AssertionError("file reopened after the native table write")
 
-    monkeypatch.setattr(C, "write_hdu_header_cards", reopened)
-    monkeypatch.setattr(C, "write_hdu_checksums", reopened)
+    monkeypatch.setattr(_native, "write_cards", reopened)
+    monkeypatch.setattr(_native, "write_checksums", reopened)
     header = torchfits.Header({"OBJECT": "M31"})
     header.add_history("built")
     path = tmp_path / "t.fits"
@@ -739,7 +744,7 @@ def test_publish_over_swaps_back_when_target_changed_kind(tmp_path, monkeypatch)
     target.write_bytes(b"old")
     publish = tmp_path / ".target.tmp.fits"
     publish.write_bytes(b"payload")
-    real_exchange = C.exchange_paths
+    real_exchange = _native.exchange_files
 
     raced = []
 
@@ -750,7 +755,7 @@ def test_publish_over_swaps_back_when_target_changed_kind(tmp_path, monkeypatch)
             os.mkdir(b)
         return real_exchange(a, b)
 
-    monkeypatch.setattr(C, "exchange_paths", racing_exchange)
+    monkeypatch.setattr(_native, "exchange_files", racing_exchange)
     with pytest.raises(IsADirectoryError):
         _file_ops._publish_over(str(publish), str(target))
     assert target.is_dir()
