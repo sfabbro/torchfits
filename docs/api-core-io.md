@@ -21,7 +21,7 @@ the built-in types shown, so an `except` clause on any of them catches it:
 | `torchfits.FITSFormatError` | the file is empty, does not start with `SIMPLE`, has an unparseable header, or is compressed as a whole in a format CFITSIO cannot read (zip, pack, LZH) | `OSError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.TruncatedFITSError` | the file ends inside a header or data unit (an interrupted download or copy); an edit made in place of such a data unit raises it before it writes. A file that ends inside the fill after its last data unit holds all its data, reads and takes edits | `FITSFormatError` |
 | `torchfits.UnknownColumnError` / `torchfits.ColumnExistsError` | see [Column errors](api-tables.md#column-errors) | `KeyError`, `ValueError`, `TorchFitsError` |
-| `UnsupportedURLSchemeError` | a `scheme://` path no torchfits source or CFITSIO driver reads (`sftp://`, a typo); the message names the scheme and the supported ones. Not exported: catch `ValueError` | `ValueError`, `OSError`, `RuntimeError`, `TorchFitsError` |
+| `UnsupportedURLSchemeError` | a `scheme://` path that torchfits does not read (`ftp://`, `sftp://`, a typo); the message names the scheme and the supported ones. Not exported: catch `ValueError` | `ValueError`, `OSError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.TorchFitsError` | the base of every exception on this page; catches any error torchfits raises on purpose | `Exception` |
 | `torchfits.QuantizeError` | an invalid `quantize=` specification, or a column `quantize=` cannot apply to | `ValueError`, `TorchFitsError` |
 | `torchfits.TransientFetchError` | a remote read still failing after its retries (a dropped connection, a timeout, or a retryable status such as `429` or `503`: see [Integrity and failures](api-remote.md#integrity-and-failures)); `retry_after` holds a server-requested delay | `OSError`, `TorchFitsError` |
@@ -295,8 +295,8 @@ keep-alive connections; a file whose `ETag`,
 cached bytes (object-store ranges are pinned to the ETag with `If-Match`).
 Failed requests are retried like [remote fetches](api-remote.md#integrity-and-failures).
 A file partial reads cannot serve -- gzip-wrapped, served without a strong
-`ETag`, or a server without Range support -- is downloaded whole (an object or a VOSpace
-`vos:`/`vault:` file through the [remote cache](api-remote.md)), and
+`ETag`, or a server without Range support -- is downloaded whole into the
+[remote cache](api-remote.md), and
 `TORCHFITS_HTTP_PARTIAL=0` forces that for every read. A list of URLs
 passed to `read()` or `read_batch()` is read partially, URL by URL;
 `torchfits.open()` (`HDUList`) downloads the whole file (see
@@ -412,19 +412,25 @@ with up to eight concurrent `pread` calls straight into the result: rows
 close together in one request each, full-width rows as one run.
 `TORCHFITS_NETWORK_FS=1` takes that path on any file system, `=0` never.
 
-CFITSIO image sections on the path (1-based inclusive) work the same way
+Image sections on the path (1-based inclusive) work the same way
 users expect from `imcopy` / CFITSIO, e.g.
 `read_tensor("mosaic.fits[1:256,1:256]")` or
 `torchfits cutout 'mosaic.fits[1:256,1:256]' out.fits`. For Python /
 NumPy-style windows use `read_subset` or CLI `--box` (0-based half-open).
 Do not stack a path section with `read_subset` / `--box` on the same call.
-Binspec and other CFITSIO filters are unsupported; use `where=`.
+
+An extension and one image section are all that a name may end with
+(`file.fits[2]`, `file.fits[SCI,1]`, `file.fits[SCI][1:100,1:200]`), and the
+section needs an image. CFITSIO's filters (`[X > 3]`, `[col ...]`,
+`[bin ...]`, `[pix ...]`), an output file in the name (`file.fits(copy.fits)`)
+and `file.fits+2[1:10,1:10]` raise a `ValueError` that names the option to use:
+see [Upgrading to 2.0](migrate-2.0.md#file-names).
 
 A section is recognised only when it ends the file name. A `[` elsewhere, for
 example in a directory such as `/data/[run1]/img.fits`, is part of the path and
 every read and write works there; a section on such a path
-(`/data/[run1]/img.fits[1:10,1:10]`) is not supported, because CFITSIO would
-read the directory's `[` as the start of the filter.
+(`/data/[run1]/img.fits[1:10,1:10]`) raises `ValueError`: use `hdu=` and
+`read_subset`.
 
 Write paths take no section: `write("c.fits[compress]", x)` (or a trailing
 `(template.fits)`) raises `ValueError`. Use `write("c.fits", x,
@@ -578,7 +584,7 @@ TensorHDU(name='SCI', shape=(10, 30), dtype=float32, compression='RICE_1')
 TableHDURef(name='CAT', rows=3, cols=2)
 ```
 
-Paths may include a CFITSIO **image section** (`file.fits[10:100,20:200]`);
+Paths may include an **image section** (`file.fits[10:100,20:200]`);
 existence checks use the base path before `[`. Use `hdu=` instead of
 `file.fits[1]`.
 

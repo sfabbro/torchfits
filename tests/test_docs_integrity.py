@@ -798,7 +798,7 @@ def test_owed_behavior_notes_match_the_implementation() -> None:
         in compat
     )
     assert "KMP_DUPLICATE_LIB_OK" in compat
-    assert "residual TOCTOU" in compat
+    assert "torchfits dials the addresses from that lookup" in compat
     assert "float32" in compat and "float64" in compat
     assert "PyTorch version compatibility" in arch
 

@@ -160,14 +160,14 @@ the bytes it copies.
 Used when:
 
 - Image is compressed (`fits_is_compressed_image` returns true)
-- The name ends in CFITSIO's extended filename syntax (`file.fits[2]`, an
-  image section, a row filter); a `[` in a directory name does not count
+- The name ends in an extension or an image section (`file.fits[2]`,
+  `file.fits[1:100,1:200]`); a `[` in a directory name does not count
 - A float image under 2 MiB, read on one thread, or with `BSCALE`/`BZERO`
   (see above)
 - An integer image scaled other than by an unsigned or signed-byte `BZERO`,
   under 2 MiB or read on one thread (see below)
 - The raw read cannot be used or fails: a `.gz` file (CFITSIO decompresses
-  it into memory), a URL, an image whose `PCOUNT` puts parameters before its
+  it into memory), an image whose `PCOUNT` puts parameters before its
   pixels, no descriptor, a short file
 - `read_subset` on a compressed image
 
@@ -507,11 +507,13 @@ open-ended Range request and reads on from it, and the last header hop of a
 whole-extension read reads ahead by the previous extension's size. An entry
 checked within `TORCHFITS_RANGE_CACHE_TTL` serves a warm read with no
 request at all. gzip-wrapped files and servers without
-Range support fall back to a full download, as does
-`TORCHFITS_HTTP_PARTIAL=0`. Dataset classes still stage whole files. Auth:
+Range support fall back to a download of the whole file into the remote cache
+(`remote_partial.whole_file`), as does
+`TORCHFITS_HTTP_PARTIAL=0`. Dataset classes still stage whole files. Native
+code opens local files only. Auth:
 `TORCHFITS_HTTP_AUTHORIZATION` or `TORCHFITS_HTTP_TOKEN`. Credentials in the
-URL (`user:pass@host`) are not supported: a remote URL opened through CFITSIO
-that contains `@` anywhere after the scheme raises `HttpBlockedError`.
+URL (`user:pass@host`) are not supported and raise `HttpBlockedError`; an `@`
+in the path or the query is fine.
 
 ### Batch image reads
 
@@ -640,7 +642,8 @@ contention on hot image metadata.
 
 ### File open/close
 
-`fits_open_file`, `fits_create_file`, `fits_close_file`
+`fits_open_diskfile`, `fits_open_file` (names that end in an extension or an
+image section), `fits_create_file`, `fits_close_file`
 
 ### HDU navigation
 
@@ -745,6 +748,13 @@ torchfits' own code after the read.
 ---
 
 ## Security
+
+Native code opens local files and memory, never a URL, standard input or
+another CFITSIO driver: `check_open_name` (`cpp_src/security.h`) refuses every
+name but a plain file name, optionally followed by an extension and an image
+section, before CFITSIO sees it, and `as_file_name` keeps CFITSIO from taking
+a file called `stdin.fits` or `mem:x.fits` for something else. CFITSIO's
+expression parser is not reachable from a name.
 
 Filenames starting or ending with `|` (pipe character) are rejected to
 prevent CFITSIO command execution via shell pipes. Every writer, library or
@@ -920,7 +930,7 @@ Set them before starting workers, so every process inherits the same policy.
 | `TORCHFITS_RANGE_CACHE` | `{CACHE_DIR}/ranges` | Byte-range cache of partial HTTP(S) reads: one sparse file per remote file and version, plus an index of the fetched ranges. Needs a filesystem with sparse files (otherwise reads download whole files) |
 | `TORCHFITS_RANGE_CACHE_BYTES` | `268435456` (256 MiB) | Disk budget of the range cache; least-recently used entries are evicted after a read (never one in use). A single read larger than the budget still completes |
 | `TORCHFITS_RANGE_CACHE_TTL` | `60` | Seconds a cached remote file's version (size, `ETag`, `Last-Modified`) is trusted before the next read re-validates it with one small request; `0` re-validates on every read. Every ranged fetch also carries `If-Range` |
-| `TORCHFITS_HTTP_PARTIAL` | `1` | `0` turns partial HTTP(S) reads off: reads of an `http(s)://` URL download the whole file again (CFITSIO's driver, or the remote cache for cutouts) |
+| `TORCHFITS_HTTP_PARTIAL` | `1` | `0` turns partial HTTP(S) reads off: reads of an `http(s)://` URL download the whole file into the remote cache |
 | `TORCHFITS_HTTP_RANGE_WORKERS` | `8` | Concurrent ranged GETs one partial read issues (keep-alive connections per host) |
 | `TORCHFITS_HTTP_TIMEOUT` | `120` | HTTP(S) download / Range timeout in seconds, and how long a `vos:` / `vault:` transfer or node lookup may go without progress. Must be a positive, finite number; anything else (a typo like `30s`, or `0`, a negative, `nan`, `inf`) is ignored with a `UserWarning` naming the value and the fallback |
 | `TORCHFITS_HTTP_AUTHORIZATION` | unset | Full `Authorization` header value for remotes (wins over `_TOKEN`) |

@@ -93,8 +93,8 @@ platform without a published wheel. The build itself needs no PyTorch.
 
     ```bash
     sudo apt install build-essential cmake ninja-build zlib1g-dev
-    # optional: BZIP2_1 and .bz2 files, https/ftps URLs
-    sudo apt install libbz2-dev libcurl4-openssl-dev
+    # optional: BZIP2_1 and .bz2 files
+    sudo apt install libbz2-dev
     ```
 
     CFITSIO needs the zlib headers. In a conda or pixi environment, its
@@ -143,16 +143,13 @@ its vendored copy ([Vendored CFITSIO patches](architecture.md#vendored-cfitsio-p
 
 Builds link libbz2 when available (conda prefix or system via CMake), which
 enables `BZIP2_1` tile compression and transparent reading of whole-file `.bz2`
-FITS. Without it, `.bz2` inputs raise an actionable error. Likewise, CFITSIO
-opens `https://` and `ftps://` URLs through libcurl when the build finds it;
-without it those URLs raise an actionable `ValueError` instead of a generic
-open failure.
+FITS. Without it, `.bz2` inputs raise an actionable error.
 
-To check what a build was compiled with, print the two build flags. They live on
-the private compiled module, so treat this as a diagnostic, not an API:
+To check what a build was compiled with, print its flag. It lives on the
+private compiled module, so treat this as a diagnostic, not an API:
 
 ```bash
-python -c "import torchfits._C as c; print('bzip2:', c.HAS_BZIP2, 'https/ftps:', c.HAS_CURL)"
+python -c "import torchfits._C as c; print('bzip2:', c.HAS_BZIP2)"
 ```
 
 ---

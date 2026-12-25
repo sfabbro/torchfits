@@ -229,9 +229,9 @@ pad is tolerated, as CFITSIO tolerates it). This covers plain files, gzip
 apply) so the walk and the checksums read the same bytes. A truncated file, or
 a compressed stream that ends early or is corrupt, is an I/O error (exit code
 3) naming the HDU that is cut short, even when it carries no checksum keywords
-or `--hdu` selects a different HDU. Other remote schemes (`ftp://`, VOSpace)
-and Unix compress (`.Z`) files are read by CFITSIO without this walk; a zip,
-pack or LZH file cannot be read (exit code 3).
+or `--hdu` selects a different HDU. VOSpace files and Unix compress (`.Z`)
+files are read without this walk; a zip, pack or LZH file cannot be read (exit
+code 3).
 
 **`--strict`** reports, per HDU, what `fitsverify` reports as errors and
 warnings about headers and file structure:
@@ -370,7 +370,7 @@ Extracts a sub-region from an image HDU and writes it to a new FITS file. The ou
 
 Supports two coordinate formats:
 
-1. **CFITSIO Section Syntax (1-based inclusive):**
+1. **Section in the file name (1-based inclusive):**
    ```bash
    torchfits cutout 'science.fits[101:256,101:256]' cutout.fits
    # A section of extension 1: put the extension in the path
@@ -518,7 +518,7 @@ recipe; the others are usage errors (exit `2`).
 Performs an exact byte-for-byte copy of a FITS file (`shutil.copy2` locally).
 CompImage tiles stay compressed. Same-path `INPUT OUTPUT` is refused
 (exit `2`), including an OUTPUT that is a hard link to INPUT.
-Private/loopback `http`/`https`/`ftp` URLs are blocked; public `http`/`https`
+Private/loopback `http`/`https` URLs are blocked; public `http`/`https`
 are fetched with the same redirect checks as `probe`.
 
 ```bash
@@ -545,10 +545,10 @@ gzip-compressed; a whole-file copy (no `-e`) writes the input's bytes
 unchanged, whatever the OUTPUT is named. An index the file does not have, or a
 remote INPUT with `-e`, is a usage error (exit `2`).
 
-`copy` never applies CFITSIO extended-filename syntax: an INPUT ending in a
-`[...]` filter (`'mef.fits[1]'`) is a usage error (exit `2`) instead of a
-silent copy of the whole file. Select HDUs with `-e`, an image section with
-[`cutout`](#cutout), and rows or columns with [`convert`](#convert).
+`copy` copies whole files: an INPUT ending in a `[...]` section
+(`'mef.fits[1]'`) is a usage error (exit `2`). Select HDUs with `-e`, an image
+section with [`cutout`](#cutout), and rows or columns with
+[`convert`](#convert).
 
 ---
 

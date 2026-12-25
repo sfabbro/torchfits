@@ -101,6 +101,7 @@ side by side. Benchmarks against them are in
     - [Quick Start](quickstart.md) — Install, read an image and a table, the CLI.
     - [Cookbook](cookbook.md) — The common FITS tasks as runnable recipes, with the CLI, astropy and fitsio equivalents.
     - [Coming from astropy](migrate-astropy.md) / [fitsio, CFITSIO and the FITS tools](migrate-fitsio.md) — What changes besides the calls.
+    - [Upgrading to 2.0](migrate-2.0.md) — File names and URLs that 1.4 passed on to CFITSIO.
     - [Compatibility Matrix](compatibility.md) — Python, PyTorch, platforms, FITS format coverage, upgrading.
 
 -   **User Guides**
