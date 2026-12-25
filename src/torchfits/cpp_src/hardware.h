@@ -39,18 +39,4 @@ private:
     size_t size_ = 0;
 };
 
-// Convenience wrappers that accept signed integer types commonly used in
-// torchfits table/image code. Delegates to the canonical unsigned helpers
-// in internal_utils.h.
-inline int16_t bswap_16(int16_t x) { return static_cast<int16_t>(internal::bswap_16(static_cast<uint16_t>(x))); }
-inline int32_t bswap_32(int32_t x) { return static_cast<int32_t>(internal::bswap_32(static_cast<uint32_t>(x))); }
-inline int64_t bswap_64(int64_t x) { return static_cast<int64_t>(internal::bswap_64(static_cast<uint64_t>(x))); }
-
-// Re-export the unsigned overloads from internal_utils.h so callers with
-// uintXX_t arguments (e.g. from raw memory byte-swaps) get the canonical
-// helpers directly without implicit signed/unsigned conversions.
-using internal::bswap_16;
-using internal::bswap_32;
-using internal::bswap_64;
-
 }  // namespace torchfits

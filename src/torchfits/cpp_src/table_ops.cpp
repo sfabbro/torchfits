@@ -98,9 +98,10 @@ void rollback_inserted_rows(fitsfile* fptr, long start_row, long num_rows) {
 
 // Open ``filename`` read-write positioned on table HDU ``hdu_num`` (0-based),
 // or throw. Touches no Python object, so it runs without the GIL.
-fitsfile* open_table_hdu_for_write(const char* filename, int hdu_num) {
+fitsfile* open_table_hdu_for_write(const std::string& filename, int hdu_num) {
+    torchfits::check_fits_filename_security(filename);
     fitsfile* fptr = nullptr;
-    int status = torchfits::open_fits_for_write(&fptr, filename ? filename : "");
+    int status = torchfits::open_fits_for_write(&fptr, filename);
     if (status != 0) {
         char err_msg[FLEN_STATUS];
         fits_get_errstatus(status, err_msg);
@@ -109,7 +110,7 @@ fitsfile* open_table_hdu_for_write(const char* filename, int hdu_num) {
         );
     }
     fits_movabs_hdu(fptr, hdu_num + 1, nullptr, &status);
-    torchfits::refuse_cut_data_unit(fptr, filename ? filename : "");
+    torchfits::refuse_cut_data_unit(fptr, filename);
     if (status != 0) {
         close_file_ignore_status(fptr);
         throw std::runtime_error("Failed to move to table HDU");
@@ -121,7 +122,7 @@ fitsfile* open_table_hdu_for_write(const char* filename, int hdu_num) {
 // Column-name resolution policy for the mutation paths
 // ---------------------------------------------------------------------------
 //
-// append_rows, populate_rows (update_rows/insert_rows), rename_columns and
+// append_rows, update_rows, insert_rows, rename_columns and
 // drop_columns all resolve a caller-supplied name with resolve_column_number:
 // the exact name a reader gives the column first (so COL<n> reaches a column
 // with no or a repeated TTYPE), then fits_get_colnum(..., CASEINSEN, ...) --
@@ -474,7 +475,7 @@ struct PlannedColumn {
 std::vector<PlannedColumn> plan_rows(fitsfile* fptr, nb::dict tensor_dict, long start_row,
                                      long num_rows, const std::string& op,
                                      const std::vector<std::string>& stored_columns = {}) {
-    // Plan pass of populate_rows: resolve, convert and validate every column
+    // Plan pass of the row writers: resolve, convert and validate every column
     // of tensor_dict for rows [start_row, start_row+num_rows) of the open
     // table HDU, writing nothing. Needs the GIL (it reads the Python payload);
     // the plan it returns can then be committed without it. The plan holds
@@ -1040,7 +1041,6 @@ void commit_planned_rows(fitsfile* fptr, const std::vector<PlannedColumn>& plan,
 }  // namespace
 
 // forward decl: used by insert_rows below
-void populate_rows(fitsfile* fptr, nb::dict tensor_dict, long start_row, long num_rows);
 void delete_rows(const char* filename, int hdu_num, long start_row, long num_rows);
 
 // The row mutators below (append/insert/update) edit the file in place. When
@@ -1064,7 +1064,6 @@ bool append_rows(const char* filename, int hdu_num, nb::dict tensor_dict,
     // (open, row insert, column writes, close) runs without it. The plan
     // resolves and validates every column before a row is inserted, so a
     // rejected payload leaves the file untouched.
-    torchfits::check_fits_filename_security(filename ? filename : "");
     fitsfile* fptr = nullptr;
     long start_row = 0;
     {
@@ -1118,7 +1117,6 @@ bool insert_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long s
         return true;
     }
 
-    torchfits::check_fits_filename_security(filename ? filename : "");
     fitsfile* fptr = nullptr;
     {
         nb::gil_scoped_release release;
@@ -1184,26 +1182,8 @@ void delete_rows(const char* filename, int hdu_num, long start_row, long num_row
         return;
     }
 
-    fitsfile* fptr = nullptr;
+    fitsfile* fptr = open_table_hdu_for_write(filename, hdu_num);
     int status = 0;
-
-    constexpr int kFitsReadWrite = 1;
-    torchfits::check_fits_filename_security(filename ? filename : "");
-    status = torchfits::open_fits_for_write(&fptr, filename);
-    if (status != 0) {
-        char err_msg[FLEN_STATUS];
-        fits_get_errstatus(status, err_msg);
-        throw std::runtime_error(
-            std::string("Failed to open FITS file for writing: ") + err_msg
-        );
-    }
-
-    fits_movabs_hdu(fptr, hdu_num + 1, nullptr, &status);
-    torchfits::refuse_cut_data_unit(fptr, filename ? filename : "");
-    if (status != 0) {
-        close_file_ignore_status(fptr);
-        throw std::runtime_error("Failed to move to table HDU");
-    }
 
     long total_rows = 0;
     fits_get_num_rows(fptr, &total_rows, &status);
@@ -1228,15 +1208,6 @@ void delete_rows(const char* filename, int hdu_num, long start_row, long num_row
 }
 
 
-void populate_rows(fitsfile* fptr, nb::dict tensor_dict, long start_row, long num_rows) {
-    // Write every column of tensor_dict into rows [start_row, start_row+num_rows)
-    // of an already-open table HDU. The caller owns the handle and its
-    // open/close; errors propagate as exceptions (the caller closes).
-    std::vector<PlannedColumn> plan =
-        plan_rows(fptr, tensor_dict, start_row, num_rows, "update_rows");
-    commit_planned_rows(fptr, plan, "update");
-}
-
 bool update_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long start_row,
                  long num_rows, bool widen_in_place,
                  const std::vector<std::string>& stored_columns) {
@@ -1244,7 +1215,6 @@ bool update_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long s
         return true;
     }
 
-    torchfits::check_fits_filename_security(filename ? filename : "");
     fitsfile* fptr = nullptr;
     {
         nb::gil_scoped_release release;
@@ -1281,26 +1251,8 @@ bool update_rows(const char* filename, int hdu_num, nb::dict tensor_dict, long s
 void rename_columns(const char* filename, int hdu_num,
                     const std::vector<std::pair<std::string, std::string>>& mapping) {
     // Takes plain strings (converted by the binding), so it runs without the GIL.
-    fitsfile* fptr;
+    fitsfile* fptr = open_table_hdu_for_write(filename, hdu_num);
     int status = 0;
-
-    constexpr int kFitsReadWrite = 1;
-    torchfits::check_fits_filename_security(filename ? filename : "");
-    status = torchfits::open_fits_for_write(&fptr, filename);
-    if (status != 0) {
-        char err_msg[FLEN_STATUS];
-        fits_get_errstatus(status, err_msg);
-        throw std::runtime_error(
-            std::string("Failed to open FITS file for writing: ") + err_msg
-        );
-    }
-
-    fits_movabs_hdu(fptr, hdu_num + 1, nullptr, &status);
-    torchfits::refuse_cut_data_unit(fptr, filename ? filename : "");
-    if (status != 0) {
-        close_file_ignore_status(fptr);
-        throw std::runtime_error("Failed to move to table HDU");
-    }
 
     // Resolve and validate the whole mapping before writing any keyword.
     // CFITSIO caches column names, so a fits_get_colnum after a TTYPEn update
@@ -1384,26 +1336,8 @@ void rename_columns(const char* filename, int hdu_num,
 void drop_columns(const char* filename, int hdu_num, const std::vector<std::string>& columns) {
     // Takes plain strings (converted by the binding), so the column deletes --
     // CFITSIO rewrites every row -- run without the GIL.
-    fitsfile* fptr;
+    fitsfile* fptr = open_table_hdu_for_write(filename, hdu_num);
     int status = 0;
-
-    constexpr int kFitsReadWrite = 1;
-    torchfits::check_fits_filename_security(filename ? filename : "");
-    status = torchfits::open_fits_for_write(&fptr, filename);
-    if (status != 0) {
-        char err_msg[FLEN_STATUS];
-        fits_get_errstatus(status, err_msg);
-        throw std::runtime_error(
-            std::string("Failed to open FITS file for writing: ") + err_msg
-        );
-    }
-
-    fits_movabs_hdu(fptr, hdu_num + 1, nullptr, &status);
-    torchfits::refuse_cut_data_unit(fptr, filename ? filename : "");
-    if (status != 0) {
-        close_file_ignore_status(fptr);
-        throw std::runtime_error("Failed to move to table HDU");
-    }
 
     std::vector<int> colnums;
     colnums.reserve(static_cast<size_t>(columns.size()));
@@ -1443,18 +1377,10 @@ void drop_columns(const char* filename, int hdu_num, const std::vector<std::stri
 
 TableStreamWriter::TableStreamWriter(const std::string& filename, int hdu_num)
     : filename_(filename) {
-    torchfits::check_fits_filename_security(filename_);
-    int status = torchfits::open_fits_for_write(&fptr_, filename_);
-    if (status != 0 || fptr_ == nullptr) {
-        char err_msg[FLEN_STATUS];
-        fits_get_errstatus(status, err_msg);
-        fptr_ = nullptr;
-        throw std::runtime_error(
-            std::string("Failed to open FITS file for writing: ") + err_msg);
-    }
+    fptr_ = open_table_hdu_for_write(filename_, hdu_num);
+    int status = 0;
     int hdu_type = 0;
-    fits_movabs_hdu(fptr_, hdu_num + 1, &hdu_type, &status);
-    torchfits::refuse_cut_data_unit(fptr_, filename_);
+    fits_get_hdu_type(fptr_, &hdu_type, &status);
     if (status == 0 && hdu_type != BINARY_TBL && hdu_type != ASCII_TBL) {
         close_file_ignore_status(fptr_);
         fptr_ = nullptr;
@@ -1482,30 +1408,18 @@ TableStreamWriter::~TableStreamWriter() {
     fptr_ = nullptr;
 }
 
-namespace {
-
-// Marks the writer busy for one call. Calls arrive with the GIL held, so the
-// check-and-set is atomic; the IO then runs without the GIL and a second
-// thread reaching the same writer meanwhile is refused instead of interleaving
-// CFITSIO calls on one handle.
-struct StreamWriterCall {
-    bool& busy;
-    explicit StreamWriterCall(bool& flag, fitsfile* fptr) : busy(flag) {
-        if (fptr == nullptr) {
-            throw std::runtime_error("TableStreamWriter is closed");
-        }
-        if (busy) {
-            throw std::runtime_error("TableStreamWriter is in use by another thread");
-        }
-        busy = true;
+TableStreamWriter::Call::Call(TableStreamWriter& writer) : busy_(writer.busy_) {
+    if (writer.closed()) {
+        throw std::runtime_error("TableStreamWriter is closed");
     }
-    ~StreamWriterCall() { busy = false; }
-};
-
-}  // namespace
+    if (busy_) {
+        throw std::runtime_error("TableStreamWriter is in use by another thread");
+    }
+    busy_ = true;
+}
 
 void TableStreamWriter::write_rows(nb::dict tensor_dict) {
-    StreamWriterCall call(busy_, fptr_);
+    const Call call(*this);
     const long nrows = infer_num_rows_from_payload(tensor_dict);
     if (nrows <= 0) {
         return;
@@ -1561,9 +1475,6 @@ void TableStreamWriter::write_rows(nb::dict tensor_dict) {
 void TableStreamWriter::write_raw_rows(const uint8_t* data, long nrows) {
     // Called with the GIL released: ``data`` is nrows * row_bytes() stored
     // bytes in FITS (big-endian, padded) row layout.
-    if (fptr_ == nullptr) {
-        throw std::runtime_error("TableStreamWriter is closed");
-    }
     if (nrows <= 0) {
         return;
     }

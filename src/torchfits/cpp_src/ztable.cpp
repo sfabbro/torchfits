@@ -371,7 +371,7 @@ void pwrite_all(int fd, const uint8_t* p, size_t n, int64_t pos) {
         const ssize_t w = ::pwrite(fd, p, n, static_cast<off_t>(pos));
         if (w < 0) {
             if (errno == EINTR) continue;
-            throw std::runtime_error(std::string("cannot write the decoded table: ") + std::strerror(errno));
+            throw std::runtime_error(std::string("cannot write the table: ") + std::strerror(errno));
         }
         p += w;
         n -= static_cast<size_t>(w);
@@ -817,18 +817,6 @@ EncodeResult encode_impl(const std::string& src_path, int hdu, const std::string
         int fd;
         ~FdGuard() { ::close(fd); }
     } fd_guard{fd};
-    auto pwrite_all = [&](const uint8_t* p, size_t n, int64_t pos) {
-        while (n > 0) {
-            const ssize_t w = ::pwrite(fd, p, n, static_cast<off_t>(pos));
-            if (w < 0) {
-                if (errno == EINTR) continue;
-                throw std::runtime_error(std::string("cannot write the compressed table: ") + std::strerror(errno));
-            }
-            p += w;
-            n -= static_cast<size_t>(w);
-            pos += w;
-        }
-    };
     const int64_t heap_base = out_data_offset + ndesc;
     int64_t cursor = 0;
 
@@ -964,11 +952,11 @@ EncodeResult encode_impl(const std::string& src_path, int hdu, const std::string
                 Piece& p = pieces[static_cast<size_t>((t - t0) * ncols + c)];
                 for (size_t r = 0; r < p.arrays.size(); ++r) {
                     if (p.arrays[r].empty()) continue;
-                    pwrite_all(p.arrays[r].data(), p.arrays[r].size(), heap_base + p.arr_off[r]);
+                    pwrite_all(fd, p.arrays[r].data(), p.arrays[r].size(), heap_base + p.arr_off[r]);
                 }
                 if (cols[c].repeat == 0) continue;
                 const int64_t len = static_cast<int64_t>(p.blob.size());
-                pwrite_all(p.blob.data(), p.blob.size(), heap_base + cursor);
+                pwrite_all(fd, p.blob.data(), p.blob.size(), heap_base + cursor);
                 uint8_t* dd = desc.data() + (t * ncols + c) * 16;
                 store_be64(dd, static_cast<uint64_t>(len));
                 store_be64(dd + 8, static_cast<uint64_t>(cursor));
@@ -978,7 +966,7 @@ EncodeResult encode_impl(const std::string& src_path, int hdu, const std::string
             }
         }
     }
-    pwrite_all(desc.data(), desc.size(), out_data_offset);
+    pwrite_all(fd, desc.data(), desc.size(), out_data_offset);
 
     EncodeResult result;
     result.ntiles = ntiles;

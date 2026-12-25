@@ -35,22 +35,6 @@ inline bool env_flag_default_true(const char* name) {
     return !(s == "0" || s == "false" || s == "off" || s == "no");
 }
 
-/// Returns true only if the environment variable is explicitly truthy; unset,
-/// empty, and every other value are false. Lowercases before comparing, so
-/// "1", "true", "yes" and "on" all enable it in any casing. Use this for
-/// opt-in flags -- the pair of this and env_flag_default_true is the whole
-/// vocabulary, so a flag does not end up with its own idea of what "off" means.
-inline bool env_flag_default_false(const char* name) {
-    const char* v = std::getenv(name);
-    if (!v) {
-        return false;
-    }
-    std::string s(v);
-    std::transform(s.begin(), s.end(), s.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return s == "1" || s == "true" || s == "yes" || s == "on";
-}
-
 /// Returns the non-negative integer value of an environment variable,
 /// or `default_value` when unset / unparseable / negative.
 inline int64_t env_nonnegative_int(const char* name, int64_t default_value) {
@@ -156,54 +140,6 @@ TORCHFITS_COPY_LOOP inline void bswap16_copy(const void* src, void* dst, size_t 
     }
 }
 
-TORCHFITS_COPY_LOOP inline void bswap16_copy_u16_offset(const void* src, void* dst, size_t n,
-                                    uint16_t offset) {
-    const auto* src_bytes = static_cast<const uint8_t*>(src);
-    auto* dst_bytes = static_cast<uint8_t*>(dst);
-    size_t i = 0;
-#if defined(__ARM_NEON) || defined(__ARM_NEON__)
-    const uint16x8_t off = vdupq_n_u16(offset);
-    for (; i + 8 <= n; i += 8) {
-        uint8x16_t v = vld1q_u8(src_bytes + i * sizeof(uint16_t));
-        uint8x16_t b = vrev16q_u8(v);
-        vst1q_u8(dst_bytes + i * sizeof(uint16_t),
-                 vreinterpretq_u8_u16(vaddq_u16(vreinterpretq_u16_u8(b), off)));
-    }
-#elif defined(__AVX2__)
-    const __m256i shuffle = _mm256_set_epi8(
-        30, 31, 28, 29, 26, 27, 24, 25, 22, 23, 20, 21, 18, 19, 16, 17,
-        14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1);
-    const __m256i off = _mm256_set1_epi16(static_cast<int16_t>(offset));
-    for (; i + 16 <= n; i += 16) {
-        __m256i v = _mm256_loadu_si256(
-            reinterpret_cast<const __m256i*>(src_bytes + i * sizeof(uint16_t)));
-        v = _mm256_shuffle_epi8(v, shuffle);
-        v = _mm256_add_epi16(v, off);
-        _mm256_storeu_si256(
-            reinterpret_cast<__m256i*>(dst_bytes + i * sizeof(uint16_t)), v);
-    }
-#elif defined(__SSSE3__)
-    const __m128i shuffle = _mm_set_epi8(
-        14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1);
-    const __m128i off = _mm_set1_epi16(static_cast<int16_t>(offset));
-    for (; i + 8 <= n; i += 8) {
-        __m128i v = _mm_loadu_si128(
-            reinterpret_cast<const __m128i*>(src_bytes + i * sizeof(uint16_t)));
-        v = _mm_shuffle_epi8(v, shuffle);
-        v = _mm_add_epi16(v, off);
-        _mm_storeu_si128(
-            reinterpret_cast<__m128i*>(dst_bytes + i * sizeof(uint16_t)), v);
-    }
-#endif
-    for (; i < n; ++i) {
-        const size_t byte_offset = i * sizeof(uint16_t);
-        const uint16_t value =
-            bswap_16(load_unaligned<uint16_t>(src_bytes + byte_offset));
-        store_unaligned<uint16_t>(
-            dst_bytes + byte_offset, static_cast<uint16_t>(value + offset));
-    }
-}
-
 TORCHFITS_COPY_LOOP inline void bswap32_copy(const void* src, void* dst, size_t n) {
     const auto* src_bytes = static_cast<const uint8_t*>(src);
     auto* dst_bytes = static_cast<uint8_t*>(dst);
@@ -241,53 +177,6 @@ TORCHFITS_COPY_LOOP inline void bswap32_copy(const void* src, void* dst, size_t 
         store_unaligned<uint32_t>(
             dst_bytes + byte_offset,
             bswap_32(load_unaligned<uint32_t>(src_bytes + byte_offset)));
-    }
-}
-
-TORCHFITS_COPY_LOOP inline void bswap32_copy_u32_offset(const void* src, void* dst, size_t n,
-                                    uint32_t offset) {
-    const auto* src_bytes = static_cast<const uint8_t*>(src);
-    auto* dst_bytes = static_cast<uint8_t*>(dst);
-    size_t i = 0;
-#if defined(__ARM_NEON) || defined(__ARM_NEON__)
-    const uint32x4_t off = vdupq_n_u32(offset);
-    for (; i + 4 <= n; i += 4) {
-        uint8x16_t v = vld1q_u8(src_bytes + i * sizeof(uint32_t));
-        uint8x16_t b = vrev32q_u8(v);
-        vst1q_u8(dst_bytes + i * sizeof(uint32_t),
-                 vreinterpretq_u8_u32(vaddq_u32(vreinterpretq_u32_u8(b), off)));
-    }
-#elif defined(__AVX2__)
-    const __m256i shuffle = _mm256_set_epi8(
-        28, 29, 30, 31, 24, 25, 26, 27, 20, 21, 22, 23, 16, 17, 18, 19,
-        12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3);
-    const __m256i off = _mm256_set1_epi32(static_cast<int32_t>(offset));
-    for (; i + 8 <= n; i += 8) {
-        __m256i v = _mm256_loadu_si256(
-            reinterpret_cast<const __m256i*>(src_bytes + i * sizeof(uint32_t)));
-        v = _mm256_shuffle_epi8(v, shuffle);
-        v = _mm256_add_epi32(v, off);
-        _mm256_storeu_si256(
-            reinterpret_cast<__m256i*>(dst_bytes + i * sizeof(uint32_t)), v);
-    }
-#elif defined(__SSSE3__)
-    const __m128i shuffle = _mm_set_epi8(
-        12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3);
-    const __m128i off = _mm_set1_epi32(static_cast<int32_t>(offset));
-    for (; i + 4 <= n; i += 4) {
-        __m128i v = _mm_loadu_si128(
-            reinterpret_cast<const __m128i*>(src_bytes + i * sizeof(uint32_t)));
-        v = _mm_shuffle_epi8(v, shuffle);
-        v = _mm_add_epi32(v, off);
-        _mm_storeu_si128(
-            reinterpret_cast<__m128i*>(dst_bytes + i * sizeof(uint32_t)), v);
-    }
-#endif
-    for (; i < n; ++i) {
-        const size_t byte_offset = i * sizeof(uint32_t);
-        const uint32_t value =
-            bswap_32(load_unaligned<uint32_t>(src_bytes + byte_offset));
-        store_unaligned<uint32_t>(dst_bytes + byte_offset, value + offset);
     }
 }
 

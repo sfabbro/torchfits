@@ -50,7 +50,22 @@ public:
     TableStreamWriter(const TableStreamWriter&) = delete;
     TableStreamWriter& operator=(const TableStreamWriter&) = delete;
 
+    // Marks the writer busy for one call, which comes with the GIL, so the
+    // check-and-set is atomic. The IO then runs without the GIL, and a second
+    // thread that reaches the same writer meanwhile is refused.
+    class Call {
+    public:
+        explicit Call(TableStreamWriter& writer);
+        ~Call() { busy_ = false; }
+        Call(const Call&) = delete;
+        Call& operator=(const Call&) = delete;
+
+    private:
+        bool& busy_;
+    };
+
     void write_rows(nb::dict tensor_dict);
+    // Both need a Call of their own around them.
     void write_raw_rows(const uint8_t* data, long nrows);
     void close();
 
@@ -58,8 +73,6 @@ public:
     long row_bytes() const { return row_bytes_; }
     bool closed() const { return fptr_ == nullptr; }
     const std::string& filename() const { return filename_; }
-    bool busy() const { return busy_; }
-    void set_busy(bool value) { busy_ = value; }
 
 private:
     std::string filename_;

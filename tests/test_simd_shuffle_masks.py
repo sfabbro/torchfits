@@ -56,14 +56,9 @@ _HEADER = (
 # helper -> element width in bytes
 _HELPERS = {
     "bswap16_copy": 2,
-    "bswap16_copy_u16_offset": 2,
     "bswap32_copy": 4,
-    "bswap32_copy_u32_offset": 4,
     "bswap64_copy": 8,
 }
-# the BZERO variants must add after shuffling; without the add every unsigned
-# FITS value would come back wrong by 32768 / 2^31
-_OFFSET_VARIANTS = ("bswap16_copy_u16_offset", "bswap32_copy_u32_offset")
 _X86 = ("ssse3", "avx2")
 
 _SET_EPI8 = re.compile(r"_mm(256)?_set_epi8\(([^)]*)\)", re.S)
@@ -177,25 +172,11 @@ def test_x86_vector_loop_covers_whole_elements(name: str, width: int, isa: str) 
     )
 
 
-@pytest.mark.parametrize("name", _OFFSET_VARIANTS)
-@pytest.mark.parametrize("isa", _X86)
-def test_bzero_variants_add_after_the_shuffle(name: str, isa: str) -> None:
-    """The unsigned FITS convention is an add, and it must survive the shuffle."""
-    block = _isa_blocks(_function_body(name))[isa]
-    bits = "16" if "16" in name else "32"
-    assert re.search(rf"_mm(256)?_add_epi{bits}", block), (
-        f"{name}/{isa}: no _mm*_add_epi{bits} after the shuffle "
-        f"-- the BZERO offset would be dropped"
-    )
-
-
 @pytest.mark.parametrize(
     "name",
     [
         "bswap16_copy",
-        "bswap16_copy_u16_offset",
         "bswap32_copy",
-        "bswap32_copy_u32_offset",
         "bswap64_copy",
     ],
 )
