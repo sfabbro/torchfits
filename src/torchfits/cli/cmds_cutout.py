@@ -92,6 +92,8 @@ def _plane_shape(header: object) -> tuple[int, int] | None:
         if len(shape) < 2 or shape[-1] <= 0 or shape[-2] <= 0:
             return None
         return shape[-2], shape[-1]
+    if "TFIELDS" in header:  # type: ignore[operator]
+        return None  # a table
     try:
         if int(header.get("NAXIS", 0)) < 2:  # type: ignore[attr-defined]
             return None
@@ -148,6 +150,13 @@ def _shift_crpix(header: Any, x1: int, y1: int) -> None:
         except (TypeError, ValueError):
             continue
         header[key] = value - (x1 if match.group(1) == "1" else y1)
+
+
+def _first_image(path: str) -> int:
+    from torchfits._io_engine._hdu_lookup import call_with_lookup
+    from torchfits._io_engine.hdu_api import autodetect_hdu
+
+    return call_with_lookup(path, None, autodetect_hdu, path)
 
 
 def _read_box(path: str, hdu: int, box: tuple[int, int, int, int]) -> tuple[Any, Any]:
@@ -220,7 +229,6 @@ def _cutout_one(
             "(e.g. image.fits[10:100,20:200]) or --box x1,y1,x2,y2"
         )
     from torchfits._io_engine._hdu_rewrite import without_storage_cards
-    from torchfits._io_engine.hdu_api import autodetect_hdu
     from torchfits._io_engine.paths import is_remote_read_url
     from torchfits._native_arrays import is_floating, numpy_export
 
@@ -240,7 +248,7 @@ def _cutout_one(
                 if hdu is None:
                     # A compressed file begins with an HDU without data.
                     is_remote = is_remote_read_url(input_path)
-                    hdu = 0 if is_remote else autodetect_hdu(input_path)
+                    hdu = 0 if is_remote else _first_image(input_path)
                 header, pixels = _read_box(input_path, hdu, (x1, y1, x2, y2))
                 # Keep the stamp on the sky, as CFITSIO does for a section.
                 _shift_crpix(header, x1, y1)
