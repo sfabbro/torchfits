@@ -25,7 +25,7 @@ EXIT_VERIFY_FAIL = 4
 EXIT_INTERNAL = 5
 EXIT_INTERRUPT = 130
 
-_REMOTE_PREFIXES = ("http://", "https://", "ftp://", "vos://", "vos:", "vault:")
+_REMOTE_PREFIXES = ("http://", "https://", "vos://", "vos:", "vault:")
 _EMIT_FORMATS = ("text", "json", "jsonl")
 _SPLIT_MODES = ("file", "hdu")
 _JOBS_HELP = (
@@ -104,7 +104,7 @@ def _clarify_io_message(message: str) -> str:
 
 
 def is_remote_path(path: str) -> bool:
-    """True when *path* names a remote resource (http/https/ftp/vos/vault).
+    """True when *path* names a remote resource (http/https/vos/vault).
 
     Deliberately broader than ``data.remote.is_http_url``, which is strictly
     http(s). The two look like duplicates -- identical bodies -- but carry

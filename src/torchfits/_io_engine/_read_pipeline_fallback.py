@@ -12,7 +12,7 @@ from typing import Any
 
 import torch
 
-from .._errors import HDUNotFoundError
+from .._errors import HDUNotFoundError, path_text
 from ..hdu import Header
 from .device import move_table_columns, to_device, validate_device
 from ._read_pipeline import (
@@ -271,7 +271,9 @@ def read_fallback(
         raise
     except Exception as exc:
         # Translation boundary: the documented RuntimeError for a failed read.
-        raise RuntimeError(f"Failed to read FITS file '{path}': {exc}") from exc
+        raise RuntimeError(
+            f"Failed to read FITS file '{path_text(path)}': {exc}"
+        ) from exc
 
 
 def read_fallback_image(

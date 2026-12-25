@@ -363,24 +363,29 @@ def test_an_append_that_creates_its_file_still_refuses_a_bang(tmp_path, monkeypa
     assert os.listdir(tmp_path) == []
 
 
-def test_url_and_stdin_names_are_read_after_the_open_prefix_only(tmp_path, monkeypatch):
+def test_an_object_store_url_may_follow_the_open_prefix():
     # is_object_store_url took " s3://b/k.fits" for a local name, unlike
-    # has_url_scheme. is_local_fits_path stripped any whitespace, so "-\t"
-    # (a file: CFITSIO reads stdin for "-" followed by nothing, a space,
-    # '[' or '(') could not have its header edited, and "-[1]" was local.
-    from torchfits._io_engine._hdu_lookup import is_local_fits_path
+    # has_url_scheme.
     from torchfits._sources.objstore import is_object_store_url
 
     assert is_object_store_url(" s3://bucket/k.fits")
     assert not is_object_store_url("\ts3://bucket/k.fits")
-    for name in ("-", " -", "- ", "-[1]", " stdin "):
-        assert not is_local_fits_path(name), name
-    for name in ("-\t", "\t-", "-55d33m.fits"):
-        assert is_local_fits_path(name), name
+
+
+@pytest.mark.parametrize(
+    "name", ["-", "-\t", "stdin", "stdin.fits", "stdout", "mem:x.fits", "-55d33m.fits"]
+)
+def test_names_of_cfitsio_drivers_are_files(tmp_path, monkeypatch, name):
+    # CFITSIO reads "-[1]" and "stdin.fits[1]" from standard input (a call that
+    # never returned at a terminal) and "mem:x.fits[1]" from its memory driver.
     monkeypatch.chdir(tmp_path)
-    _plant(tmp_path, "-\t", 2)
-    torchfits.update_header("-\t", {"KEY2": 2})
-    assert torchfits.read_header("-\t")["KEY2"] == 2
+    torchfits.write(name, torch.arange(12.0).reshape(3, 4))
+    torchfits.insert_hdu(name, torch.arange(6.0).reshape(2, 3), 1)
+    assert os.listdir(tmp_path) == [name]
+    assert torchfits.read(name).shape == (3, 4)
+    assert torchfits.read_tensor(name + "[1][1:2,2:2]").tolist() == [[3.0, 4.0]]
+    torchfits.update_header(name, {"KEY2": 2})
+    assert torchfits.read_header(name)["KEY2"] == 2
 
 
 def test_a_remote_url_after_the_open_prefix_is_read_as_that_url(tmp_path, monkeypatch):

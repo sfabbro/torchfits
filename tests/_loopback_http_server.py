@@ -1,18 +1,14 @@
-"""Loopback HTTP fixture server, run as a separate process.
+"""Loopback HTTP fixture server without Range support, run as a separate process.
 
-CFITSIO's network drivers hold the GIL while they connect and read, so an
-in-process server thread would deadlock against them. Tests start this module
-with ``sys.executable`` via :func:`start` and get back the port; every request
-line is appended to a log file the test can inspect.
+Tests start this module with ``sys.executable`` via :func:`start` and get back
+the port; every request line is appended to a log file the test can inspect.
 
 Routes:
 
-* ``/data.fits`` / ``/secret.fits`` -- a 3x4 int16 primary image (0..11)
+* ``/data.fits`` -- a 3x4 int16 primary image (0..11)
 * ``/data.fits.gz`` -- the same image, gzip-compressed
 * ``/redirect-same`` -- 302 to ``http://localhost:<port>/data.fits``
-* ``/redirect-other`` -- 302 to ``http://127.0.0.1:<port>/secret.fits``
 * ``/error-page.fits`` -- 200 with an HTML body (a CDN-style soft error)
-* ``/no-reply.fits`` -- the connection is closed without any response
 * anything else -- 404
 """
 
@@ -58,18 +54,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             log.write(f"{self.command} {self.path} Host={self.headers.get('Host')}\n")
         port = self.server.server_address[1]
         path = self.path.split("?", 1)[0]
-        if path in ("/data.fits", "/secret.fits"):
+        if path == "/data.fits":
             self._send(200, fits_image_bytes())
         elif path == "/data.fits.gz":
             self._send(200, gzip.compress(fits_image_bytes()))
         elif path == "/redirect-same":
             self._send(302, b"", Location=f"http://localhost:{port}/data.fits")
-        elif path == "/redirect-other":
-            self._send(302, b"", Location=f"http://127.0.0.1:{port}/secret.fits")
         elif path == "/error-page.fits":
             self._send(200, b"<html><body>quota exceeded</body></html>")
-        elif path == "/no-reply.fits":
-            self.close_connection = True
         else:
             self._send(404, b"not found")
 

@@ -41,7 +41,7 @@ def read_batch(
 
     from .paths import guard_fits_path
 
-    # Fail closed before the C++ batch open so private URLs never hit CFITSIO.
+    # A path that is refused fails before any file is read.
     for path in file_paths:
         guard_fits_path(path)
 
@@ -49,7 +49,7 @@ def read_batch(
 
     try:
         # URLs are read one by one below, each partially (headers and the
-        # HDU's bytes only) instead of downloaded whole by CFITSIO.
+        # HDU's bytes only) instead of downloaded whole.
         if (
             isinstance(hdu, int)
             and hdu >= 0
@@ -110,9 +110,8 @@ def get_batch_info(file_paths: list[str]) -> dict[str, Any]:
     not open or validate FITS structure. CFITSIO extended-syntax spellings are
     counted by their base file -- ``read``/``read_batch`` both succeed on
     ``frame.fits[1]``, so the file ``paths.local_read_path`` names (the base
-    file, not the filter) is the one checked. Network URLs are never
-    counted as existing (CFITSIO opens them separately). Private/loopback
-    network URLs are rejected before the exists scan.
+    file, not the filter) is the one checked. URLs are never counted as
+    existing. Private/loopback URLs are rejected before the exists scan.
     """
     from .paths import guard_fits_path, local_read_path
 

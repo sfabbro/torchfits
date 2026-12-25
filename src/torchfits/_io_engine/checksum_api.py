@@ -92,10 +92,11 @@ def verify_checksums(path: str, hdu: Union[int, str] = 0) -> Dict[str, Any]:
     correct DATASUM without a CHECKSUM keyword (or vice versa) is ``"ok"``.
     ``present`` is False when CFITSIO reports no checksum keywords at all.
     """
-    from .paths import coerce_fits_path, guard_fits_path
+    from .paths import coerce_fits_path, fetch_whole, guard_fits_path
 
     path = coerce_fits_path(path)
     guard_fits_path(path)
+    path = fetch_whole(path)
     index = _validate_hdu(hdu, str(path))
     datastatus, hdustatus = call_with_lookup(
         path, index, _cpp().verify_hdu_checksums, str(path), index

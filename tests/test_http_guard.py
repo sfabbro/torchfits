@@ -17,6 +17,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+import torch
 
 import torchfits
 import torchfits.cli.cmds_copy as cmds_copy
@@ -166,8 +167,8 @@ def test_copy_remote_uses_guarded_helper_not_urlretrieve(monkeypatch, tmp_path):
 
     monkeypatch.setattr(http_util, "http_open", fake_open)
     out = tmp_path / "out.fits"
-    cmds_copy._copy_remote("ftp://example.invalid/x.fits", str(out))
-    assert opened == ["ftp://example.invalid/x.fits"]
+    cmds_copy._copy_remote("http://example.invalid/x.fits", str(out))
+    assert opened == ["http://example.invalid/x.fits"]
     assert out.read_bytes() == b"fits-bytes"
 
 
@@ -184,9 +185,9 @@ def test_no_bare_urlretrieve_call_sites_in_src():
 @pytest.mark.parametrize(
     "host", ["0177.0.0.1", "127.1", "2130706433", "0x7f.0.0.1", "08.1.1.1", "1.2.3"]
 )
-def test_non_canonical_numeric_hosts_are_refused_before_cfitsio(monkeypatch, host):
-    """getaddrinfo may read ``0177.0.0.1`` as public 177.0.0.1 while CFITSIO's
-    ``inet_addr`` (and libcurl) read it as 127.0.0.1: only canonical dotted
+def test_non_canonical_numeric_hosts_are_refused(monkeypatch, host):
+    """getaddrinfo may read ``0177.0.0.1`` as public 177.0.0.1 while
+    ``inet_addr`` and a proxy read it as 127.0.0.1: only canonical dotted
     decimal is accepted for numeric hosts."""
 
     def no_dns(*args, **kwargs):
@@ -194,7 +195,7 @@ def test_non_canonical_numeric_hosts_are_refused_before_cfitsio(monkeypatch, hos
 
     monkeypatch.setattr(socket, "getaddrinfo", no_dns)
     with pytest.raises(http_util.HttpBlockedError, match="non-canonical numeric"):
-        http_util.guard_cfitsio_remote_path(f"http://{host}:8080/x.fits")
+        http_util.guard_http_url(f"http://{host}:8080/x.fits")
     with pytest.raises(http_util.HttpBlockedError, match="non-canonical numeric"):
         torchfits.read(f"http://{host}:8080/x.fits")
     assert http_util.is_internal_url(f"http://{host}/x.fits")
@@ -203,7 +204,7 @@ def test_non_canonical_numeric_hosts_are_refused_before_cfitsio(monkeypatch, hos
 @pytest.mark.parametrize("ip", ["100.64.0.1", "100.127.255.254", "192.0.0.8"])
 def test_non_global_addresses_are_blocked(ip):
     with pytest.raises(http_util.HttpBlockedError, match="internal or private"):
-        http_util.guard_cfitsio_remote_path(f"http://{ip}/x.fits")
+        http_util.guard_http_url(f"http://{ip}/x.fits")
 
 
 def test_canonical_public_ipv4_still_allowed():
@@ -218,7 +219,7 @@ def test_dns_failure_says_could_not_resolve(monkeypatch):
     with pytest.raises(
         http_util.HttpBlockedError, match="could not resolve host"
     ) as ei:
-        http_util.guard_cfitsio_remote_path("http://nosuch.example.invalid/x.fits")
+        http_util.guard_http_url("http://nosuch.example.invalid/x.fits")
     assert "private" not in str(ei.value)
 
 
@@ -229,22 +230,56 @@ def test_dns_failure_says_could_not_resolve(monkeypatch):
         "httpfile",
         "httpcompress",
         "httpsmem",
+        "ftp",
         "ftps",
         "ftpmem",
         "root",
         "gsiftp",
+        "shmem",
+        "mem",
+        "stdin",
+        "compress",
+        "rawfile",
     ],
 )
-def test_cfitsio_driver_variants_are_guarded(monkeypatch, scheme):
-    """``httpmem://127.0.0.1/...`` used to skip the guard and reach loopback."""
+def test_schemes_of_cfitsio_drivers_are_refused(monkeypatch, scheme):
+    """Only torchfits' own sources open a URL: a name that picks one of
+    CFITSIO's drivers is an unknown scheme, in any function."""
     dialed = []
     _mock_dns_and_dial(monkeypatch, {}, dialed)
-    url = f"{scheme}://127.0.0.1:8080/x.fits"
-    with pytest.raises(http_util.HttpBlockedError, match="internal or private"):
-        http_util.guard_cfitsio_remote_path(url)
-    with pytest.raises(http_util.HttpBlockedError, match="internal or private"):
-        torchfits.read(url)
+    url = f"{scheme}://{GLOBAL_A}/x.fits"
+    for call in (
+        torchfits.read,
+        torchfits.read_header,
+        torchfits.open,
+        torchfits.table.read,
+        lambda u: torchfits.read_subset(u, 0, 0, 0, 1, 1),
+        lambda u: torchfits.write(u, torch.ones(2)),
+        lambda u: torchfits.table.append_rows(u, {"A": [1]}),
+    ):
+        with pytest.raises(ValueError, match=f"unsupported URL scheme '{scheme}'"):
+            call(url)
     assert dialed == []
+
+
+def test_a_redirect_to_ftp_is_refused(monkeypatch, redirect_server):
+    # urllib would follow it with its own FTP client, which looks the host up
+    # again instead of dialing the address the guard checked.
+    _RedirectHandler.target = "ftp://ftp.example.invalid/evil.fits"
+    dialed = []
+    _mock_dns_and_dial(
+        monkeypatch,
+        {
+            "fixture.example.invalid": [GLOBAL_A],
+            "ftp.example.invalid": [GLOBAL_B],
+        },
+        dialed,
+        relay={GLOBAL_A: redirect_server},
+    )
+    port = redirect_server.rsplit(":", 1)[1]
+    with pytest.raises(http_util.HttpBlockedError):
+        http_util.http_open(f"http://fixture.example.invalid:{port}/start.fits")
+    assert dialed == [GLOBAL_A]
 
 
 class _ProxyHandler(http.server.BaseHTTPRequestHandler):

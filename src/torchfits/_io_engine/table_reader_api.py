@@ -24,7 +24,7 @@ class TableReaderHandle:
 
     def __init__(self, path: str, hdu: int | str = 1):
         import torchfits._C as cpp
-        from .paths import coerce_fits_path, guard_fits_path
+        from .paths import coerce_fits_path, fetch_whole, guard_fits_path
 
         path = coerce_fits_path(path)
         if not isinstance(path, str):
@@ -32,6 +32,7 @@ class TableReaderHandle:
         guard_fits_path(path)
         if not isinstance(hdu, (int, str)):
             raise ValueError("hdu must be an integer or string")
+        path = fetch_whole(path)
         if isinstance(hdu, str):
             hdu = resolve_hdu_name(path, hdu)
         if hdu < 0:

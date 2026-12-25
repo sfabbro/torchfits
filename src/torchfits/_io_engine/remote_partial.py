@@ -21,9 +21,8 @@ What is fetched:
 
 Anything the planner does not understand (gzip-compressed files, servers
 without Range support, filesystems without sparse files) makes the hook
-return ``None`` and the caller takes its full-download path, unchanged
-(CFITSIO's driver for http(s), the remote cache for object stores and
-VOSpace: see :func:`whole_file`).
+return ``None`` and the caller reads a copy of the whole file from the remote
+cache (:func:`whole_file`).
 ``TORCHFITS_HTTP_PARTIAL=0`` forces that path for every read.
 """
 
@@ -101,25 +100,26 @@ def is_partial_url(path: Any) -> bool:
     store (``s3://``, ``gs://``, ``az://``, ...)."""
     if not is_range_url(path):
         return False
-    # CFITSIO extended syntax (``url[1][1:10,1:10]``) is CFITSIO's to parse.
+    # An extension or a section (``url[1][1:10,1:10]``) is native code's to
+    # parse, which needs the whole file.
     return not path.rstrip().endswith("]")
 
 
 def whole_file(url: str) -> str:
-    """Where a read of *url* goes when partial reads cannot serve it.
+    """The local copy of *url*, for a read that partial reads cannot serve.
 
-    ``http(s)://`` URLs stay URLs (CFITSIO's network drivers download them);
-    every other remote URL -- object stores, VOSpace -- is fetched whole
-    into the remote cache (retries, tiers, integrity checks) and read from
-    there.
+    The file is fetched whole into the remote cache (retries, tiers,
+    integrity checks). An extension or a section (``url[1][1:10,1:10]``)
+    selects from the copy.
     """
-    if url[:8].lower().startswith(("http://", "https://")):
-        return url
-    from torchfits.data.remote import is_remote_url, resolve_local_path
+    from torchfits.data.remote import resolve_local_path
 
-    if is_remote_url(url):
-        return resolve_local_path(url)
-    return url
+    from .paths import FetchedCopy, cfitsio_base_path
+
+    base = cfitsio_base_path(url)
+    copy = FetchedCopy(resolve_local_path(base) + url[len(base) :])
+    copy.url = redact_uri(url)
+    return copy
 
 
 # ---------------------------------------------------------------------------
@@ -942,16 +942,14 @@ def localize_metadata(path: Any, hdu: Any = None) -> tuple[Any, Any]:
 
     An ``http(s)://`` URL becomes its sparse local copy with every header
     cached (no data bytes), and an EXTNAME becomes its index; errors for an
-    HDU the file does not have name the URL. Anything else -- local paths,
-    partial reads disabled or impossible -- comes back unchanged.
+    HDU the file does not have name the URL. When partial reads are off or
+    impossible, it is the local copy of the whole file.
     """
-    if not (partial_enabled() and is_partial_url(path)):
-        return whole_file(path), hdu
     from .paths import guard_fits_path
 
-    # Same contract as read(): https needs a libcurl build here, because a
-    # file partial reads cannot serve falls back to CFITSIO's driver.
     guard_fits_path(path)
+    if not (partial_enabled() and is_partial_url(path)):
+        return whole_file(path), hdu
     primary = isinstance(hdu, int) and not isinstance(hdu, bool) and hdu == 0
     local = localize_headers(path, head_bytes=HEADER_PROBE_BYTES if primary else 0)
     if local is None:
@@ -981,7 +979,8 @@ def localize_read(
 
     Fetches the headers plus, per requested HDU, its whole data unit -- or,
     for a table, the requested row window and columns -- and returns the
-    sparse local copy. Unchanged when partial reads are off or impossible.
+    sparse local copy, or the whole file when partial reads are off or
+    impossible.
     """
     if not (partial_enabled() and is_partial_url(path)):
         return whole_file(path), hdu

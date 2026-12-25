@@ -65,11 +65,7 @@ def open_source(uri: str) -> Source:
 
     # Anything else is a path: a misspelled or unsupported scheme would
     # otherwise be looked up as a relative directory named "foo:".
-    reject_unknown_url_scheme(
-        uri,
-        frozenset({"file"}),
-        "http, https, s3, gs, az, abfs, abfss, vos, file",
-    )
+    reject_unknown_url_scheme(uri, frozenset({"file"}))
     return FileSource(uri)
 
 

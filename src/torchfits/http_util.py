@@ -6,16 +6,6 @@ Python-side fetches validate and pin: the guard resolves the host once and the
 connection dials those exact addresses (original Host/SNI preserved), so a DNS
 answer cannot change between validation and dial (DNS rebinding). Redirects are
 re-validated and re-pinned per hop.
-
-Residual: ``guard_cfitsio_remote_path`` gives guard-time validation only for
-CFITSIO-driver URLs (``http``/``https``/``ftp``) — CFITSIO resolves internally
-and its connections re-resolve after the check (residual TOCTOU). Public
-http(s)/ftp still go to CFITSIO; private/loopback stays blocked at the guard.
-The vendored CFITSIO http driver refuses redirects that leave the original
-host (``extern/patches/cfitsio-4.7.0-http-redirect-host.patch``) and only
-treats an ``@`` inside the authority as a credentials separator
-(``cfitsio-4.7.0-http-userinfo-authority.patch``); libcurl
-(https/ftps) is not configured to follow redirects at all.
 """
 
 from __future__ import annotations
@@ -226,7 +216,7 @@ def _numeric_ipv4_ambiguity(hostname: str) -> str | None:
 
     ``0177.0.0.1``, ``127.1``, ``2130706433`` or ``0x7f.0.0.1`` mean different
     hosts to ``getaddrinfo`` (which may read ``0177`` as decimal 177),
-    ``inet_aton``/``inet_addr`` (CFITSIO: octal, i.e. 127.0.0.1) and libcurl.
+    ``inet_aton`` (octal, i.e. 127.0.0.1) and a proxy.
     Only canonical dotted-decimal IPv4 is accepted for numeric hosts, so the
     guard and every client agree on the address.
     """
@@ -260,9 +250,14 @@ def _resolve_public_addrs(url: str) -> tuple[str, ...]:
         f"{_shown(url)}: access to internal or private networks is blocked for security reasons"
     )
     try:
-        hostname = urllib.parse.urlparse(url).hostname
+        parts = urllib.parse.urlparse(url)
+        hostname = parts.hostname
     except ValueError:  # malformed netloc / port / IPv6 literal
         raise blocked from None
+    # Also for a redirect: urllib would follow it to its own FTP client, which
+    # does not dial the addresses checked here.
+    if parts.scheme not in ("http", "https"):
+        raise HttpBlockedError(f"{_shown(url)}: not an http(s) URL")
     if not hostname:
         raise blocked
     ambiguity = _numeric_ipv4_ambiguity(hostname)
@@ -417,40 +412,6 @@ class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
         )
 
 
-class _PinnedFTPHandler(urllib.request.FTPHandler):
-    """``FTPHandler`` that dials the guard-time resolved addresses only.
-
-    ``ftp_open`` re-resolves the host via ``gethostbyname``; that answer is
-    ignored and the pinned address is dialed instead (FTP has no Host/SNI).
-    """
-
-    def ftp_open(self, req: Any) -> Any:
-        self._pinned_addrs = _pin_addrs_for(req)
-        return super().ftp_open(req)
-
-    def connect_ftp(
-        self,
-        user: str,
-        passwd: str,
-        host: str,
-        port: int,
-        dirs: Any,  # runtime: list[str] path components (typeshed says str)
-        timeout: Any,
-    ) -> Any:
-        addrs = getattr(self, "_pinned_addrs", None) or (host,)
-        last: OSError | None = None
-        for addr in addrs:
-            try:
-                return urllib.request.ftpwrapper(
-                    user, passwd, addr, port, dirs, timeout, persistent=False
-                )
-            except OSError as exc:
-                last = exc
-        if last is None:  # unreachable: addrs is never empty
-            raise OSError(f"failed to connect to {host}: no pinned addresses")
-        raise last
-
-
 class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Re-validate every redirect hop so redirects cannot reach internal hosts.
 
@@ -539,54 +500,32 @@ def build_http_opener() -> urllib.request.OpenerDirector:
         ValidatingRedirectHandler(),
         _PinnedHTTPHandler(),
         _PinnedHTTPSHandler(context=_default_ssl_context()),
-        _PinnedFTPHandler(),
     )
 
 
-# Kept importable from here (the CLI and readers check them without loading
-# this module; see torchfits._io_engine.paths).
-from torchfits._io_engine.paths import (  # noqa: E402
-    _CFITSIO_NETWORK_SCHEMES,
-    is_cfitsio_network_url as is_cfitsio_network_url,
-    split_clobber_prefix,
-)
-
-
-def guard_cfitsio_remote_path(path: str) -> None:
-    """Block private/loopback CFITSIO network URLs; leave the path unchanged.
-
-    Public ``http``/``https``/``ftp`` URLs are allowed so CFITSIO can still open
-    them via its own network drivers (and so Python Range/fetch paths can keep
-    using the same URL shape). Private targets raise :class:`HttpBlockedError`
-    before CFITSIO runs. Local paths and ``vos:`` / ``vault:`` are untouched.
-
-    Guard-time validation only: CFITSIO's network drivers resolve the hostname
-    themselves and their connections re-resolve after this check (residual
-    TOCTOU / DNS rebinding). Python-side fetches through :func:`http_open` are
-    pinned to the validated addresses instead.
-    """
-    candidate = split_clobber_prefix(str(path))[1]
-    lowered = candidate.lower()
-    if not any(lowered.startswith(scheme) for scheme in _CFITSIO_NETWORK_SCHEMES):
-        return
-    _refuse_when_offline(candidate)
-    # CFITSIO splits user:password@host on its own and has historically taken
-    # the host after an '@' in the path or query, so the host validated below
-    # need not be the one it dials. URL credentials are not supported here
-    # (use the auth environment variables), so any '@' is refused.
-    if "@" in candidate.split("://", 1)[1]:
+def guard_http_url(url: str) -> None:
+    """Refuse an ``http(s)://`` URL before anything is planned or fetched:
+    with credentials in it, or on a private or loopback host
+    (:class:`HttpBlockedError`). Each request validates and pins its own
+    addresses again (:func:`http_request`)."""
+    url = url.strip(" ")
+    if "@" in urllib.parse.urlsplit(url).netloc:
         raise HttpBlockedError(
-            f"{_shown(path)}: '@' is not allowed in remote FITS URLs (credentials in the "
-            "URL are unsupported); blocked for security reasons"
+            f"{_shown(url)}: credentials in a URL are not supported; set "
+            "TORCHFITS_HTTP_AUTHORIZATION or TORCHFITS_HTTP_TOKEN"
         )
-    # Hostname checks ignore a trailing CFITSIO ``[...]`` section.
-    _resolve_public_addrs(candidate)
+    if not _offline():  # a copy in the cache needs no host
+        _resolve_public_addrs(url)
+
+
+def _offline() -> bool:
+    flag = os.environ.get("TORCHFITS_OFFLINE", "").strip().lower()
+    return flag not in ("", "0", "off", "no", "false", "none", "disable", "disabled")
 
 
 def _refuse_when_offline(url: str) -> None:
     """``TORCHFITS_OFFLINE=1``: no network request leaves torchfits."""
-    flag = os.environ.get("TORCHFITS_OFFLINE", "").strip().lower()
-    if flag in ("", "0", "off", "no", "false", "none", "disable", "disabled"):
+    if not _offline():
         return
     # Lazy: torchfits._sources imports this module.
     from torchfits._sources.base import OfflineError, redact_uri

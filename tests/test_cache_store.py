@@ -253,15 +253,38 @@ def test_offline_serves_hits_and_refuses_misses(shared, monkeypatch):
     assert not store.entry_path("https://example.test/b.fits", shared).exists()
 
 
-def test_offline_blocks_every_network_path(monkeypatch):
+def test_offline_blocks_every_network_path(shared, monkeypatch):
+    import torchfits
     import torchfits.http_util as hu
 
+    def no_dns(*args, **kwargs):
+        raise AssertionError("no host is looked up when offline")
+
+    monkeypatch.setattr(hu.socket, "getaddrinfo", no_dns)
     monkeypatch.setenv("TORCHFITS_OFFLINE", "1")
-    with pytest.raises(OfflineError):
-        hu.http_open("https://example.test/a.fits")
-    with pytest.raises(OfflineError):
-        hu.guard_cfitsio_remote_path("https://example.test/a.fits")
-    hu.guard_cfitsio_remote_path("/local/file.fits")  # local paths unaffected
+    for call in (
+        hu.http_open,
+        torchfits.open,
+        torchfits.read,
+        torchfits.read_header,
+        torchfits.table.read,
+        torchfits.verify_checksums,
+        lambda url: torchfits.read_subset(url, 0, 0, 0, 1, 1),
+        lambda url: torchfits.read(url + "[1:2]"),
+    ):
+        with pytest.raises(OfflineError):
+            call("https://example.test/a.fits")
+
+
+def test_offline_opens_a_cached_copy(shared, monkeypatch):
+    import torchfits
+
+    url = "https://example.test/a.fits"
+    with _serve({"a.fits": _fits_bytes(1000)}):
+        remote.resolve_local_path(url)
+    monkeypatch.setenv("TORCHFITS_OFFLINE", "1")
+    with torchfits.open(url) as hdul:
+        assert len(hdul) == 1
 
 
 def test_cleanup_keeps_pinned_entries(shared):

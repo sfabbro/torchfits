@@ -353,7 +353,7 @@ def _item_read_path(dataset: Any, idx: int, *, quiet: bool = False) -> str:
 
     Whether *this* item is remote is checked on every call (a prefix test),
     so an entry edited in place (``ds.files[i] = "vos:..."``) is still
-    downloaded instead of reaching CFITSIO as a raw URL. Only the look-ahead
+    downloaded instead of read as a local file. Only the look-ahead
     prefetch for a local item is skipped when every file was local, an
     answer cached per file list (identity and length): a stale answer can
     only cost a missed prefetch, never a wrong read.
@@ -673,8 +673,7 @@ def _resolve_file_labels(
     """Per-file integer labels from an explicit list or a key of header ``hdu``.
 
     Remote paths are resolved through the download cache first, exactly like
-    the data reads: CFITSIO cannot open vos paths at all, and an HTTP URL
-    would otherwise be fetched once here and once at read time.
+    the data reads, so that a file is fetched once.
 
     Returns ``None`` when neither is supplied, which keeps the legacy
     label-free payload return for spectra.

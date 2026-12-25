@@ -2675,8 +2675,8 @@ void bind_fits(nb::module_& m) {
 
     m.def("open_fits_file", [](const std::string& path, const std::string& mode) {
         int mode_int = (mode == "w" || mode == "w+") ? 1 : 0;
-        // An open can be slow (CFITSIO inflates a .gz file into memory, a URL
-        // is downloaded) and the constructor touches no Python object.
+        // An open can be slow (CFITSIO inflates a .gz file into memory) and
+        // the constructor touches no Python object.
         FITSFile* file = nullptr;
         {
             nb::gil_scoped_release release;

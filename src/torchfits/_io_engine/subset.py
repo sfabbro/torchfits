@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
-from typing import TYPE_CHECKING, Any, Callable, Optional, Tuple, Type, cast
+from typing import TYPE_CHECKING, Any, Optional, Tuple, Type, cast
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -15,7 +15,7 @@ from ._hdu_lookup import (
     raise_hdu_index_error,
     resolve_hdu_name,
 )
-from .paths import is_remote_read_url, require_bz2_support
+from .paths import fetch_whole, is_remote_read_url, require_bz2_support
 
 
 def redact_uri(uri: str) -> str:
@@ -24,12 +24,6 @@ def redact_uri(uri: str) -> str:
     from torchfits._sources.base import redact_uri as redact
 
     return redact(uri)
-
-
-def _remote_helpers() -> tuple[Callable[[str], bool], Callable[..., str]]:
-    from torchfits.data.remote import is_remote_url, resolve_local_path
-
-    return is_remote_url, resolve_local_path
 
 
 def _localize_subset(
@@ -170,7 +164,7 @@ class SubsetReader:
         path = coerce_fits_path(path)
         if not isinstance(path, str):
             raise ValueError("path must be a string")
-        guard_fits_path(path, cfitsio_opens=False)  # http(s) fetched in Python
+        guard_fits_path(path)
         require_bz2_support(path)
         if not isinstance(hdu, (int, str)):
             raise ValueError("hdu must be an integer or string")
@@ -182,14 +176,10 @@ class SubsetReader:
         self._remote: _RemoteSubset | None = None
 
         if is_remote_read_url(path):
-            is_remote_url, resolve_local_path = _remote_helpers()
-            if is_remote_url(path):
-                self._remote = _RemoteSubset.open(path, hdu)
-                if self._remote is None:
-                    self._reader = _open_cached_copy(
-                        path, resolve_local_path(path), hdu
-                    )
-                return
+            self._remote = _RemoteSubset.open(path, hdu)
+            if self._remote is None:
+                self._reader = _open_cached_copy(path, fetch_whole(path), hdu)
+            return
 
         if isinstance(hdu, str):
             hdu = resolve_hdu_name(path, hdu)

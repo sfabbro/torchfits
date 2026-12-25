@@ -166,8 +166,11 @@ TORCHFITS_CORE_API int create_fits_file(fitsfile** fptr, const std::string& path
 // dropped), "x.fits+1" (HDU 1 of x.fits) and "file:x.fits" (x.fits) edited
 // another file than the one every read and create of the same name uses.
 inline void open_fits_readwrite_raw(fitsfile** fptr, const std::string& path, int* status) {
-    if (has_url_scheme(path) || has_cfitsio_extended_filename_syntax(path)) {
-        fits_open_file(fptr, path.c_str(), 1 /* READWRITE */, status);
+    if (check_open_name(path) != std::string::npos) {
+        refuse_name(path, "an edit cannot be limited to the section of an image; see write_subset");
+    }
+    if (has_cfitsio_extended_filename_syntax(path)) {
+        fits_open_file(fptr, as_file_name(path).c_str(), 1 /* READWRITE */, status);
     } else {
         fits_open_diskfile(fptr, path.c_str(), 1 /* READWRITE */, status);
     }

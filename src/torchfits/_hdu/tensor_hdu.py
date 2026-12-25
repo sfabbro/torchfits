@@ -124,12 +124,6 @@ class TensorHDU:
             # was constructed without a source path.
             source = self._source_path
             if isinstance(source, str) and source:
-                # Re-validate immediately before the CFITSIO reopen: the URL
-                # was guarded at HDUList open, but this connection re-resolves
-                # (cfitsio-http-ssrf / residual DNS rebinding).
-                from .._io_engine.paths import guard_fits_path
-
-                guard_fits_path(source)
                 handle = cpp.open_fits_file(source, "r")
                 try:
                     return read_full(handle, self._hdu_index)
@@ -148,13 +142,6 @@ class TensorHDU:
         accepted but always read in full. Each yielded tensor equals the
         corresponding slice of :meth:`to_tensor`.
         """
-        source = self._source_path
-        if self._data is None and isinstance(source, str) and source:
-            # Guard eagerly, outside the generator body (cfitsio-http-ssrf),
-            # and re-validate immediately before the CFITSIO reopen below.
-            from .._io_engine.paths import guard_fits_path
-
-            guard_fits_path(source)
         return self._chunks_iter(chunk_size)
 
     def _chunks_iter(self, chunk_size: Tuple[int, ...]) -> Iterator[Tensor]:
