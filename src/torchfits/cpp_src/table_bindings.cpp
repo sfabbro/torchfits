@@ -22,6 +22,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/variant.h>
@@ -625,7 +626,13 @@ void bind_table(nb::module_& m) {
         // Which file it is, and as it was when, as in handle_file_version.
         .def_prop_ro("version", [](OpenTable& self) {
             nb::gil_scoped_release release;
-            return torchfits::version_tuple(self.reader().version());
+            return torchfits::detail::version_tuple(self.reader().version());
+        })
+        // The text of its header, and the version that this is from.
+        .def("header", [](OpenTable& self) {
+            nb::gil_scoped_release release;
+            const auto [text, version] = self.reader().header();
+            return std::pair(text, torchfits::detail::version_tuple(version));
         })
         .def_prop_ro("num_rows", [](OpenTable& self) {
             nb::gil_scoped_release release;

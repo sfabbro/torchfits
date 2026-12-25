@@ -424,7 +424,6 @@ def test_fallback_image_cache_keeps_host_tensor(monkeypatch):
         cache_key=("k",),
         use_cache=True,
         read_header=lambda *a: {},
-        signature=None,
     )
     assert out.device.type == "meta"
     assert stored["v"][0] is host

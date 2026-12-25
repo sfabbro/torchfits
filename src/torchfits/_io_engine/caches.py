@@ -37,23 +37,22 @@ cache_stats: dict[str, int] = dict(_CACHE_STATS_DEFAULT)
 cache_lock = hold_over_fork(RLock())
 file_cache: OrderedDict[Any, Any] = OrderedDict()
 image_meta_cache: OrderedDict[tuple[str, int], Any] = OrderedDict()
-# (path, hdu) -> (path_signature, parsed Header) for repeated read_header.
+# (path, hdu) -> (path_version, parsed Header) for repeated read_header.
 # The cached Header is never handed out or changed: read_header returns a
 # clone of it.
-header_cache: OrderedDict[tuple[str, int], tuple[Any, Any]] = OrderedDict()
+header_cache: OrderedDict[tuple[str, int | str], tuple[Any, Any]] = OrderedDict()
 hdu_type_cache: OrderedDict[tuple[str, int], str | None] = OrderedDict()
 auto_hdu_cache: OrderedDict[Any, Any] = OrderedDict()
 _HEADER_CACHE_MAX = 128
-# Resolved plans for repeated plain image reads (the small-read fast path in
+# Which reads are plain image reads (the small-read fast path in
 # ``torchfits.io.read``):
-# (path, hdu) -> (native metadata generation, HDU index or tuple of indices);
-# hdu is the caller's int index, EXTNAME or tuple of them. An index of None
-# marks a generation whose replay failed.
+# (path, hdu) -> (native metadata generation, whether the native call serves it);
+# hdu is the caller's int index, EXTNAME or tuple of them.
 # A plan is only served while the native shared-metadata generation it was
 # recorded under is still current, so a rewrite (or any invalidation) of the
 # file retires it without a Python-side stat. Plain dict: single get/set/pop
 # operations are atomic, and a lost race only costs one slow-path read.
-small_read_plans: dict[tuple[str, Any], tuple[int, Any]] = {}
+small_read_plans: dict[tuple[str, Any], tuple[int, bool]] = {}
 SMALL_READ_PLANS_MAX = 4096
 
 # Registry of open HDUList file handles, keyed by real path.
@@ -156,38 +155,15 @@ def _stat_target(path: str) -> str | None:
 UNSET_SIGNATURE: Any = object()
 
 
-def path_signature(path: str) -> Any:
-    """Return a compact file identity for stale-cache detection.
-
-    ``(size, mtime_ns, ino, ctime_ns)``: ctime moves on every write, so an
-    in-place rewrite that keeps the size and restores the mtime is still a
-    new file. A network URL gets a fresh object on every call, which never
-    compares equal, so its entries are never served.
-    """
-    target = _stat_target(path)
-    if target is None:
-        return object()
-    try:
-        st = os.stat(target)
-    except (OSError, ValueError):  # ValueError: embedded NUL in the path
-        return None
-    return (
-        int(st.st_size),
-        int(st.st_mtime_ns),
-        int(st.st_ino),
-        int(st.st_ctime_ns),
-    )
-
-
 def path_version(path: str) -> Any:
-    """Return the exact on-disk version *path* reads, for the data cache.
+    """Return the exact on-disk version *path* reads, for every cache.
 
     ``(st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns)`` -- the format the
-    native ``handle_file_version`` reports for an open handle, so a cached read
-    is served only while the path still names the very file version its bytes
-    were read from. ctime moves on every write, so an in-place rewrite that
+    native ``handle_file_version`` reports for an open handle, so a cached
+    answer is served only while the path still names the very file version it
+    was read from. ctime moves on every write, so an in-place rewrite that
     keeps the size and mtime is still a new version. A network URL gets a
-    fresh object (never equal); a missing file is ``None``.
+    fresh object, which never compares equal; a missing file is ``None``.
     """
     target = _stat_target(path)
     if target is None:
@@ -273,7 +249,7 @@ def signature_cached_get(cache: Any, key: tuple[str, Any], default: Any = None) 
     dispatch decisions. Entries store ``(signature, value)``; a mismatch
     drops the entry and reports a miss.
 
-    The whole rule is ``stored != current``. ``path_signature`` returns
+    The whole rule is ``stored != current``. ``path_version`` returns
     ``None`` both for a path that has gone and for one that was never
     stat-able -- a CFITSIO extended-syntax path such as ``mef.fits[1]`` cannot
     be stat'ed by construction -- so the None cases have to be separated or
@@ -298,7 +274,7 @@ def signature_cached_get(cache: Any, key: tuple[str, Any], default: Any = None) 
             return default
         cache.move_to_end(key)
         stored_sig, value = entry
-        if stored_sig != path_signature(key[0]):
+        if stored_sig != path_version(key[0]):
             del cache[key]
             return default
         return value
@@ -318,7 +294,7 @@ def signature_cached_set(
     signature, and it is then served as current.
     """
     if signature is UNSET_SIGNATURE:
-        signature = path_signature(key[0])
+        signature = path_version(key[0])
     with cache_lock:
         cache[key] = (signature, value)
         cache.move_to_end(key)

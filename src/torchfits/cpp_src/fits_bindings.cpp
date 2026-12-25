@@ -144,7 +144,14 @@ void clear_shared_read_meta_cache() {
 
 int resolve_hdu_name_cached(const std::string& path, const std::string& hdu_name) {
     check_fits_filename_security(path);
-    if (const auto known = FITSFile::known_hdu(path, hdu_name)) return *known;
+    // Ask about the file that has the name at this moment: in the one that had it before, the number can be that of
+    // another HDU.
+    struct stat about {};
+    if (!has_cfitsio_extended_filename_syntax(path) && ::stat(cfitsio_stat_path(path).c_str(), &about) == 0) {
+        const auto known =
+            detail::known_hdu(detail::get_shared_meta_for_path(path), hdu_name, detail::file_version_of(about));
+        if (known) return *known;
+    }
     return FITSFile(path.c_str(), 0).resolve_hdu_name(hdu_name);
 }
 
@@ -1911,11 +1918,7 @@ void bind_fits(nb::module_& m) {
             nb::gil_scoped_release release;
             text = file.read_header_to_string(hdu_num);
         }
-        // The Python fast parser consumes this text. A stray high-bit byte would
-        // make nanobind's str conversion raise, silently rerouting the caller to
-        // the raw-string fallback where every value loses its type. Blank only
-        // the bytes that cannot be UTF-8 so the typed fast path stays available.
-        return d::blank_non_ascii_bytes(text);
+        return text;
     });
 
     m.def("get_num_hdus", [](FITSFile& file) {
@@ -2077,7 +2080,7 @@ void bind_fits(nb::module_& m) {
 
     // Which file a read-only handle opened, and as it was when, to compare with
     // os.stat() of its path. None when nobody knows.
-    m.def("handle_file_version", [](FITSFile& file) { return version_tuple(file.version()); }, nb::arg("file"));
+    m.def("handle_file_version", [](FITSFile& file) { return detail::version_tuple(file.version()); }, nb::arg("file"));
 
     // resolve_hdu_name_cached() answered on an open handle: the index always
     // belongs to the file this handle reads (the path's name cache is used

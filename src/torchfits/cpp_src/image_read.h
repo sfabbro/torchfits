@@ -35,16 +35,26 @@ public:
     explicit ImageFile(const std::string& path);
     // HDUs count from the one that the name opens. An image that is still open from an earlier call is as good as a new
     // one, as long as nobody changed the file. A cutout is worth it to keep an image that was unpacked into memory.
-    ImagePtr image(int hdu, bool is_cutout = false);
-    // The same, without a look at what other calls have opened. When it `copies`, see detail::Image::open.
-    ImagePtr open(int hdu, bool copies);
-    // The generation of the file's SharedReadMeta that describes every image so far, or 0.
-    uint64_t generation() const { return generation_.value_or(0); }
+    ImagePtr image(const detail::HduKey& hdu, bool is_cutout = false);
+    // The same, and the number of its HDU, without a look at what other calls have opened. When it `copies`, see
+    // detail::Image::open.
+    std::pair<int, ImagePtr> open(const detail::HduKey& hdu, bool copies);
+    // Whether all images so far are surely from one version of the file, which somebody can replace at any time. If
+    // not, `stay` lets those that follow come from the version that the name leads to now.
+    bool is_one_version() const { return is_one_version_; }
+    void stay();
+    // After `stay`: the text of the header of an HDU, and the version of the file.
+    std::string header(const detail::HduKey& hdu);
+    std::optional<detail::FileVersion> version() const { return handle_.value().version(); }
+    // The number of an HDU in one version of the file, if it is known.
+    std::optional<int> number(const detail::HduKey& hdu, const std::optional<detail::FileVersion>& version) const;
 
 private:
     std::string path_;
     std::shared_ptr<detail::SharedReadMeta> meta_;
-    std::optional<uint64_t> generation_;
+    std::optional<detail::FileVersion> version_;  // of the first image
+    bool is_one_version_ = true;
+    bool stays_ = false;
     // For what takes more than to open the file: a name with an extension, a packed file, an HDU far back.
     std::optional<FITSFile> handle_;
 };
@@ -52,11 +62,13 @@ private:
 // An image that stays open for many cutouts, and keeps reading the file that it opened.
 class SubsetReader {
 public:
-    SubsetReader(const std::string& path, int hdu);
+    // When it `shares`, it takes an image that is still open from other calls, and leaves one open for them.
+    SubsetReader(const std::string& path, const detail::HduKey& hdu, bool shares);
     ImagePtr image();
     void close();
     long width() const { return width_; }
     long height() const { return height_; }
+    // From 0, or -1 if a shared image was asked for by a name whose number nobody knows.
     int hdu() const { return hdu_; }
 
 private:

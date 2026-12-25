@@ -13,19 +13,14 @@ def _acquire_cpp_reader(path: str, hdu: int, cpp: Any) -> Any:
     return cpp.TableReader(path, int(hdu))
 
 
-def open_table_and_header(path: str, hdu: int) -> tuple[Any, Any]:
-    """A table that is open for reading, and the header of that very file.
+def header_of(table: Any) -> tuple[Any, Any]:
+    """The header of a table that is open, and the version of its file.
 
-    Each of them opens the file by its name, and another program may replace it
-    in between.
+    Whoever asks for the header by the name of the file can get that of another
+    one, because a program may replace the file at any time.
     """
-    import torchfits
-    import torchfits._C as cpp
+    from .._hdu.header import Header
+    from ..header_parser import fast_parse_header_cards
 
-    from .._io_engine.caches import path_version
-
-    while True:
-        table = cpp.OpenTable(path, hdu)
-        header = torchfits.read_header(path, hdu)
-        if table.version in (None, path_version(path)):
-            return table, header
+    text, version = table.header()
+    return Header(fast_parse_header_cards(text)), version

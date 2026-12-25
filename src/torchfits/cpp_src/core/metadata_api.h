@@ -15,6 +15,7 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -91,7 +92,9 @@ TORCHFITS_CORE_API int checked_num_hdus(fitsfile* fptr);
 // --------------------------------------------------------------------------
 
 TORCHFITS_CORE_API std::vector<HeaderCard> header_cards_path(const std::string& path, int hdu);
-TORCHFITS_CORE_API std::string header_text_path(const std::string& path, int hdu);
+// The text of a header, and the version of the file that it is from (nothing for a URL).
+TORCHFITS_CORE_API std::pair<std::string, std::optional<torchfits::detail::FileVersion>> header_text_path(
+    const std::string& path, const torchfits::detail::HduKey& hdu);
 TORCHFITS_CORE_API int num_hdus_path(const std::string& path);
 TORCHFITS_CORE_API std::string hdu_type_path(const std::string& path, int hdu);
 TORCHFITS_CORE_API long long nrows_path(const std::string& path, int hdu);

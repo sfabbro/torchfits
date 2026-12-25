@@ -4,6 +4,7 @@
 #include <array>
 #include <exception>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
 #include "core/parallel.h"
@@ -86,33 +88,56 @@ ImageFile::ImageFile(const std::string& path) : path_(path) {
     meta_ = detail::get_shared_meta_for_path(path_);
 }
 
-ImagePtr ImageFile::open(int hdu, bool copies) {
+std::optional<int> ImageFile::number(const detail::HduKey& hdu,
+                                     const std::optional<detail::FileVersion>& version) const {
+    if (const int* number = std::get_if<int>(&hdu)) return *number;
+    return version ? detail::known_hdu(meta_, std::get<std::string>(hdu), *version) : std::nullopt;
+}
+
+std::pair<int, ImagePtr> ImageFile::open(const detail::HduKey& key, bool copies) {
+    const std::string* hdu_name = std::get_if<std::string>(&key);
     // The place of an HDU is known when a handle has been there before, and the first two are found at once.
-    if (!handle_ && hdu >= 0 && !has_url_scheme(path_) && !has_cfitsio_extended_filename_syntax(path_)) {
+    if (!handle_ && !has_url_scheme(path_) && !has_cfitsio_extended_filename_syntax(path_)) {
         const std::string name = cfitsio_stat_path(path_);
         const auto version = version_of(name);
+        const int hdu = number(key, version).value_or(-1);
         const int64_t header = hdu > 0 && version ? detail::known_hdu_start(meta_, hdu, *version) : -1;
-        const int file = hdu <= 1 || header >= 0 ? detail::open_readonly_fd(name) : -1;
+        const int file = hdu == 0 || hdu == 1 || header >= 0 ? detail::open_readonly_fd(name) : -1;
         if (file >= 0) {
             auto image = detail::Image::open(file, hdu, header, copies);
             ::close(file);
-            if (image && (header < 0 || image->version() == version)) return image;
+            const bool any_version = hdu_name == nullptr && header < 0;
+            if (image && (any_version || image->version() == version)) return {hdu, image};
         }
     }
     // The handle also knows best what is wrong with a file.
     if (!handle_) handle_.emplace(path_.c_str(), 0);
-    return handle_->image(hdu, copies);
+    const int hdu = hdu_name ? handle_->resolve_hdu_name(*hdu_name) : std::get<int>(key);
+    return {hdu, handle_->image(hdu, copies)};
 }
 
-ImagePtr ImageFile::image(int hdu, bool is_cutout) {
+void ImageFile::stay() {
+    if (!handle_) handle_.emplace(path_.c_str(), 0);
+    stays_ = is_one_version_ = true;
+}
+
+std::string ImageFile::header(const detail::HduKey& key) {
+    const std::string* name = std::get_if<std::string>(&key);
+    return handle_.value().read_header_to_string(name ? handle_->resolve_hdu_name(*name) : std::get<int>(key));
+}
+
+ImagePtr ImageFile::image(const detail::HduKey& key, bool is_cutout) {
+    if (stays_) return open(key, false).second;
     const std::string name = cfitsio_stat_path(path_);
     auto version = version_of(name);
     uint64_t generation = meta_->generation;
-    ImagePtr image = version ? detail::kept_image(generation, hdu, *version) : nullptr;
+    const auto known = number(key, version);
+    ImagePtr image = version && known ? detail::kept_image(generation, *known, *version) : nullptr;
     if (!image) {
         int64_t now = 0;
         const bool is_clock_right = detail::trusted_wall_clock_now(&now);
-        image = open(hdu, false);
+        int hdu = 0;
+        std::tie(hdu, image) = open(key, false);
         // One that was unpacked into memory has the version that the file had before and after.
         const bool is_in_memory = !image->version();
         if (!is_in_memory) {
@@ -126,7 +151,8 @@ ImagePtr ImageFile::image(int hdu, bool is_cutout) {
             detail::keep_image(generation, hdu, *version, image);
         }
     }
-    generation_ = generation_.value_or(generation) == generation ? generation : 0;
+    if (!version_) version_ = version;
+    is_one_version_ = is_one_version_ && version && version == version_;
     return image;
 }
 
@@ -142,8 +168,15 @@ ImagePtr with_two_axes(ImagePtr image) {
 
 }  // namespace
 
-SubsetReader::SubsetReader(const std::string& path, int hdu)
-    : path_(path), hdu_(hdu), image_(with_two_axes(ImageFile(path).open(hdu, true))) {
+SubsetReader::SubsetReader(const std::string& path, const detail::HduKey& hdu, bool shares) : path_(path) {
+    ImageFile file(path);
+    if (shares) {
+        image_ = file.image(hdu, true);
+        hdu_ = file.number(hdu, image_->version()).value_or(-1);
+    } else {
+        std::tie(hdu_, image_) = file.open(hdu, true);
+    }
+    with_two_axes(image_);
     const rl_about& about = image_->about();
     width_ = about.shape[about.axes - 1];
     height_ = about.shape[about.axes - 2];
@@ -169,9 +202,6 @@ void SubsetReader::close() {
 // Bindings
 // ---------------------------------------------------------------------------
 namespace {
-
-// See last_read_generation in bind_image_reads.
-thread_local uint64_t tl_last_read_generation = 0;
 
 // The first column and row of each cutout.
 using Corners = nb::ndarray<const int64_t, nb::shape<-1, 2>, nb::c_contig, nb::device::cpu>;
@@ -278,18 +308,38 @@ std::vector<native::Tensor> read_images_batch(const std::vector<std::string>& pa
     return tensors;
 }
 
-std::vector<native::Tensor> read_hdus_batch(const std::string& path, const std::vector<int>& hdus) {
-    tl_last_read_generation = 0;
+struct Headers {
+    std::vector<std::string> texts;
+    std::optional<detail::FileVersion> version;
+};
+
+// The images in some HDUs of one version of a file, and their `headers` if somebody wants them.
+std::vector<native::Tensor> read_hdus_batch(const std::string& path, const std::vector<detail::HduKey>& hdus,
+                                            bool raw, Headers* headers) {
     ImageFile file(path);
+    if (headers) {
+        file.stay();
+        headers->version = file.version();
+    }
     std::vector<native::Tensor> tensors;
-    for (const int hdu : hdus) {
+    while (tensors.size() < hdus.size()) {
+        const detail::HduKey& hdu = hdus[tensors.size()];
         try {
-            tensors.push_back(read_image(*file.image(hdu), false, core::available_threads()));
+            const ImagePtr image = file.image(hdu);
+            if (file.is_one_version()) {
+                tensors.push_back(read_image(*image, raw, core::available_threads()));
+                if (headers) headers->texts.push_back(file.header(hdu));
+            } else {
+                file.stay();
+                tensors.clear();
+            }
         } catch (...) {
-            throw std::runtime_error("Error reading " + path + " HDU " + std::to_string(hdu) + ": " + reason());
+            const std::string* name = std::get_if<std::string>(&hdu);
+            throw std::runtime_error("Error reading " + path + " HDU " +
+                                     (name ? "'" + *name + "'" : std::to_string(std::get<int>(hdu))) + ": " +
+                                     reason());
         }
     }
-    tl_last_read_generation = file.generation();
     return tensors;
 }
 
@@ -310,8 +360,8 @@ auto unlocked(const Read& read) {
 
 void bind_image_reads(nb::module_& m) {
     nb::class_<SubsetReader>(m, "SubsetReader")
-        .def(nb::init<const std::string&, int>(), nb::arg("filename"), nb::arg("hdu_num") = 0,
-             nb::call_guard<nb::gil_scoped_release>())
+        .def(nb::init<const std::string&, const detail::HduKey&, bool>(), nb::arg("filename"), nb::arg("hdu") = 0,
+             nb::arg("shares") = false, nb::call_guard<nb::gil_scoped_release>())
         .def("read", [](SubsetReader& self, long x1, long y1, long x2, long y2) {
             return tensor_to_python(unlocked([&] { return read_window(*self.image(), x1, y1, x2, y2); }));
         }, nb::arg("x1"), nb::arg("y1"), nb::arg("x2"), nb::arg("y2"))
@@ -327,44 +377,43 @@ void bind_image_reads(nb::module_& m) {
         .def_prop_ro("height", &SubsetReader::height)
         .def_prop_ro("hdu", &SubsetReader::hdu);
 
-    m.def("read_full", [](const std::string& filename, int hdu_num, bool raw) {
+    m.def("read_full", [](const std::string& filename, const detail::HduKey& hdu, bool raw) {
         return tensor_to_python(unlocked([&] {
-            tl_last_read_generation = 0;
-            ImageFile file(filename);
-            auto tensor = read_image(*file.image(hdu_num), raw, core::available_threads());
-            tl_last_read_generation = file.generation();
-            return tensor;
+            return read_image(*ImageFile(filename).image(hdu), raw, core::available_threads());
         }));
-    }, nb::arg("filename"), nb::arg("hdu_num"), nb::kw_only(), nb::arg("raw") = false);
+    }, nb::arg("filename"), nb::arg("hdu"), nb::kw_only(), nb::arg("raw") = false);
 
-    m.def("read_subset", [](const std::string& filename, int hdu_num, long x1, long y1, long x2, long y2) {
+    m.def("read_subset", [](const std::string& filename, const detail::HduKey& hdu, long x1, long y1, long x2,
+                            long y2) {
         return tensor_to_python(unlocked([&] {
-            return read_window(*with_two_axes(ImageFile(filename).image(hdu_num, true)), x1, y1, x2, y2);
+            return read_window(*with_two_axes(ImageFile(filename).image(hdu, true)), x1, y1, x2, y2);
         }));
-    }, nb::arg("filename"), nb::arg("hdu_num"), nb::arg("x1"), nb::arg("y1"), nb::arg("x2"), nb::arg("y2"));
+    }, nb::arg("filename"), nb::arg("hdu"), nb::arg("x1"), nb::arg("y1"), nb::arg("x2"), nb::arg("y2"));
 
-    m.def("read_cutouts", [](const std::string& filename, int hdu_num, const Corners& corners, int64_t width,
-                             int64_t height, const std::optional<Output>& out, int threads) {
-        return read_cutouts([&] { return ImageFile(filename).image(hdu_num, true); }, corners, width, height, out,
+    m.def("read_cutouts", [](const std::string& filename, const detail::HduKey& hdu, const Corners& corners,
+                             int64_t width, int64_t height, const std::optional<Output>& out, int threads) {
+        return read_cutouts([&] { return ImageFile(filename).image(hdu, true); }, corners, width, height, out,
                             threads);
-    }, nb::arg("filename"), nb::arg("hdu_num"), nb::arg("corners"), nb::arg("width"), nb::arg("height"),
+    }, nb::arg("filename"), nb::arg("hdu"), nb::arg("corners"), nb::arg("width"), nb::arg("height"),
        nb::arg("out").noconvert() = nb::none(), nb::arg("threads") = 0,
-       nb::sig("def read_cutouts(filename: str, hdu_num: int, corners: torch.Tensor, width: int, height: int, "
+       nb::sig("def read_cutouts(filename: str, hdu: int | str, corners: torch.Tensor, width: int, height: int, "
                "out: torch.Tensor | None = None, threads: int = 0) -> torch.Tensor | None"));
 
     m.def("read_images_batch", [](const std::vector<std::string>& paths, int hdu_num) {
         return to_python(unlocked([&] { return read_images_batch(paths, hdu_num); }));
     }, nb::arg("paths"), nb::arg("hdu_num"));
 
-    m.def("read_hdus_batch", [](const std::string& path, const std::vector<int>& hdus) {
-        return to_python(unlocked([&] { return read_hdus_batch(path, hdus); }));
+    m.def("read_hdus_batch", [](const std::string& path, const std::vector<detail::HduKey>& hdus) {
+        return to_python(unlocked([&] { return read_hdus_batch(path, hdus, false, nullptr); }));
     }, nb::arg("path"), nb::arg("hdus"));
 
-    // What the last read_full or read_hdus_batch of a path on this thread can
-    // vouch for: the SharedReadMeta generation whose caches describe the file
-    // version it read, or 0. A cached Python read plan (io.py) is used only
-    // while the read went to the generation it was planned under.
-    m.def("last_read_generation", []() { return tl_last_read_generation; });
+    m.def("read_images_and_headers", [](const std::string& path, const std::vector<detail::HduKey>& hdus, bool raw) {
+        Headers headers;
+        nb::object images = to_python(unlocked([&] { return read_hdus_batch(path, hdus, raw, &headers); }));
+        return nb::make_tuple(images, headers.texts, detail::version_tuple(headers.version));
+    }, nb::arg("path"), nb::arg("hdus"), nb::kw_only(), nb::arg("raw") = false,
+       nb::sig("def read_images_and_headers(path: str, hdus: Sequence[int | str], *, raw: bool = False) "
+               "-> tuple[list[torch.Tensor], list[str], tuple[int, int, int, int, int] | None]"));
 }
 
 }  // namespace torchfits

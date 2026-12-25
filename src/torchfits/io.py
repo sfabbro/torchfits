@@ -163,10 +163,10 @@ def read(
                 "read() takes row_slice= or start_row=/num_rows=, not both"
             )
         start_row, num_rows = _rows_of_slice(path, hdu, row_slice)
-    # Small-read fast path: a plain image read replays the native call a
-    # previous identical read resolved, while the file's native metadata
-    # generation is unchanged. Option parsing, path guards, EXTNAME lookup and
-    # HDU-type dispatch were all settled by that read.
+    # Small-read fast path: a plain image read goes straight to the native call
+    # that served a previous identical read, while the file's native metadata
+    # generation is unchanged. Option parsing, path guards and HDU-type
+    # dispatch were all settled by that read.
     # A device read replays the same host read, then moves the tensor in one
     # transfer (the dispatcher's own device route).
     plan_key: Any = None
@@ -216,38 +216,16 @@ def read(
         except _READ_EXC_TYPES:
             plan, plan_key = None, None
         if plan is not None and plan[0] == generation:
-            index = plan[1]
-            if index is None:
+            if not plan[1]:
                 # This file generation already failed a replay: read it the
                 # long way without trying to plan it again.
                 plan_key = None
             else:
                 try:
-                    if type(index) is tuple:
-                        data = native.read_hdus_batch(path, list(index))
-                        if len(data) != len(index):
-                            raise RuntimeError("short multi-HDU read")
-                        data = list(data)
+                    if type(hdu) is int or type(hdu) is str:
+                        data = native.read_full(path, hdu)
                     else:
-                        data = native.read_full(path, index)
-                    if (
-                        type(hdu) is not int
-                        and (
-                            type(hdu) is str
-                            or (
-                                isinstance(hdu, (list, tuple))
-                                and any(type(h) is str for h in hdu)
-                            )
-                        )
-                        and native.last_read_generation() != generation
-                    ):
-                        # An EXTNAME was resolved under `generation`, and the
-                        # native read cannot vouch that the bytes it returned
-                        # come from the file version that generation describes
-                        # (the file changed around the read): the index may
-                        # name another HDU now. An integer index needs no such
-                        # check -- the read itself is consistent.
-                        raise RuntimeError("file changed under a planned read")
+                        data = list(native.read_hdus_batch(path, list(plan_key[1])))
                     _count_plain_read()
                     if device == "cpu":
                         return data
@@ -255,7 +233,7 @@ def read(
                     # The full dispatcher below raises the typed error (or
                     # serves what the replay could not); remember not to
                     # replay this generation again.
-                    _small_read_plans[plan_key] = (generation, None)
+                    _small_read_plans[plan_key] = (generation, False)
                     plan_key = None
                 else:
                     # Outside the try: a device that cannot take the tensor
@@ -319,47 +297,18 @@ def _record_small_read_plan(
     plan_sink: list[bool] | None,
     result: Any,
 ) -> None:
-    path, hdu = plan_key
+    hdu = plan_key[1]
     torch_mod = sys.modules.get("torch")
-    if type(hdu) is tuple:
-        # Several HDUs of one file: replay them as one native multi-HDU read
-        # of the resolved indices (one open instead of one per HDU).
-        if (
-            torch_mod is None
-            or type(result) is not list
-            or len(result) != len(hdu)
-            or any(type(t) is not torch_mod.Tensor for t in result)
-        ):
-            return
-        if all(type(h) is int for h in hdu) and not plan_sink:
-            return  # indices the native multi-HDU read did not serve
-        try:
-            native = sys.modules.get("torchfits._C") or _import_native_module()
-            indices = tuple(
-                h if type(h) is int else int(native.resolve_hdu_name_cached(path, h))
-                for h in hdu
-            )
-        except (*_READ_EXC_TYPES, TypeError):
-            return
-        plan: tuple[int, Any] = (generation, indices)
-    elif type(hdu) is int:
-        # Any route but the one native read leaves the sink empty.
-        if not plan_sink:
-            return
-        plan = (generation, hdu)
-    else:
-        # An EXTNAME goes through the generic image route; only a plain image
-        # tensor result may be replayed, as a read of the resolved index.
+    if type(hdu) is str:
+        # A name goes through the generic route, which leaves the sink empty.
+        # Only what came out as a plain image may be read as one.
         if torch_mod is None or type(result) is not torch_mod.Tensor:
             return
-        try:
-            native = sys.modules.get("torchfits._C") or _import_native_module()
-            plan = (generation, int(native.resolve_hdu_name_cached(path, hdu)))
-        except (*_READ_EXC_TYPES, TypeError):
-            return
+    elif not plan_sink:
+        return  # any route but the one native read
     if len(_small_read_plans) >= _SMALL_READ_PLANS_MAX:
         _small_read_plans.clear()
-    _small_read_plans[plan_key] = plan
+    _small_read_plans[plan_key] = (generation, True)
 
 
 def _count_plain_read() -> None:
@@ -439,7 +388,6 @@ def read_tensor(
     share_cpus_in_worker()
     from ._io_engine.image import read_image as _read_image_impl
 
-    fallback = fallback_get_header if fallback_get_header is not None else read_header
     return _read_image_impl(
         path=path,
         hdu=hdu,
@@ -449,7 +397,7 @@ def read_tensor(
         bf16=bf16,
         raw_scale=raw_scale,
         return_header=return_header,
-        fallback_get_header=fallback,
+        fallback_get_header=fallback_get_header,
     )
 
 
@@ -474,9 +422,6 @@ def read_hdus(
         device=device,
         mmap=mmap,
         return_header=return_header,
-        # Keep the returned headers' value types identical to read_header()'s;
-        # the native dict is raw CFITSIO strings.
-        fallback_get_header=read_header,
     )
     return result
 

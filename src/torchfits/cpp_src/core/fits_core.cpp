@@ -1,6 +1,7 @@
 #include "core/fits_core.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cerrno>
 #include <cstdio>
@@ -678,6 +679,53 @@ int64_t known_hdu_start(const std::shared_ptr<SharedReadMeta>& meta, int hdu, co
     const LockedFacts facts = facts_of(meta, version);
     if (!facts || !facts->places || static_cast<size_t>(hdu) >= facts->places->starts.size()) return -1;
     return facts->places->starts[static_cast<size_t>(hdu)];
+}
+
+namespace {
+
+// Names are the same without the blanks around them, and with small or capital letters.
+std::string hdu_name_key(const std::string& name) {
+    if (name.empty()) throw std::runtime_error("HDU name cannot be empty");
+    const auto is_space = [](unsigned char c) { return std::isspace(c) != 0; };
+    const auto first = std::find_if_not(name.begin(), name.end(), is_space);
+    const auto last = std::find_if_not(name.rbegin(), std::make_reverse_iterator(first), is_space).base();
+    std::string key(first, last);
+    for (char& c : key) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return key;
+}
+
+}  // namespace
+
+std::optional<int> known_hdu(const std::shared_ptr<SharedReadMeta>& meta, const std::string& name,
+                             const FileVersion& version) {
+    const std::string key = hdu_name_key(name);
+    const LockedFacts facts = facts_of(meta, version);
+    if (!facts) return std::nullopt;
+    const auto known = facts->hdus_by_name.find(key);
+    if (known == facts->hdus_by_name.end()) return std::nullopt;
+    return known->second;
+}
+
+int find_hdu(fitsfile* fptr, int first, const std::string& name, const std::shared_ptr<SharedReadMeta>& meta,
+             const std::optional<FileVersion>& version) {
+    const std::string key = hdu_name_key(name);
+    if (meta && version) {
+        if (const auto known = known_hdu(meta, name, *version)) return *known;
+    }
+    int status = 0;
+    fits_movnam_hdu(fptr, ANY_HDU, const_cast<char*>(name.c_str()), 0, &status);
+    if (status != 0) {
+        char err_text[FLEN_STATUS];
+        fits_get_errstatus(status, err_text);
+        throw std::runtime_error("Could not resolve HDU name '" + name + "': " + std::string(err_text));
+    }
+    int current = 0;
+    fits_get_hdu_num(fptr, &current);
+    const int hdu = current - first;
+    if (meta && version) {
+        if (const auto facts = facts_of(meta, *version)) facts->hdus_by_name[key] = hdu;
+    }
+    return hdu;
 }
 
 int open_readonly_fd(const std::string& filename) { return ::open(filename.c_str(), O_RDONLY | O_CLOEXEC); }

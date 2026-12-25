@@ -17,9 +17,10 @@ from .caches import (
     get_cached_handle,
     get_cached_hdu_type,
     header_cache,
-    path_signature,
+    path_version,
     set_cached_hdu_type,
     signature_cached_get,
+    signature_cached_set,
 )
 from .._errors import (
     FITSFileNotFoundError,
@@ -181,7 +182,7 @@ def find_first_hdu(path: str) -> Optional[int]:
 def autodetect_hdu(path: str) -> int:
     """Return the first HDU with payload, preferring image/compressed-image HDUs."""
     path = coerce_fits_path(path)
-    sig = path_signature(path)
+    sig = path_version(path)
     cache_key = (path, "payload")
     # Signature validation (stored != current) lives in exactly one place:
     # signature_cached_get. auto_hdu_cache stores the same (signature, value)
@@ -492,6 +493,18 @@ def read_table_info(path: str, hdu: Union[int, str, None] = 1) -> dict[str, Any]
     return info
 
 
+def header_from_text(path: str, hdu: int | str, text: str, version: Any) -> Header:
+    """The header of an HDU in one version of a file, parsed once from its text."""
+    header: Header | None
+    with cache_lock:
+        known, header = header_cache.get((path, hdu), (None, None))
+    if header is None or version is None or known != version:
+        header = Header(fast_parse_header_cards(text))
+    signature_cached_set(header_cache, (path, hdu), header, _HEADER_CACHE_MAX, version)
+    # A clone, so callers can mutate without poisoning the cache.
+    return header._clone()
+
+
 def get_header(
     path: str,
     hdu: Union[int, str, None] = None,
@@ -503,19 +516,25 @@ def get_header(
 
     path = coerce_fits_path(path)
     path, hdu = localize_metadata(path, hdu)
+
+    def parsed(hdu: int | str) -> Header | None:
+        """The header, or None if its text cannot be had in one piece."""
+        cached = signature_cached_get(header_cache, (path, hdu))
+        if cached is not None:
+            return cast(Header, cached)._clone()
+        text, version = _core_api.read_header_and_version(path, hdu)
+        return header_from_text(path, hdu, text, version) if text else None
+
+    if isinstance(hdu, str) and hdu.strip().lower() != "auto":
+        # The name is looked up in the file that the header is read from,
+        # because another program can replace the file at any time.
+        try:
+            header = parsed(hdu)
+        except (RuntimeError, OSError, ValueError):
+            header = None  # the way by number says what is wrong
+        if header is not None:
+            return header
     hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
-    cache_key = (path, hdu_index)
-    # Signature validation (stored != current) lives in exactly one place:
-    # signature_cached_get. header_cache stores the same (signature, value)
-    # shape it validates, so this used to be a third hand-written copy of a rule
-    # that has to tell a permanently-unstattable extended-syntax path from a file
-    # that no longer exists -- and it used to answer for the deleted one.
-    cached = signature_cached_get(header_cache, cache_key)
-    if cached is not None:
-        # A clone, so callers can mutate without poisoning the cache.
-        return cast(Header, cached)._clone()
-    # Stat before reading: a write racing the read leaves a stale signature.
-    sig = path_signature(path)
 
     def _read_header(path: str, hdu_index: int) -> Header:
         # Both probes go through libtorchfits_core, so reading a header -- the
@@ -523,15 +542,9 @@ def get_header(
         # extension.
         fast_failure: Exception | None = None
         try:
-            header_string = _core_api.read_header_string(path, hdu_index)
-            if header_string:
-                header = Header(fast_parse_header_cards(header_string))
-                with cache_lock:
-                    header_cache[cache_key] = (sig, header)
-                    header_cache.move_to_end(cache_key)
-                    while len(header_cache) > _HEADER_CACHE_MAX:
-                        header_cache.popitem(last=False)
-                return header._clone()
+            header = parsed(hdu_index)
+            if header is not None:
+                return header
         except Exception as exc:
             fast_failure = exc
         try:

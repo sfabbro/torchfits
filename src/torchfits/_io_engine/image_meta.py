@@ -11,7 +11,7 @@ from .caches import (
     image_meta_cache,
     signature_cached_get,
     signature_cached_set,
-    path_signature,
+    path_version,
     UNSET_SIGNATURE,
 )
 from .._hdu.dataview import ABSENT, scale_card_number, scale_card_values
@@ -178,7 +178,7 @@ def get_image_meta(
     if cached is not MISSING:
         return cast("ImageMeta | None", cached)
 
-    before = path_signature(path)
+    before = path_version(path)
     meta = _gz_image_meta(path, hdu)
     if meta is None:
         meta = _skinny_image_meta(path, hdu, cpp_module)
@@ -205,7 +205,7 @@ def get_image_meta_from_handle(
     if cached is not MISSING:
         return cast("ImageMeta | None", cached)
 
-    before = path_signature(path)
+    before = path_version(path)
     try:
         meta = _parse_image_meta(read_header(file_handle, hdu, True))
     except (RuntimeError, TypeError, ValueError):

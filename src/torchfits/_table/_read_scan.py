@@ -217,7 +217,7 @@ def _native_scan(
         _native_where_filters,
         _native_where_output_columns,
     )
-    from .cache import open_table_and_header
+    from .cache import header_of
 
     def plan(header: Any) -> Any:
         rows = _table_row_range(header, row_slice)
@@ -233,8 +233,11 @@ def _native_scan(
 
     if header is None or plan(header) is None:
         return None
+    import torchfits._C as cpp
+
     try:
-        table, header = open_table_and_header(path, hdu)
+        table = cpp.OpenTable(path, hdu)
+        header, _version = header_of(table)
     except (RuntimeError, OSError, ValueError, TypeError) as exc:
         _native_read_failed(exc)
         return None

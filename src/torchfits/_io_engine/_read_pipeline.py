@@ -570,12 +570,19 @@ def _read_batch_hdus(
     plan_sink: list[bool] | None = None,
 ) -> Any:
     """Dispatch multiple HDUs from one FITS path."""
-    # The native batch reads integer-indexed images only. EXTNAMEs, tables and
-    # mode='table' go through the per-HDU loop, which also honors mode.
+    # The native batch reads images only, all from one version of the file.
+    # Tables, an HDU to detect and mode='table' go through the per-HDU loop,
+    # which also honors mode.
     native_ok = (
         not (fp16 or bf16 or raw_scale)
         and str(mode).strip().lower() != "table"
-        and all(isinstance(h, int) and not isinstance(h, bool) for h in hdu)
+        and all(
+            isinstance(h, int)
+            and not isinstance(h, bool)
+            or isinstance(h, str)
+            and h.strip().lower() not in ("", "auto")
+            for h in hdu
+        )
     )
     if native_ok:
         data = None

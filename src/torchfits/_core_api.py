@@ -24,6 +24,7 @@ import threading
 from typing import Any, Protocol
 
 from torchfits._io_engine import gz_index
+from torchfits._io_engine.caches import path_version
 from torchfits._io_engine.paths import guard_fits_path
 
 
@@ -47,6 +48,9 @@ class _CoreModule(Protocol):
         self, filename: str, hdu_num: int
     ) -> list[tuple[str, str, str]]: ...
     def read_header_string(self, filename: str, hdu_num: int) -> str: ...
+    def read_header_and_version(
+        self, filename: str, hdu: int | str
+    ) -> tuple[str, tuple[int, int, int, int, int] | None]: ...
     def read_num_hdus(self, filename: str) -> int: ...
     def read_hdu_type(self, filename: str, hdu_num: int) -> str: ...
     def read_nrows(self, filename: str, hdu_num: int) -> int: ...
@@ -62,6 +66,7 @@ class _CoreModule(Protocol):
 
 __all__ = [
     "read_colnames",
+    "read_header_and_version",
     "read_header_dict",
     "read_header_string",
     "read_hdu_listing",
@@ -155,6 +160,21 @@ def read_header_string(path: str, hdu: int) -> str:
     if text is not None:
         return text
     return _core().read_header_string(path, hdu)
+
+
+def read_header_and_version(path: str, hdu: int | str) -> tuple[str, Any]:
+    """Header text of an HDU, by its number (0-based) or its name.
+
+    And the ``path_version`` of the file that it was read from, which is not
+    always the one that has the name before or after the call.
+    """
+    path = _guarded(path)
+    before = path_version(path)
+    text = gz_index.header_string(path, hdu)
+    if text is not None:
+        return text, before
+    text, version = _core().read_header_and_version(path, hdu)
+    return text, before if version is None else version
 
 
 def read_num_hdus(path: str) -> int:

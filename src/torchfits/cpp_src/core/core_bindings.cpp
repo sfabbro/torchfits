@@ -10,9 +10,11 @@
 // about a header, a dtype, or a scale factor.
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
+#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
 #include <Python.h>
@@ -231,14 +233,18 @@ NB_MODULE(_core, m) {
 
     m.def("read_header_string",
           [](const std::string& path, int hdu) {
-              std::string text;
-              {
-                  nb::gil_scoped_release release;
-                  text = c::header_text_path(path, hdu);
-              }
-              return text;
+              nb::gil_scoped_release release;
+              return c::header_text_path(path, hdu).first;
           },
           nb::arg("filename"), nb::arg("hdu_num"));
+
+    m.def("read_header_and_version",
+          [](const std::string& path, const d::HduKey& hdu) {
+              nb::gil_scoped_release release;
+              const auto [text, version] = c::header_text_path(path, hdu);
+              return std::pair(text, d::version_tuple(version));
+          },
+          nb::arg("filename"), nb::arg("hdu"));
 
     m.def("read_num_hdus",
           [](const std::string& path) {

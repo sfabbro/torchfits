@@ -108,8 +108,8 @@ def test_plan_retired_when_generation_changes(tmp_path, monkeypatch):
     path = str(tmp_path / "img.fits")
     _write(path, torch.zeros(4, 4))
     torchfits.read(path)
-    generation, index = caches.small_read_plans[(path, 0)]
-    assert index == 0
+    generation, is_plain = caches.small_read_plans[(path, 0)]
+    assert is_plain
 
     calls = []
     real = _read_pipeline.read_unified
@@ -134,7 +134,7 @@ def test_plan_falls_back_to_typed_errors(tmp_path):
         with pytest.raises(FileNotFoundError):
             torchfits.read(path)
     plan = caches.small_read_plans.get((path, 0))
-    assert plan is None or plan[1] is None
+    assert plan is None or not plan[1]
 
 
 def _mef(path, n=3):
@@ -146,11 +146,11 @@ def _mef(path, n=3):
     HDUList(hdus).write(str(path), overwrite=True)
 
 
-def test_extname_read_is_planned_by_index(tmp_path, monkeypatch):
+def test_extname_read_is_planned(tmp_path, monkeypatch):
     path = str(tmp_path / "mef.fits")
     _mef(path)
     assert torchfits.read(path, hdu="E2")[0] == 2.0
-    assert caches.small_read_plans[(path, "E2")][1] == 2
+    assert caches.small_read_plans[(path, "E2")][1]
     _forbid_dispatch(monkeypatch)
     assert torch.equal(torchfits.read(path, hdu="E2"), torch.full((5,), 2.0))
 
@@ -176,7 +176,7 @@ def test_multi_hdu_read_is_planned(tmp_path, monkeypatch, hdus):
     path = str(tmp_path / "mef.fits")
     _mef(path)
     first = torchfits.read(path, hdu=hdus, mode="image", mmap=True)
-    assert caches.small_read_plans[(path, tuple(hdus))][1] is not None
+    assert caches.small_read_plans[(path, tuple(hdus))][1]
     _forbid_dispatch(monkeypatch)
     again = torchfits.read(path, hdu=hdus, mode="image", mmap=True)
     assert isinstance(again, list) and len(again) == len(hdus)
@@ -199,7 +199,7 @@ def test_multi_hdu_read_with_a_table_is_not_planned(tmp_path):
         assert torch.equal(out[0], torch.zeros(3))
         assert torch.equal(out[1]["A"], torch.arange(3))
     plan = caches.small_read_plans.get((path, (0, 1)))
-    assert plan is None or plan[1] is None
+    assert plan is None or not plan[1]
 
 
 def test_spectrum_dataset_reads_companions_in_one_call(tmp_path, monkeypatch):
@@ -242,8 +242,7 @@ def test_table_hdu_is_never_planned(tmp_path):
         out = torchfits.read(path, hdu=1)
         assert torch.equal(out["A"], torch.arange(5))
     assert not any(
-        key[0] == path and plan[1] is not None
-        for key, plan in caches.small_read_plans.items()
+        key[0] == path and plan[1] for key, plan in caches.small_read_plans.items()
     )
 
 
