@@ -25,6 +25,7 @@ from .caches import (
     cache_stats,
     cache_lock,
     get_cached_hdu_type,
+    path_version,
 )
 
 _READ_OPTION_FIELD_NAMES: frozenset[str] = frozenset(
@@ -607,36 +608,43 @@ def _read_batch_hdus(
                 if device != "cpu":
                     data = batch_to_device(data, device)
                 return data
-    return [
-        read_unified(
-            cpp_module=cpp_module,
-            path=path,
-            hdu=item_hdu,
-            device=device,
-            mmap=mmap,
-            options=None,
-            return_header=return_header,
-            kwargs=dict(
-                fp16=fp16,
-                bf16=bf16,
-                raw_scale=raw_scale,
-                scale_on_device=scale_on_device,
-                columns=columns,
-                start_row=start_row,
-                num_rows=num_rows,
-                cache_capacity=cache_capacity,
-                fast_header=fast_header,
-                mode=mode,
-            ),
-            autodetect_hdu=autodetect_hdu,
-            batch_to_device=batch_to_device,
-            read_check_cache=read_check_cache,
-            read_header=read_header,
-            read_exc_types=read_exc_types,
-            logger=logger,
-        )
-        for item_hdu in hdu
-    ]
+    # Again when another program replaces the file meanwhile, but not for ever:
+    # one that writes to it all the time would hold this up.
+    for _ in range(3):
+        version = path_version(path)
+        result = [
+            read_unified(
+                cpp_module=cpp_module,
+                path=path,
+                hdu=item_hdu,
+                device=device,
+                mmap=mmap,
+                options=None,
+                return_header=return_header,
+                kwargs=dict(
+                    fp16=fp16,
+                    bf16=bf16,
+                    raw_scale=raw_scale,
+                    scale_on_device=scale_on_device,
+                    columns=columns,
+                    start_row=start_row,
+                    num_rows=num_rows,
+                    cache_capacity=cache_capacity,
+                    fast_header=fast_header,
+                    mode=mode,
+                ),
+                autodetect_hdu=autodetect_hdu,
+                batch_to_device=batch_to_device,
+                read_check_cache=read_check_cache,
+                read_header=read_header,
+                read_exc_types=read_exc_types,
+                logger=logger,
+            )
+            for item_hdu in hdu
+        ]
+        if not isinstance(version, tuple) or version == path_version(path):
+            break
+    return result
 
 
 # ---------------------------------------------------------------------------

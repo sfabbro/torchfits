@@ -23,9 +23,14 @@ SECONDS = 0.5
 REPLACE = """
 import itertools, os, random, sys
 name, *files = sys.argv[1:]
-for file in itertools.cycle(random.choices(files, k=1000)):
-    os.symlink(file, name + ".new")
-    os.replace(name + ".new", name)
+# macOS can answer "Invalid argument" to a program that opens a symbolic link at
+# the moment when it is replaced.
+link = os.link if sys.platform == "darwin" else os.symlink
+names = itertools.chain(files[:1], itertools.cycle(random.choices(files, k=1000)))
+for last, file in itertools.pairwise(names):
+    if file != last:
+        link(file, name + ".new")
+        os.replace(name + ".new", name)
 """
 
 
@@ -50,7 +55,7 @@ def _stress(tmp_path, write, read):
     replacer = subprocess.Popen([sys.executable, "-I", "-c", REPLACE, path, *files])
     threads = [threading.Thread(target=loop) for _ in range(2)]
     try:
-        while os.readlink(path) == files[0]:
+        while os.path.samefile(path, files[0]):
             time.sleep(0.001)
         for thread in threads:
             thread.start()
@@ -243,6 +248,31 @@ IMAGE_READS = {
 @pytest.mark.parametrize("read", IMAGE_READS.values(), ids=IMAGE_READS.keys())
 def test_a_read_of_an_image_returns_one_file(tmp_path, read, compress):
     _stress(tmp_path, lambda path, v: _write_images(path, v, compress), read)
+
+
+def test_a_list_with_a_table_returns_one_file(tmp_path, monkeypatch):
+    """Such a list is read one HDU after the other. Here the file is replaced
+    after the first one."""
+    from torchfits._io_engine import _read_pipeline
+
+    path, new = str(tmp_path / "now.fits"), str(tmp_path / "new.fits")
+    _write_table(path, 1)
+    _write_table(new, 2)
+    read_unified, tables = _read_pipeline.read_unified, []
+
+    def read_and_replace(**options):
+        read = read_unified(**options)
+        if options["hdu"] == 1:
+            tables.append(read)
+            if len(tables) == 1:
+                os.replace(new, path)
+        return read
+
+    monkeypatch.setattr(_read_pipeline, "read_unified", read_and_replace)
+    first, again = torchfits.read(path, hdu=[1, 1])
+    _check_table(first)
+    _check_table(again)
+    assert int(first["a"][0]) == int(again["a"][0]) == 2
 
 
 def test_an_open_file_counts_its_own_hdus(tmp_path):
