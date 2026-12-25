@@ -153,14 +153,11 @@ def test_open_stream_serves_the_first_piece_and_ranges_the_rest(
     head = range_cache.OPEN_HEAD_BYTES
     assert entry.ensure([(0, len(blob))]) == len(blob) - head
     piece = range_cache.piece_bytes(len(blob) - head, range_cache.range_fetch_workers())
-    # The open-ended GET of open() serves the first piece (its log line
-    # lands only once the server finishes it); one ranged GET per further
-    # piece.
+    # The open-ended GET of open() serves the first piece (its log line lands
+    # before the others, after them or never); one ranged GET per further piece.
     want = -(-(len(blob) - head - piece) // piece)
-    hits = range_server.wait_log(log, before + want)[before:]
-    ranged = sorted(
-        int(h[4].split("=")[1].split("-")[0]) for h in hits if h[4] != "bytes=0-"
-    )
+    hits = range_server.wait_log(log, before + want, but="bytes=0-")[before:]
+    ranged = sorted(int(h[4].split("=")[1].split("-")[0]) for h in hits)
     assert ranged == [head + piece * (k + 1) for k in range(want)]
     assert entry.read(0, len(blob)) == blob
 

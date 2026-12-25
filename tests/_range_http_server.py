@@ -226,17 +226,18 @@ def read_log(log_path: Path) -> list[tuple[str, int, int, int, str]]:
 
 
 def wait_log(
-    log_path: Path, count: int, *, timeout: float = 10.0
+    log_path: Path, count: int, *, but: str = "", timeout: float = 10.0
 ) -> list[tuple[str, int, int, int, str]]:
-    """The log once it holds at least *count* requests.
+    """The log, without requests for the range *but*, once it holds *count* requests.
 
     The server writes a request's line after sending the response, so a
     client can see its answer before the line lands: tests that count or
-    inspect requests wait for them here instead of reading at once.
+    inspect requests wait for them here instead of reading at once. A
+    request that the client drops may get no line at all.
     """
     deadline = time.monotonic() + timeout
     while True:
-        hits = read_log(log_path)
+        hits = [hit for hit in read_log(log_path) if hit[4] != but]
         if len(hits) >= count or time.monotonic() > deadline:
             return hits
         time.sleep(0.01)
