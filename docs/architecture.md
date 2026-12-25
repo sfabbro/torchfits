@@ -104,8 +104,9 @@ that the caller owns. Whole images, cutouts (`read_subset`, `read_cutouts`,
 tiles that a box touches are read, and only the part of a tile that is needed is
 decoded. Pixels equal those of CFITSIO bit for bit.
 
-- The tensor owns its memory. Nothing stays mapped, and changing the tensor
-  never touches the file.
+- The tensor owns its memory, and changing it never touches the file.
+- The numbers of a plain image are copied from a mapping of the file when that is
+  faster: from the second read on, and at once when a read takes 4 MB or more.
 - An open image may be used by all threads at once, without a lock.
 - An open image learns where decoding can start inside its tiles, so later
   cutouts from the same tile are much faster than the first ones. That is why
@@ -227,8 +228,12 @@ Each read returns one version of a file as a whole, also when another program
 replaces the file at that moment. `table.scan`, `table.scan_torch`,
 `read_torch(where=)` and what is built on them keep their table open from the
 header to the last batch (`_C.OpenTable`), and so go on with the version that they
-began with. A program that changes a file in place,
-instead of replacing it, can still be seen halfway.
+began with.
+
+A program that changes a file in place, instead of replacing it, can be seen
+halfway. If it makes the file shorter while this process copies from a mapping of
+it, the system ends the process with SIGBUS, as with `numpy.memmap`. Plain images
+are mapped as described above, and tables with `mmap=True`.
 
 ### What is known about a file
 

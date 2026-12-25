@@ -854,7 +854,8 @@ int checked_num_hdus(fitsfile* fptr) {
     fits_movabs_hdu(fptr, num_hdus, nullptr, &status);
     fits_get_hduaddrll(fptr, &header, &data, &end, &status);
     char next[9];
-    if (status != 0 || end + static_cast<LONGLONG>(sizeof(next)) > fptr->Fptr->logfilesize) return num_hdus;
+    // A damaged header can put the end at the largest number there is.
+    if (status != 0 || end > fptr->Fptr->logfilesize - static_cast<LONGLONG>(sizeof(next))) return num_hdus;
     ffmbyt(fptr, end, REPORT_EOF, &status);
     ffgbyt(fptr, sizeof(next), next, &status);
     if (status == 0 && (std::memcmp(next, "SIMPLE  =", 9) == 0 || std::memcmp(next, "XTENSION=", 9) == 0)) {
