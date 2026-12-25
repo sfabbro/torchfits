@@ -38,8 +38,9 @@ def one_change_at_a_time(change: _Change) -> _Change:
     """Let threads that change the same file wait for each other.
 
     All handles that write to a file share one state of it in the library
-    underneath, as in CFITSIO, and nothing there keeps threads apart. A change
-    that publishes a new file would undo what others did in the meantime.
+    underneath, as in CFITSIO. Threads wait for each other there too, but only
+    during a single call, and a change takes several. One that publishes a new
+    file would undo what others did in the meantime.
     """
 
     @functools.wraps(change)
