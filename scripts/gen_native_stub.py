@@ -99,12 +99,12 @@ C_SIGNATURE_FIXES: dict[str, str] = {
     # passed by the callers, and ``filters`` may not be empty anyway, so require
     # both rather than advertise a default nobody can use.
     "read_fits_table_filtered": (
-        "def read_fits_table_filtered(filename: str, hdu_num: int, "
+        "def read_fits_table_filtered(filename: str | OpenTable, hdu_num: int, "
         "column_names: Sequence[str], filters: list, start_row: int = 1, "
         "num_rows: int = -1) -> dict[str, torch.Tensor]: ..."
     ),
     "read_fits_table_filtered_raw": (
-        "def read_fits_table_filtered_raw(filename: str, hdu_num: int, "
+        "def read_fits_table_filtered_raw(filename: str | OpenTable, hdu_num: int, "
         "column_names: Sequence[str], filters: list, start_row: int = 1, "
         "num_rows: int = -1) -> dict[str, Any]: ..."
     ),

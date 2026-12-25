@@ -13,7 +13,7 @@
 //     open, query, and close around the shared per-path metadata cache. These
 //     are the ones bound in _core: a header read never has to load libtorch.
 
-#include <array>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <tuple>
@@ -110,13 +110,9 @@ TORCHFITS_CORE_API std::pair<int, std::vector<long>> image_shape_path(const std:
 class TORCHFITS_CORE_API FitsReader {
 public:
     explicit FitsReader(const std::string& path);
-    ~FitsReader();
-    FitsReader(const FitsReader&) = delete;
-    FitsReader& operator=(const FitsReader&) = delete;
 
     void close();
-    bool closed() const { return fptr_ == nullptr; }
-    fitsfile* fptr() const { return fptr_; }
+    bool closed() const;
 
     int num_hdus();
     std::string hdu_type(int hdu);
@@ -130,25 +126,18 @@ public:
     std::vector<KeyValue> keywords(int hdu, const std::vector<std::string>& keys);
     // (scaled, trusted, bscale, bzero)
     std::tuple<bool, bool, double, double> scale_info(int hdu);
-    // (bitpix, naxis, NAXIS1..NAXIS9)
-    std::tuple<int, int, std::array<LONGLONG, 9>> image_info(int hdu);
+    // BITPIX, and NAXIS1 to NAXISn
+    std::pair<int, std::vector<LONGLONG>> image_info(int hdu);
     bool is_compressed_image(int hdu);
 
 private:
-    void move_to(int hdu);
+    // Let `ask` look at an HDU. A handle is at one HDU at a time, so that is for one thread at a time.
+    template <typename Ask>
+    auto at(int hdu, Ask&& ask);
 
-    std::string path_;
-    fitsfile* fptr_ = nullptr;
-    int start_hdu_ = 1;
-    int current_hdu_ = -1;
-    // CFITSIO exposes one mutable current-HDU cursor per fitsfile handle, so a
-    // FitsReader is only safe to share if every accessor holds this across the
-    // whole move-then-read, not just across the move. It is recursive because
-    // the accessors call move_to() / image_info(), which take it again.
-    // ``closed()`` and ``fptr()`` are the deliberate exception: they read the
-    // pointer without locking, which is a benign race against close() and worth
-    // avoiding a lock in a hot trivial accessor.
-    mutable std::recursive_mutex io_mutex_;
+    std::shared_ptr<fitsfile> handle_;
+    int start_hdu_ = 1;  // where the name opened the file, another one than the first for "f.fits[1]"
+    mutable std::mutex mutex_;
 };
 
 }  // namespace core

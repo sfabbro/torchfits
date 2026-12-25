@@ -38,6 +38,9 @@ def _check(read):
 
 READS = {
     "rows": lambda path: torchfits.table.read_torch(path, hdu=1, columns=["a", "b"]),
+    "where": lambda path: torchfits.table.read_torch(
+        path, hdu=1, columns=["a", "b"], where="a >= 0"
+    ),
     "cells": lambda path: torchfits.table.read_torch(path, hdu=1),
 }
 
@@ -75,3 +78,19 @@ def test_a_read_returns_one_file(tmp_path, read):
     for thread in threads:
         thread.join()
     assert not failures, failures[0]
+
+
+@pytest.mark.parametrize("where", [None, "a >= 0", "a >= 0 OR b >= 0"])
+@pytest.mark.parametrize("scan", ["scan", "scan_torch"])
+def test_a_scan_stays_with_its_file(tmp_path, scan, where):
+    path = str(tmp_path / "table.fits")
+    _version(path, 1)
+    _version(path + ".new", 3)
+    batches = getattr(torchfits.table, scan)(
+        path, hdu=1, columns=["a"], batch_size=10, where=where
+    )
+    seen = [next(batches)]
+    os.replace(path + ".new", path)
+    seen += batches
+    values = [int(value) for batch in seen for value in batch["a"]]
+    assert values == [1] * 65

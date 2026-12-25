@@ -89,9 +89,9 @@ def _core() -> _CoreModule:
     continue if they disagree.
     """
     global _module
+    if _module is not None:
+        return _module
     with _lock:
-        if _module is not None:
-            return _module
         from torchfits import _core as core
 
         verify_core_link(core)

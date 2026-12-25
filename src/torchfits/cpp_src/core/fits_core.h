@@ -1,16 +1,7 @@
 #pragma once
 
-// Torch-free half of the FITS read stack.
-//
-// Everything declared here used to live inline in ``fits_detail.h``, which the
-// torch-linked extension pulled in for ATen and nanobind. None of it needs
-// either: it is CFITSIO calls, FITS text handling, and the shared per-path
-// metadata cache. Moving it into libtorchfits_core lets the metadata entry
-// points run from a library that never loads libtorch, and gives _C and _core
-// one implementation instead of two that can drift.
-//
-// The namespace is unchanged (``torchfits::detail``) so every existing call
-// site keeps compiling against this header.
+// What _core and _C share, without libtorch: small questions to a FITS handle, what is known about files that were read
+// before, and how files are opened for reading.
 
 #include <array>
 #include <atomic>
@@ -19,10 +10,10 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <shared_mutex>
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <sys/stat.h>
@@ -76,14 +67,11 @@ struct ScaleDetectionResult {
 TORCHFITS_CORE_API ScaleDetectionResult detect_scale_info_fast(fitsfile* fptr, int bitpix);
 
 // ---------------------------------------------------------------------------
-// Shared read metadata cache
+// What is known about files
 // ---------------------------------------------------------------------------
-struct HduOffsetTable;
 
-// One version of one on-disk file: (st_dev, st_ino, size, mtime, ctime). Every
-// write, truncate, rename or link change moves ctime, so two equal versions
-// name the same bytes, to the resolution of the filesystem's timestamps (see
-// "Learned HDU offsets" in fits_core.cpp).
+// One version of one file on disk. Every write, truncate, rename or link change moves ctime, so two equal versions name
+// the same bytes, to the resolution of the file system's timestamps ("The places of HDUs" in fits_core.cpp).
 struct FileVersion {
     dev_t dev = 0;
     ino_t ino = 0;
@@ -100,104 +88,84 @@ struct FileVersion {
 
 TORCHFITS_CORE_API FileVersion file_version_of(const struct stat& st);
 
-struct TORCHFITS_CORE_API SharedReadMeta {
-    // Rotated whenever out-of-band file changes are detected, so caches keyed
-    // by uid (the images that stay open, in image.h) cannot serve entries from
-    // a previous file generation. Atomic because readers sample it without
-    // holding meta->mutex.
-    std::atomic<uint64_t> uid{0};
-    std::unordered_map<int, std::tuple<int, int, std::array<LONGLONG, 9>>> image_info_cache;
-    std::unordered_map<std::string, int> hdu_name_cache;
-    // Structural table metadata, keyed by HDU. These exist so the "skinny"
-    // probes (read_nrows / read_colnames / read_hdu_type / read_num_hdus) can
-    // answer without re-opening the file: finding a table HDU means scanning
-    // the headers that precede it, so the cost grows with header size while the
-    // Python-side result stays O(1). Cleared with the other caches below.
-    std::unordered_map<int, long long> nrows_cache;
-    std::unordered_map<int, std::vector<std::string>> colnames_cache;
-    std::unordered_map<int, std::string> hdu_type_cache;
-    int num_hdus = -1;
-    // CFITSIO header start offsets a closed read-only handle learned, tagged
-    // with the exact file version they were read from (HduOffsetTable, see
-    // fits_core.cpp). A fresh handle on that same version reaches HDU n with
-    // one seek instead of re-reading the n-1 headers before it, which made
-    // every path-level read of HDU n O(n) and a loop over a many-HDU file
-    // O(n^2). Immutable once published.
-    std::shared_ptr<const HduOffsetTable> hdu_offsets;
-    // The file version every cache above describes. Set by the validation
-    // stat and by sync_meta_to_version(); any change clears the caches and
-    // rotates uid. A reader that opened a handle may use (or publish) a cache
-    // entry only while its descriptor's version equals this one under the
-    // same uid -- the validation window alone is not enough, because the
-    // handle may have opened a file the window has not noticed yet.
-    bool has_stat = false;
-    FileVersion version;
-    // What `version` stats: the canonical base file of the registry key
-    // (empty for an unregistered URL entry).
-    std::string stat_base;
-    int64_t last_stat_check_ns = 0;
-    std::shared_mutex mutex;
-    // Position in the bounded registry's recency list; guarded by
-    // g_shared_meta_mutex and meaningful only while the entry is registered.
-    std::list<std::string>::iterator lru_pos;
+// What the header of an HDU says, as far as somebody asked.
+struct HduFacts {
+    std::optional<std::string> type;
+    std::optional<long long> rows;
+    std::optional<std::vector<std::string>> columns;
+    std::optional<std::pair<int, std::vector<long>>> image;  // BITPIX, and the shape as a tensor has it
 };
 
-extern TORCHFITS_CORE_API std::mutex g_shared_meta_mutex;
-extern TORCHFITS_CORE_API std::unordered_map<std::string, std::shared_ptr<SharedReadMeta>> g_shared_meta;
-extern TORCHFITS_CORE_API std::atomic<uint64_t> g_shared_meta_uid;
+struct HduPlaces;
 
-extern TORCHFITS_CORE_API const int64_t kSharedMetaValidateIntervalNs;
+// What is known about one version of a file. It takes reading all headers up to an HDU to find that out.
+struct FileFacts {
+    std::optional<int> hdus_in_file;
+    std::unordered_map<int, HduFacts> hdus;
+    std::unordered_map<std::string, int> hdus_by_name;
+    std::shared_ptr<const HduPlaces> places;
+};
 
-TORCHFITS_CORE_API std::shared_ptr<SharedReadMeta> get_shared_meta_for_path(const std::string& filename);
-TORCHFITS_CORE_API int open_readonly_fd(const std::string& filename);
-// Prefer fits_open_diskfile for plain local paths (skips CFITSIO extended-syntax parse).
-TORCHFITS_CORE_API int open_fits_readonly(fitsfile** fptr, const std::string& path);
+// The entry of a file, which all names of the file share.
+struct SharedReadMeta {
+    // Another number for every version of the file, and after every write of this process. Whatever is kept elsewhere
+    // (images, table readers, the read plans in io.py) is kept under this number, so that nobody finds it any more
+    // when the file has changed. The rest is only for who holds the lock of facts_of().
+    std::atomic<uint64_t> generation;
+    std::optional<FileVersion> version;
+    FileFacts facts;
+    // The file to look at. Empty for a URL, whose entry nobody else gets.
+    std::string file;
+    int64_t looked_ns = 0;
+    std::list<std::string>::iterator place;
+};
 
-// Publish the HDU offsets a read-only handle opened by open_fits_readonly()
-// has learned, so the next open of the *same file version* can skip the header
-// walk. Call it just before closing the handle (it also drops the handle's
-// open-time record). It publishes nothing unless the path still names the
-// version the handle opened, unchanged since before the open; it is a no-op
-// for handles that saw fewer than three HDUs, URLs and extended-syntax names.
-TORCHFITS_CORE_API void remember_hdu_offsets(fitsfile* fptr, const std::string& path) noexcept;
-// "Could not open FITS file: <path> (<CFITSIO error stack>)". Drains CFITSIO's
-// error-message stack so the cause (404, no libcurl, bad URL, ...) reaches the
-// caller instead of being discarded; call it before closing a failed handle.
-TORCHFITS_CORE_API std::string open_failure_message(const std::string& path, int status);
-// The version of the file an open handle reads: fstat() of its descriptor
-// with the vendored CFITSIO (exact), else a stat() of the file `path` names
-// (an environment CFITSIO, or a handle with no descriptor such as an
-// in-memory .gz). False when neither is a regular file.
-TORCHFITS_CORE_API bool handle_file_version(fitsfile* fptr, const std::string& path,
-                                            FileVersion* out);
-// True when the handle reads a plain local file through CFITSIO's file://
-// driver, so its data offsets are byte offsets into the file on disk. A
-// gzip-compressed file is decompressed into memory (compress:// driver): its
-// offsets are into the decompressed stream, and the bytes on disk at those
-// offsets are gzip data. Raw pread/mmap must not read such a handle's file.
-TORCHFITS_CORE_API bool handle_reads_disk_file(fitsfile* fptr);
+// The entry of the file that a name opens. It describes the file as it was at most
+// TORCHFITS_SHARED_META_VALIDATE_INTERVAL_MS ago.
+TORCHFITS_CORE_API std::shared_ptr<SharedReadMeta> get_shared_meta_for_path(const std::string& path);
 
-// Make `meta` describe `opened`, the version a just-opened handle reads. True,
-// with the generation (uid) under which meta's caches describe that version
-// in *uid, when it already does or when the path still names that version
-// (the caches are then cleared and the uid rotated, as a validation would).
-// False when the handle read some other version (a racing replace): it must
-// then neither use nor publish meta's caches.
-TORCHFITS_CORE_API bool sync_meta_to_version(const std::shared_ptr<SharedReadMeta>& meta,
-                                             const FileVersion& opened, uint64_t* uid);
-// Where the header of an HDU (from 0) starts, if a handle on this version of the
-// file has published it (remember_hdu_offsets), or -1.
+// The facts of an entry, for one thread at a time: use them at once, and call nothing meanwhile that takes long.
+struct LockedFacts {
+    std::unique_lock<std::mutex> lock;
+    std::shared_ptr<SharedReadMeta> entry;
+
+    explicit operator bool() const { return entry != nullptr; }
+    FileFacts* operator->() const { return &entry->facts; }
+    FileFacts& operator*() const { return entry->facts; }
+};
+TORCHFITS_CORE_API LockedFacts facts_of(const std::shared_ptr<SharedReadMeta>& meta);
+// The facts about one version, to use and to add to what somebody read from it. None when the file has another version
+// by now: a handle can outlive the file that it opened, and a file can be replaced while somebody reads it.
+TORCHFITS_CORE_API LockedFacts facts_of(const std::shared_ptr<SharedReadMeta>& meta, const FileVersion& version);
+// The generation of that version, or 0.
+TORCHFITS_CORE_API uint64_t generation_of(const std::shared_ptr<SharedReadMeta>& meta, const FileVersion& version);
+// Where the header of an HDU (from 0) starts in that version, or -1 if nobody has been there.
 TORCHFITS_CORE_API int64_t known_hdu_start(const std::shared_ptr<SharedReadMeta>& meta, int hdu,
                                            const FileVersion& version);
-// Whether a version that a file had at `wall_ns` (CLOCK_REALTIME) will never
-// name other bytes: it was not young any more, and the clock and the file
-// system can be trusted ("Learned HDU offsets" in fits_core.cpp).
-// `path` names the file.
+
+// Whether a version that a file had at `wall_ns` (CLOCK_REALTIME) will never name other bytes: it was not young any
+// more, and the clock and the file system can be trusted. `path` names the file.
 TORCHFITS_CORE_API bool is_settled(const FileVersion& version, int64_t wall_ns, const std::string& path);
 // CLOCK_REALTIME now, or false once the clock was seen to go backwards.
 TORCHFITS_CORE_API bool trusted_wall_clock_now(int64_t* now_ns);
-TORCHFITS_CORE_API void invalidate_shared_meta_for_path(const std::string& filename);
+
+// Forget what is known about a file, before and after a write to it, under all its names. And about every file.
+TORCHFITS_CORE_API void invalidate_shared_meta_for_path(const std::string& path);
 TORCHFITS_CORE_API void clear_shared_meta_cache();
+TORCHFITS_CORE_API size_t shared_meta_entry_count();
+
+// ---------------------------------------------------------------------------
+// Files that are open for reading
+// ---------------------------------------------------------------------------
+
+// A handle of its own on a file, which closes when the last one who has it lets go. Throws std::runtime_error.
+TORCHFITS_CORE_API std::shared_ptr<fitsfile> open_for_reading(const std::string& path);
+// "Could not open FITS file: <path> (<reason>)". Call it before closing the handle that could not open the file.
+TORCHFITS_CORE_API std::string open_failure_message(const std::string& path, int status);
+TORCHFITS_CORE_API int open_readonly_fd(const std::string& filename);
+// The version of the file that a handle reads. If its bytes are only in memory, like those of a packed file, then that
+// of the file that `path` names. Nothing for a URL.
+TORCHFITS_CORE_API std::optional<FileVersion> version_of(fitsfile* fptr, const std::string& path);
 // realpath() of `path` when it names an existing local file, remembered for the
 // shared-metadata validation window (and forgotten on any invalidation). False
 // when the name does not resolve; `out` is then untouched.

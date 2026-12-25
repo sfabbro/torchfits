@@ -9,7 +9,6 @@
 #include <memory>
 #include <optional>
 #include <mutex>
-#include <shared_mutex>
 #include <list>
 #include <iterator>
 #include <atomic>
@@ -143,127 +142,11 @@ void clear_shared_read_meta_cache() {
     evict_all_cached_readers();
 }
 
-// ---------------------------------------------------------------------------
-// resolve_hdu_name_cached
-// ---------------------------------------------------------------------------
 int resolve_hdu_name_cached(const std::string& path, const std::string& hdu_name) {
-    if (hdu_name.empty()) {
-        throw std::runtime_error("HDU name cannot be empty");
-    }
-    // Keep the filename security policy consistent with every other entry point.
     check_fits_filename_security(path);
-    auto normalize_hdu_name = [](const std::string& s) -> std::string {
-        size_t i = 0;
-        size_t j = s.size();
-        while (i < j && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
-        while (j > i && std::isspace(static_cast<unsigned char>(s[j - 1]))) --j;
-        std::string out = s.substr(i, j - i);
-        std::transform(out.begin(), out.end(), out.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-        return out;
-    };
-    const std::string hdu_name_key = normalize_hdu_name(hdu_name);
-
-    if (has_cfitsio_extended_filename_syntax(path)) {
-        FITSFile file(path.c_str(), 0);
-        fitsfile* fptr = file.get_fptr();
-        int status = 0;
-        fits_movnam_hdu(
-            fptr,
-            ANY_HDU,
-            const_cast<char*>(hdu_name.c_str()),
-            0,
-            &status
-        );
-        if (status != 0) {
-            char err_text[31];
-            fits_get_errstatus(status, err_text);
-            throw std::runtime_error(
-                "Could not resolve HDU name '" + hdu_name + "': " + std::string(err_text)
-            );
-        }
-        // Counted from the HDU the filter selected, as reads of this name
-        // count (FITSFile::ensure_hdu).
-        int current_hdu = 0;
-        fits_get_hdu_num(fptr, &current_hdu);
-        return current_hdu - file.get_start_hdu();
-    }
-
-    auto meta = d::get_shared_meta_for_path(path);
-    if (meta) {
-        std::shared_lock<std::shared_mutex> lock(meta->mutex);
-        auto it = meta->hdu_name_cache.find(hdu_name_key);
-        if (it != meta->hdu_name_cache.end()) {
-            return it->second;
-        }
-    }
-
-    fitsfile* fptr = nullptr;
-    int open_status = d::open_fits_readonly(&fptr, path);
-    if (open_status != 0 || !fptr) {
-        throw std::runtime_error(d::open_failure_message(path, open_status));
-    }
-    FitsHandleGuard guard;
-    guard.fptr = fptr;
-    guard.remember_path = path;
-
-    int status = 0;
-    fits_movnam_hdu(
-        fptr,
-        ANY_HDU,
-        const_cast<char*>(hdu_name.c_str()),
-        0,
-        &status
-    );
-    if (status != 0) {
-        char err_text[31];
-        fits_get_errstatus(status, err_text);
-        throw std::runtime_error(
-            "Could not resolve HDU name '" + hdu_name + "': " + std::string(err_text)
-        );
-    }
-
-    int current_hdu = 0;
-    fits_get_hdu_num(fptr, &current_hdu);
-    const int resolved = std::max(0, current_hdu - 1);
-    // Publish only into a cache that describes the file this handle read (a
-    // replace mid-scan, or a rewrite inside the validation window, must not
-    // pin one file's index under another file's generation).
-    d::FileVersion opened;
-    uint64_t generation = 0;
-    if (meta && d::handle_file_version(fptr, path, &opened) &&
-        d::sync_meta_to_version(meta, opened, &generation)) {
-        std::unique_lock<std::shared_mutex> lock(meta->mutex);
-        if (meta->uid.load(std::memory_order_relaxed) == generation) {
-            meta->hdu_name_cache[hdu_name_key] = resolved;
-        }
-    }
-    return resolved;
+    if (const auto known = FITSFile::known_hdu(path, hdu_name)) return *known;
+    return FITSFile(path.c_str(), 0).resolve_hdu_name(hdu_name);
 }
-
-// ---------------------------------------------------------------------------
-// checked_num_hdus — HDU count with a completeness check
-// ---------------------------------------------------------------------------
-namespace {
-// fits_get_num_hdus (ffthdu) walks HDU headers and silently stops at the first
-// one CFITSIO cannot parse (the walk's error status is discarded), so a file
-// truncated mid-header — or with a hostile HDU header tail — under-reports its
-// HDU count and every caller exits 0 with the wrong inventory (astropy warns;
-// we used to be silent). Detect it honestly: bytes past the last parsed HDU
-// that begin an HDU header (a whole "SIMPLE  =" / "XTENSION=") mean
-// the walk stopped early. Contract boundaries: trailing bytes that do not
-// begin an HDU are tolerated (same as the read paths — garbage after the last
-// HDU is ignored), and a file truncated after a complete header set
-// under-reports nothing: that error surfaces at read time.
-int checked_num_hdus(FITSFile& file) {
-    // The completeness check (trailing bytes that begin another HDU header mean
-    // fits_get_num_hdus stopped early) lives in the torch-free core so the
-    // metadata module and the tensor extension apply the same rule.
-    // Under the handle lock: the walk moves CFITSIO's current HDU, which a
-    // concurrent read on the same handle would otherwise race with.
-    return file.with_open_fptr([&](fitsfile* fptr) { return core::checked_num_hdus(fptr); });
-}
-}  // namespace
 
 // ---------------------------------------------------------------------------
 // open_and_read_headers — batch header read, returns (FITSFile*, vector<HDUInfo>)
@@ -272,7 +155,7 @@ std::pair<FITSFile*, std::vector<HDUInfo>> open_and_read_headers(const std::stri
     auto file = std::unique_ptr<FITSFile>(new FITSFile(path.c_str(), mode));
     std::vector<HDUInfo> hdus;
 
-    int num_hdus = checked_num_hdus(*file);
+    const int num_hdus = file->with_open_fptr(core::checked_num_hdus);
     hdus.reserve(num_hdus);
 
     for (int i = 0; i < num_hdus; ++i) {
@@ -1683,7 +1566,7 @@ void bind_fits(nb::module_& m) {
             long long n = 0;
             {
                 nb::gil_scoped_release release;
-                n = checked_num_hdus(self);
+                n = self.with_open_fptr(core::checked_num_hdus);
             }
             return n;
         })
@@ -1900,16 +1783,10 @@ void bind_fits(nb::module_& m) {
             // ffvcks reads the whole HDU (seconds on a multi-GB image) and
             // touches no Python object: let other threads run meanwhile.
             nb::gil_scoped_release release;
-            fitsfile* fptr = nullptr;
-            int status = 0;
             check_fits_filename_security(path);
-            status = d::open_fits_readonly(&fptr, path);
-            if (status != 0 || !fptr) {
-                throw std::runtime_error("Could not open FITS file for checksum verification");
-            }
-            FitsHandleGuard guard;
-            guard.fptr = fptr;
-            guard.remember_path = path;
+            const auto handle = d::open_for_reading(path);
+            fitsfile* const fptr = handle.get();
+            int status = 0;
             move_to_hdu_from_opened(fptr, hdu_num, &status);
             if (status != 0) {
                 throw std::runtime_error("Could not move to HDU");
@@ -2045,7 +1922,7 @@ void bind_fits(nb::module_& m) {
         long long n = 0;
         {
             nb::gil_scoped_release release;
-            n = checked_num_hdus(file);
+            n = file.with_open_fptr(core::checked_num_hdus);
         }
         return n;
     });
@@ -2198,20 +2075,9 @@ void bind_fits(nb::module_& m) {
         evict_cached_reader(path);
     }, nb::arg("path"));
 
-    // (st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns) of the file a
-    // read-only handle opened, from its own descriptor; None when unknown.
-    // Compare with os.stat() of the path to tell whether the path still
-    // names the bytes the handle read.
-    m.def("handle_file_version", [](FITSFile& file)
-              -> std::optional<std::tuple<unsigned long long, unsigned long long, long long,
-                                          long long, long long>> {
-        d::FileVersion v;
-        if (!file.open_version(&v)) return std::nullopt;
-        return std::make_tuple(static_cast<unsigned long long>(v.dev),
-                               static_cast<unsigned long long>(v.ino),
-                               static_cast<long long>(v.size), static_cast<long long>(v.mtime_ns),
-                               static_cast<long long>(v.ctime_ns));
-    }, nb::arg("file"));
+    // Which file a read-only handle opened, and as it was when, to compare with
+    // os.stat() of its path. None when nobody knows.
+    m.def("handle_file_version", [](FITSFile& file) { return version_tuple(file.version()); }, nb::arg("file"));
 
     // resolve_hdu_name_cached() answered on an open handle: the index always
     // belongs to the file this handle reads (the path's name cache is used
@@ -2232,8 +2098,7 @@ void bind_fits(nb::module_& m) {
         uint64_t generation = 0;
         {
             nb::gil_scoped_release release;
-            generation = d::get_shared_meta_for_path(filename)->uid.load(
-                std::memory_order_relaxed);
+            generation = d::get_shared_meta_for_path(filename)->generation;
         }
         return generation;
     }, nb::arg("filename"));

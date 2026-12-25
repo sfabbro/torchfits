@@ -5,8 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <shared_mutex>
-#include <atomic>
+#include <iterator>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -40,52 +39,27 @@ namespace torchfits {
 // ===========================================================================
 FITSFile::FITSFile(const char* filename, int mode) : filename_(filename), mode_(mode) {
     check_fits_filename_security(filename_);
-    int status = 0;
-    if (mode == 0) {
-        // Private per-instance handle (CFITSIO §4 Option A): no shared CHDU.
-        status = detail::open_fits_readonly(&fptr_, filename_);
+    if (mode_ == 0) {
+        // Before the file is opened, so that a write after that leaves this entry behind.
+        if (!has_cfitsio_extended_filename_syntax(filename_)) meta_ = detail::get_shared_meta_for_path(filename_);
+        fptr_owner_ = detail::open_for_reading(filename_);
+        version_ = detail::version_of(fptr_owner_.get(), filename_);
+        // Whoever asks for this file by its name learns from it that the file has changed.
+        if (meta_ && version_) detail::facts_of(meta_, *version_);
     } else {
         fits_clear_errmsg();
-        status = create_fits_file(&fptr_, filename_);
-    }
-    if (status != 0 || !fptr_) {
-        const std::string message = detail::open_failure_message(filename_, status);
-        // CFITSIO may leave a partially-initialized handle on failure; close it
-        // to avoid leaking the underlying file.
-        if (fptr_) {
-            int close_status = 0;
-            fits_close_file(fptr_, &close_status);
-            fptr_ = nullptr;
+        fitsfile* created = nullptr;
+        int status = create_fits_file(&created, filename_);
+        if (status != 0 || created == nullptr) {
+            const std::string message = detail::open_failure_message(filename_, status);
+            drop_failed_open(&created, status);
+            throw std::runtime_error(message);
         }
-        throw std::runtime_error(message);
-    }
-    if (mode == 0) {
-        fptr_owner_.reset(fptr_, [path = filename_](fitsfile* f) {
-            detail::remember_hdu_offsets(f, path);
-            int close_status = 0;
-            fits_close_file(f, &close_status);
-        });
-    } else {
         write_close_status_ = std::make_shared<int>(0);
-        fptr_owner_.reset(fptr_, [result = write_close_status_](fitsfile* f) {
-            int close_status = 0;
-            fits_close_file(f, &close_status);
-            *result = close_status;
-        });
+        fptr_owner_.reset(created, [result = write_close_status_](fitsfile* f) { fits_close_file(f, result.get()); });
     }
-    if (mode == 0) {
-        shared_meta_ = detail::get_shared_meta_for_path(filename_);
-        capture_open_identity();
-    }
-    const bool has_extension = has_cfitsio_extended_filename_syntax(filename_);
-    if (!has_extension) {
-        // Private handle owns its own CHDU — do not seed from shared_meta_.
-        start_hdu_ = 1;
-        current_hdu_ = -1;
-    } else {
-        fits_get_hdu_num(fptr_, &start_hdu_);
-        current_hdu_ = start_hdu_;
-    }
+    fptr_ = fptr_owner_.get();
+    fits_get_hdu_num(fptr_, &start_hdu_);
 }
 
 FITSFile::~FITSFile() {
@@ -96,34 +70,11 @@ FITSFile::~FITSFile() {
     }
 }
 
-void FITSFile::capture_open_identity() {
-    // The descriptor CFITSIO reads through, not a stat() of the path: a
-    // replace between the open and a path stat left the handle reading the
-    // old file while it claimed the new file's identity, so it used (and
-    // published) the replacement's metadata against its own bytes.
-    open_identity_valid_ = detail::handle_file_version(fptr_, filename_, &open_version_);
-    // A file that changed inside the validation window: bring the shared
-    // caches over to the version this handle reads if the path names it.
-    if (open_identity_valid_ && shared_meta_) {
-        detail::sync_meta_to_version(shared_meta_, open_version_, nullptr);
-    }
-}
-
-// A FITSFile may outlive the file it opened, and SharedReadMeta is shared with
-// every other reader, whose handles describe the file as it is *now*. So a
-// handle uses and publishes answers only while it still matches the generation
-// that they belong to.
-bool FITSFile::owns_current_generation_locked() const {
-    return shared_meta_ && open_identity_valid_ && shared_meta_->has_stat &&
-           shared_meta_->version == open_version_;
-}
-
 // A path that names no file at all any more does not matter.
 void FITSFile::refuse_changed_file() const {
     struct stat st {};
-    if (mode_ != 0 || !open_identity_valid_ ||
-        ::stat(cfitsio_stat_path(filename_).c_str(), &st) != 0 ||
-        detail::file_version_of(st) == open_version_) {
+    if (!version_ || ::stat(cfitsio_stat_path(filename_).c_str(), &st) != 0 ||
+        detail::file_version_of(st) == *version_) {
         return;
     }
     throw std::runtime_error(
@@ -172,19 +123,7 @@ void FITSFile::close() {
 void FITSFile::ensure_hdu(int hdu_num, int* status) {
     std::lock_guard<std::recursive_mutex> lock(io_mutex_);
     if (!fptr_) throw std::runtime_error("FITSFile is closed");
-    int target_hdu = hdu_num + start_hdu_;
-    // Ask CFITSIO where the cursor is instead of trusting current_hdu_:
-    // bindings and handle-based TableReaders move it on this same fitsfile
-    // (fits_get_num_hdus walks to the last HDU), so a cached value goes stale.
-    int actual_hdu = 0;
-    fits_get_hdu_num(fptr_, &actual_hdu);
-    current_hdu_ = actual_hdu;
-    if (current_hdu_ != target_hdu) {
-        fits_movabs_hdu(fptr_, target_hdu, nullptr, status);
-        if (*status == 0) {
-            current_hdu_ = target_hdu;
-        }
-    }
+    fits_movabs_hdu(fptr_, hdu_num + start_hdu_, nullptr, status);
 }
 
 namespace {
@@ -241,34 +180,38 @@ std::shared_ptr<const detail::Image> FITSFile::image(int hdu_num, bool copies) {
 
 namespace {
 
-std::string normalize_hdu_name_key(const std::string& s) {
-    size_t i = 0;
-    size_t j = s.size();
-    while (i < j && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
-    while (j > i && std::isspace(static_cast<unsigned char>(s[j - 1]))) --j;
-    std::string out = s.substr(i, j - i);
-    std::transform(out.begin(), out.end(), out.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-    return out;
+// Names are the same without the blanks around them, and with small or capital letters.
+std::string hdu_name_key(const std::string& name) {
+    if (name.empty()) throw std::runtime_error("HDU name cannot be empty");
+    const auto is_space = [](unsigned char c) { return std::isspace(c) != 0; };
+    const auto first = std::find_if_not(name.begin(), name.end(), is_space);
+    const auto last = std::find_if_not(name.rbegin(), std::make_reverse_iterator(first), is_space).base();
+    std::string key(first, last);
+    for (char& c : key) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return key;
+}
+
+std::optional<int> known_name(const detail::LockedFacts& facts, const std::string& key) {
+    if (!facts) return std::nullopt;
+    const auto known = facts->hdus_by_name.find(key);
+    if (known == facts->hdus_by_name.end()) return std::nullopt;
+    return known->second;
 }
 
 }  // namespace
 
+std::optional<int> FITSFile::known_hdu(const std::string& path, const std::string& name) {
+    const std::string key = hdu_name_key(name);
+    if (has_cfitsio_extended_filename_syntax(path)) return std::nullopt;
+    return known_name(detail::facts_of(detail::get_shared_meta_for_path(path)), key);
+}
+
 int FITSFile::resolve_hdu_name(const std::string& name) {
+    const std::string key = hdu_name_key(name);
     std::lock_guard<std::recursive_mutex> lock(io_mutex_);
     if (!fptr_) throw std::runtime_error("FITSFile is closed");
-    if (name.empty()) throw std::runtime_error("HDU name cannot be empty");
-    // Same key and same answer as resolve_hdu_name_cached(path, name); an
-    // extended-syntax name never uses the cache there either.
-    const std::string key = normalize_hdu_name_key(name);
-    uint64_t generation = 0;
-    if (shared_meta_ && mode_ == 0 && !has_cfitsio_extended_filename_syntax(filename_)) {
-        std::shared_lock<std::shared_mutex> meta_lock(shared_meta_->mutex);
-        if (owns_current_generation_locked()) {
-            auto it = shared_meta_->hdu_name_cache.find(key);
-            if (it != shared_meta_->hdu_name_cache.end()) return it->second;
-            generation = shared_meta_->uid.load(std::memory_order_relaxed);
-        }
+    if (meta_ && version_) {
+        if (const auto known = known_name(detail::facts_of(meta_, *version_), key)) return *known;
     }
     int status = 0;
     fits_movnam_hdu(fptr_, ANY_HDU, const_cast<char*>(name.c_str()), 0, &status);
@@ -280,20 +223,12 @@ int FITSFile::resolve_hdu_name(const std::string& name) {
     }
     int current = 0;
     fits_get_hdu_num(fptr_, &current);
-    current_hdu_ = current;
-    // Counted from the HDU the open landed on (the filter's for "f.fits[1]"),
-    // as ensure_hdu counts.
     const int resolved = current - start_hdu_;
-    if (generation != 0) {
-        std::unique_lock<std::shared_mutex> meta_lock(shared_meta_->mutex);
-        if (owns_current_generation_locked() &&
-            shared_meta_->uid.load(std::memory_order_relaxed) == generation) {
-            shared_meta_->hdu_name_cache[key] = resolved;
-        }
+    if (meta_ && version_) {
+        if (const auto facts = detail::facts_of(meta_, *version_)) facts->hdus_by_name[key] = resolved;
     }
     return resolved;
 }
-
 
 namespace {
 

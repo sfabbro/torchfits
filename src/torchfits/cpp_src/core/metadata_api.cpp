@@ -69,57 +69,21 @@ std::string read_tstring_card(fitsfile* fptr, const char* keyname) {
     return text;
 }
 
-// Open for reading, run `body`, always close. Path-level metadata must not leak
-// a fitsfile* even when the query throws (a bad EXTNAME, a non-table HDU).
-// The file version a with_open() handle read, for publishing what it learned.
-struct OpenedVersion {
-    bool known = false;
-    d::FileVersion version;
-};
-
-template <typename F>
-auto with_open(const std::string& path, F&& body, OpenedVersion* opened = nullptr)
-    -> decltype(body(std::declval<fitsfile*>())) {
+// Let `ask` look at the file that a name opens.
+template <typename Ask>
+auto with_open(const std::string& path, Ask&& ask) {
     check_fits_filename_security(path);
-    fitsfile* fptr = nullptr;
-    const int status = d::open_fits_readonly(&fptr, path);
-    if (status != 0 || fptr == nullptr) {
-        throw std::runtime_error(d::open_failure_message(path, status));
-    }
-    if (opened != nullptr) opened->known = d::handle_file_version(fptr, path, &opened->version);
-    struct Guard {
-        fitsfile* fptr;
-        const std::string& path;
-        ~Guard() {
-            d::remember_hdu_offsets(fptr, path);
-            int close_status = 0;
-            fits_close_file(fptr, &close_status);
-        }
-    } guard{fptr, path};
-    return body(fptr);
+    return ask(d::open_for_reading(path).get());
 }
 
-// CFITSIO scopes an HDU-selector filter: opening "mef.fits[1]" parks the new
-// handle on an absolute HDU and treats it as the first HDU of the file. The
-// selector is 0-based -- measured on a PRIMARY/SCI/ERR/CAT file,
-// read("[0]")->PRIMARY, read("[1]")->SCI, read("[2]")->ERR, read("[3]")->CAT --
-// so start_hdu() is the absolute 1-based HDU the filter selected.
-inline int start_hdu(fitsfile* fptr) {
-    int selected = 1;
-    // fits_get_hdu_num is a 2-argument CFITSIO macro that supplies the status
-    // itself; every other caller in this tree uses that form.
-    if (fptr != nullptr) fits_get_hdu_num(fptr, &selected);
-    return selected > 0 ? selected : 1;
+// Go to an HDU, counted from the one on which the name opened the file: that is another one than the first for
+// "f.fits[1]". `reader` is who asks, for the message.
+void move_to(fitsfile* fptr, int hdu, const char* reader) {
+    int opened = 1, status = 0;
+    fits_get_hdu_num(fptr, &opened);
+    fits_movabs_hdu(fptr, hdu + opened, nullptr, &status);
+    if (status != 0) throw std::runtime_error(std::string(reader) + ": could not move to HDU");
 }
-
-// Absolute 1-based HDU for a scope-relative index. FITSFile applies exactly
-// this offset for handle-based reads (fits_file.cpp:160, target_hdu =
-// hdu_num + start_hdu_), so the path-based probes have to match it: before
-// this, read("mef.fits[1]", hdu=0) returned SCI's pixels while
-// read_header/read_shape/read_colnames/read_nrows/read_hdu_type for the very
-// same path described PRIMARY, because they moved to absolute hdu + 1 and
-// discarded the position CFITSIO had already given them.
-inline int absolute_hdu(fitsfile* fptr, int hdu) { return hdu + start_hdu(fptr); }
 
 // Type an unquoted card value exactly as header_parser._parse_fits_number
 // does, so read_keys() and read_header() agree: a Fortran D exponent is a
@@ -564,22 +528,35 @@ void card_value(Text text, size_t index, CardKind kind, KeyValue& kv) {
     if (marker) kv.str_value += '&';
 }
 
-// The path-level probes below answer from SharedReadMeta, then open the file
-// and publish what they found. Publish only into caches that describe the
-// version the handle read (sync_meta_to_version), under the generation that
-// says so: an out-of-band replace can land while the file is open, and inside
-// the validation window the handle may also have opened a newer file than the
-// one the caches describe -- either way a store would pin one file's answer
-// under another file's generation.
-template <typename F>
-void publish_if_current(const std::shared_ptr<d::SharedReadMeta>& meta,
-                        const OpenedVersion& opened, F&& store) {
-    if (!meta || !opened.known) return;
-    uint64_t generation = 0;
-    if (!d::sync_meta_to_version(meta, opened.version, &generation)) return;
-    std::unique_lock<std::shared_mutex> lock(meta->mutex);
-    if (meta->uid.load(std::memory_order_relaxed) != generation) return;
-    store(*meta);
+// BITPIX and the axes of an image, in the order of its header.
+std::pair<int, std::vector<LONGLONG>> image_axes(fitsfile* fptr) {
+    int bitpix = 0, naxis = 0, status = 0;
+    std::array<LONGLONG, 9> axes{};
+    d::read_image_params_9d(fptr, &bitpix, &naxis, axes, &status);
+    if (status != 0) throw std::runtime_error("Could not read image parameters");
+    return {bitpix, {axes.begin(), axes.begin() + naxis}};
+}
+
+// An answer that is remembered with the other facts about the file. `fact` is the place for it, and `ask` finds it in
+// the file.
+template <typename Fact, typename Ask>
+auto remembered(const std::string& path, Fact&& fact, Ask&& ask) {
+    check_fits_filename_security(path);
+    const auto meta = d::get_shared_meta_for_path(path);
+    {
+        const d::LockedFacts facts = d::facts_of(meta);
+        if (const auto& known = fact(*facts)) return *known;
+    }
+    std::optional<d::FileVersion> version;
+    auto answer = with_open(path, [&](fitsfile* fptr) {
+        version = d::version_of(fptr, path);
+        return ask(fptr);
+    });
+    // The answer belongs to the version of the file that was read.
+    if (version) {
+        if (const d::LockedFacts facts = d::facts_of(meta, *version)) fact(*facts) = answer;
+    }
+    return answer;
 }
 
 }  // namespace
@@ -877,78 +854,23 @@ int checked_num_hdus(fitsfile* fptr) {
     int num_hdus = 0;
     fits_get_num_hdus(fptr, &num_hdus, &status);
     if (status != 0) throw std::runtime_error("Could not read number of HDUs");
-    if (num_hdus <= 0 || fptr == nullptr) {
-        return num_hdus;
-    }
-
-    status = 0;
-    char name[FLEN_FILENAME] = {0};
-    fits_file_name(fptr, name, &status);
-    if (status != 0 || name[0] == '\0') {
-        return num_hdus;
-    }
-    std::string path(name);
-    if (has_url_scheme(path)) {
-        return num_hdus;  // the copy of a section (mem://...): no on-disk extent
-    }
-    if (has_cfitsio_extended_filename_syntax(path)) {
-        // An HDU selector ("cut.fits[0]") still reads the disk file itself,
-        // so it gets the same check as "cut.fits". Only a plain disk file
-        // ("file://") has that file's extent; the copy that a section makes
-        // is named mem://... and returned above.
-        if (!d::handle_reads_disk_file(fptr)) return num_hdus;
-        path = cfitsio_stat_path(path);
-        if (path.empty()) return num_hdus;
-    }
-    struct stat st {};
-    if (::stat(path.c_str(), &st) != 0) {
-        return num_hdus;
-    }
-
-    // fits_get_num_hdus() counts the whole file, even through an HDU selector
-    // ("f.fits[1]"), so the last HDU is num_hdus whatever HDU the handle
-    // opened on.
-    int mstatus = 0;
-    fits_movabs_hdu(fptr, num_hdus, nullptr, &mstatus);
-    if (mstatus != 0) {
-        return num_hdus;
-    }
-    LONGLONG headstart = 0;
-    LONGLONG datastart = 0;
-    LONGLONG dataend = 0;
-    int astatus = 0;
-    fits_get_hduaddrll(fptr, &headstart, &datastart, &dataend, &astatus);
-    if (astatus != 0) {
-        return num_hdus;
-    }
-    // ffghadll: dataend is the byte offset where the next HDU would begin --
-    // the exclusive, record-aligned end of the last parsed HDU.
-    const LONGLONG fsize = static_cast<LONGLONG>(st.st_size);
-    if (dataend <= 0 || dataend >= fsize) {
-        return num_hdus;  // no trailing bytes (a short file is data truncation)
-    }
-
-    unsigned char probe[9] = {0};
-    const int fd = d::open_readonly_fd(path);
-    if (fd == -1) {
-        return num_hdus;
-    }
-    const ssize_t got = ::pread(fd, probe, sizeof(probe), static_cast<off_t>(dataend));
-    ::close(fd);
-    if (got <= 0) {
-        return num_hdus;
-    }
-    // The whole keyword and value indicator, not a prefix of it: one trailing
-    // byte such as 'X' or 'S' is trailing junk, not a cut-off HDU header.
-    auto starts_hdu_header = [probe, got](const char* card_start) {
-        const size_t want = std::strlen(card_start);
-        return static_cast<size_t>(got) >= want && std::memcmp(probe, card_start, want) == 0;
-    };
-    if (starts_hdu_header("SIMPLE  =") || starts_hdu_header("XTENSION=")) {
+    // The count ends at the first header that cannot be read. Anything may follow after the last HDU, but the beginning
+    // of a header says that one was cut or damaged there. What a packed file lacks shows when it is unpacked.
+    if (fits_get_diskfile_fd(fptr) < 0) return num_hdus;
+    LONGLONG header = 0, data = 0, end = 0;
+    fits_movabs_hdu(fptr, num_hdus, nullptr, &status);
+    fits_get_hduaddrll(fptr, &header, &data, &end, &status);
+    char next[9];
+    if (status != 0 || end + static_cast<LONGLONG>(sizeof(next)) > fptr->Fptr->logfilesize) return num_hdus;
+    ffmbyt(fptr, end, REPORT_EOF, &status);
+    ffgbyt(fptr, sizeof(next), next, &status);
+    if (status == 0 && (std::memcmp(next, "SIMPLE  =", 9) == 0 || std::memcmp(next, "XTENSION=", 9) == 0)) {
+        char name[FLEN_FILENAME] = {0};
+        fits_file_name(fptr, name, &status);
         throw std::runtime_error(
             "FITS file appears truncated or corrupt: the HDU scan parsed " +
             std::to_string(num_hdus) + " HDU(s) but another HDU header at byte " +
-            std::to_string(dataend) + " could not be parsed: " + path);
+            std::to_string(end) + " could not be parsed: " + name);
     }
     return num_hdus;
 }
@@ -959,104 +881,49 @@ int checked_num_hdus(fitsfile* fptr) {
 
 std::vector<HeaderCard> header_cards_path(const std::string& path, int hdu) {
     return with_open(path, [hdu](fitsfile* fptr) {
-        int status = 0;
-        fits_movabs_hdu(fptr, absolute_hdu(fptr, hdu), nullptr, &status);
-        if (status != 0) throw std::runtime_error("read_header_dict: could not move to HDU");
+        move_to(fptr, hdu, "read_header_dict");
         return header_cards(fptr);
     });
 }
 
 std::string header_text_path(const std::string& path, int hdu) {
     return with_open(path, [hdu](fitsfile* fptr) {
-        int status = 0;
-        fits_movabs_hdu(fptr, absolute_hdu(fptr, hdu), nullptr, &status);
-        if (status != 0) throw std::runtime_error("read_header_string: could not move to HDU");
+        move_to(fptr, hdu, "read_header_string");
         return d::blank_non_ascii_bytes(header_text(fptr));
     });
 }
 
 int num_hdus_path(const std::string& path) {
-    check_fits_filename_security(path);
-    auto meta = d::get_shared_meta_for_path(path);
-    OpenedVersion opened;
-    if (meta) {
-        std::shared_lock<std::shared_mutex> lock(meta->mutex);
-        if (meta->num_hdus >= 0) return meta->num_hdus;
-    }
-    const int num_hdus =
-        with_open(path, [](fitsfile* fptr) { return checked_num_hdus(fptr); }, &opened);
-    publish_if_current(meta, opened, [&](d::SharedReadMeta& m) { m.num_hdus = num_hdus; });
-    return num_hdus;
+    return remembered(path, [](d::FileFacts& facts) -> auto& { return facts.hdus_in_file; }, checked_num_hdus);
 }
 
 std::string hdu_type_path(const std::string& path, int hdu) {
-    check_fits_filename_security(path);
-    auto meta = d::get_shared_meta_for_path(path);
-    OpenedVersion opened;
-    if (meta) {
-        std::shared_lock<std::shared_mutex> lock(meta->mutex);
-        auto it = meta->hdu_type_cache.find(hdu);
-        if (it != meta->hdu_type_cache.end()) return it->second;
-    }
-    const std::string hdu_type = with_open(path, [hdu](fitsfile* fptr) {
-        int status = 0;
-        fits_movabs_hdu(fptr, absolute_hdu(fptr, hdu), nullptr, &status);
-        if (status != 0) throw std::runtime_error("read_hdu_type: could not move to HDU");
-        return hdu_type_name(fptr);
-    }, &opened);
-    publish_if_current(meta, opened,
-                       [&](d::SharedReadMeta& m) { m.hdu_type_cache[hdu] = hdu_type; });
-    return hdu_type;
+    return remembered(path, [hdu](d::FileFacts& facts) -> auto& { return facts.hdus[hdu].type; },
+                      [hdu](fitsfile* fptr) {
+                          move_to(fptr, hdu, "read_hdu_type");
+                          return hdu_type_name(fptr);
+                      });
 }
 
 long long nrows_path(const std::string& path, int hdu) {
-    // Guard before get_shared_meta_for_path: it stats the path and inserts a
-    // global-map entry.
-    check_fits_filename_security(path);
-    auto meta = d::get_shared_meta_for_path(path);
-    OpenedVersion opened;
-    if (meta) {
-        std::shared_lock<std::shared_mutex> lock(meta->mutex);
-        auto it = meta->nrows_cache.find(hdu);
-        if (it != meta->nrows_cache.end()) return it->second;
-    }
-    const long nrows = with_open(path, [hdu](fitsfile* fptr) {
-        int status = 0;
-        fits_movabs_hdu(fptr, absolute_hdu(fptr, hdu), nullptr, &status);
-        if (status != 0) throw std::runtime_error("read_nrows: could not move to HDU");
-        return table_nrows(fptr);
-    }, &opened);
-    publish_if_current(meta, opened, [&](d::SharedReadMeta& m) {
-        m.nrows_cache[hdu] = static_cast<long long>(nrows);
-    });
-    return static_cast<long long>(nrows);
+    return remembered(path, [hdu](d::FileFacts& facts) -> auto& { return facts.hdus[hdu].rows; },
+                      [hdu](fitsfile* fptr) {
+                          move_to(fptr, hdu, "read_nrows");
+                          return static_cast<long long>(table_nrows(fptr));
+                      });
 }
 
 std::vector<std::string> colnames_path(const std::string& path, int hdu) {
-    check_fits_filename_security(path);
-    auto meta = d::get_shared_meta_for_path(path);
-    OpenedVersion opened;
-    if (meta) {
-        std::shared_lock<std::shared_mutex> lock(meta->mutex);
-        auto it = meta->colnames_cache.find(hdu);
-        if (it != meta->colnames_cache.end()) return it->second;
-    }
-    const std::vector<std::string> names = with_open(path, [hdu](fitsfile* fptr) {
-        int status = 0;
-        fits_movabs_hdu(fptr, absolute_hdu(fptr, hdu), nullptr, &status);
-        if (status != 0) throw std::runtime_error("read_colnames: could not move to HDU");
-        return table_colnames(fptr);
-    }, &opened);
-    publish_if_current(meta, opened,
-                       [&](d::SharedReadMeta& m) { m.colnames_cache[hdu] = names; });
-    return names;
+    return remembered(path, [hdu](d::FileFacts& facts) -> auto& { return facts.hdus[hdu].columns; },
+                      [hdu](fitsfile* fptr) {
+                          move_to(fptr, hdu, "read_colnames");
+                          return table_colnames(fptr);
+                      });
 }
 
 TableInfo table_info_path(const std::string& path, int hdu) {
     return with_open(path, [hdu](fitsfile* fptr) {
-        int status = 0;
-        fits_movabs_hdu(fptr, absolute_hdu(fptr, hdu), nullptr, &status);
-        if (status != 0) throw std::runtime_error("read_table_info: could not move to HDU");
+        move_to(fptr, hdu, "read_table_info");
         return table_info(fptr);
     });
 }
@@ -1065,226 +932,82 @@ std::vector<KeyValue> keywords_path(
     const std::string& path, int hdu, const std::vector<std::string>& keys,
     bool missing_ok) {
     return with_open(path, [&](fitsfile* fptr) {
-        int status = 0;
-        fits_movabs_hdu(fptr, absolute_hdu(fptr, hdu), nullptr, &status);
-        if (status != 0) throw std::runtime_error("read_keys: could not move to HDU");
+        move_to(fptr, hdu, "read_keys");
         return read_keywords(fptr, keys, missing_ok);
     });
 }
 
 std::pair<int, std::vector<long>> image_shape_path(const std::string& path, int hdu) {
-    check_fits_filename_security(path);
-    // Warm SharedReadMeta: skip the CFITSIO open when image params were
-    // already populated by a prior read / SubsetReader.
-    auto meta = d::get_shared_meta_for_path(path);
-    OpenedVersion opened;
-    if (meta) {
-        std::shared_lock<std::shared_mutex> lock(meta->mutex);
-        auto it = meta->image_info_cache.find(hdu);
-        if (it != meta->image_info_cache.end()) {
-            const auto& cached = it->second;
-            const int bitpix = std::get<0>(cached);
-            const int naxis = std::get<1>(cached);
-            const std::array<LONGLONG, 9>& naxes_ll = std::get<2>(cached);
-            std::vector<long> shape;
-            shape.reserve(static_cast<size_t>(naxis));
-            // Torch / row-major order (reverse of FITS NAXISn).
-            for (int i = naxis - 1; i >= 0; --i) {
-                shape.push_back(static_cast<long>(naxes_ll[static_cast<size_t>(i)]));
-            }
-            return {bitpix, std::move(shape)};
-        }
-    }
-    return with_open(path, [hdu, &meta, &opened](fitsfile* fptr) {
-        int status = 0;
-        fits_movabs_hdu(fptr, absolute_hdu(fptr, hdu), nullptr, &status);
-        if (status != 0) throw std::runtime_error("read_shape: could not move to HDU");
-        int bitpix = 0;
-        int naxis = 0;
-        std::array<LONGLONG, 9> naxes_ll{};
-        naxes_ll.fill(0);
-        d::read_image_params_9d(fptr, &bitpix, &naxis, naxes_ll, &status);
-        if (status != 0) throw std::runtime_error("Could not read image parameters");
-        publish_if_current(meta, opened, [&](d::SharedReadMeta& m) {
-            m.image_info_cache[hdu] = std::make_tuple(bitpix, naxis, naxes_ll);
-        });
-        std::vector<long> shape;
-        shape.reserve(static_cast<size_t>(naxis));
-        for (int i = naxis - 1; i >= 0; --i) {
-            shape.push_back(static_cast<long>(naxes_ll[static_cast<size_t>(i)]));
-        }
-        return std::make_pair(bitpix, std::move(shape));
-    }, &opened);
+    return remembered(path, [hdu](d::FileFacts& facts) -> auto& { return facts.hdus[hdu].image; },
+                      [hdu](fitsfile* fptr) {
+                          move_to(fptr, hdu, "read_shape");
+                          const auto [bitpix, axes] = image_axes(fptr);
+                          return std::make_pair(bitpix, std::vector<long>(axes.rbegin(), axes.rend()));
+                      });
 }
 
 // ---------------------------------------------------------------------------
 // FitsReader
 // ---------------------------------------------------------------------------
 
-FitsReader::FitsReader(const std::string& path) : path_(path) {
-    check_fits_filename_security(path_);
-    int status = 0;
-    status = d::open_fits_readonly(&fptr_, path_);
-    if (status != 0 || fptr_ == nullptr) {
-        const std::string message = d::open_failure_message(path_, status);
-        if (fptr_ != nullptr) {
-            int close_status = 0;
-            fits_close_file(fptr_, &close_status);
-            fptr_ = nullptr;
-        }
-        throw std::runtime_error(message);
-    }
-    if (has_cfitsio_extended_filename_syntax(path_)) {
-        fits_get_hdu_num(fptr_, &start_hdu_);
-        current_hdu_ = start_hdu_;
-    } else {
-        // Private handle owns its own CHDU -- do not seed from the shared meta.
-        start_hdu_ = 1;
-        current_hdu_ = -1;
-    }
+FitsReader::FitsReader(const std::string& path) {
+    check_fits_filename_security(path);
+    handle_ = d::open_for_reading(path);
+    fits_get_hdu_num(handle_.get(), &start_hdu_);
 }
-
-FitsReader::~FitsReader() { close(); }
 
 void FitsReader::close() {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    if (fptr_ != nullptr) {
-        d::remember_hdu_offsets(fptr_, path_);
-        int status = 0;
-        fits_close_file(fptr_, &status);
-        fptr_ = nullptr;
-    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    handle_.reset();
 }
 
-void FitsReader::move_to(int hdu) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    if (fptr_ == nullptr) throw std::runtime_error("FitsReader is closed");
-    const int target_hdu = hdu + start_hdu_;
-    if (current_hdu_ == target_hdu) return;
+bool FitsReader::closed() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return !handle_;
+}
+
+template <typename Ask>
+auto FitsReader::at(int hdu, Ask&& ask) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!handle_) throw std::runtime_error("FitsReader is closed");
     int status = 0;
-    fits_movabs_hdu(fptr_, target_hdu, nullptr, &status);
+    fits_movabs_hdu(handle_.get(), hdu + start_hdu_, nullptr, &status);
     if (status != 0) throw std::runtime_error("Could not move to HDU");
-    current_hdu_ = target_hdu;
+    return ask(handle_.get());
 }
 
-int FitsReader::num_hdus() {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    if (fptr_ == nullptr) throw std::runtime_error("FitsReader is closed");
-    // checked_num_hdus() moves the CFITSIO cursor to the last HDU as part of
-    // its truncation check, but this is a query: the caller asked how many
-    // extensions there are, not to be left on one. It also never wrote
-    // current_hdu_, so the cache claimed the handle was still where it was
-    // while CFITSIO sat on the last extension -- and move_to() skips
-    // fits_movabs_hdu when the cache matches, so the next read of that same
-    // HDU returned the last extension's data instead. Measured: on a 3-HDU
-    // file, shape(0) -> num_hdus() -> shape(0) answered (32, 32) both times,
-    // where HDU 0 is (8, 8). Silent, and no exception anywhere.
-    //
-    // The restore is an RAII guard so it also runs when the truncation check
-    // throws, which is the case where the handle would otherwise be left
-    // pointing somewhere the cache does not describe.
-    const int restore_to = current_hdu_ >= 0 ? current_hdu_ : start_hdu_;
-    struct RestoreCursor {
-        fitsfile* fptr;
-        int target;
-        int* cache;
-        ~RestoreCursor() {
-            int status = 0;
-            // On failure, forget the position: a stale cache is what caused
-            // this in the first place, and an unknown one forces the next
-            // accessor to move for real.
-            if (fits_movabs_hdu(fptr, target, nullptr, &status) != 0) *cache = -1;
-        }
-    } restore{fptr_, restore_to, &current_hdu_};
-    return core::checked_num_hdus(fptr_);
-}
+int FitsReader::num_hdus() { return at(0, checked_num_hdus); }
+std::string FitsReader::hdu_type(int hdu) { return at(hdu, hdu_type_name); }
+std::vector<long> FitsReader::shape(int hdu) { return at(hdu, image_shape); }
+int FitsReader::bitpix(int hdu) { return at(hdu, image_bitpix); }
+std::vector<HeaderCard> FitsReader::header(int hdu) { return at(hdu, header_cards); }
+long FitsReader::nrows(int hdu) { return at(hdu, table_nrows); }
+std::vector<std::string> FitsReader::colnames(int hdu) { return at(hdu, table_colnames); }
+TableInfo FitsReader::table_info(int hdu) { return at(hdu, core::table_info); }
 
-// Every accessor below takes io_mutex_ for the *whole* move-then-read, not just
-// for the move. CFITSIO keeps one mutable current-HDU cursor per fitsfile, so
-// releasing the lock between fits_movabs_hdu() and the fits_* query that
-// depends on it lets another thread change the cursor underneath the read.
-// Measured with two threads on one FitsReader before this was fixed: wrong
-// answers from other HDUs, spurious "Could not read image dimensions", and a
-// segfault. The lock is recursive because move_to() and image_info() take it
-// again on the way through.
-std::string FitsReader::hdu_type(int hdu) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    move_to(hdu);
-    return core::hdu_type_name(fptr_);
-}
-std::vector<long> FitsReader::shape(int hdu) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    move_to(hdu);
-    return core::image_shape(fptr_);
-}
-int FitsReader::bitpix(int hdu) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    move_to(hdu);
-    return core::image_bitpix(fptr_);
-}
-std::vector<HeaderCard> FitsReader::header(int hdu) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    move_to(hdu);
-    return core::header_cards(fptr_);
-}
 std::string FitsReader::header_text(int hdu) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    move_to(hdu);
-    return d::blank_non_ascii_bytes(core::header_text(fptr_));
-}
-long FitsReader::nrows(int hdu) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    move_to(hdu);
-    return core::table_nrows(fptr_);
-}
-std::vector<std::string> FitsReader::colnames(int hdu) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    move_to(hdu);
-    return core::table_colnames(fptr_);
-}
-TableInfo FitsReader::table_info(int hdu) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    move_to(hdu);
-    return core::table_info(fptr_);
+    return at(hdu, [](fitsfile* fptr) { return d::blank_non_ascii_bytes(core::header_text(fptr)); });
 }
 
-std::vector<KeyValue> FitsReader::keywords(
-    int hdu, const std::vector<std::string>& keys) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    move_to(hdu);
-    return core::read_keywords(fptr_, keys);
+std::vector<KeyValue> FitsReader::keywords(int hdu, const std::vector<std::string>& keys) {
+    return at(hdu, [&](fitsfile* fptr) { return read_keywords(fptr, keys); });
 }
 
 std::tuple<bool, bool, double, double> FitsReader::scale_info(int hdu) {
-    // Held across both halves: the BSCALE/BZERO query reads the same cursor the
-    // image-parameter read just positioned, so letting go in between would let
-    // a concurrent call move it out from under detect_scale_info_fast().
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    const auto info = image_info(hdu);
-    const int bitpix = std::get<0>(info);
-    const d::ScaleDetectionResult detected = d::detect_scale_info_fast(fptr_, bitpix);
-    return std::make_tuple(detected.scaled, detected.trusted, detected.bscale, detected.bzero);
+    return at(hdu, [](fitsfile* fptr) {
+        const auto scale = d::detect_scale_info_fast(fptr, std::get<0>(image_axes(fptr)));
+        return std::make_tuple(scale.scaled, scale.trusted, scale.bscale, scale.bzero);
+    });
 }
 
-std::tuple<int, int, std::array<LONGLONG, 9>> FitsReader::image_info(int hdu) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    move_to(hdu);
-    int status = 0;
-    int bitpix = 0;
-    int naxis = 0;
-    std::array<LONGLONG, 9> naxes_ll{};
-    naxes_ll.fill(0);
-    d::read_image_params_9d(fptr_, &bitpix, &naxis, naxes_ll, &status);
-    if (status != 0) throw std::runtime_error("Could not read image parameters");
-    return std::make_tuple(bitpix, naxis, naxes_ll);
-}
+std::pair<int, std::vector<LONGLONG>> FitsReader::image_info(int hdu) { return at(hdu, image_axes); }
 
 bool FitsReader::is_compressed_image(int hdu) {
-    std::lock_guard<std::recursive_mutex> lock(io_mutex_);
-    move_to(hdu);
-    int status = 0;
-    const int is_compressed = fits_is_compressed_image(fptr_, &status);
-    return status == 0 && is_compressed;
+    return at(hdu, [](fitsfile* fptr) {
+        int status = 0;
+        const int is_compressed = fits_is_compressed_image(fptr, &status);
+        return status == 0 && is_compressed != 0;
+    });
 }
 
 }  // namespace core

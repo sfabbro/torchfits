@@ -77,6 +77,21 @@ def pwrite_all(fd: int, data: Any, offset: int) -> None:
         offset += n
 
 
+def hold_over_fork(lock: Any) -> Any:
+    """Let every fork wait for *lock*, and return it.
+
+    A child process has only the thread that forked. If another thread held the
+    lock at that moment, nobody could ever release it in the child.
+    """
+    if hasattr(os, "register_at_fork"):
+        os.register_at_fork(
+            before=lock.acquire,
+            after_in_parent=lock.release,
+            after_in_child=lock.release,
+        )
+    return lock
+
+
 def owned_by_other_user(st: os.stat_result) -> bool:
     """*st* belongs to another user (always False where there are no uids)."""
     getuid = getattr(os, "getuid", None)
@@ -85,6 +100,7 @@ def owned_by_other_user(st: os.stat_result) -> bool:
 
 __all__ = [
     "O_BINARY",
+    "hold_over_fork",
     "open",
     "owned_by_other_user",
     "pread",

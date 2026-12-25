@@ -514,14 +514,12 @@ void decode_block(const Layout& L, const Column& col, int64_t tile, const uint8_
 void decode_impl(const std::string& src_path, int hdu, const std::string& out_path, int64_t out_data_offset,
                  int64_t out_heap_offset, int64_t out_heap_size, const std::vector<int>& want_cols,
                  const std::vector<int64_t>& want_tiles) {
-    FitsHandleGuard h;
-    int status = detail::open_fits_readonly(&h.fptr, src_path);
-    if (status != 0 || h.fptr == nullptr) {
-        throw std::runtime_error(detail::open_failure_message(src_path, status ? status : FILE_NOT_OPENED));
-    }
-    fits_movabs_hdu(h.fptr, hdu + 1, nullptr, &status);
+    const auto handle = detail::open_for_reading(src_path);
+    fitsfile* const fptr = handle.get();
+    int status = 0;
+    fits_movabs_hdu(fptr, hdu + 1, nullptr, &status);
     if (status) fits_fail("cannot move to HDU " + std::to_string(hdu), status);
-    const Layout L = read_layout(h.fptr);
+    const Layout L = read_layout(fptr);
 
     std::vector<int> cols;
     if (want_cols.empty()) {
@@ -561,11 +559,11 @@ void decode_impl(const std::string& src_path, int hdu, const std::string& out_pa
     // The compressed rows of the wanted tiles (one row per tile).
     const int64_t ctable_bytes = checked_mul(L.c_naxis1, L.ntiles, "compressed table size");
     if (ctable_bytes > 0) {
-        ffmbyt(h.fptr, L.data_start + ctable_bytes - 1, REPORT_EOF, &status);
+        ffmbyt(fptr, L.data_start + ctable_bytes - 1, REPORT_EOF, &status);
         if (status) corrupt("data unit is truncated");
     }
     std::vector<uint8_t> ctable(static_cast<size_t>(ctable_bytes));
-    read_bytes(h.fptr, L.data_start, static_cast<int64_t>(ctable.size()), ctable.data());
+    read_bytes(fptr, L.data_start, static_cast<int64_t>(ctable.size()), ctable.data());
 
     struct Job {
         int col;
@@ -613,17 +611,17 @@ void decode_impl(const std::string& src_path, int hdu, const std::string& out_pa
         // block reads below still serve).
         int64_t total = 0;
         for (auto& j : jobs) total += j.blk.len;
-        const int64_t file_size = static_cast<int64_t>(h.fptr->Fptr->logfilesize);
+        const int64_t file_size = static_cast<int64_t>(fptr->Fptr->logfilesize);
         whole_heap = total * 10 >= L.c_heap_size * 9 && heap_pos + L.c_heap_size <= file_size;
     }
     if (whole_heap) {
         // Probe the end first: a corrupt PCOUNT must not allocate.
         if (L.c_heap_size > 0) {
-            ffmbyt(h.fptr, heap_pos + L.c_heap_size - 1, REPORT_EOF, &status);
+            ffmbyt(fptr, heap_pos + L.c_heap_size - 1, REPORT_EOF, &status);
             if (status) corrupt("heap extends past the end of the file");
         }
         buf.resize(static_cast<size_t>(L.c_heap_size));
-        read_bytes(h.fptr, heap_pos, L.c_heap_size, buf.data());
+        read_bytes(fptr, heap_pos, L.c_heap_size, buf.data());
         for (auto& j : jobs) {
             j.src = static_cast<size_t>(j.blk.off);
             j.heap = HeapView{buf.data(), 0, L.c_heap_size};
@@ -637,9 +635,9 @@ void decode_impl(const std::string& src_path, int hdu, const std::string& out_pa
         buf.resize(static_cast<size_t>(total));
         size_t pos = 0;
         for (size_t i : order) {
-            ffmbyt(h.fptr, heap_pos + jobs[i].blk.off + jobs[i].blk.len - 1, REPORT_EOF, &status);
+            ffmbyt(fptr, heap_pos + jobs[i].blk.off + jobs[i].blk.len - 1, REPORT_EOF, &status);
             if (status) corrupt("heap extends past the end of the file");
-            read_bytes(h.fptr, heap_pos + jobs[i].blk.off, jobs[i].blk.len, buf.data() + pos);
+            read_bytes(fptr, heap_pos + jobs[i].blk.off, jobs[i].blk.len, buf.data() + pos);
             jobs[i].src = pos;
             pos += static_cast<size_t>(jobs[i].blk.len);
         }
@@ -687,10 +685,10 @@ void decode_impl(const std::string& src_path, int hdu, const std::string& out_pa
             spans.resize(merged.size());
             for (size_t m = 0; m < merged.size(); ++m) {
                 const int64_t n = merged[m].second - merged[m].first;
-                ffmbyt(h.fptr, heap_pos + merged[m].second - 1, REPORT_EOF, &status);
+                ffmbyt(fptr, heap_pos + merged[m].second - 1, REPORT_EOF, &status);
                 if (status) corrupt("heap extends past the end of the file");
                 spans[m].resize(static_cast<size_t>(n));
-                read_bytes(h.fptr, heap_pos + merged[m].first, n, spans[m].data());
+                read_bytes(fptr, heap_pos + merged[m].first, n, spans[m].data());
             }
             for (auto& j : jobs) {
                 if (j.span_hi <= j.span_lo) continue;
@@ -701,7 +699,6 @@ void decode_impl(const std::string& src_path, int hdu, const std::string& out_pa
             }
         }
     }
-    h.release();
 
     // Tiles in batches of row buffers (about 256 MB at most); the (tile,
     // column) blocks of a batch decode in parallel into them, then each
@@ -763,23 +760,21 @@ struct EncodeResult {
 
 EncodeResult encode_impl(const std::string& src_path, int hdu, const std::string& out_path, int64_t out_data_offset,
                      const std::vector<std::string>& codecs, int64_t tile_rows) {
-    FitsHandleGuard h;
-    int status = detail::open_fits_readonly(&h.fptr, src_path);
-    if (status != 0 || h.fptr == nullptr) {
-        throw std::runtime_error(detail::open_failure_message(src_path, status ? status : FILE_NOT_OPENED));
-    }
-    fits_movabs_hdu(h.fptr, hdu + 1, nullptr, &status);
+    const auto handle = detail::open_for_reading(src_path);
+    fitsfile* const fptr = handle.get();
+    int status = 0;
+    fits_movabs_hdu(fptr, hdu + 1, nullptr, &status);
     if (status) fits_fail("cannot move to HDU " + std::to_string(hdu), status);
     int hdutype = 0;
-    fits_get_hdu_type(h.fptr, &hdutype, &status);
+    fits_get_hdu_type(fptr, &hdutype, &status);
     if (status || hdutype != BINARY_TBL) throw std::invalid_argument("only binary tables can be tile-compressed");
 
-    const int ncols = static_cast<int>(read_key_ll(h.fptr, "TFIELDS", true));
-    const int64_t naxis1 = read_key_ll(h.fptr, "NAXIS1", true);
-    const int64_t nrows = read_key_ll(h.fptr, "NAXIS2", true);
-    const int64_t pcount = read_key_ll(h.fptr, "PCOUNT", false, 0);
+    const int ncols = static_cast<int>(read_key_ll(fptr, "TFIELDS", true));
+    const int64_t naxis1 = read_key_ll(fptr, "NAXIS1", true);
+    const int64_t nrows = read_key_ll(fptr, "NAXIS2", true);
+    const int64_t pcount = read_key_ll(fptr, "PCOUNT", false, 0);
     const int64_t table_bytes = checked_mul(naxis1, nrows, "table size");
-    const int64_t heap_start = read_key_ll(h.fptr, "THEAP", false, table_bytes);
+    const int64_t heap_start = read_key_ll(fptr, "THEAP", false, table_bytes);
     if (heap_start < table_bytes || heap_start - table_bytes > pcount) corrupt("heap outside the data unit");
     const int64_t heap_size = pcount - (heap_start - table_bytes);
     if (static_cast<int>(codecs.size()) != ncols) throw std::invalid_argument("one codec per column is required");
@@ -787,14 +782,14 @@ EncodeResult encode_impl(const std::string& src_path, int hdu, const std::string
     if (tile_rows < 1) throw std::invalid_argument("tile_rows must be positive");
     tile_rows = std::min(tile_rows, nrows);
     LONGLONG headstart = 0, data_start = 0, dataend = 0;
-    fits_get_hduaddrll(h.fptr, &headstart, &data_start, &dataend, &status);
+    fits_get_hduaddrll(fptr, &headstart, &data_start, &dataend, &status);
     if (status) fits_fail("cannot locate the data unit", status);
 
     std::vector<Column> cols;
     int64_t off = 0;
     for (int i = 0; i < ncols; ++i) {
         std::string tform;
-        if (!read_key_string(h.fptr, "TFORM" + std::to_string(i + 1), &tform))
+        if (!read_key_string(fptr, "TFORM" + std::to_string(i + 1), &tform))
             throw std::invalid_argument("missing TFORM" + std::to_string(i + 1));
         Column col = parse_form(tform, i);
         col.codec = parse_codec(codecs[i], true);
@@ -853,7 +848,7 @@ EncodeResult encode_impl(const std::string& src_path, int hdu, const std::string
         const int64_t r0 = t0 * tile_rows;
         const int64_t r1 = std::min(nrows, t1 * tile_rows);
         std::vector<uint8_t> rows(static_cast<size_t>(checked_mul(r1 - r0, naxis1, "batch size")));
-        read_bytes(h.fptr, data_start + r0 * naxis1, static_cast<int64_t>(rows.size()), rows.data());
+        read_bytes(fptr, data_start + r0 * naxis1, static_cast<int64_t>(rows.size()), rows.data());
         const int64_t nt = t1 - t0;
         std::vector<Piece> pieces(static_cast<size_t>(nt * ncols));
         // VLA arrays come from the source heap (serial reads).
@@ -879,7 +874,7 @@ EncodeResult encode_impl(const std::string& src_path, int hdu, const std::string
                     if (vlen == 0) continue;
                     auto& a = p.arrays[static_cast<size_t>(r)];
                     a.resize(static_cast<size_t>(vb));
-                    read_bytes(h.fptr, data_start + heap_start + voff, vb, a.data());
+                    read_bytes(fptr, data_start + heap_start + voff, vb, a.data());
                 }
             }
         }

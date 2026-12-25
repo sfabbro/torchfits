@@ -107,7 +107,7 @@ ImagePtr ImageFile::open(int hdu, bool copies) {
 ImagePtr ImageFile::image(int hdu, bool is_cutout) {
     const std::string name = cfitsio_stat_path(path_);
     auto version = version_of(name);
-    uint64_t generation = meta_->uid.load(std::memory_order_relaxed);
+    uint64_t generation = meta_->generation;
     ImagePtr image = version ? detail::kept_image(generation, hdu, *version) : nullptr;
     if (!image) {
         int64_t now = 0;
@@ -120,9 +120,9 @@ ImagePtr ImageFile::image(int hdu, bool is_cutout) {
         } else if (version_of(name) != version) {
             version.reset();
         }
-        if (!version || !detail::sync_meta_to_version(meta_, *version, &generation)) {
-            generation = 0;
-        } else if ((is_cutout || !is_in_memory) && is_clock_right && detail::is_settled(*version, now, name)) {
+        generation = version ? detail::generation_of(meta_, *version) : 0;
+        if (generation != 0 && (is_cutout || !is_in_memory) && is_clock_right &&
+            detail::is_settled(*version, now, name)) {
             detail::keep_image(generation, hdu, *version, image);
         }
     }

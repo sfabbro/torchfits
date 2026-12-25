@@ -7,6 +7,7 @@ from typing import Any, Callable, NamedTuple, Optional, Union
 
 import torch
 
+from .._posix import hold_over_fork
 from ._hdu_lookup import raise_hdu_index_error
 from .paths import coerce_fits_path
 from .hdu_api import _resolve_hdu_index, autodetect_hdu
@@ -83,7 +84,7 @@ def _squeeze_scalar_columns(data: Any) -> Any:
 
 
 def _thin_read_table_torch(
-    path: str,
+    path: Any,
     *,
     hdu: int,
     columns: Optional[list[str]],
@@ -92,7 +93,7 @@ def _thin_read_table_torch(
     device: str,
     mmap: Union[bool, str],
 ) -> dict[str, Any]:
-    """CFITSIO → torch dict without going through read_unified image probes."""
+    """The rows of a table as tensors. ``path`` may also be a table that is open."""
     import numpy as np
 
     import torchfits._C as cpp
@@ -314,7 +315,7 @@ def _concat_row_parts(parts: list[Any]) -> Any:
 
 
 def _read_where_windowed(
-    path: str,
+    path: Any,
     *,
     hdu: int,
     columns: Optional[list[str]],
@@ -422,7 +423,7 @@ def _flat_vla_outputs(
 
 
 def _read_window_flat_vla(
-    path: str,
+    path: Any,
     hdu: int,
     order: list[str],
     flat_vla: list[str],
@@ -532,7 +533,7 @@ _WHERE_PLANS_MAX = 64
 # at once, and the eviction's iterator raised "dictionary changed size during
 # iteration" (and let the cache outgrow its bound) without it. The planning
 # itself runs outside the lock.
-_WHERE_PLANS_LOCK = threading.Lock()
+_WHERE_PLANS_LOCK = hold_over_fork(threading.Lock())
 
 
 def _where_plan(
@@ -585,8 +586,28 @@ def _where_plan(
     return plan
 
 
+def _open_for_plan(
+    path: str, hdu: int, plan_for_file: Callable[[], _WherePlan]
+) -> tuple[Any, _WherePlan]:
+    """What the windows of a where= read come from, and the plan for it.
+
+    That is a table which stays open, because somebody can replace the file at
+    any time, or the path if it cannot be opened: then the read says why.
+    """
+    import torchfits._C as cpp
+
+    while True:
+        plan = plan_for_file()
+        try:
+            table = cpp.OpenTable(path, hdu)
+        except (RuntimeError, OSError, ValueError):
+            return path, plan
+        if not isinstance(plan.version, tuple) or table.version == plan.version:
+            return table, plan
+
+
 def _read_where_native(
-    path: str,
+    path: Any,
     *,
     hdu: int,
     plan: _WherePlan,
@@ -707,7 +728,14 @@ def read_table(
 
         import torchfits
 
-        plan = _where_plan(path, hdu, columns, str(where), read_cols, predicates)
+        index = int(hdu)
+        source, plan = _open_for_plan(
+            path,
+            index,
+            lambda: _where_plan(
+                path, index, columns, str(where), read_cols, predicates
+            ),
+        )
         tnull_map = plan.tnull_map
         # The caller owns a returned header: never hand out the cached one.
         header = torchfits.read_header(path, hdu=hdu) if return_header else plan.header
@@ -716,7 +744,7 @@ def read_table(
             # Native windowed scan where it evaluates the predicate exactly
             # as the torch evaluator below (which honours mmap=False).
             data = _read_where_native(
-                path,
+                source,
                 hdu=hdu,
                 plan=plan,
                 start_row=start_row,
@@ -724,7 +752,7 @@ def read_table(
             )
         if data is None:
             data = _read_where_windowed(
-                path,
+                source,
                 hdu=hdu,
                 columns=columns,
                 read_cols=read_cols,

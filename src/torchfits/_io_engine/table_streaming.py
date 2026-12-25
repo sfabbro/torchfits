@@ -28,7 +28,6 @@ def stream_table(
     num_rows: int = -1,
     chunk_rows: int = 65536,
     mmap: bool = False,
-    max_chunks: Optional[int] = None,
     total_rows: Optional[int] = None,
     header: Optional[Header] = None,
 ) -> Iterator[Dict[str, Any]]:
@@ -62,14 +61,15 @@ def stream_table(
     if total_rows == 0:
         return
 
+    # One reader for all batches, because another program may replace the file
+    # between two of them. The header may be older than that, so the reader says
+    # how many rows there are.
+    reader = cpp.TableReader(file_path, hdu)
+    last = reader.num_rows
     if num_rows != -1:
-        total_rows = min(total_rows, start_row + num_rows - 1)
+        last = min(last, start_row + num_rows - 1)
 
-    emitted = 0
-    for row in range(start_row, total_rows + 1, chunk_rows):
-        size = min(chunk_rows, total_rows - row + 1)
-        chunk = cpp.read_fits_table_rows(file_path, hdu, col_list, row, size, mmap)
+    for row in range(start_row, last + 1, chunk_rows):
+        size = min(chunk_rows, last - row + 1)
+        chunk = reader.read_rows(col_list, row, size, mmap)
         yield cast(Dict[str, Any], _squeeze_scalar_columns(chunk))
-        emitted += 1
-        if max_chunks is not None and emitted >= max_chunks:
-            return

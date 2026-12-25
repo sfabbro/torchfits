@@ -25,6 +25,13 @@ namespace detail {
 class Image;
 }
 
+// A version as Python gets it: (st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns), to compare with os.stat().
+using VersionTuple = std::tuple<unsigned long long, unsigned long long, long long, long long, long long>;
+inline std::optional<VersionTuple> version_tuple(const std::optional<detail::FileVersion>& version) {
+    if (!version) return std::nullopt;
+    return VersionTuple(version->dev, version->ino, version->size, version->mtime_ns, version->ctime_ns);
+}
+
 class FITSFile {
 public:
     FITSFile(const char* filename, int mode);
@@ -84,19 +91,15 @@ public:
         refuse_changed_file();
     }
 
-    // The version of the file this read-only handle opened (its descriptor's
-    // fstat), or false when it has none (write handles, URLs).
-    bool open_version(detail::FileVersion* out) const {
-        if (mode_ != 0 || !open_identity_valid_) return false;
-        *out = open_version_;
-        return true;
-    }
+    // Which file this handle opened to read it, and as it was then. Nothing for
+    // a URL, and for a handle that writes.
+    const std::optional<detail::FileVersion>& version() const { return version_; }
 
-    // 0-based index of the first HDU named `name` (EXTNAME/HDUNAME, as
-    // fits_movnam_hdu matches), resolved on this handle. The path's
-    // hdu_name_cache is consulted and filled only while it describes the file
-    // this handle opened, so the answer always belongs to this handle's file.
+    // The number of the first HDU with a name (EXTNAME or HDUNAME) in the file
+    // that this handle opened.
     int resolve_hdu_name(const std::string& name);
+    // The same for the file that a path names now, if somebody asked before.
+    static std::optional<int> known_hdu(const std::string& path, const std::string& name);
 
     void ensure_hdu(int hdu_num, int* status);
 
@@ -134,15 +137,6 @@ private:
         if (!fptr_ || !fptr_owner_) throw std::runtime_error("FITSFile is closed");
         return fptr_owner_;
     }
-    // Identity of the file this handle opened, captured in the constructor.
-    // A handle is allowed to outlive the file it opened, and the SharedReadMeta
-    // it publishes into is shared with every *other* reader, whose handles
-    // describe the file as it is now. Comparing the two is what keeps a stale
-    // handle from writing what it knows into the slot the replacement owns.
-    void capture_open_identity();
-    // True when this handle still describes the generation shared_meta_ names.
-    // The caller holds shared_meta_->mutex.
-    bool owns_current_generation_locked() const;
     std::string filename_;
     int mode_;
     fitsfile* fptr_ = nullptr;
@@ -152,11 +146,10 @@ private:
     // its last buffered blocks there, so a full disk, quota, EIO or
     // RLIMIT_FSIZE failure shows up only in this status (close() throws).
     std::shared_ptr<int> write_close_status_;
-    int start_hdu_ = 1;
-    int current_hdu_ = 1;
-    bool open_identity_valid_ = false;
-    detail::FileVersion open_version_;
-    std::shared_ptr<detail::SharedReadMeta> shared_meta_;
+    int start_hdu_ = 1;  // where the name opened the file: another one than the first for "f.fits[1]"
+    std::optional<detail::FileVersion> version_;
+    // What is known about the file. Not for an extended name, because its HDUs have other numbers.
+    std::shared_ptr<detail::SharedReadMeta> meta_;
     // The image that was read last through a read-only handle.
     std::shared_ptr<const detail::Image> image_;
     int image_hdu_ = -1;
