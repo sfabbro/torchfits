@@ -1542,6 +1542,10 @@ class FitsCutoutDataset(Dataset[Any]):
     :func:`fits_collate_fn` and reaches the model as a ``(B, 1, 0, 0)`` batch.
     A box running off *one* edge still clamps to the overlap, matching the
     ``torchfits cutout --box`` contract.
+
+    With ``fill`` nothing is clamped: a window may reach over any edge, also
+    with a negative ``x1`` or ``y1``, every item has the size of its window,
+    and the pixels outside of the image get this value.
     """
 
     def __init__(
@@ -1550,6 +1554,8 @@ class FitsCutoutDataset(Dataset[Any]):
         transform: Callable[..., Any] | None = None,
         device: str = "cpu",
         add_channel_dim: bool = True,
+        *,
+        fill: float | None = None,
     ) -> None:
         normalized: list[CutoutSpec] = []
         for spec in cutouts:
@@ -1572,10 +1578,11 @@ class FitsCutoutDataset(Dataset[Any]):
             # ``shuffle=`` to ``make_loader``.
             raise ValueError("cutouts must be non-empty; got an empty list")
         for path, hdu, x1, y1, x2, y2 in normalized:
-            if x1 < 0 or y1 < 0:
+            if fill is None and (x1 < 0 or y1 < 0):
                 raise ValueError(
                     f"cutout origin must be non-negative; got ({x1}, {y1}) "
-                    f"for {path!r} hdu={hdu!r}"
+                    f"for {path!r} hdu={hdu!r}; pass fill= to give the pixels "
+                    "outside of the image a value"
                 )
             # The read truncates each bound to an int: a window of 0.9
             # pixels selects none.
@@ -1589,6 +1596,7 @@ class FitsCutoutDataset(Dataset[Any]):
         self.transform = transform
         self.device = device
         self.add_channel_dim = add_channel_dim
+        self.fill = fill
         self.files = sorted({c[0] for c in self.cutouts})
         # Where each cutout path sits in ``files``: make_loader(stage=)
         # rewrites ``files``, and the read follows it.
@@ -1599,12 +1607,15 @@ class FitsCutoutDataset(Dataset[Any]):
 
     def __getitem__(self, idx: int) -> Any:
         share_cpus_in_worker()
-        from torchfits import read_subset
+        from torchfits import read_cutouts, read_subset
 
-        path, *box = self._window(idx)
+        path, hdu, x1, y1, x2, y2 = self._window(idx)
         # HTTP(S) uncompressed 2D uses Range cutouts; compressed/vos fall back
         # inside read_subset. Do not force full prefetch here.
-        return self._item(read_subset(path, *box))
+        if self.fill is None:
+            return self._item(read_subset(path, hdu, x1, y1, x2, y2))
+        size = y2 - y1, x2 - x1
+        return self._item(read_cutouts(path, hdu, [(x1, y1)], size, fill=self.fill)[0])
 
     def __getitems__(self, indices: Sequence[int]) -> list[Any]:
         """``[self[i] for i in indices]``, for ``DataLoader``'s batched fetch."""
@@ -1623,7 +1634,9 @@ class FitsCutoutDataset(Dataset[Any]):
                 continue
             corners = [windows[place][2:4] for place in places]
             try:
-                cutouts = read_cutouts(path, hdu, corners, size, device=self.device)
+                cutouts = read_cutouts(
+                    path, hdu, corners, size, fill=self.fill, device=self.device
+                )
             except ValueError:
                 # One of them reaches over an edge, where its item is smaller.
                 continue

@@ -6,7 +6,7 @@ import pytest
 import torch
 
 import torchfits
-from torchfits.data import FitsCutoutDataset
+from torchfits.data import FitsCutoutDataset, make_loader
 
 
 def test_float_window_that_truncates_to_no_pixel_is_refused(tmp_path):
@@ -63,3 +63,25 @@ def test_a_batch_uses_an_item_that_a_subclass_defines(tmp_path):
 
     batch = Numbered([(path, 0, i, 0, i + 4, 4) for i in range(5)]).__getitems__([3, 1])
     assert [number for number, _ in batch] == [3, 1]
+
+
+@pytest.mark.parametrize("compress", [None, "RICE_1"])
+def test_fill_keeps_the_size_of_windows_over_every_edge(tmp_path, compress):
+    path = str(tmp_path / "a.fits")
+    pixels = torch.arange(1, 50 * 70 + 1, dtype=torch.int16).reshape(50, 70)
+    torchfits.write(path, pixels, compress=compress)
+    hdu = 1 if compress else 0
+    corners = [(20, 9), (-5, 3), (60, 40), (-3, 45), (200, 0), (7, -16)]
+    dataset = FitsCutoutDataset([(path, hdu, x, y, 16) for x, y in corners], fill=-1)
+
+    padded = torch.full((50 + 400, 70 + 400), -1, dtype=torch.int16)
+    padded[200:250, 200:270] = pixels
+    want = [padded[None, 200 + y : 216 + y, 200 + x : 216 + x] for x, y in corners]
+    assert all(torch.equal(dataset[i], want[i]) for i in range(6))
+    batch = next(iter(make_loader(dataset, batch_size=6, shuffle=False)))
+    assert torch.equal(batch, torch.stack(want))
+
+
+def test_without_fill_a_negative_corner_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="pass fill="):
+        FitsCutoutDataset([(str(tmp_path / "a.fits"), 0, -1, 0, 16)])
