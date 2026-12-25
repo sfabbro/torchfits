@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 from bolide import _native
@@ -27,6 +27,9 @@ from .device import batch_to_device, move_table_columns, to_device, validate_dev
 from .hdu_api import autodetect_hdu, header_with_comments
 from .options import ReadOptions
 from .paths import coerce_fits_path, guard_fits_path, is_remote_read_url
+
+if TYPE_CHECKING:
+    from .._table.rows import OpenTable
 
 _log = logging.getLogger(__name__)
 _READ_ERRORS = (RuntimeError, OSError, ValueError)
@@ -167,18 +170,6 @@ def _read(
         image = _read_image(path, hdu, options, force_image)
         if image is not None:
             return image if device == "cpu" else to_device(image, device)
-    if not force_image:
-        # A tile-compressed table (ZTABLE) reads from a decoded copy holding
-        # the requested rows and columns.
-        from .._table import ztable
-
-        path, hdu = ztable.localize(
-            path,
-            hdu,
-            columns=options.columns,
-            start_row=options.start_row,
-            num_rows=options.num_rows,
-        )
     if (
         force_table
         and not return_header
@@ -347,14 +338,16 @@ def _read_hdu(
             if kind == "RANDOM_GROUPS" and not force_table:
                 return _read_random_groups(path, device, options, return_header)
             is_table = kind in ("ASCII_TABLE", "BINARY_TABLE") and not force_image
+            header = None
             if is_table or force_table:
-                data = _read_rows(file, path, number, options)
+                table, data = _read_rows(file, path, number, options)
+                if return_header:
+                    header = table.header()
             else:
                 data = file.read_image(number, raw=options.raw_scale)
                 data = _as_half(data, options)
-            header = None
-            if return_header:
-                header = header_with_comments(file.header_text(number))
+                if return_header:
+                    header = header_with_comments(file.header_text(number))
     except (OSError, HDUNotFoundError):
         raise
     except Exception as exc:
@@ -381,15 +374,17 @@ def _number_in(file: Any, path: str, hdu: int | str) -> int:
         raise HDUNotFoundError.for_request(path, hdu, file.num_hdus()) from exc
 
 
-def _read_rows(file: Any, path: str, hdu: int, options: ReadOptions) -> dict[str, Any]:
-    """Columns as tensors."""
+def _read_rows(
+    file: Any, path: str, hdu: int, options: ReadOptions
+) -> tuple[OpenTable, dict[str, Any]]:
+    """A table, and its columns as tensors."""
     from .._table.read import _window_of
     from .._table.rows import OpenTable
 
     try:
         table = OpenTable(file.table(hdu), path)
         window = _window_of(options.start_row, options.num_rows)
-        return table.tensors(options.columns, *window)
+        return table, table.tensors(options.columns, *window)
     except (RuntimeError, TypeError, ValueError) as exc:
         raise RuntimeError(f"Failed to read table extension: {exc}") from exc
 

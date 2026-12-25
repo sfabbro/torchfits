@@ -74,10 +74,9 @@ class TableHDURef:
     def header(self) -> Header:
         if self._header is None:
             if self._source_path and self._source_hdu is not None:
-                from .._table import ztable
+                from .._table.ztable import stored_table_header
 
-                # A tile-compressed HDU: the table it stores (see HDUList).
-                self._header = ztable.stored_table_header(
+                self._header = stored_table_header(
                     self._source_path, int(self._source_hdu)
                 )
             else:
@@ -273,7 +272,7 @@ class TableHDURef:
 
         path, hdu = self._require_source()
         columns = list(self._columns) if self._columns is not None else None
-        table = open_table(path, hdu, columns=columns, row_slice=self._row_slice)
+        table = open_table(path, hdu)
         for first, last in windows(table, *row_window(self._row_slice), batch_size):
             yield table.tensors(columns, first, last)
 

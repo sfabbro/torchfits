@@ -17,7 +17,6 @@ import zlib
 import numpy as np
 import pytest
 import torch
-from bolide import _native
 
 import torchfits
 from torchfits import HDUList, TensorHDU, _core_api

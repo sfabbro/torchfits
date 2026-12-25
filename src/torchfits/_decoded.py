@@ -674,9 +674,8 @@ def _write_table_columns(
     a time (``_TABLE_WINDOW_BYTES``) and each column's window is written in
     place, with one CRC-32 block per window. Variable-length columns are not
     stored (nor read), and ``complete`` says whether every column was. The
-    entry keeps the header of the table the columns belong to (``header``:
-    the card text :func:`ztable.stored_table_header` parses, a ZTABLE's
-    uncompressed one), so a dataset reading the entry needs no copy of the
+    entry keeps the header of the table (``header``: its card text, for a
+    compressed table without the compression), so a dataset reading the entry needs no copy of the
     source. Returns the table's index entry and the new cursor.
     """
     import torch
@@ -684,25 +683,15 @@ def _write_table_columns(
     from torchfits._table.rows import open_table
     from torchfits.fits_schema import iter_table_columns
 
-    from torchfits._table import ztable
-
     del block_target  # blocks follow the read windows
     try:
-        # A tile-compressed table (ZTABLE) is decoded first, as the datasets
-        # read it.
-        from torchfits import _core_api as core
-
-        header_text = ztable.uncompressed_header_text(
-            core.read_header_string(str(src), int(index))
-        )
-        path, hdu = ztable.localize(str(src), index)
-        header = ztable.stored_table_header(str(path), hdu)
+        table = open_table(str(src), int(index))
+        header_text = table.native.header_text()
+        header = table.header()
         order = list(iter_table_columns(header))
         fixed = [col.name for col in order if not col.tform_info.vla]
         nrows = int(header.get("NAXIS2", 0))
         window = max(1, _TABLE_WINDOW_BYTES // max(int(header.get("NAXIS1", 0)), 1))
-
-        table = open_table(str(path), int(hdu))
 
         def rows(start: int) -> dict[str, Any]:
             return table.tensors(fixed, start, start + window)
@@ -890,8 +879,8 @@ _index_memo: dict[str, BlocksIndex] = {}
 def blocks_table_meta(path: Path | str, hdu: Any) -> tuple[int, int, Any] | None:
     """``(index, nrows, header)`` of table HDU *hdu* (an index or a name) of a
     blocks entry: what the table datasets otherwise read from the source's
-    copy, the header being the stored table's (as
-    :func:`ztable.stored_table_header` gives it). ``None`` when the entry
+    file, the header of a compressed table being the one it has without the
+    compression. ``None` when the entry
     holds no such table, or was written before its index kept the header."""
     from torchfits._hdu.header import Header
 

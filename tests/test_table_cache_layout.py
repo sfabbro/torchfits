@@ -101,16 +101,11 @@ def test_blocks_entry_holds_the_columns_and_is_used(table, table_reads):
     assert table_reads == []
 
 
-def test_blocks_entry_spares_the_ztable_decode(table, monkeypatch):
-    """With every needed column in the blocks entry, no dataset decodes the
+def test_blocks_entry_spares_the_ztable_decode(table, table_reads):
+    """With every needed column in the blocks entry, no dataset reads the
     tile-compressed table (eager, lazy, where=, streaming)."""
     FitsTableDataset(table, return_label=False, cache_layout="blocks")  # derive
-    from torchfits._table import ztable
-
-    def boom(*args, **kwargs):
-        raise AssertionError("decoded the ZTABLE despite the blocks entry")
-
-    monkeypatch.setattr(ztable, "localize", boom)
+    table_reads.clear()
     for lazy in (False, True):
         ds = FitsTableDataset(
             table,
@@ -124,6 +119,7 @@ def test_blocks_entry_spares_the_ztable_decode(table, monkeypatch):
         table, batch_size=64, where="ID < 3", cache_layout="blocks"
     )
     assert [int(r["ID"]) for r in rows] == [0, 1, 2]
+    assert table_reads == []
 
 
 def test_unstored_columns_fall_back_to_the_file(tmp_path, monkeypatch):
@@ -229,25 +225,21 @@ def test_the_stream_re_resolves_its_entry_every_epoch(tmp_path, monkeypatch):
         torchfits.table.write(path, {"X": np.arange(100)}, overwrite=True)
 
 
-def test_a_row_window_decodes_only_its_tiles(tmp_path, monkeypatch):
+def test_a_row_window_decodes_only_its_tiles(tmp_path, monkeypatch, table_reads):
     monkeypatch.setenv("TORCHFITS_REMOTE_CACHE", str(tmp_path / "cache"))
     monkeypatch.setenv("TORCHFITS_LOCAL_CACHE", "off")
-    from torchfits._table import ztable
-
     path = str(tmp_path / "z.fits")
     torchfits.table.write(path, {"X": np.arange(10_000)}, compress=True, tile_rows=100)
-    seen = []
-    real = ztable.localize
-
-    def spy(*args, **kwargs):
-        seen.append(kwargs.get("row_slice"))
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(ztable, "localize", spy)
+    # What is behind the first tile is damaged.
+    header = torchfits.read_header(path, 1)
+    with open(path, "r+b") as f:
+        f.seek(-header["PCOUNT"] * 9 // 10 - header["PCOUNT"] // 100, 2)
+        f.write(b"\xff" * (header["PCOUNT"] // 2))
     for lazy in (False, True):
         ds = FitsTableDataset(path, return_label=False, lazy=lazy, row_slice=(0, 10))
         assert [int(ds[i]["X"]) for i in range(len(ds))] == list(range(10))
-    assert seen and all(rs == (0, 10) for rs in seen)
+    with pytest.raises(ValueError, match="corrupt"):
+        torchfits.table.read(path)
 
 
 def test_a_numpy_integer_hdu_uses_the_entry(table, monkeypatch):

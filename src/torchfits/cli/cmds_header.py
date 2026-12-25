@@ -208,10 +208,11 @@ def _stored_header(
     if not hasattr(hdu_obj, "header"):
         return torchfits.read_header(path, index, inherit=inherit)
     if type(hdu_obj).__name__ == "TableHDURef":
-        from torchfits._table import ztable
+        from torchfits._table.ztable import is_ztable_header
 
-        if ztable.ztable_info(path, index) is not None:
-            return torchfits.read_header(path, index, inherit=inherit)
+        stored = torchfits.read_header(path, index, inherit=inherit)
+        if is_ztable_header(stored):
+            return stored
     return hdu_obj.header
 
 

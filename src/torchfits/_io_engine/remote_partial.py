@@ -210,7 +210,7 @@ class Hdu:
     @property
     def is_table(self) -> bool:
         # A tile-compressed table (ZTABLE) is not a table here: its rows are
-        # tiles (see ensure_ztable_rows), decoded locally by _table.ztable.
+        # tiles (see ensure_ztable_rows), unpacked here.
         return (
             self.xtension == "TABLE" or self.xtension in BINARY_TABLE_XTENSIONS
         ) and not (self.is_compressed_image or self.is_compressed_table)
@@ -881,7 +881,7 @@ def ensure_ztable_rows(
     if nrows > 0 and tile < 1:
         local.ensure(whole)  # corrupt: the decoder reports it from the bytes
         return
-    tile = min(max(tile, 1), max(nrows, 1))  # as ztable._geometry clamps it
+    tile = min(max(tile, 1), max(nrows, 1))
     tiles = tile_spans(nrows, tile, row_ranges or [(0, nrows)])
     # The decoder reads every tile's descriptor row (16 bytes per column and
     # tile): fetch them all, then only the wanted blocks of the heap.

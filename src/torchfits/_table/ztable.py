@@ -9,18 +9,9 @@ column-major order, optionally byte-shuffled, and compressed with ``ZCTYPn``
 ``ZPCOUNT``. This is what ``fpack -table`` writes and ``funpack`` expands.
 
 Reads
-    Every table read of a compressed HDU is turned into a read of a
-    *decoded local copy*: an uncompressed FITS file holding the same table at
-    the same HDU index (the HDUs before it are empty placeholders), whose
-    header is the one ``funpack`` restores. Only the row tiles a read touches
-    and the columns it projects (plus its ``where=`` columns) are decoded
-    (native, :mod:`torchfits._C` ``ztable_decode``, tiles and columns spread
-    over the core thread pool); the rest of the copy is a hole of a sparse
-    file. Everything after that -- the native table reader, scaling, nulls,
-    strings, ``where=`` -- is the ordinary uncompressed read, so results are
-    identical to a read of the ``funpack`` output. Copies live in a private
-    temporary directory, are reused by later reads that need no more than
-    they hold (one decode for a whole scan), and are removed at exit.
+    The native library reads these tables as it reads others
+    (:mod:`torchfits._table.rows`). It unpacks the columns and the tiles that
+    somebody wants, straight into the result.
 
 Writes
     :func:`compress_file` rewrites a FITS file with selected binary-table
@@ -35,15 +26,9 @@ Writes
 
 from __future__ import annotations
 
-import atexit
 import os
 import re
-import shutil
-import tempfile
-import threading
-import time
-from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Sequence
 
 FITS_BLOCK = 2880
@@ -612,393 +597,17 @@ def _write_decoded(
     )
 
 
-# ---------------------------------------------------------------------------
-# reads: the decoded local copy
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class _Entry:
-    path: str
-    columns: Optional[frozenset[int]]  # None: every column
-    tiles: Optional[frozenset[int]]  # None: every tile
-    pid: int
-    nbytes: int = 0  # allocated (a partial copy is sparse)
-    pinned: bool = False  # kept until exit (datasets hand it to workers)
-    used_ns: int = field(default_factory=time.monotonic_ns)  # last handed out
-
-    def covers(
-        self, columns: Optional[frozenset[int]], tiles: Optional[frozenset[int]]
-    ) -> bool:
-        if self.columns is not None and (
-            columns is None or not columns <= self.columns
-        ):
-            return False
-        if self.tiles is not None and (tiles is None or not tiles <= self.tiles):
-            return False
-        return True
-
-
-# Decoded copies kept per process (least recently used dropped first). A
-# reader that reopens its copy per batch (scans) relies on it staying put,
-# so copies are never dropped just because a newer one covers them.
-_MAX_ENTRIES = 16
-_MAX_BYTES = 4 << 30
-# A copy handed out this recently may not be open yet (another thread's
-# read is between localize() and its open): it outlives the budgets.
-_GRACE_NS = 10_000_000_000
-_lock = threading.Lock()
-_flags: "OrderedDict[tuple[Any, ...], Optional[tuple[int, tuple[str, ...]]]]" = (
-    OrderedDict()
-)
-_entries: "OrderedDict[tuple[Any, ...], list[_Entry]]" = OrderedDict()
-_key_locks: dict[tuple[Any, ...], threading.Lock] = {}
-_tmpdir: dict[int, str] = {}
-
-
-# A file version is only trusted for caching once its timestamps are this
-# old: a rewrite within one timestamp tick (2 s on FAT) keeps the same
-# (size, mtime, ctime), so a younger file is looked at again on every read
-# (the native metadata cache applies the same rule).
-_MIN_AGE_NS = 3_000_000_000
-
-
-def _identity(path: str) -> Optional[tuple[Any, ...]]:
-    """A cache key for the version of ``path``; None when it has none (a URL)
-    or is too young to be told from a same-tick rewrite."""
-    try:
-        st = os.stat(path)
-    except (OSError, ValueError, TypeError):
-        return None
-    if time.time_ns() - max(st.st_mtime_ns, st.st_ctime_ns) < _MIN_AGE_NS:
-        return None
-    return (
-        os.path.abspath(path),
-        st.st_dev,
-        st.st_ino,
-        st.st_size,
-        st.st_mtime_ns,
-        st.st_ctime_ns,
-    )
-
-
-def _resolve_index(path: str, hdu: Any) -> Optional[int]:
-    if isinstance(hdu, bool):
-        return None
-    if isinstance(hdu, int):
-        return hdu if hdu >= 1 else None
-    if isinstance(hdu, str) and hdu.strip() and hdu.strip().lower() != "auto":
-        from .write import _resolve_table_hdu_index_and_columns
-
-        try:
-            return int(_resolve_table_hdu_index_and_columns(path, hdu)[0])
-        except Exception:  # noqa: BLE001 - the read itself reports the lookup error
-            return None
-    return None
-
-
-def _packed_cards(path: str, index: int) -> Optional[tuple[str, ...]]:
-    from .. import _core_api as core
-
-    try:
-        text = core.read_header_string(path, index)
-    except Exception:  # noqa: BLE001 - the read itself reports a bad HDU/file
-        return None
-    cards = _cards(text)
-    return tuple(cards) if is_ztable_cards(cards) else None
-
-
-def ztable_info(path: Any, hdu: Any) -> Optional[tuple[int, tuple[str, ...]]]:
-    """``(index, compressed header cards)`` when ``hdu`` of ``path`` is a
-    tile-compressed table, else ``None`` (cached per file version)."""
-    if isinstance(path, os.PathLike):
-        path = os.fspath(path)
-    if not isinstance(path, str):
-        return None
-    ident = _identity(path)
-    if ident is None:
-        index = _resolve_index(path, hdu)
-        if index is None:
-            return None
-        cards = _packed_cards(path, index)
-        return None if cards is None else (index, cards)
-    key = (ident, hdu)
-    with _lock:
-        if key in _flags:
-            _flags.move_to_end(key)
-            return _flags[key]
-    index = _resolve_index(path, hdu)
-    found: Optional[tuple[int, tuple[str, ...]]] = None
-    if index is not None:
-        cards = _packed_cards(path, index)
-        if cards is not None:
-            found = (index, cards)
-    with _lock:
-        _flags[key] = found
-        while len(_flags) > 512:
-            _flags.popitem(last=False)
-    return found
-
-
-def _private_dir() -> str:
-    pid = os.getpid()
-    with _lock:
-        path = _tmpdir.get(pid)
-        if path is None or not os.path.isdir(path):
-            path = tempfile.mkdtemp(prefix="torchfits-ztable-")
-            _tmpdir[pid] = path
-            # multiprocessing children (DataLoader workers) leave through
-            # os._exit, which skips atexit but runs these finalizers.
-            from multiprocessing import util
-
-            util.Finalize(None, _cleanup, exitpriority=0)
-        return path
-
-
-def _after_fork_in_child() -> None:
-    global _lock
-    _lock = threading.Lock()
-    _key_locks.clear()
-
-
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_after_fork_in_child)
-
-
-@atexit.register
-def _cleanup() -> None:
-    path = _tmpdir.pop(os.getpid(), None)
-    if path:
-        shutil.rmtree(path, ignore_errors=True)
-
-
-def clear_cache() -> None:
-    """Drop the decoded copies this process made (and the detection cache)."""
-    with _lock:
-        _flags.clear()
-        stale = [e for entries in _entries.values() for e in entries]
-        _entries.clear()
-    for entry in stale:
-        if entry.pid == os.getpid():
-            try:
-                os.unlink(entry.path)
-            except OSError:
-                pass
-
-
-def _column_indices(
-    plain: Sequence[str], names: Optional[Iterable[str]]
-) -> Optional[frozenset[int]]:
-    """0-based indices of the named columns (reader names), or None for all."""
-    if names is None:
-        return None
-    from ..fits_schema import _reader_column_name
-
-    ncols = _int_value(plain, "TFIELDS", 0)
-    ttype = {}
-    for card in plain:
-        key = _key(card)
-        if key.startswith("TTYPE") and key[5:].isdigit():
-            ttype[int(key[5:])] = _string_value(card)
-    seen: set[str] = set()
-    by_name = {
-        _reader_column_name(ttype.get(i), i, seen): i - 1 for i in range(1, ncols + 1)
-    }
-    wanted = set()
-    for name in names:
-        if name not in by_name:
-            return None  # the read reports the unknown column
-        wanted.add(by_name[name])
-    return frozenset(wanted)
-
-
 def tile_spans(
     nrows: int, tile_rows: int, row_ranges: Sequence[tuple[int, int]]
 ) -> list[tuple[int, int]]:
     """Half-open, sorted, merged row-tile ranges holding *row_ranges* of a
-    table of *nrows* rows tiled every *tile_rows* rows (the decoder and the
-    remote prefetcher map rows to tiles through this one function)."""
+    table of *nrows* rows tiled every *tile_rows* rows."""
     from .._io_engine.range_cache import coalesce
 
     clipped = ((max(0, int(a)), min(nrows, int(b))) for a, b in row_ranges)
     return coalesce(
         (a // tile_rows, (b - 1) // tile_rows + 1) for a, b in clipped if b > a
     )
-
-
-def _tile_set(
-    geom: _TableGeometry, row_ranges: Optional[Sequence[tuple[int, int]]]
-) -> Optional[frozenset[int]]:
-    if row_ranges is None:
-        return None
-    tiles = {
-        t
-        for first, stop in tile_spans(geom.naxis2, geom.tile_rows, row_ranges)
-        for t in range(first, stop)
-    }
-    if len(tiles) >= geom.ntiles:
-        return None
-    return frozenset(tiles)
-
-
-def _evict_locked(newest: _Entry) -> list[_Entry]:
-    """Drop least recently used copies beyond the count and byte budgets."""
-    me = os.getpid()
-    dropped: list[_Entry] = []
-    while True:
-        live = [e for es in _entries.values() for e in es if not e.pinned]
-        total = sum(e.nbytes for e in live)
-        if len(live) <= _MAX_ENTRIES and total <= _MAX_BYTES:
-            return dropped
-        now = time.monotonic_ns()
-        victim = next(
-            (e for e in live if e is not newest and now - e.used_ns >= _GRACE_NS),
-            None,
-        )
-        if victim is None:
-            return dropped
-        for key, entries in list(_entries.items()):
-            if victim in entries:
-                entries.remove(victim)
-                if not entries:
-                    del _entries[key]
-                break
-        if victim.pid == me:
-            dropped.append(victim)
-
-
-def row_ranges_for(
-    *,
-    row_slice: Any = None,
-    rows: Optional[Sequence[int]] = None,
-    start_row: int = 1,
-    num_rows: int = -1,
-) -> Optional[list[tuple[int, int]]]:
-    """0-based half-open row spans of a read's row arguments (None: all)."""
-    if row_slice is not None:
-        from .utils import _normalize_row_slice
-
-        start_row, num_rows = _normalize_row_slice(row_slice)
-    if rows is not None:
-        try:
-            picked = sorted({int(r) for r in rows})
-        except (TypeError, ValueError):
-            return None
-        if any(r < 0 for r in picked):
-            return None
-        spans = [(r, r + 1) for r in picked]
-        if row_slice is None:
-            return spans
-        first = max(0, int(start_row) - 1)
-        stop = (
-            (1 << 62)
-            if num_rows is None or int(num_rows) < 0
-            else first + int(num_rows)
-        )
-        return [(first + a, first + b) for a, b in spans if first + a < stop]
-    first = max(0, int(start_row) - 1)
-    if num_rows is None or int(num_rows) < 0:
-        return None if first == 0 else [(first, 1 << 62)]
-    return [(first, first + int(num_rows))]
-
-
-def localize(
-    path: Any,
-    hdu: Any,
-    *,
-    columns: Optional[Sequence[str]] = None,
-    row_slice: Any = None,
-    rows: Optional[Sequence[int]] = None,
-    start_row: int = 1,
-    num_rows: int = -1,
-    where: Optional[str] = None,
-    row_ranges: Any = "auto",
-    pin: bool = False,
-) -> tuple[Any, Any]:
-    """``(path, hdu)`` of a decoded local copy when ``hdu`` is compressed.
-
-    The row arguments are those of the read (``row_slice`` / ``rows`` /
-    ``start_row`` + ``num_rows``), or explicit 0-based half-open
-    ``row_ranges``; ``columns`` is the projection (``None``: every column)
-    and ``where=`` adds the columns its predicate names. Anything that is not
-    a tile-compressed table comes back unchanged. ``pin=True`` keeps the
-    copy until the process exits (it is never evicted).
-    """
-    info = ztable_info(path, hdu)
-    if info is None:
-        return path, hdu
-    if isinstance(row_ranges, str):
-        try:
-            row_ranges = row_ranges_for(
-                row_slice=row_slice, rows=rows, start_row=start_row, num_rows=num_rows
-            )
-        except (TypeError, ValueError):
-            row_ranges = None  # the read reports its own argument error
-    index, packed = info
-    path = os.fspath(path)
-    plain = uncompressed_cards(packed)
-    geom = _geometry(packed, plain)
-    names: Optional[list[str]] = list(columns) if columns else None
-    if names is not None and where is not None:
-        from .._io_engine.remote_partial import where_columns
-
-        extra = where_columns(where)
-        names = None if extra is None else [*names, *extra]
-    cols = _column_indices(plain, names)
-    tiles = _tile_set(geom, row_ranges)
-    ident = _identity(path)
-    if ident is None:
-        # No trusted version: decode for this read only (dropped first).
-        ident = (path, os.getpid(), time.monotonic_ns())
-    key = (ident, index)
-    with _lock:
-        for entry in _entries.get(key, []):
-            if entry.covers(cols, tiles) and os.path.exists(entry.path):
-                _entries.move_to_end(key)
-                entry.pinned = entry.pinned or pin
-                entry.used_ns = time.monotonic_ns()
-                return entry.path, index
-        key_lock = _key_locks.setdefault(key, threading.Lock())
-    with key_lock:
-        with _lock:
-            for entry in _entries.get(key, []):
-                if entry.covers(cols, tiles) and os.path.exists(entry.path):
-                    entry.pinned = entry.pinned or pin
-                    entry.used_ns = time.monotonic_ns()
-                    return entry.path, index
-        fd, out = tempfile.mkstemp(suffix=".fits", dir=_private_dir())
-        os.close(fd)
-        try:
-            _write_decoded(
-                path,
-                index,
-                packed,
-                out,
-                columns=sorted(cols) if cols is not None else None,
-                tiles=sorted(tiles) if tiles is not None else None,
-            )
-        except BaseException:
-            try:
-                os.unlink(out)
-            except OSError:
-                pass
-            raise
-        try:
-            nbytes = int(getattr(os.stat(out), "st_blocks", 0)) * 512
-        except OSError:
-            nbytes = 0
-        entry = _Entry(out, cols, tiles, os.getpid(), nbytes, pin)
-        evicted: list[_Entry] = []
-        with _lock:
-            _entries.setdefault(key, []).append(entry)
-            _entries.move_to_end(key)
-            evicted = _evict_locked(entry)
-        for old in evicted:
-            try:
-                os.unlink(old.path)
-            except OSError:
-                pass
-        return out, index
 
 
 def reject_mutation(header_map: Any, path: str, hdu: Any, op: str) -> None:
@@ -1166,6 +775,15 @@ def compress_file(
     return done
 
 
+def plain_copy(src: str, index: int, folder: str) -> str:
+    """A file in ``folder`` with the uncompressed table at the same index, behind
+    HDUs without data."""
+    out = os.path.join(folder, f"{index}-{abs(hash(src))}.fits")
+    cards = _cards(_walk(src)[index][3])
+    _write_decoded(src, index, cards, out)
+    return out
+
+
 def decompress_file(
     src: str, dst: str, *, hdus: Optional[Iterable[int]] = None
 ) -> list[int]:
@@ -1193,7 +811,6 @@ def decompress_file(
 
 __all__ = [
     "CODECS",
-    "clear_cache",
     "compress_file",
     "compressed_cards",
     "decompress_file",
@@ -1201,10 +818,8 @@ __all__ = [
     "header_block",
     "is_ztable_cards",
     "is_ztable_header",
-    "localize",
     "resolve_codecs",
     "uncompressed_cards",
     "stored_table_header",
     "uncompressed_header_text",
-    "ztable_info",
 ]
