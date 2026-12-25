@@ -50,7 +50,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         default=None,
         help="directory for outputs when cutting multiple inputs",
     )
-    add_hdu_arg(parser, type=int, default=0, help="source HDU index")
+    add_hdu_arg(parser, type=int, help="source HDU index (default: the first image)")
     parser.add_argument(
         "--box",
         default=None,
@@ -198,7 +198,7 @@ def _read_box(path: str, hdu: int, box: tuple[int, int, int, int]) -> tuple[Any,
 def _cutout_one(
     pair: tuple[str, str],
     *,
-    hdu: int,
+    hdu: int | None,
     box: str | None,
 ) -> None:
     input_path, output_path = pair
@@ -207,7 +207,7 @@ def _cutout_one(
         raise UsageError(
             "pass either a section of pixels in the path or --box, not both"
         )
-    if sectioned and hdu != 0:
+    if sectioned and hdu:
         # CFITSIO applies a bare section to the primary HDU; -e N would be
         # silently ignored (or fail on a dataless primary).
         raise UsageError(
@@ -220,6 +220,8 @@ def _cutout_one(
             "(e.g. image.fits[10:100,20:200]) or --box x1,y1,x2,y2"
         )
     from torchfits._io_engine._hdu_rewrite import without_storage_cards
+    from torchfits._io_engine.hdu_api import autodetect_hdu
+    from torchfits._io_engine.paths import is_remote_read_url
     from torchfits._native_arrays import is_floating, numpy_export
 
     try:
@@ -230,11 +232,15 @@ def _cutout_one(
                 # One open: CFITSIO extracts the section into memory on every
                 # open, so a separate read_header paid for it twice.
                 pixels, header = torchfits.io.read_tensor(
-                    input_path, hdu=hdu, return_header=True
+                    input_path, hdu=0, return_header=True
                 )
             else:
                 assert box is not None  # guarded above
                 x1, y1, x2, y2 = _parse_box(box)
+                if hdu is None:
+                    # A compressed file begins with an HDU without data.
+                    is_remote = is_remote_read_url(input_path)
+                    hdu = 0 if is_remote else autodetect_hdu(input_path)
                 header, pixels = _read_box(input_path, hdu, (x1, y1, x2, y2))
                 # Keep the stamp on the sky, as CFITSIO does for a section.
                 _shift_crpix(header, x1, y1)
@@ -265,7 +271,7 @@ def run(args: argparse.Namespace) -> int:
     file_jobs = resolve_file_jobs(int(args.file_jobs), len(pairs))
     run_file_jobs(
         pairs,
-        lambda pair: _cutout_one(pair, hdu=int(args.hdu), box=args.box),
+        lambda pair: _cutout_one(pair, hdu=args.hdu, box=args.box),
         file_jobs,
     )
     return EXIT_OK

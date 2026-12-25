@@ -7,6 +7,7 @@ import pytest
 import torch
 
 import torchfits
+from torchfits.cli.main import main
 from torchfits.data import FitsCutoutDataset, FitsImageDataset
 
 IMAGE = torch.arange(100 * 80, dtype=torch.float32).reshape(80, 100)
@@ -72,3 +73,9 @@ def test_damaged_pixels_name_the_file(packed):
         file.write(b"\xa5" * 2000)
     with pytest.raises(RuntimeError, match=r"HDU 1 of .*packed\.fits\.fz: .*tile"):
         torchfits.read_cutouts(packed, 1, [(0, y) for y in range(70)], 8)
+
+
+def test_cutout_command_takes_the_first_image(packed, tmp_path):
+    out = str(tmp_path / "stamp.fits")
+    assert main(["cutout", packed, out, "--box", "10,20,30,36"]) == 0
+    assert torch.equal(torchfits.read(out), IMAGE[20:36, 10:30])
