@@ -24,6 +24,8 @@ rl_options options_for(int64_t hdu, int64_t header, bool copies) {
     options.header = header;
     options.keep = copies ? 1 : 2;
     options.gap = -1;
+    // Whoever keeps an image looks at the file before the next read, see now() and kept_image().
+    options.checked = 1;
     return options;
 }
 

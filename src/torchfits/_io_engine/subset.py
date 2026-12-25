@@ -173,6 +173,7 @@ class SubsetReader:
         path = _checked_path(path, hdu)
         validate_device(device)
         self._device = device
+        self._is_on_cpu = str(device) == "cpu"
         self._reader: Any = None
         self._remote: _RemoteSubset | None = None
 
@@ -180,12 +181,12 @@ class SubsetReader:
             self._remote = _RemoteSubset.open(path, hdu)
             if self._remote is None:
                 self._reader = _open_cached_copy(path, fetch_whole(path), hdu)
-            return
-
-        if isinstance(hdu, str):
-            hdu = resolve_hdu_name(path, hdu)
-
-        self._reader = _cut(path, int(hdu), cpp.SubsetReader, path, int(hdu))
+        else:
+            if isinstance(hdu, str):
+                hdu = resolve_hdu_name(path, hdu)
+            self._reader = _cut(path, int(hdu), cpp.SubsetReader, path, int(hdu))
+        # What reads the pixels.
+        self._source: Any = self._reader if self._remote is None else self._remote
 
     @property
     def hdu(self) -> int:
@@ -201,11 +202,10 @@ class SubsetReader:
 
     def read_subset(self, x1: int, y1: int, x2: int, y2: int) -> Tensor:
         """The box with the corners (x1, y1)-(x2, y2), half-open."""
-        source = self._remote if self._remote is not None else self._reader
-        out = cast("Tensor", source.read(int(x1), int(y1), int(x2), int(y2)))
-        if str(self._device) != "cpu":
-            out = to_device(out, self._device)
-        return out
+        # The tensor itself takes most of the time of a small cutout, so there is as
+        # little as possible around it.
+        out: Tensor = self._source.read(int(x1), int(y1), int(x2), int(y2))
+        return out if self._is_on_cpu else to_device(out, self._device)
 
     def read_cutouts(
         self,
@@ -217,9 +217,8 @@ class SubsetReader:
         threads: int | None = None,
     ) -> Tensor:
         """Many cutouts of one size in one call, as :func:`torchfits.read_cutouts`."""
-        source = self._remote if self._remote is not None else self._reader
         return _read_cutouts(
-            source.read_cutouts,
+            self._source.read_cutouts,
             lambda: self.shape,
             corners,
             size,
