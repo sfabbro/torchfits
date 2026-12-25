@@ -113,13 +113,13 @@ def test_zero_tscal_is_a_scale_not_a_missing_card(tmp_path, op, mmap, payload):
     # checked as (1.0, 5.0), the value 10 passed as stored code 5 and CFITSIO
     # then failed on the division by zero, after update_rows had changed the
     # file.
-    from torchfits._table._mutation_coerce import _column_scaling_map
+    from torchfits._table._mutation_coerce import _column_maps
 
     path = str(tmp_path / "z.fits")
     schema = {"a": {"format": "1J", "bscale": 0.0, "bzero": 5.0}}
     before = _make(path, np.array([1, 2, 3], dtype=np.int32), schema)
     header = dict(torchfits.read_header(path, 1))
-    assert _column_scaling_map(header, {})["a"] == (0.0, 5.0)
+    assert _column_maps(header)[2]["a"] == (0.0, 5.0)
     assert torchfits.table.read(path).column("a").to_pylist() == [5.0, 5.0, 5.0]
     with pytest.raises(ValueError, match="nothing was written"):
         _write(op, path, payload, mmap)

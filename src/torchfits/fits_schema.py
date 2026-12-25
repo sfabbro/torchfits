@@ -6,7 +6,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 import functools
 import re
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional
 
 from ._hdu.card import written_key_name
 from ._int_codes import CODE_RANGE, CONVENTION_OFFSET, convention_dtype_of
@@ -39,8 +39,7 @@ class TformInfo:
         return self.code == "X"
 
 
-@dataclass(frozen=True)
-class TableColumnMeta:
+class TableColumnMeta(NamedTuple):
     """One binary-table column inferred from header cards."""
 
     index: int
@@ -114,7 +113,7 @@ def _tfields_count(header: Mapping[str, Any]) -> int:
     # absent sent a hand-built header to the card scan, which counted the
     # TTYPEn cards past TFIELDS that the plain spelling leaves out.
     try:
-        count = int(_kw_lookup(header)("TFIELDS") or 0)
+        count = int(header.get("TFIELDS") or _kw_lookup(header)("TFIELDS") or 0)
     except (TypeError, ValueError):
         return 0
     # FITS allows at most 999 columns: a larger TFIELDS, in a hand-built or
@@ -126,26 +125,22 @@ def _kw_lookup(header: Mapping[str, Any]) -> Callable[[str], Any]:
     """Return a FITS keyword getter for ``header`` that finds a keyword in
     any spelling the writers write as it.
 
-    Exact ``dict.get`` first (the hot path).  A miss folds the mapping once to
-    the names the writers write (:func:`written_key_name`), so a lowercase,
-    padded or ``HIERARCH`` spelling still resolves: dropping a lowercase
-    ``TZERO``/``TNULL`` silently changes dtype / null interpretation, and a
-    padded ``TTYPE1`` (folded to upper case only) was not found, so
-    ``TableHDU.to_fits`` dropped the cards of the column it names.
+    That is ``header.get`` when every key is spelled as the writers write it,
+    as in a header read from a file.  Otherwise an exact lookup, and then one
+    in the mapping folded to the names the writers write
+    (:func:`written_key_name`), so a lowercase, padded or ``HIERARCH``
+    spelling still resolves: dropping a lowercase ``TZERO``/``TNULL`` silently
+    changes dtype / null interpretation, and a padded ``TTYPE1`` (folded to
+    upper case only) was not found, so ``TableHDU.to_fits`` dropped the cards
+    of the column it names.
     """
-    folded: dict[str, Any] | None = None
+    if _spelled_as_written(header):
+        return header.get
+    folded = {written_key_name(k): v for k, v in header.items()}
 
     def get(key: str) -> Any:
         val = header.get(key)
-        if val is not None:
-            return val
-        nonlocal folded
-        if folded is None:
-            if _spelled_as_written(header):
-                folded = {}  # the exact lookup has every key already
-            else:
-                folded = {written_key_name(k): v for k, v in header.items()}
-        return folded.get(key)
+        return folded.get(key) if val is None else val
 
     return get
 
@@ -308,21 +303,16 @@ def iter_table_columns(
     for idx, name, tform, tdim in _iter_tfields_indexed(header):
         if selected is not None and name not in selected:
             continue
-        info = parse_tform(tform) if tform else parse_tform("")
-        tnull = get(f"TNULL{idx}")
-        tscal_raw = get(f"TSCAL{idx}")
-        tzero_raw = get(f"TZERO{idx}")
-        tscal = _scale_card(f"TSCAL{idx}", tscal_raw, 1.0)
-        tzero = _scale_card(f"TZERO{idx}", tzero_raw, 0.0)
+        scale, zero = f"TSCAL{idx}", f"TZERO{idx}"
         yield TableColumnMeta(
             index=idx,
             name=name,
             tform=tform,
-            tform_info=info,
+            tform_info=parse_tform(tform),
             tdim=tdim,
-            tnull=tnull,
-            tscal=tscal,
-            tzero=tzero,
+            tnull=get(f"TNULL{idx}"),
+            tscal=_scale_card(scale, get(scale), 1.0),
+            tzero=_scale_card(zero, get(zero), 0.0),
         )
 
 
