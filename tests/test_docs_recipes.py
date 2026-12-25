@@ -49,6 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 
 PAGES = [
+    "quickstart.md",
     "performance.md",
     "cookbook.md",
 ]
