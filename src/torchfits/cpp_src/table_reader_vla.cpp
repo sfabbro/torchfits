@@ -15,13 +15,6 @@
 #include "hardware.h"
 #include "internal_utils.h"
 
-// CFITSIO's byte reader (fitsio2.h, which has no C++ linkage guards); ffmbyt
-// is public in fitsio.h.
-extern "C" int ffgbyt(fitsfile* fptr, LONGLONG nbytes, void* buffer, int* status);
-#ifndef REPORT_EOF
-#define REPORT_EOF 0
-#endif
-
 namespace torchfits {
 
 // A variable-length column reads in the dtype its fixed-width form has

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import math
+import operator
 import os
 import threading
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Optional, Tuple, Type, TypeVar, cast
 
 if TYPE_CHECKING:
+    import torch
     from torch import Tensor
 
 from .._errors import TorchFitsError
@@ -342,19 +345,17 @@ def _read_cutouts(
     It fills ``out``, or returns a new tensor when that has another type."""
     import torch
 
-    corners = torch.as_tensor(corners, dtype=torch.int64, device="cpu")
-    if corners.numel() == 0:
-        corners = corners.reshape(0, 2)
-    if corners.ndim != 2 or corners.shape[1] != 2:
-        raise ValueError(
-            "corners must be n pairs (x, y), the first column and row of each "
-            f"cutout; got the shape {tuple(corners.shape)}"
-        )
-    height, width = (size, size) if isinstance(size, int) else map(int, size)
-    if height < 1 or width < 1:
-        raise ValueError(f"size must be positive; got {size!r}")
+    corners = _as_corners(corners)
+    height, width = _as_size(size)
+    if out is not None and not isinstance(out, torch.Tensor):
+        raise TypeError(f"out must be a torch.Tensor; got {type(out).__name__}")
 
-    rows, columns = (height, width) if fill is None else image_shape()
+    rows, columns = height, width
+    if fill is not None or len(corners) == 0:
+        shape = image_shape()
+        # read() says what is wrong with an image that has no two axes.
+        if len(shape) == 2 and all(shape):
+            rows, columns = shape
     box = min(width, columns), min(height, rows)
     is_smaller = box != (width, height)
     # A cutout that reaches out of the image is read where it fits, and moved.
@@ -368,10 +369,13 @@ def _read_cutouts(
         is_smaller or out.device.type != "cpu" or not out.is_contiguous()
     ):
         into = None
-    cutouts = read(inside, *box, into, threads or 0)
+    cutouts = read(inside, *box, into, operator.index(threads or 0))
     if cutouts is None:
         assert out is not None
         cutouts = out
+        if not out.is_inference():
+            # What autograd kept of it for a backward pass is gone.
+            torch.autograd.graph.increment_version(out)
     elif out is not None:
         shape = (*cutouts.shape[:-2], height, width)
         if out.shape != shape:
@@ -379,15 +383,76 @@ def _read_cutouts(
                 f"out has the shape {tuple(out.shape)}, but the cutouts have {shape}"
             )
         cutouts = cutouts.to(out.dtype)
-    if fill is not None:
+    value = None if fill is None else _as_fill(fill, cutouts.dtype)
+    if is_smaller or value is not None:
         moved = is_smaller | (inside != corners).any(dim=1)
-        if bool(moved.any()):
+        if is_smaller or bool(moved.any()):
             cutouts = _fill_outside(
-                cutouts, inside, corners, height, width, moved, fill
+                cutouts, inside, corners, height, width, moved, value
             )
     if out is None:
         return to_device(cutouts, device) if str(device) != "cpu" else cutouts
     return out if cutouts is out else out.copy_(cutouts)
+
+
+def _as_corners(corners: Any) -> Tensor:
+    """``corners`` as n pairs of ``int64`` on the CPU."""
+    import numpy as np
+    import torch
+
+    if not isinstance(corners, torch.Tensor):
+        array = np.asarray(corners)
+        # torch takes neither the other byte order nor negative strides.
+        array = array.astype(array.dtype.newbyteorder("="), order="C")
+        corners = torch.from_numpy(array)
+    if corners.is_floating_point() and not bool(corners.isfinite().all()):
+        raise ValueError("corners must be finite numbers")
+    corners = corners.to("cpu", torch.int64)
+    if corners.numel() == 0:
+        corners = corners.reshape(0, 2)
+    if corners.ndim != 2 or corners.shape[1] != 2:
+        raise ValueError(
+            "corners must be n pairs (x, y), the first column and row of each "
+            f"cutout; got the shape {tuple(corners.shape)}"
+        )
+    return cast("Tensor", corners)
+
+
+def _as_size(size: Any) -> tuple[int, int]:
+    """``size`` as (height, width)."""
+    try:
+        try:
+            height = width = operator.index(size)
+        except TypeError:
+            height, width = map(operator.index, size)
+    except (TypeError, ValueError):
+        raise TypeError(
+            f"size must be one integer or a pair (height, width); got {size!r}"
+        ) from None
+    if height < 1 or width < 1:
+        raise ValueError(f"size must be positive; got {size!r}")
+    return height, width
+
+
+def _as_fill(fill: Any, dtype: torch.dtype) -> Tensor:
+    """``fill`` as a value of the type of the cutouts."""
+    import torch
+
+    value = fill.item() if getattr(fill, "ndim", None) == 0 else fill
+    if not isinstance(value, (int, float)):
+        raise TypeError(f"fill must be a number; got {fill!r}")
+    if dtype.is_floating_point or dtype.is_complex:
+        fits = not abs(value) > torch.finfo(dtype).max or abs(value) == math.inf
+        hint = ""
+    else:
+        limits = torch.iinfo(dtype)
+        fits = limits.min <= value <= limits.max and value == int(value)
+        hint = "; pass a floating point tensor as out="
+    if not fits:
+        raise ValueError(
+            f"fill={value} does not fit into the {dtype} of the cutouts{hint}"
+        )
+    return torch.tensor(value, dtype=dtype)
 
 
 def _fill_outside(
@@ -397,18 +462,9 @@ def _fill_outside(
     height: int,
     width: int,
     moved: Tensor,
-    fill: float,
+    fill: Tensor | None,
 ) -> Tensor:
     """The cutouts at ``corners``, when ``boxes`` were read at ``inside``."""
-    import torch
-
-    if not boxes.dtype.is_floating_point:
-        limits = torch.iinfo(boxes.dtype)
-        if not (float(fill).is_integer() and limits.min <= fill <= limits.max):
-            raise ValueError(
-                f"fill={fill} does not fit into the {boxes.dtype} of the image; "
-                "pass a floating point tensor as out="
-            )
     rows, columns = boxes.shape[-2:]
     cutouts = boxes
     if (rows, columns) != (height, width):
@@ -421,7 +477,7 @@ def _fill_outside(
         if left < right and top < bottom:
             pixels = boxes[i][..., top - y0 : bottom - y0, left - x0 : right - x0]
             pixels = pixels.clone()
-        cutouts[i] = fill
+        cutouts[i] = cast("Tensor", fill)
         if pixels is not None:
             cutouts[i][..., top - y : bottom - y, left - x : right - x] = pixels
     return cutouts
