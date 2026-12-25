@@ -94,3 +94,17 @@ def test_a_scan_stays_with_its_file(tmp_path, scan, where):
     seen += batches
     values = [int(value) for batch in seen for value in batch["a"]]
     assert values == [1] * 65
+
+
+def test_an_open_file_counts_its_own_hdus(tmp_path):
+    path = tmp_path / "table.fits"
+    _version(str(path), 0)
+    file = torchfits._C.open_fits_file(str(path), "r")
+    # The new file goes on where the open one ends.
+    one = path.read_bytes()
+    longer = tmp_path / "longer.fits"
+    longer.write_bytes(one + one[2880:])
+    os.replace(longer, path)
+    assert file.get_num_hdus() == 2
+    file.close()
+    assert torchfits._C.read_num_hdus(str(path)) == 3
