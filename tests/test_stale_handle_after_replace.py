@@ -40,9 +40,8 @@ def test_old_handle_does_not_read_replacement_bytes(tmp_path):
         C.write_fits_file(newp, [{"data": old + 1000, "header": header}], True)
         h = C.open_fits_file(p, "r")
         os.replace(newp, p)
-        assert C.read_full_nocache(p, 0, True).flatten()[0].item() == 1000
-        for use_mmap in (True, False):
-            assert torch.equal(h.read_tensor(0, use_mmap), old), use_mmap
+        assert C.read_full(p, 0).flatten()[0].item() == 1000
+        assert torch.equal(h.read_tensor(0), old)
         print("ok")
         """,
         tmp_path,
@@ -61,8 +60,8 @@ def test_old_handle_does_not_take_replacement_scale(tmp_path):
         C.write_fits_file(newp, [{"data": old, "header": {"BZERO": 32768, "BSCALE": 1}}], True)
         h = C.open_fits_file(p, "r")
         os.replace(newp, p)
-        C.read_full_nocache(p, 0, False)
-        t = h.read_tensor(0, False)
+        C.read_full(p, 0)
+        t = h.read_tensor(0)
         assert t.dtype == torch.int16, t.dtype
         assert torch.equal(t, old)
         print("ok")
@@ -73,9 +72,8 @@ def test_old_handle_does_not_take_replacement_scale(tmp_path):
 
 
 def test_old_handle_raw_read_keeps_reading_the_file_it_opened(tmp_path):
-    """read_full_raw(handle, 0, True) on an 8x8 uint8 image of ones returned
-    the nines of the file that replaced it (its descriptor was opened by
-    name after the replace); read_full_raw(handle, 0, False) returned ones."""
+    """A raw read on an 8x8 uint8 image of ones returned the nines of the file
+    that replaced it: its descriptor was opened by name after the replace."""
     out = _run(
         """
         import os, sys, torch, torchfits._C as C
@@ -86,9 +84,8 @@ def test_old_handle_raw_read_keeps_reading_the_file_it_opened(tmp_path):
         C.write_fits_file(newp, [{"data": ones * 9}], True)
         h = C.open_fits_file(p, "r")
         os.replace(newp, p)
-        got = {m: C.read_full_raw(h, 0, m) for m in (True, False)}
-        print(*(int(got[m].flatten()[0]) for m in (True, False)))
+        print(int(h.read_tensor(0, raw=True).flatten()[0]))
         """,
         tmp_path,
     )
-    assert out == "1 1"
+    assert out == "1"

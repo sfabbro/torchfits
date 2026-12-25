@@ -1305,9 +1305,9 @@ class _StreamTableWriter(TableWriter):
             and not _can_use_cpp_table_writer(prepared)
         ):
             raise ValueError(
-                "Dictionary table writes currently require CFITSIO-native column "
-                "types (numeric/bool/complex, strings, or VLA lists). Unsupported "
-                "object/structure columns should be converted before writing."
+                "a table column holds numbers, booleans or strings, or lists of "
+                "numbers or booleans (a variable-length column); convert object "
+                "and structured columns before writing"
             )
         data, nulls = split_logical_nulls(_normalize_cpp_table_data(prepared))
         _warn_clipped_string_columns(data, schema, stacklevel=5)

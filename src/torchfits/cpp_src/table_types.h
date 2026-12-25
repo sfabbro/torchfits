@@ -72,19 +72,8 @@ struct TableFilter {
     uint64_t val_u = 0;
 };
 
-// Helper to check if buffered row reading is enabled.
-//
-// This used to hand-roll the check against the first character of the value,
-// which disagreed with internal_utils.h's env_flag_default_true on five inputs
-// (measured): `off`/`OFF` read as *enabled* here but disabled there, and a bare
-// `n` or `f` read as disabled here but enabled there. Same variable, two
-// vocabularies, and one of them silently inverts what a caller asked for.
-//
-// The documented contract was always `0`/`1` (docs/architecture.md), which both
-// parsers honoured, so this is a consistency fix rather than a behaviour fix --
-// docs/compatibility.md already declares these knobs out of the public API.
-// env_flag_default_true is the canonical spelling and is the one
-// tests/test_docs_integrity.py checks for, so use it.
+// Whether rows are read from the file itself. If not, they come through
+// rawlight, like those of a compressed file.
 inline bool table_buffered_read_enabled() {
     static const bool enabled =
         internal::env_flag_default_true("TORCHFITS_TABLE_BUFFERED");

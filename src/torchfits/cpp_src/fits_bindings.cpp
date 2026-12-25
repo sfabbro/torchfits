@@ -40,17 +40,19 @@
 #include "native_py.h"
 #include "security.h"
 #include "internal_utils.h"
+#include "core/progress.h"
 #include "nb_ndarray_utils.h"
 #include "hardware.h"
 #include "fits_handle.h"
 #undef READONLY
 #include <fitsio.h>
-#include <fitsio2.h>
 
 #include "core/metadata_api.h"
+#include "core/parallel.h"
 #include "fits_detail.h"
 #include "fits_file.h"
 #include "fits_rw.h"
+#include "image_read.h"
 #include "table_pack.h"
 #include "ascii_null_write.h"
 
@@ -60,17 +62,9 @@ namespace torchfits {
 
 namespace d = detail;
 
-namespace {
-// What the last path-level image read on this thread can vouch for: the
-// SharedReadMeta generation whose caches describe the file version it read,
-// or 0. See last_read_generation().
-thread_local uint64_t tl_last_read_generation = 0;
-}  // namespace
-
-
 // Moves to HDU `hdu_num` counted from the HDU the open landed on: the
 // primary for "f.fits", the selected HDU for "f.fits[1]" -- the numbering
-// read_full_nocache and FITSFile use, so hdu 0 of "f.fits[1]" is that HDU.
+// FITSFile uses, so hdu 0 of "f.fits[1]" is that HDU.
 static void move_to_hdu_from_opened(fitsfile* fptr, int hdu_num, int* status) {
     int opened = 1;
     fits_get_hdu_num(fptr, &opened);
@@ -150,230 +144,6 @@ void clear_shared_read_meta_cache() {
 }
 
 // ---------------------------------------------------------------------------
-// read_full_cached — fast path using cached CFITSIO handle + SharedReadMeta
-// ---------------------------------------------------------------------------
-native::Tensor read_full_cached(const std::string& path, int hdu_num, bool use_mmap) {
-    // Every other entry point enforces the filename security policy; keep this
-    // cached fast path consistent (blocks '|' and 'sh://' command execution).
-    check_fits_filename_security(path);
-    if (has_cfitsio_extended_filename_syntax(path)) {
-        FITSFile file(path.c_str(), 0);
-        return file.read_tensor(hdu_num, use_mmap);
-    }
-
-    auto meta = d::get_shared_meta_for_path(path);
-    tl_last_read_generation = 0;
-
-    // Private per-call handle (CFITSIO §4 Option A): never share one fitsfile*
-    // across threads. SharedReadMeta + shared raw fd remain the shared caches.
-    fitsfile* fptr = nullptr;
-    int open_status = d::open_fits_readonly(&fptr, path);
-    if (open_status != 0 || !fptr) {
-        throw std::runtime_error(d::open_failure_message(path, open_status));
-    }
-    FitsHandleGuard guard;
-    guard.fptr = fptr;
-    guard.remember_path = path;
-
-    // Only answers that describe the file this handle opened (its
-    // descriptor's version), under one generation, may be read from or
-    // published to the shared and per-thread caches (see read_full_nocache).
-    uint64_t generation = 0;
-    bool consistent = false;
-    {
-        d::FileVersion opened;
-        consistent = d::handle_file_version(fptr, path, &opened) &&
-                     d::sync_meta_to_version(meta, opened, &generation);
-    }
-    auto meta_is_current = [&]() {
-        return consistent && meta->uid.load(std::memory_order_relaxed) == generation;
-    };
-
-    int status = 0;
-    const int target_hdu = hdu_num + 1;
-    fits_movabs_hdu(fptr, target_hdu, nullptr, &status);
-    if (status != 0) {
-        throw std::runtime_error("Could not move to HDU");
-    }
-
-    struct LocalKey {
-        uint64_t meta_uid = 0;
-        int hdu = 0;
-        bool operator==(const LocalKey& o) const { return meta_uid == o.meta_uid && hdu == o.hdu; }
-    };
-    struct LocalKeyHash {
-        size_t operator()(const LocalKey& k) const noexcept {
-            size_t h = std::hash<uint64_t>()(k.meta_uid);
-            h ^= (size_t) k.hdu + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-            return h;
-        }
-    };
-    struct LocalHduMeta {
-        std::list<LocalKey>::iterator lru_it;
-        bool has_info = false;
-        int bitpix = 0;
-        int naxis = 0;
-        std::array<LONGLONG, 9> naxes_ll{};
-        bool has_compressed = false;
-        bool compressed = false;
-        bool has_scale = false;
-        d::ScaleDetectionResult scale;
-    };
-    static thread_local std::unordered_map<LocalKey, LocalHduMeta, LocalKeyHash> tl_cache;
-    static thread_local std::list<LocalKey> tl_lru;
-
-    LocalKey key{generation, hdu_num};
-    LocalHduMeta* local = nullptr;
-    // A handle whose file the caches do not describe works from a scratch
-    // entry: a per-thread entry under `generation` would otherwise pair that
-    // generation with another file's metadata.
-    LocalHduMeta scratch;
-    auto cache_it = consistent ? tl_cache.find(key) : tl_cache.end();
-    if (!consistent) {
-        local = &scratch;
-    } else if (cache_it != tl_cache.end()) {
-        tl_lru.splice(tl_lru.end(), tl_lru, cache_it->second.lru_it);
-        local = &cache_it->second;
-    } else {
-        constexpr size_t kTlCacheCapacity = 4096;
-        if (tl_cache.size() >= kTlCacheCapacity && !tl_lru.empty()) {
-            tl_cache.erase(tl_lru.front());
-            tl_lru.pop_front();
-        }
-        auto inserted = tl_cache.emplace(key, LocalHduMeta{});
-        tl_lru.push_back(key);
-        inserted.first->second.lru_it = std::prev(tl_lru.end());
-        local = &inserted.first->second;
-    }
-
-    auto get_image_info = [&]() -> void {
-        if (local->has_info) return;
-        {
-            std::shared_lock<std::shared_mutex> lock(meta->mutex);
-            auto it = meta->image_info_cache.find(hdu_num);
-            if (meta_is_current() && it != meta->image_info_cache.end()) {
-                local->bitpix = std::get<0>(it->second);
-                local->naxis = std::get<1>(it->second);
-                local->naxes_ll = std::get<2>(it->second);
-                local->has_info = true;
-                return;
-            }
-        }
-        local->naxes_ll.fill(0);
-        status = 0;
-        d::read_image_params_9d(
-            fptr, &local->bitpix, &local->naxis, local->naxes_ll, &status);
-        if (status != 0) {
-            throw std::runtime_error("Could not read image parameters");
-        }
-        {
-            std::unique_lock<std::shared_mutex> lock(meta->mutex);
-            if (meta_is_current()) {
-                meta->image_info_cache[hdu_num] =
-                    std::make_tuple(local->bitpix, local->naxis, local->naxes_ll);
-            }
-        }
-        local->has_info = true;
-    };
-
-    auto get_compressed = [&]() -> bool {
-        if (local->has_compressed) return local->compressed;
-        {
-            std::shared_lock<std::shared_mutex> lock(meta->mutex);
-            auto it = meta->compressed_cache.find(hdu_num);
-            if (meta_is_current() && it != meta->compressed_cache.end()) {
-                local->compressed = it->second;
-                local->has_compressed = true;
-                return local->compressed;
-            }
-        }
-        status = 0;
-        const int comp = fits_is_compressed_image(fptr, &status);
-        local->compressed = (status == 0) && (comp != 0);
-        if (status != 0) {
-            status = 0;
-        }
-        {
-            std::unique_lock<std::shared_mutex> lock(meta->mutex);
-            if (meta_is_current()) meta->compressed_cache[hdu_num] = local->compressed;
-        }
-        local->has_compressed = true;
-        return local->compressed;
-    };
-
-    auto get_scale = [&]() -> void {
-        if (local->has_scale) return;
-        get_image_info();
-        if (local->bitpix == FLOAT_IMG || local->bitpix == DOUBLE_IMG) {
-            // Scaled floats are read by CFITSIO below (keeping their width).
-            local->scale = d::ScaleDetectionResult{};
-            local->scale.scaled = d::float_image_has_scale(fptr);
-            local->has_scale = true;
-            return;
-        }
-        {
-            std::shared_lock<std::shared_mutex> lock(meta->mutex);
-            auto it = meta->scale_cache.find(hdu_num);
-            if (meta_is_current() && it != meta->scale_cache.end()) {
-                local->scale = it->second;
-                local->has_scale = true;
-                return;
-            }
-        }
-        local->scale = d::detect_scale_info_fast(fptr, local->bitpix);
-        {
-            std::unique_lock<std::shared_mutex> lock(meta->mutex);
-            if (meta_is_current()) {
-                meta->scale_cache[hdu_num] = local->scale;
-            }
-        }
-        local->has_scale = true;
-    };
-
-    get_image_info();
-    const int bitpix = local->bitpix;
-    const int naxis = local->naxis;
-    const std::array<LONGLONG, 9> naxes_ll = local->naxes_ll;
-
-    if (naxis == 0) {
-        native::ScalarType dtype = native::kUInt8;
-        switch (bitpix) {
-            case BYTE_IMG: dtype = native::kUInt8; break;
-            case SHORT_IMG: dtype = native::kInt16; break;
-            case LONG_IMG: dtype = native::kInt32; break;
-            case LONGLONG_IMG: dtype = native::kInt64; break;
-            case FLOAT_IMG: dtype = native::kFloat32; break;
-            case DOUBLE_IMG: dtype = native::kFloat64; break;
-            default: dtype = native::kUInt8; break;
-        }
-        return native::empty({0}, native::TensorOptions().dtype(dtype));
-    }
-
-    get_scale();
-    if (local->scale.scaled && (bitpix == FLOAT_IMG || bitpix == DOUBLE_IMG)) {
-        auto tensor = d::read_float_image_via_cfitsio(fptr, bitpix, naxis, naxes_ll);
-        tl_last_read_generation = meta_is_current() ? generation : 0;
-        return tensor;
-    }
-    const bool compressed = get_compressed();
-
-    // Build resolved metadata and delegate to canonical read path
-    d::ResolvedFITSMeta resolved;
-    resolved.bitpix = bitpix;
-    resolved.naxis = naxis;
-    resolved.naxes_ll = naxes_ll;
-    resolved.scale = local->scale;
-    resolved.compressed = compressed;
-
-    std::shared_ptr<d::RawFdHolder> fd_holder;
-    const int fd = d::raw_read_fd(fptr, meta, path, fd_holder, meta_is_current);
-    auto tensor =
-        d::read_tensor_canonical(fptr, path, resolved, use_mmap, fd, /*use_chunking=*/true);
-    tl_last_read_generation = meta_is_current() ? generation : 0;
-    return tensor;
-}
-
-// ---------------------------------------------------------------------------
 // resolve_hdu_name_cached
 // ---------------------------------------------------------------------------
 int resolve_hdu_name_cached(const std::string& path, const std::string& hdu_name) {
@@ -413,7 +183,7 @@ int resolve_hdu_name_cached(const std::string& path, const std::string& hdu_name
             );
         }
         // Counted from the HDU the filter selected, as reads of this name
-        // count (read_full_nocache, FITSFile::ensure_hdu).
+        // count (FITSFile::ensure_hdu).
         int current_hdu = 0;
         fits_get_hdu_num(fptr, &current_hdu);
         return current_hdu - file.get_start_hdu();
@@ -514,320 +284,6 @@ std::pair<FITSFile*, std::vector<HDUInfo>> open_and_read_headers(const std::stri
     }
 
     return {file.release(), hdus};
-}
-
-// ---------------------------------------------------------------------------
-// read_images_batch
-// ---------------------------------------------------------------------------
-namespace {
-// Batch error vectors must always carry text: an exception with an empty
-// what() (or a non-std::exception throw) previously left errors[i] empty and
-// the undefined results[i] tensor was returned to Python as if the read had
-// succeeded (silent fall-through).
-void record_batch_error(std::vector<std::string>& errors, size_t i) {
-    try {
-        std::rethrow_exception(std::current_exception());
-    } catch (const std::exception& e) {
-        const char* what = e.what();
-        errors[i] = (what != nullptr && what[0] != '\0') ? what : "unknown error";
-    } catch (...) {
-        errors[i] = "unknown error";
-    }
-}
-}  // namespace
-
-std::vector<native::Tensor> read_images_batch(const std::vector<std::string>& paths, int hdu_num, bool use_mmap) {
-    size_t n = paths.size();
-    std::vector<native::Tensor> results(n);
-    std::vector<std::string> errors(n);
-
-    if (n == 0) {
-        return results;
-    }
-
-    auto t0 = std::chrono::steady_clock::now();
-    try {
-        FITSFile file(paths[0].c_str(), 0);
-        results[0] = file.read_tensor(hdu_num, use_mmap);
-    } catch (...) {
-        record_batch_error(errors, 0);
-    }
-    auto t1 = std::chrono::steady_clock::now();
-    auto first_read_us = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
-
-    if (!errors[0].empty()) {
-        throw std::runtime_error("Error reading " + paths[0] + ": " + errors[0]);
-    }
-
-    if (n == 1) {
-        return results;
-    }
-
-    auto t2 = std::chrono::steady_clock::now();
-    std::thread overhead_thread([]() {});
-    overhead_thread.join();
-    auto t3 = std::chrono::steady_clock::now();
-    auto thread_overhead_us = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count();
-
-    bool use_parallel = first_read_us > thread_overhead_us;
-
-    if (!use_parallel) {
-        for (size_t i = 1; i < n; ++i) {
-            try {
-                FITSFile file(paths[i].c_str(), 0);
-                results[i] = file.read_tensor(hdu_num, use_mmap);
-            } catch (...) {
-                record_batch_error(errors, i);
-            }
-        }
-    } else {
-        // Cap workers: one thread per file exhausts threads/stack on large
-        // batches (10k files = 10k threads). Strided dispatch over one thread
-        // per usable CPU; error scan below stays index-ordered, so the
-        // reported failure is identical to the serial path.
-        size_t max_workers = static_cast<size_t>(core::usable_cpus());
-        max_workers = std::min(max_workers, n - 1);
-        std::vector<std::thread> threads;
-        threads.reserve(max_workers);
-        for (size_t w = 0; w < max_workers; ++w) {
-            threads.emplace_back([&, w]() {
-                for (size_t i = 1 + w; i < n; i += max_workers) {
-                    try {
-                        FITSFile file(paths[i].c_str(), 0);
-                        results[i] = file.read_tensor(hdu_num, use_mmap);
-                    } catch (...) {
-                        record_batch_error(errors, i);
-                    }
-                }
-            });
-        }
-
-        for (auto& t : threads) {
-            t.join();
-        }
-    }
-
-    for (size_t i = 0; i < n; ++i) {
-        if (!errors[i].empty()) {
-            throw std::runtime_error("Error reading " + paths[i] + ": " + errors[i]);
-        }
-    }
-
-    return results;
-}
-
-// ---------------------------------------------------------------------------
-// read_hdus_batch
-// ---------------------------------------------------------------------------
-std::vector<native::Tensor> read_hdus_batch(const std::string& path, const std::vector<int>& hdus, bool use_mmap) {
-    tl_last_read_generation = 0;
-    FITSFile file(path.c_str(), 0);
-    std::vector<native::Tensor> results;
-    results.reserve(hdus.size());
-    for (int hdu_num : hdus) {
-        try {
-            results.push_back(file.read_tensor(hdu_num, use_mmap));
-        } catch (const std::exception& e) {
-            // Attribute the failure to its path + HDU (r4a-01 error contract):
-            // the bare inner text ("Could not move to HDU") names neither.
-            throw std::runtime_error(
-                "Error reading " + path + " HDU " + std::to_string(hdu_num) + ": " +
-                ((e.what() != nullptr && e.what()[0] != '\0') ? e.what() : "unknown error"));
-        } catch (...) {
-            throw std::runtime_error(
-                "Error reading " + path + " HDU " + std::to_string(hdu_num) + ": unknown error");
-        }
-    }
-    tl_last_read_generation = file.consistent_generation();
-    return results;
-}
-
-
-// ---------------------------------------------------------------------------
-// read_full_unmapped_raw
-// ---------------------------------------------------------------------------
-native::Tensor read_full_unmapped_raw(const std::string& path, int hdu_num) {
-    FITSFile file(path.c_str(), 0);
-    return file.read_image_raw(hdu_num, false);
-}
-
-// ---------------------------------------------------------------------------
-// read_full_nocache — cold open/read/close (no handle pool). Float/CompImage
-// stays ultra-thin; integer/scaled paths keep shared meta + raw_fd so mmap/pread
-native::Tensor read_full_nocache(const std::string& path, int hdu_num, bool use_mmap) {
-    // Security first: get_shared_meta_for_path stats and inserts a global-map
-    // entry, so it must never run on a rejected path (cache pollution).
-    check_fits_filename_security(path);
-    fitsfile* fptr = nullptr;
-    int status = 0;
-    auto shared_meta = d::get_shared_meta_for_path(path);
-    tl_last_read_generation = 0;
-    status = d::open_fits_readonly(&fptr, path);
-    if (status != 0 || !fptr) {
-        throw std::runtime_error(d::open_failure_message(path, status));
-    }
-    // The shared answers may be used (and published) only while they describe
-    // the file this handle opened -- its descriptor's version -- under one
-    // generation. Sampling the generation before the open was not enough: a
-    // rewrite inside the validation window, or a replace that a writer has
-    // published but not yet invalidated, left the caches describing the old
-    // file while the handle read the new one, and the read returned the old
-    // shape and dtype filled with the new file's bytes.
-    uint64_t generation = 0;
-    bool consistent = false;
-    if (shared_meta) {
-        d::FileVersion opened;
-        consistent = d::handle_file_version(fptr, path, &opened) &&
-                     d::sync_meta_to_version(shared_meta, opened, &generation);
-    }
-    auto meta_is_current = [&]() {
-        return consistent && shared_meta->uid.load(std::memory_order_relaxed) == generation;
-    };
-    auto note_read = [&]() { tl_last_read_generation = meta_is_current() ? generation : 0; };
-
-    auto close_guard = [&]() {
-        if (fptr) {
-            d::remember_hdu_offsets(fptr, path);
-            int close_status = 0;
-            fits_close_file(fptr, &close_status);
-            fptr = nullptr;
-        }
-    };
-
-    try {
-        status = 0;
-        // Extended-syntax paths (file.fits[2]) open already positioned on the
-        // selected HDU: resolve the absolute target like read_full_unmapped
-        // instead of blindly adding +1 twice.
-        int start_hdu = 1;
-        fits_get_hdu_num(fptr, &start_hdu);
-        const int target_hdu = hdu_num + start_hdu;
-        if (!(hdu_num == 0 && start_hdu == 1)) {
-            fits_movabs_hdu(fptr, target_hdu, nullptr, &status);
-            if (status != 0) {
-                close_guard();
-                throw std::runtime_error("Could not move to HDU");
-            }
-        } else {
-            status = 0;
-        }
-
-        int bitpix = 0;
-        int naxis = 0;
-        std::array<LONGLONG, 9> naxes_ll{};
-        naxes_ll.fill(0);
-        bool info_cached = false;
-        if (shared_meta) {
-            std::shared_lock<std::shared_mutex> lock(shared_meta->mutex);
-            auto it = shared_meta->image_info_cache.find(hdu_num);
-            if (meta_is_current() && it != shared_meta->image_info_cache.end()) {
-                bitpix = std::get<0>(it->second);
-                naxis = std::get<1>(it->second);
-                naxes_ll = std::get<2>(it->second);
-                info_cached = true;
-            }
-        }
-        if (!info_cached) {
-            status = 0;
-            d::read_image_params_9d(fptr, &bitpix, &naxis, naxes_ll, &status);
-            if (status != 0) {
-                close_guard();
-                throw std::runtime_error("Could not read image parameters");
-            }
-            if (shared_meta) {
-                std::unique_lock<std::shared_mutex> lock(shared_meta->mutex);
-                if (meta_is_current()) {
-                    shared_meta->image_info_cache[hdu_num] = std::make_tuple(
-                        bitpix, naxis, naxes_ll);
-                }
-            }
-        }
-
-        if (naxis == 0) {
-            native::ScalarType dtype;
-            switch (bitpix) {
-                case BYTE_IMG:     dtype = native::kUInt8; break;
-                case SHORT_IMG:    dtype = native::kInt16; break;
-                case LONG_IMG:     dtype = native::kInt32; break;
-                case LONGLONG_IMG: dtype = native::kInt64; break;
-                case FLOAT_IMG:    dtype = native::kFloat32; break;
-                case DOUBLE_IMG:   dtype = native::kFloat64; break;
-                default:           dtype = native::kUInt8; break;
-            }
-            note_read();
-            close_guard();
-            return native::empty({0}, native::TensorOptions().dtype(dtype));
-        }
-
-        bool compressed = false;
-        bool compressed_cached = false;
-        if (shared_meta) {
-            std::shared_lock<std::shared_mutex> lock(shared_meta->mutex);
-            auto it = shared_meta->compressed_cache.find(hdu_num);
-            if (meta_is_current() && it != shared_meta->compressed_cache.end()) {
-                compressed = it->second;
-                compressed_cached = true;
-            }
-        }
-        if (!compressed_cached) {
-            status = 0;
-            const int is_comp = fits_is_compressed_image(fptr, &status);
-            compressed = (status == 0) && (is_comp != 0);
-            if (status != 0) status = 0;
-            if (shared_meta) {
-                std::unique_lock<std::shared_mutex> lock(shared_meta->mutex);
-                if (meta_is_current()) shared_meta->compressed_cache[hdu_num] = compressed;
-            }
-        }
-
-        // Float/double (incl. CompImage): direct CFITSIO→tensor, no mmap/scale probes.
-        const bool float_like = (bitpix == FLOAT_IMG || bitpix == DOUBLE_IMG);
-        if (float_like) {
-            auto tensor = d::read_float_image_via_cfitsio(fptr, bitpix, naxis, naxes_ll);
-            note_read();
-            close_guard();
-            return tensor;
-        }
-
-        d::ScaleDetectionResult scale;
-        bool scale_cached = false;
-        if (shared_meta) {
-            std::shared_lock<std::shared_mutex> lock(shared_meta->mutex);
-            auto it = shared_meta->scale_cache.find(hdu_num);
-            if (meta_is_current() && it != shared_meta->scale_cache.end()) {
-                scale = it->second;
-                scale_cached = true;
-            }
-        }
-        if (!scale_cached) {
-            scale = d::detect_scale_info_fast(fptr, bitpix);
-            if (shared_meta) {
-                std::unique_lock<std::shared_mutex> lock(shared_meta->mutex);
-                if (meta_is_current()) {
-                    shared_meta->scale_cache[hdu_num] = scale;
-                }
-            }
-        }
-
-        d::ResolvedFITSMeta resolved;
-        resolved.bitpix = bitpix;
-        resolved.naxis = naxis;
-        resolved.naxes_ll = naxes_ll;
-        resolved.scale = scale;
-        resolved.compressed = compressed;
-
-        std::shared_ptr<d::RawFdHolder> fd_holder;
-        const int fd = d::raw_read_fd(fptr, shared_meta, path, fd_holder, meta_is_current);
-        auto tensor = d::read_tensor_canonical(
-            fptr, path, resolved, resolved.compressed ? false : use_mmap, fd,
-            /*use_chunking=*/false);
-        note_read();
-        close_guard();
-        return tensor;
-    } catch (...) {
-        close_guard();
-        throw;
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1950,13 +1406,14 @@ void write_table_hdu(fitsfile* fptr, nb::dict tensor_dict, nb::dict header, nb::
                     pc.strings = &col.string_values;
                 }
             } else {
-                if (col.datatype == TBIT || tc.trepeat != col.repeat) continue;
+                if (tc.trepeat != col.repeat) continue;
                 const nb::dlpack::dtype dt = col.fixed.dtype();
                 const int esize = static_cast<int>(dt.bits / 8);
                 int unit = esize;
                 bool ok = false;
                 switch (tc.tdatatype) {
                     case TLOGICAL: ok = col.datatype == TLOGICAL && esize == 1; pc.logical = true; break;
+                    case TBIT: ok = col.datatype == TBIT && esize == 1; break;
                     case TBYTE: ok = col.datatype == TBYTE && esize == 1; break;
                     case TSHORT: ok = col.datatype == TSHORT && esize == 2; break;
                     case TLONG: ok = col.datatype == TINT && esize == 4; break;
@@ -1973,6 +1430,13 @@ void write_table_hdu(fitsfile* fptr, nb::dict tensor_dict, nb::dict header, nb::
                 pack_bufs.emplace_back();
                 pc.src = static_cast<const uint8_t*>(
                     ensure_c_contiguous_ndarray(view, static_cast<long>(nelem), pack_bufs.back()));
+                if (tc.tdatatype == TBIT) {
+                    pack_bufs.back() = table_pack::packed_bits(
+                        pc.src, static_cast<size_t>(num_rows), static_cast<size_t>(col.repeat),
+                        dt.code == (uint8_t)nb::dlpack::dtype_code::Bool, col.name);
+                    pc.src = pack_bufs.back().data();
+                    pc.repeat = (tc.trepeat + 7) / 8;
+                }
                 pc.elem_size = esize;
                 pc.swap_unit = unit;
             }
@@ -2049,7 +1513,7 @@ void write_table_hdu(fitsfile* fptr, nb::dict tensor_dict, nb::dict header, nb::
                 throw std::runtime_error("table column element count overflows long");
             }
             long nelements = num_rows * col.repeat;
-            if (col.datatype == TLOGICAL || col.datatype == TBIT) {
+            if (col.datatype == TLOGICAL) {
                 nb::dlpack::dtype dt = tensor.dtype();
                 // Densify before indexing. A strided payload (a column slice,
                 // an every-N-th view) keeps its logical elements at
@@ -2065,34 +1529,14 @@ void write_table_hdu(fitsfile* fptr, nb::dict tensor_dict, nb::dict header, nb::
                 std::vector<unsigned char> logical(static_cast<size_t>(nelements));
                 const bool from_bool =
                     dt.code == (uint8_t)nb::dlpack::dtype_code::Bool && dt.bits == 8;
-                if (!from_bool &&
-                    !(dt.code == (uint8_t)nb::dlpack::dtype_code::UInt && dt.bits == 8)) {
-                    throw std::runtime_error("Bit/logical table writes require bool or uint8 data");
-                }
                 torchfits::table_pack::logical_codes(
                     static_cast<const uint8_t*>(packed), static_cast<size_t>(nelements),
-                    from_bool,
-                    col.datatype == TBIT ? torchfits::table_pack::LogicalTarget::kBit
-                                         : torchfits::table_pack::LogicalTarget::kNullable,
-                    col.name, logical.data());
-                if (col.datatype == TBIT) {
-                    // fits_write_col(TBIT) maps a flat element run onto raw
-                    // data-unit bits and ignores per-row byte padding when
-                    // repeat % 8 != 0 (empirically verified against astropy
-                    // ground truth for 8X/12X/16X), silently shifting every
-                    // row after the first. Write one row per call so the
-                    // element count stays within the row.
-                    for (long r = 0; r < num_rows && status == 0; ++r) {
-                        fits_write_col(fptr, TBIT, i + 1, 1 + r, 1, col.repeat,
-                                       logical.data() + static_cast<size_t>(r * col.repeat),
-                                       &status);
-                    }
-                } else {
-                    // Undefined logicals are stored as byte 0 (FITS null).
-                    char null_code = static_cast<char>(torchfits::table_pack::kLogicalNull);
-                    fits_write_colnull(fptr, TLOGICAL, i + 1, 1, 1, nelements, logical.data(),
-                                       &null_code, &status);
-                }
+                    from_bool, torchfits::table_pack::LogicalTarget::kNullable, col.name,
+                    logical.data());
+                // Undefined logicals are stored as byte 0 (FITS null).
+                char null_code = static_cast<char>(torchfits::table_pack::kLogicalNull);
+                fits_write_colnull(fptr, TLOGICAL, i + 1, 1, 1, nelements, logical.data(),
+                                   &null_code, &status);
             } else {
                 nb::ndarray<> tensor = col.fixed;
                 std::vector<uint8_t> contig_buf;
@@ -2215,14 +1659,22 @@ void bind_fits(nb::module_& m) {
     using namespace torchfits;
     nb::class_<FITSFile>(m, "FITSFile")
         .def(nb::init<const char*, int>(), nb::arg("filename"), nb::arg("mode") = 0)
-        .def("read_tensor", [](FITSFile& self, int hdu_num, bool use_mmap) {
+        .def("read_tensor", [](FITSFile& self, int hdu_num, bool raw) {
             native::Tensor tensor;
             {
                 nb::gil_scoped_release release;
-                tensor = self.read_tensor(hdu_num, use_mmap);
+                tensor = read_image(*self.image(hdu_num), raw, core::available_threads());
             }
             return tensor_to_python(tensor);
-        }, nb::arg("hdu_num"), nb::arg("use_mmap") = true)
+        }, nb::arg("hdu_num"), nb::kw_only(), nb::arg("raw") = false)
+        .def("read_subset", [](FITSFile& self, int hdu_num, long x1, long y1, long x2, long y2) {
+            native::Tensor tensor;
+            {
+                nb::gil_scoped_release release;
+                tensor = read_window(*self.image(hdu_num), x1, y1, x2, y2);
+            }
+            return tensor_to_python(tensor);
+        }, nb::arg("hdu_num"), nb::arg("x1"), nb::arg("y1"), nb::arg("x2"), nb::arg("y2"))
         .def("read_header", [](FITSFile& self, int hdu_num) {
             auto header = std::vector<std::tuple<std::string, std::string, std::string>>();
             {
@@ -2269,31 +1721,7 @@ void bind_fits(nb::module_& m) {
                 bitpix = self.get_dtype(hdu_num);
             }
             return bitpix;
-        }, nb::arg("hdu_num"))
-        .def("read_subset", [](FITSFile& self, int hdu_num, long x1, long y1, long x2, long y2) {
-            native::Tensor tensor;
-            {
-                nb::gil_scoped_release release;
-                tensor = self.read_subset(hdu_num, x1, y1, x2, y2);
-            }
-            return tensor_to_python(tensor);
-        });
-
-    nb::class_<SubsetReader>(m, "SubsetReader")
-        .def(nb::init<const std::string&, int, bool>(), nb::arg("filename"), nb::arg("hdu_num") = 0,
-             nb::arg("one_shot") = false)
-        .def("read", [](SubsetReader& self, long x1, long y1, long x2, long y2) {
-            native::Tensor tensor;
-            {
-                nb::gil_scoped_release release;
-                tensor = self.read(x1, y1, x2, y2);
-            }
-            return tensor_to_python(tensor);
-        }, nb::arg("x1"), nb::arg("y1"), nb::arg("x2"), nb::arg("y2"))
-        .def("close", &SubsetReader::close)
-        .def_prop_ro("width", &SubsetReader::width)
-        .def_prop_ro("height", &SubsetReader::height)
-        .def_prop_ro("hdu", &SubsetReader::hdu);
+        }, nb::arg("hdu_num"));
 
     nb::class_<ImageStreamWriter>(m, "ImageStreamWriter")
         .def(nb::init<const std::string&, const std::vector<int64_t>&, const std::string&, int,
@@ -2306,29 +1734,6 @@ void bind_fits(nb::module_& m) {
         .def_prop_ro("tile_rows", &ImageStreamWriter::tile_rows)
         .def_prop_ro("closed", &ImageStreamWriter::closed);
 
-    m.def("read_full", [](const std::string& filename, int hdu_num, bool use_mmap) {
-        native::Tensor tensor;
-        {
-            // Open + read without the GIL: network opens and disk IO must
-            // not stall other Python threads.
-            nb::gil_scoped_release release;
-            tl_last_read_generation = 0;
-            FITSFile file(filename.c_str(), 0);
-            tensor = file.read_tensor(hdu_num, use_mmap);
-            tl_last_read_generation = file.consistent_generation();
-        }
-        return tensor_to_python(tensor);
-    }, nb::arg("filename"), nb::arg("hdu_num"), nb::arg("use_mmap") = true);
-
-    m.def("read_full_cached", [](const std::string& filename, int hdu_num, bool use_mmap) {
-        native::Tensor tensor;
-        {
-            nb::gil_scoped_release release;
-            tensor = read_full_cached(filename, hdu_num, use_mmap);
-        }
-        return tensor_to_python(tensor);
-    }, nb::arg("filename"), nb::arg("hdu_num"), nb::arg("use_mmap") = true);
-
     m.def("resolve_hdu_name_cached",
           [](const std::string& filename, const std::string& hdu_name) {
               int hdu_num = 0;
@@ -2340,72 +1745,6 @@ void bind_fits(nb::module_& m) {
           },
           nb::arg("filename"),
           nb::arg("hdu_name"));
-
-
-
-    m.def("read_full_raw", [](const std::string& filename, int hdu_num, bool use_mmap) {
-        native::Tensor tensor;
-        {
-            nb::gil_scoped_release release;
-            FITSFile file(filename.c_str(), 0);
-            tensor = file.read_image_raw(hdu_num, use_mmap);
-        }
-        return tensor_to_python(tensor);
-    }, nb::arg("filename"), nb::arg("hdu_num"), nb::arg("use_mmap") = true);
-
-    m.def("read_full_raw_with_scale", [](const std::string& filename, int hdu_num, bool use_mmap) {
-        native::Tensor tensor;
-        FITSFile::ScaleInfo scale_info;
-        {
-            nb::gil_scoped_release release;
-            FITSFile file(filename.c_str(), 0);
-            tensor = file.read_image_raw(hdu_num, use_mmap);
-            scale_info = file.get_scale_info_for_hdu(hdu_num);
-        }
-        return nb::make_tuple(
-            tensor_to_python(tensor),
-            scale_info.scaled,
-            scale_info.bscale,
-            scale_info.bzero
-        );
-    }, nb::arg("filename"), nb::arg("hdu_num"), nb::arg("use_mmap") = true);
-
-
-    m.def("read_full_unmapped_raw", [](const std::string& filename, int hdu_num) {
-        native::Tensor tensor;
-        {
-            nb::gil_scoped_release release;
-            tensor = read_full_unmapped_raw(filename, hdu_num);
-        }
-        return tensor_to_python(tensor);
-    }, nb::arg("filename"), nb::arg("hdu_num"));
-
-    m.def("read_full_nocache", [](const std::string& filename, int hdu_num, bool use_mmap) {
-        native::Tensor tensor;
-        {
-            nb::gil_scoped_release release;
-            tensor = read_full_nocache(filename, hdu_num, use_mmap);
-        }
-        return tensor_to_python(tensor);
-    }, nb::arg("filename"), nb::arg("hdu_num"), nb::arg("use_mmap") = true);
-
-    m.def("read_full", [](FITSFile& file, int hdu_num, bool use_mmap) {
-        native::Tensor tensor;
-        {
-            nb::gil_scoped_release release;
-            tensor = file.read_tensor(hdu_num, use_mmap);
-        }
-        return tensor_to_python(tensor);
-    }, nb::arg("file"), nb::arg("hdu_num"), nb::arg("use_mmap") = true);
-
-    m.def("read_full_raw", [](FITSFile& file, int hdu_num, bool use_mmap) {
-        native::Tensor tensor;
-        {
-            nb::gil_scoped_release release;
-            tensor = file.read_image_raw(hdu_num, use_mmap);
-        }
-        return tensor_to_python(tensor);
-    }, nb::arg("file"), nb::arg("hdu_num"), nb::arg("use_mmap") = true);
 
     // Atomically swap two existing directory entries (Linux renameat2
     // RENAME_EXCHANGE). The atomic publish of an overwrite uses it instead of
@@ -2723,30 +2062,6 @@ void bind_fits(nb::module_& m) {
         }
         return type;
     });
-    m.def("read_images_batch", [](const std::vector<std::string>& paths, int hdu_num, bool use_mmap) {
-        nb::gil_scoped_release release;
-        auto tensors = read_images_batch(paths, hdu_num, use_mmap);
-        nb::gil_scoped_acquire acquire;
-
-        nb::list result;
-        for (const auto& t : tensors) {
-            result.append(tensor_to_python(t));
-        }
-        return result;
-    }, nb::arg("paths"), nb::arg("hdu_num"), nb::arg("use_mmap") = true);
-
-    m.def("read_hdus_batch", [](const std::string& path, const std::vector<int>& hdus, bool use_mmap) {
-        nb::gil_scoped_release release;
-        auto tensors = read_hdus_batch(path, hdus, use_mmap);
-        nb::gil_scoped_acquire acquire;
-
-        nb::list result;
-        for (const auto& t : tensors) {
-            result.append(tensor_to_python(t));
-        }
-        return result;
-    }, nb::arg("path"), nb::arg("hdus"), nb::arg("use_mmap") = true);
-
     nb::class_<HDUInfo>(m, "HDUInfo")
         .def_prop_rw("index", [](HDUInfo& t) { return t.index; }, [](HDUInfo& t, int v) { t.index = v; })
         .def_prop_rw("type", [](HDUInfo& t) { return t.type; }, [](HDUInfo& t, std::string v) { t.type = v; })
@@ -2886,15 +2201,6 @@ void bind_fits(nb::module_& m) {
         invalidate_shared_meta(path);
         evict_cached_reader(path);
     }, nb::arg("path"));
-
-    // The generation the last path-level image read on this thread
-    // (read_full, read_full_nocache, read_full_cached, read_hdus_batch) can
-    // vouch for: the shared metadata under that generation describes exactly
-    // the file version the read's bytes came from. 0 when it cannot (the file
-    // changed under the read, or there is no version to compare). A plan that
-    // replays an EXTNAME resolved under generation G trusts the data only
-    // when this is G.
-    m.def("last_read_generation", []() { return tl_last_read_generation; });
 
     // (st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns) of the file a
     // read-only handle opened, from its own descriptor; None when unknown.

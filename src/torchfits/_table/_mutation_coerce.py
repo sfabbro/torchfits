@@ -760,7 +760,7 @@ def _apply_column_nulls(
         if arr.dtype.kind in "iu" and _past_ascii_int_exact(arr[~nulls]):
             raise ValueError(
                 f"Column '{name}': an ASCII table holds integers up to "
-                f"{ASCII_INT_EXACT} in magnitude exactly (CFITSIO writes them "
+                f"{ASCII_INT_EXACT} in magnitude exactly (they are written "
                 "through float64); nothing was written"
             )
         out = arr.astype(np.float64)

@@ -40,8 +40,8 @@ PY
 
 # The extension links no libtorch: importing it must neither need torch's
 # library directory on the loader path nor import the torch module.
-python -c 'import sys, torchfits._C as C; assert "torch" not in sys.modules, "importing _C loaded torch"; assert C.HAS_BZIP2, "wheel must link libbz2 (HAS_BZIP2)"'
-# The three native artifacts ship together and share one build id. If the wheel
+python -c 'import sys, torchfits._C as C; assert "torch" not in sys.modules, "importing _C loaded torch"'
+# The native artifacts ship together, and torchfits' own share one build id. If the wheel
 # lost libtorchfits_core, or shipped a _core from a different build than the
 # library it dlopens, the failure is a metadata ImportError (or a cross-version
 # call into C) that no functional test above would reach.

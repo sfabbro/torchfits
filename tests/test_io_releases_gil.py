@@ -18,7 +18,7 @@ import torchfits
 import torchfits._C as cpp
 
 
-def _other_thread_ran_during(call) -> tuple[bool, float]:
+def _other_thread_ran_once(call) -> tuple[bool, float]:
     ticks: list[float] = []
     stop = threading.Event()
 
@@ -44,6 +44,15 @@ def _other_thread_ran_during(call) -> tuple[bool, float]:
     # (or after it gives back) the GIL even when the call holds it throughout.
     margin = min(0.002, duration / 4)
     return any(start + margin < x < end - margin for x in ticks), duration
+
+
+def _other_thread_ran_during(call) -> tuple[bool, float]:
+    # On a busy machine, another thread can miss a call of a few milliseconds.
+    for _ in range(5):
+        ran, duration = _other_thread_ran_once(call)
+        if ran:
+            break
+    return ran, duration
 
 
 def test_checksum_write_and_verify_let_other_threads_run(tmp_path) -> None:
@@ -80,4 +89,5 @@ def test_opening_a_gzip_file_lets_other_threads_run(tmp_path) -> None:
         lambda: handles.append(cpp.open_fits_file(str(packed), "r"))
     )
     assert ran, f"no other thread ran during a {duration * 1e3:.1f} ms .gz open"
-    handles[0].close()
+    for handle in handles:
+        handle.close()

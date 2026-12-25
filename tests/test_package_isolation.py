@@ -140,16 +140,13 @@ def test_torch_support_range_is_consistent() -> None:
     assert "STABLE_ABI" in cmake
     assert "SKBUILD_SABI_COMPONENT" in cmake
     assert "matching_abi" not in bindings
-    assert "pip should not compile" in cmake
     assert (REPO_ROOT / "scripts" / "cibw_before_build.sh").is_file()
     assert (REPO_ROOT / "scripts" / "cibw_test.sh").is_file()
     assert (REPO_ROOT / "scripts" / "cibuildwheel.sh").is_file()
     assert pyproject["tool"]["scikit-build"]["sdist"]["force-include"] == {
-        "extern/cfitsio": "extern/cfitsio"
+        "extern/rawlight": "extern/rawlight"
     }
-    assert (
-        "bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt" in wheel_workflow
-    )
+    assert "bash extern/vendor.sh" in wheel_workflow
 
     # [dev] is the library toolchain. Comparators live in torchfits-harness.
     dev = set(pyproject["project"]["optional-dependencies"]["dev"])
@@ -224,7 +221,8 @@ def _native_artifacts() -> list[Path]:
 
     paths = {Path(native.__file__), Path(core.__file__)}
     lib_dir = Path(native.__file__).parent
-    paths.update(lib_dir.glob("libtorchfits_core.*"))
+    for library in ("libtorchfits_core.*", "librawlight_compat.*"):
+        paths.update(lib_dir.glob(library))
     return sorted(paths)
 
 

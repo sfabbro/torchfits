@@ -1,3 +1,5 @@
-cfitsio_repo=HEASARC/cfitsio
-cfitsio_tag=cfitsio-4.7.0
-cfitsio_sha256=f281ca292407d8682e83a37ea68fce6e1383d2449d923647ea62fa0570c59aee
+# The commit of rawlight that torchfits is built with. To move it, take both hashes from a copy of its repository:
+#   git rev-parse HEAD HEAD^{tree}
+rawlight_repo=astroai/rawlight
+rawlight_commit=6b3f0ee70391bef8fd1c8a9eb7b5ff5ffd9c4d4c
+rawlight_tree=8656e3940d24ccd203d46d9f1e209158b49f7f13

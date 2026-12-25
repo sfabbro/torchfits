@@ -48,8 +48,6 @@ jobs:
       - name: Resolve supported torch range
         run: |
           python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Vendor CFITSIO
-        run: bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
       - name: Install toolchain + test deps
         run: |
           python -m pip install --upgrade pip wheel setuptools
@@ -165,14 +163,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.13"
-      # Verify the archive can build with its included CFITSIO source.
+      # The archive must build with the rawlight and the crates that it holds.
       - name: Build sdist
         run: |
           python -m pip install --upgrade pip build scikit-build-core nanobind
-          bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
+          bash extern/vendor.sh
           python -m build --sdist --no-isolation --skip-dependency-check
           python scripts/validate_release_sdist.py dist/*.tar.gz --version "${RELEASE_TAG#v}"
-          CMAKE_ARGS=-DTORCHFITS_AUTO_VENDOR_DEPS=OFF python -m pip wheel \
+          CARGO_NET_OFFLINE=true python -m pip wheel \
             --no-index --no-deps --no-build-isolation --wheel-dir "$RUNNER_TEMP/sdist-wheel" dist/*.tar.gz
           python scripts/check_wheel_contents.py "$RUNNER_TEMP"/sdist-wheel/*.whl
         env:

@@ -1,10 +1,6 @@
-"""Scaled integer images (BSCALE/BZERO, or a BLANK read as NaN) from 2 MiB
-of stored pixels up are pread in pieces on the core pool and converted by
-CFITSIO's own routines (``read_scaled_image_pieces`` in
-``core/tile_parallel.cpp``). The pixels must be bit for bit those of
-CFITSIO's ``fits_read_img``, which a one-thread process still uses: every
-stored width, with and without BLANK, a BLANK the stored type cannot hold,
-and an extension HDU.
+"""Scaled integer images (BSCALE/BZERO, or a BLANK read as NaN): several
+threads give the same bits as one, for every stored width, with and without
+BLANK, with a BLANK that the stored type cannot hold, and in an extension.
 """
 
 import os
@@ -19,7 +15,7 @@ import torch
 import torchfits
 
 WIDTH = 1031
-TARGET = 2_400_000  # stored bytes: above the 2 MiB threshold, mid-piece
+ROWS = 2100  # with these, a second thread takes part
 
 # name -> (BITPIX, BSCALE, BZERO, BLANK or None)
 CASES = {
@@ -68,17 +64,16 @@ def _block(cards):
 def _write(path, name, hdu):
     bitpix, scale, zero, blank = CASES[name]
     dtype = np.dtype(DTYPES[bitpix])
-    rows = -(-TARGET // (WIDTH * dtype.itemsize))
     rng = np.random.default_rng(bitpix)
     info = np.iinfo(dtype)
-    raw = rng.integers(info.min, info.max, size=(rows, WIDTH), endpoint=True)
+    raw = rng.integers(info.min, info.max, size=(ROWS, WIDTH), endpoint=True)
     raw = raw.astype(dtype)
     if blank is not None and info.min <= blank <= info.max:
         raw.flat[::977] = blank
     data = raw.tobytes()
     data += b"\0" * (-len(data) % 2880)
     if hdu == 0:
-        out = _block(_cards(bitpix, rows, scale, zero, blank)) + data
+        out = _block(_cards(bitpix, ROWS, scale, zero, blank)) + data
     else:
         primary = _block(
             [
@@ -88,7 +83,7 @@ def _write(path, name, hdu):
                 "EXTEND  =                    T",
             ]
         )
-        out = primary + _block(_cards(bitpix, rows, scale, zero, blank, False)) + data
+        out = primary + _block(_cards(bitpix, ROWS, scale, zero, blank, False)) + data
     path.write_bytes(out)
 
 
@@ -98,7 +93,7 @@ def _bits(t: torch.Tensor) -> np.ndarray:
 
 
 @pytest.mark.parametrize("hdu", [0, 1])
-def test_pieces_match_cfitsio_bit_for_bit(tmp_path, hdu):
+def test_threads_give_the_same_bits(tmp_path, hdu):
     paths = {}
     for name in CASES:
         paths[name] = tmp_path / f"{name}.fits"
@@ -144,17 +139,16 @@ def test_scaled_values_are_the_formula(tmp_path):
 
 
 def test_pcount_parameters_are_not_pixels(tmp_path):
-    """PCOUNT=4 int16 parameters (11, 22, 33, 44) precede the image: CFITSIO
-    skips them, and the pieces must too (pixel [0, 0] was 11 * 2.5 - 3 = 24.5
-    on 4 threads and NaN, the BLANK it is, on 1 thread)."""
+    """PCOUNT=4 int16 parameters (11, 22, 33, 44) precede the image. CFITSIO
+    skips them, and so does every thread."""
     from torchfits import _core
 
-    rows, pcount, scale, zero, blank = 1200, 4, 2.5, -3.0, -32768
-    raw = np.random.default_rng(1).integers(-30000, 30000, size=(rows, WIDTH))
+    pcount, scale, zero, blank = 4, 2.5, -3.0, -32768
+    raw = np.random.default_rng(1).integers(-30000, 30000, size=(ROWS, WIDTH))
     raw = raw.astype(">i2")
     raw.flat[::977] = blank
     data = np.array([11, 22, 33, 44], dtype=">i2").tobytes() + raw.tobytes()
-    head = _cards(16, rows, scale, zero, blank)
+    head = _cards(16, ROWS, scale, zero, blank)
     head += [f"PCOUNT  = {pcount:20d}", "GCOUNT  =                    1"]
     path = tmp_path / "pcount.fits"
     path.write_bytes(_block(head) + data + b"\0" * (-len(data) % 2880))

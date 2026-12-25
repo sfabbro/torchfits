@@ -19,6 +19,8 @@ def _entries(version: str = "1.3.1rc2") -> dict[str, bytes]:
     entries["PKG-INFO"] = (
         f"Metadata-Version: 2.4\nName: torchfits\nVersion: {version}\n"
     ).encode()
+    entries["extern/VERSIONS.txt"] = b"rawlight_commit=1234\n"
+    entries["extern/rawlight/.vendored"] = b"1234\n"
     return entries
 
 
@@ -42,6 +44,13 @@ def _sdist(
 
 def test_valid_sdist_passes(tmp_path: Path) -> None:
     assert sdist_validator.validate(_sdist(tmp_path), "1.3.1rc2") == []
+
+
+def test_sdist_rejects_another_commit_of_rawlight(tmp_path: Path) -> None:
+    entries = _entries()
+    entries["extern/rawlight/.vendored"] = b"5678\n"
+    problems = sdist_validator.validate(_sdist(tmp_path, entries=entries), "1.3.1rc2")
+    assert len(problems) == 1 and "not the commit" in problems[0]
 
 
 @pytest.mark.parametrize(
@@ -131,11 +140,9 @@ def test_sdist_rejects_duplicate_member(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "name",
     [
-        "extern/cfitsio/CMakeLists.txt",
-        # An sdist build has no .git, so CMake refuses (never re-vendors) a
-        # tree without the vendor stamp: the sdist must carry it.
-        "extern/cfitsio/.torchfits-vendor-stamp",
-        "extern/vendor_stamp.cmake",
+        "extern/rawlight/compat/Cargo.toml",
+        "extern/rawlight/.vendored",
+        "extern/rawlight/.cargo/config.toml",
     ],
 )
 def test_sdist_rejects_missing_required_file(tmp_path: Path, name: str) -> None:
@@ -155,10 +162,10 @@ def test_sdist_rejects_missing_required_file(tmp_path: Path, name: str) -> None:
         "build/output.o",
         ".github/workflows/publish.yml",
         "src/torchfits/_C.so",
-        # A soname's last suffix is `.10`, not `.so`.
-        "extern/cfitsio/libcfitsio.so.10",
+        # A soname's last suffix is `.1`, not `.so`.
+        "extern/rawlight/libz.so.1",
         # `.git` below the first directory is still repository metadata.
-        "extern/cfitsio/.git/HEAD",
+        "extern/rawlight/.git/HEAD",
     ],
 )
 def test_sdist_rejects_forbidden_leakage(tmp_path: Path, name: str) -> None:
@@ -259,7 +266,7 @@ def test_successful_rc_run_requires_tag_and_sha_identity() -> None:
 def test_sdist_accepts_vendored_upstream_github_directory(tmp_path: Path) -> None:
     """The CFITSIO release tarball ships `.github/`; the 1.4.0 sdist carries it."""
     entries = _entries()
-    entries["extern/cfitsio/.github/workflows/ci.yml"] = b"on: push\n"
+    entries["extern/rawlight/.github/workflows/ci.yml"] = b"on: push\n"
     assert sdist_validator.validate(_sdist(tmp_path, entries=entries), "1.3.1rc2") == []
 
 

@@ -78,10 +78,10 @@ title: FITS I/O for PyTorch Tensors and Tables
 |---|---|---|
 | **GPU Tensor Placement** | Manual host read $\rightarrow$ `.to(device)` copy | Host decode, then `device="cuda"` / `"mps"` places the tensor |
 | **Catalog Query & Slicing** | astropy: load the table $\rightarrow$ boolean mask; fitsio: `where()` row indices $\rightarrow$ second read | One `where=` read returns an Arrow table; numeric comparisons are filtered in the C++ scan |
-| **Mosaic Cutouts** | Section indexing or full-frame slicing | `read_subset` & `open_subset_reader` read only the rows a box covers |
+| **Mosaic Cutouts** | Section indexing or full-frame slicing | `read_subset` reads only what a box covers, `read_cutouts` a batch of boxes in one call |
 | **Machine Learning Pipelines** | Custom boilerplate wrapper classes | Native `FitsImageDataset` + multi-worker `make_loader` |
 | **Command-Line Suite** | Disparate tools (`fitsinfo`, `fitsverify`, `fpack`) | One multi-core CLI: `torchfits info *.fits`, `torchfits verify --strict *.fits`, `torchfits compress *.fits --out-dir packed` |
-| **Packaging & Installation** | May require local C compilation | Prebuilt wheels with vendored CFITSIO |
+| **Packaging & Installation** | May require local C compilation | Prebuilt wheels that need no FITS library |
 
 Moving from astropy or fitsio? The [Cookbook](cookbook.md) shows each task
 side by side. Benchmarks against them are in

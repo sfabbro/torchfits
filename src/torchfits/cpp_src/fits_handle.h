@@ -56,7 +56,7 @@ inline void refuse_cut_data_unit(fitsfile*& fptr, const std::string& path) {
     const LONGLONG declared = file->hdutype == IMAGE_HDU
                                   ? file->heapstart + file->heapsize
                                   : file->rowlength * file->numrows + file->heapsize;
-    const LONGLONG present = file->filesize - file->datastart;
+    const LONGLONG present = file->logfilesize - file->datastart;
     if (present >= declared) return;
     const int hdu = file->curhdu;
     const std::string what = "data truncated (" + std::to_string(present > 0 ? present : 0) +

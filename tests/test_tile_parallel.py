@@ -1,17 +1,17 @@
-"""Tile-parallel decode and encode of tile-compressed images.
+"""Tile-compressed images on several threads.
 
-A compressed image's tiles are decoded in bands on separate read-only CFITSIO
-handles and encoded on the core pool, with the compressed tiles stored in tile
-order. Both must be invisible in the result: every pixel a parallel read
-returns, and every byte a parallel write produces, must equal the serial
-CFITSIO path's for every codec, pixel type, tile shape and cutout -- at any
-thread count.
+The tiles of a compressed image are decoded and encoded on several threads,
+which must be invisible in the result: every pixel that is read and every byte
+that is written is the same as with one thread, for every codec, pixel type,
+tile shape and cutout.
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import subprocess
+import sys
 import threading
 import zlib
 
@@ -28,32 +28,12 @@ needs_pool = pytest.mark.skipif(
 )
 
 
-@pytest.fixture
-def default_threads():
-    """The default thresholds at no thread cap (an earlier CLI -j may set one)."""
+@pytest.fixture(autouse=True)
+def thread_limit():
+    """The tests set their own limit; restore that of the process after."""
     limit = _core.thread_limit()
-    _core.set_thread_limit(0)
-    try:
-        yield
-    finally:
-        _core.set_thread_limit(limit)
-
-
-@pytest.fixture
-def tile_parallel():
-    """Parallel even for tiny test images; restore the process settings after."""
-    min_pixels = _core.tile_parallel_min_pixels()
-    limit = _core.thread_limit()
-    _core.set_tile_parallel_min_pixels(1)
-    try:
-        yield
-    finally:
-        _core.set_tile_parallel_min_pixels(min_pixels)
-        _core.set_thread_limit(limit)
-
-
-def _stats():
-    return _core.tile_parallel_stats()
+    yield
+    _core.set_thread_limit(limit)
 
 
 def _bits(t: torch.Tensor) -> torch.Tensor:
@@ -155,17 +135,13 @@ def _reads(path):
     "tile", TILES, ids=lambda t: "default" if t is None else "x".join(map(str, t))
 )
 @pytest.mark.parametrize("codec,kind", CASES)
-def test_parallel_read_matches_serial(tmp_path, tile_parallel, codec, kind, tile):
+def test_parallel_read_matches_serial(tmp_path, codec, kind, tile):
     path = _serial_file(tmp_path, codec, kind, tile)
     _core.set_thread_limit(1)
-    before = _stats()[0]
     serial = _reads(path)
-    assert _stats()[0] == before, "thread limit 1 must stay serial"
     for threads in (2, 4):
         _core.set_thread_limit(threads)
-        before = _stats()[0]
         parallel = _reads(path)
-        assert _stats()[0] > before, "the parallel path was not taken"
         for name, got in parallel.items():
             assert _same(got, serial[name]), (name, threads)
 
@@ -175,17 +151,14 @@ def test_parallel_read_matches_serial(tmp_path, tile_parallel, codec, kind, tile
     "tile", TILES, ids=lambda t: "default" if t is None else "x".join(map(str, t))
 )
 @pytest.mark.parametrize("codec,kind", CASES)
-def test_parallel_write_is_byte_identical(tmp_path, tile_parallel, codec, kind, tile):
+def test_parallel_write_is_byte_identical(tmp_path, codec, kind, tile):
     img = _image(kind)
     kw = _write_kwargs(codec, kind, tile)
     digests = {}
     for threads in (1, 2, 4):
         _core.set_thread_limit(threads)
         path = tmp_path / f"t{threads}.fits"
-        before = _stats()[1]
         torchfits.write(str(path), img, **kw)
-        took_parallel = _stats()[1] > before
-        assert took_parallel == (threads > 1), threads
         digests[threads] = _sha(path)
     assert digests[1] == digests[2] == digests[4]
 
@@ -208,7 +181,7 @@ def test_parallel_write_is_byte_identical(tmp_path, tile_parallel, codec, kind, 
     ],
     ids=lambda kw: "-".join(f"{k}={v}" for k, v in kw.items()),
 )
-def test_parallel_write_quantization_controls(tmp_path, tile_parallel, kwargs):
+def test_parallel_write_quantization_controls(tmp_path, kwargs):
     img = _image("f32special")
     digests = []
     for threads in (1, 4):
@@ -221,7 +194,7 @@ def test_parallel_write_quantization_controls(tmp_path, tile_parallel, kwargs):
 
 @needs_pool
 @pytest.mark.parametrize("codec", ["RICE_1", "GZIP_2", "HCOMPRESS_1"])
-def test_parallel_write_int_to_float_and_scaled_header(tmp_path, tile_parallel, codec):
+def test_parallel_write_int_to_float_and_scaled_header(tmp_path, codec):
     img = _image("i16")
     header = {"BSCALE": 2.0, "BZERO": 10.0, "OBJECT": "M31"}
     digests = []
@@ -255,9 +228,7 @@ def test_parallel_write_int_to_float_and_scaled_header(tmp_path, tile_parallel, 
     "shape,tile",
     [((40000,), (1000,)), ((6, 50, 70), (1, 50, 70)), ((6, 50, 70), (2, 10, 70))],
 )
-def test_parallel_one_and_three_dimensional_images(
-    tmp_path, tile_parallel, codec, shape, tile
-):
+def test_parallel_one_and_three_dimensional_images(tmp_path, codec, shape, tile):
     g = torch.Generator().manual_seed(7)
     img = torch.randint(0, 5000, shape, generator=g, dtype=torch.int32)
     digests, reads = [], []
@@ -278,7 +249,7 @@ def test_parallel_one_and_three_dimensional_images(
 
 
 @needs_pool
-def test_parallel_write_is_deterministic(tmp_path, tile_parallel):
+def test_parallel_write_is_deterministic(tmp_path):
     img = _image("f32special", shape=(300, 257))
     _core.set_thread_limit(4)
     digests = set()
@@ -292,32 +263,8 @@ def test_parallel_write_is_deterministic(tmp_path, tile_parallel):
 
 
 @needs_pool
-def test_single_tile_and_small_reads_stay_serial(tmp_path, default_threads):
-    # Default threshold: a whole-image tile, or a cutout touching one band of
-    # tiles, never fans out.
-    img = _image("i16", shape=(512, 512))
-    path = tmp_path / "one_tile.fits"
-    torchfits.write(str(path), img, compress="RICE_1", tile_shape=(512, 512))
-    before = _stats()
-    assert torch.equal(torchfits.read(str(path), hdu=1, use_cache=False), img)
-    assert torch.equal(torchfits.read_subset(str(path), 1, 0, 0, 64, 64), img[:64, :64])
-    assert _stats() == before
-    rows = tmp_path / "rows.fits"
-    torchfits.write(str(rows), img, compress="RICE_1")
-    before = _stats()
-    torchfits.read_subset(
-        str(rows), 1, 100, 100, 132, 132
-    )  # 32 rows x 512: below the minimum
-    assert _stats() == before
-    torchfits.read(str(rows), hdu=1, use_cache=False)  # 512 x 512: parallel
-    assert _stats()[0] == before[0] + 1
-
-
-@needs_pool
-def test_read_after_replace_keeps_reading_the_opened_file(tmp_path, tile_parallel):
-    # Bands are decoded on extra handles opened by name; when the name now
-    # points at another file they must not be used (the caller's handle
-    # decodes those bands instead).
+def test_read_after_replace_keeps_reading_the_opened_file(tmp_path):
+    # The name points at another file now, but a reader keeps its own.
     old = _image("i16")
     new = old + 1
     path = tmp_path / "img.fits"
@@ -327,14 +274,12 @@ def test_read_after_replace_keeps_reading_the_opened_file(tmp_path, tile_paralle
     _core.set_thread_limit(4)
     with torchfits.open_subset_reader(str(path), hdu=1) as reader:
         os.replace(replacement, path)
-        before = _stats()[0]
         got = reader.read_subset(0, 0, 260, 150)
-        assert _stats()[0] == before + 1
     assert torch.equal(got, old)
 
 
 @needs_pool
-def test_concurrent_compressed_reads_and_writes(tmp_path, tile_parallel):
+def test_concurrent_compressed_reads_and_writes(tmp_path):
     """Many Python threads reading and writing compressed images at once."""
     sources = {}
     for codec, kind in [
@@ -393,7 +338,7 @@ def test_thread_limit_round_trip():
 
 
 @needs_pool
-def test_cli_compress_jobs_sets_tile_threads_and_keeps_bytes(tmp_path, tile_parallel):
+def test_cli_compress_jobs_sets_tile_threads_and_keeps_bytes(tmp_path):
     from torchfits.cli.main import main
 
     src = tmp_path / "src.fits"
@@ -401,20 +346,16 @@ def test_cli_compress_jobs_sets_tile_threads_and_keeps_bytes(tmp_path, tile_para
     digests = {}
     for jobs in (1, 2, 4):
         out = tmp_path / f"j{jobs}.fits.fz"
-        before = _stats()[1]
         argv = ["compress", str(src), str(out), "-j", str(jobs)]
         argv += ["--algorithm", "RICE_1", "--dither-seed", "42", "-t", "260,4"]
         assert main(argv) == 0
         assert _core.thread_limit() == jobs
-        assert (_stats()[1] > before) == (jobs > 1)
         digests[jobs] = _sha(out)
     assert digests[1] == digests[2] == digests[4]
 
 
 @needs_pool
-def test_in_place_rewrite_keeps_band_handles_on_the_opened_version(
-    tmp_path, tile_parallel
-):
+def test_in_place_rewrite_keeps_band_handles_on_the_opened_version(tmp_path):
     # A rewrite in place keeps the inode, so the descriptors of the caller's
     # handle and of a band handle fstat alike. Band handles used to be checked
     # against that current version and took the new header (here a new dither
@@ -441,18 +382,31 @@ def test_in_place_rewrite_keeps_band_handles_on_the_opened_version(
 
 
 @needs_pool
-def test_parallel_write_holds_few_encoded_tiles(tmp_path, tile_parallel):
-    # Tiles are stored in tile order, so tiles encoded ahead wait in memory.
-    # Each used to keep its worst-case (about raw-sized) encode buffer, and
-    # nothing bounded how many waited; now each is cut to its encoded size
-    # and encoders stay within a window of the next tile to store.
-    rng = np.random.default_rng(3)
-    img = torch.from_numpy(rng.integers(1000, 1004, (2048, 2048), dtype=np.int32))
+def test_parallel_write_holds_few_encoded_tiles(tmp_path):
+    # Tiles are stored in their order, so tiles that are encoded ahead wait in
+    # memory: only a few of them, however large the image is.
     path = tmp_path / "rows.fits"
-    before = _stats()[1]
-    torchfits.write(str(path), img, compress="RICE_1")  # 2048 one-row tiles
-    assert _stats()[1] == before + 1
-    peak = _core.tile_parallel_last_write_pending_peak()
-    raw = img.numel() * img.element_size()
-    assert 0 < peak <= raw // 32, (peak, raw)
-    assert torch.equal(torchfits.read(str(path), hdu=1, use_cache=False), img)
+    code = """
+import resource, sys
+import torch, torchfits
+from torchfits import _core
+
+def peak():
+    size = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return size >> 20 if sys.platform == "darwin" else size >> 10
+
+image = torch.randint(-(1 << 15), 1 << 15, (8192, 4096), dtype=torch.int16)
+_core.set_thread_limit(2)
+torchfits.write(sys.argv[1], image[:64], compress="RICE_1")
+before = peak()
+torchfits.write(sys.argv[1], image, compress="RICE_1", overwrite=True)
+print(peak() - before)
+"""
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert path.stat().st_size > 64 << 20
+    assert int(done.stdout) < 12, "MiB, next to an image of 64"

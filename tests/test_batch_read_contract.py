@@ -307,7 +307,6 @@ def test_nondefault_option_uses_equivalent_per_path_dispatch(name, value):
             return_header=False,
             autodetect_hdu=lambda path: 0,
             batch_to_device=lambda tensors, device: tensors,
-            resolve_image_mmap=lambda *args: True,
             read_check_cache=lambda *args: (False, None, None),
             read_header=lambda *args: {},
             read_exc_types=(RuntimeError, OSError, ValueError),
@@ -346,7 +345,6 @@ def test_batch_recursion_carries_the_complete_options_object():
             return_header=False,
             autodetect_hdu=lambda path: 1,
             batch_to_device=lambda tensors, device: tensors,
-            resolve_image_mmap=lambda *args: False,
             read_check_cache=lambda *args: (False, None, None),
             read_header=lambda *args: {},
             read_exc_types=(RuntimeError, OSError, ValueError),
@@ -359,37 +357,6 @@ def test_batch_recursion_carries_the_complete_options_object():
         call.kwargs["options"] == options and call.kwargs["kwargs"] == {}
         for call in recursive.call_args_list
     )
-
-
-def test_use_cache_false_selects_nocache_for_every_list_path(monkeypatch):
-    calls = []
-
-    def read_full_nocache(path, hdu, mmap):
-        calls.append((path, hdu, mmap))
-        return torch.zeros((2, 2))
-
-    monkeypatch.setattr(cpp, "read_full_nocache", read_full_nocache)
-    result = torchfits.read(
-        ["a.fits", "b.fits"],
-        mmap=False,
-        use_cache=False,
-        scale_on_device=False,
-    )
-
-    assert len(result) == 2
-    assert calls == [("a.fits", 0, False), ("b.fits", 0, False)]
-
-
-@pytest.mark.parametrize("cache_kwargs", [{"use_cache": False}, {"cache_capacity": 0}])
-def test_disabled_cache_selects_nocache_for_single_cpu_image(monkeypatch, cache_kwargs):
-    expected = torch.arange(4).reshape(2, 2)
-    read_full_nocache = mock.Mock(return_value=expected)
-    monkeypatch.setattr(cpp, "read_full_nocache", read_full_nocache)
-
-    result = torchfits.read("image.fits", mmap=False, **cache_kwargs)
-
-    assert result is expected
-    read_full_nocache.assert_called_once_with("image.fits", 0, False)
 
 
 def test_read_rejects_removed_options_object():
@@ -434,9 +401,9 @@ def test_fallback_image_cache_keeps_host_tensor(monkeypatch):
     host = torch.arange(6.0).reshape(2, 3)
     stored = {}
 
-    class _Cpp:
+    class _Handle:
         @staticmethod
-        def read_full(handle, hdu, mmap):
+        def read_tensor(hdu, *, raw):
             return host
 
     monkeypatch.setattr(fb, "to_device", lambda t, d: t.to("meta"))
@@ -445,12 +412,10 @@ def test_fallback_image_cache_keeps_host_tensor(monkeypatch):
     )
     monkeypatch.setattr(fb, "set_cached_hdu_type", lambda *a, **k: None)
     out = fb.read_fallback_image(
-        cpp_module=_Cpp,
-        file_handle=None,
+        file_handle=_Handle,
         path="x.fits",
         hdu_num=0,
         device="cuda",
-        mmap=True,
         fp16=False,
         bf16=False,
         cache_capacity=4,
@@ -458,7 +423,6 @@ def test_fallback_image_cache_keeps_host_tensor(monkeypatch):
         return_header=False,
         cache_key=("k",),
         use_cache=True,
-        resolve_image_mmap=lambda *a: True,
         read_header=lambda *a: {},
         signature=None,
     )

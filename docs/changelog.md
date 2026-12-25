@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- `read_cutouts(path, hdu, corners, size)` reads many cutouts of one size in one
+  call, without the GIL and on several threads: into a new tensor or into `out=`,
+  and with `fill=` also where a cutout reaches out of the image. The reader of
+  `open_subset_reader()` has the same method. The batches of `FitsCutoutDataset`
+  and `FitsStagedCutoutIterableDataset` use it.
+- Every build reads and writes bzip2: `.fits.bz2` files and `BZIP2_1` tiles.
+
+### Changed
+- torchfits does not contain CFITSIO any more: rawlight, written in Rust, reads
+  and writes all files. [Upgrading to 2.0](migrate-2.0.md) lists the file names
+  and URLs that are refused now. Building from source needs Rust and a C compiler,
+  and no zlib, bzip2 or libcurl.
+- A table can be changed while `open_table_reader()` has its file open, which
+  raised an error before. The reader sees the change at its next read.
+- Images and tables that are compressed with GZIP have other bytes than in 1.4,
+  and expand to the same numbers.
+- All images are read by rawlight. Compressed ones with more than three axes can
+  be read as a whole now, and any `ZDITHER0` that is an integer is accepted.
+- The last 32 images that were read stay open (`TORCHFITS_MAX_CACHED_FDS`), so
+  `read_subset()` in a loop is as fast as a persistent reader.
+- `mmap=` makes no difference for images any more. It is still accepted.
+- Damaged compressed images raise where CFITSIO returned pixels that made no
+  sense, for example when `ZTILEn` or `ZVALn` is not an integer.
+- Compressed images are written faster. On one thread, a `float32` image of
+  2048 x 2048 pixels takes 30 ms with `RICE_1` instead of 154 ms, and 43 ms with
+  `HCOMPRESS_1` instead of 207 ms. `BZIP2_1` takes 7 to 11 % longer on one thread,
+  but is encoded on several now.
+- A section with steps backwards through a compressed image, such as
+  `img.fits.fz[1][13:4:2,*]`, begins with pixel 13, as in an image that is not
+  compressed. 1.4 began with pixel 12 here.
+
 ### Fixed
 - cache: Keep pinned and offline entries in cleanup_downloaded_file
 

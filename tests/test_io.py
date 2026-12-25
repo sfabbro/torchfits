@@ -10,9 +10,6 @@ def mock_cpp():
     with mock.patch("torchfits.io.cpp") as m_cpp:
         # Set default return values for the mock methods
         m_cpp.read_full.return_value = torch.zeros((10, 10))
-        m_cpp.read_full_raw.return_value = torch.zeros((10, 10))
-        m_cpp.read_full_unmapped_raw.return_value = torch.zeros((10, 10))
-        m_cpp.read_full_nocache.return_value = torch.zeros((10, 10))
         m_cpp.read_hdus_batch.return_value = [
             torch.zeros((10, 10)),
             torch.zeros((10, 10)),
@@ -21,13 +18,6 @@ def mock_cpp():
             torch.zeros((10, 10)),
             torch.zeros((10, 10)),
         ]
-        # read_full_raw_with_scale returns: data, scaled, bscale, bzero
-        m_cpp.read_full_raw_with_scale.return_value = (
-            torch.zeros((10, 10)),
-            False,
-            1.0,
-            0.0,
-        )
         yield m_cpp
 
 
@@ -73,35 +63,23 @@ class TestIORead:
             io.read("file.fits", device="invalid_device")
 
     def test_read_basic(self, mock_cpp):
-        """A single file read with the default mmap="auto" reads without a mapping."""
+        """One image is one native read."""
         io.read("file.fits", hdu=0, scale_on_device=False)
-        mock_cpp.read_full.assert_called_once_with("file.fits", 0, False)
+        mock_cpp.read_full.assert_called_once_with("file.fits", 0, raw=False)
 
-    def test_read_batch_paths(self, mock_cpp):
-        """Test reading a list of paths."""
-        io.read(["file1.fits", "file2.fits"], hdu=0, mmap=True)
+    @pytest.mark.parametrize("mmap", ["auto", True, False])
+    def test_read_batch_paths(self, mock_cpp, mmap):
+        """A list of paths is one native read."""
+        io.read(["file1.fits", "file2.fits"], hdu=0, mmap=mmap)
         mock_cpp.read_images_batch.assert_called_once_with(
-            ["file1.fits", "file2.fits"], 0, True
+            ["file1.fits", "file2.fits"], 0
         )
 
-    def test_read_batch_paths_mmap_auto_skips_c_batch(self, mock_cpp):
-        """mmap='auto' is per-file so compressed HDUs are not forced through mmap."""
-        io.read(["file1.fits", "file2.fits"], hdu=0)
-        mock_cpp.read_images_batch.assert_not_called()
-
-    def test_read_batch_hdus(self, mock_cpp):
-        """Test reading multiple HDUs from a single path."""
-        io.read("file.fits", hdu=[0, 1], mmap=True)
-        mock_cpp.read_hdus_batch.assert_called_once_with("file.fits", [0, 1], True)
-
-    def test_read_batch_hdus_mmap_false(self, mock_cpp):
-        io.read("file.fits", hdu=[0, 1], mmap=False)
-        mock_cpp.read_hdus_batch.assert_called_once_with("file.fits", [0, 1], False)
-
-    def test_read_batch_hdus_mmap_auto_opens_the_file_once(self, mock_cpp):
-        """mmap='auto' reads without a map, as one native multi-HDU read."""
-        io.read("file.fits", hdu=[0, 1])
-        mock_cpp.read_hdus_batch.assert_called_once_with("file.fits", [0, 1], False)
+    @pytest.mark.parametrize("mmap", ["auto", True, False])
+    def test_read_batch_hdus(self, mock_cpp, mmap):
+        """Several HDUs of one path are one native read, which opens it once."""
+        io.read("file.fits", hdu=[0, 1], mmap=mmap)
+        mock_cpp.read_hdus_batch.assert_called_once_with("file.fits", [0, 1])
 
     def test_read_fp16(self, mock_cpp):
         """Test fp16 conversion."""
@@ -113,81 +91,21 @@ class TestIORead:
         res = io.read("file.fits", hdu=0, bf16=True, scale_on_device=False)
         assert res.dtype == torch.bfloat16
 
-    def test_read_scale_on_device_scaled(self, mock_cpp):
-        """Test scale_on_device uses thin read_full (scale applied in C++)."""
+    def test_read_scale_on_device(self, mock_cpp):
+        """The native read applies the scale, also with scale_on_device."""
         mock_cpp.read_full.return_value = torch.full((10, 10), 3.0)
         res = io.read("file.fits", hdu=0, scale_on_device=True, raw_scale=False)
-        mock_cpp.read_full.assert_called_once_with("file.fits", 0, False)
+        mock_cpp.read_full.assert_called_once_with("file.fits", 0, raw=False)
         assert res.dtype == torch.float32
         assert torch.all(res == 3.0)
 
-    def test_read_scale_on_device_not_scaled(self, mock_cpp):
-        """Test scale_on_device thin path when values need no host rescale."""
-        mock_cpp.read_full.return_value = torch.zeros((10, 10))
-        io.read("file.fits", hdu=0, scale_on_device=True, raw_scale=False)
-        mock_cpp.read_full.assert_called_once_with("file.fits", 0, False)
-
-    def test_read_use_cache_raw_scale(self, mock_cpp):
-        """use_cache=True, raw_scale=True: mmap="auto" reads raw without a mapping."""
-        io.read(
-            "file.fits", hdu=0, use_cache=True, raw_scale=True, scale_on_device=False
-        )
-        mock_cpp.read_full_unmapped_raw.assert_called_once_with("file.fits", 0)
-
-    def test_read_use_cache_no_raw_scale(self, mock_cpp):
-        """use_cache=True, raw_scale=False: mmap="auto" reads without a mapping."""
-        io.read(
-            "file.fits", hdu=0, use_cache=True, raw_scale=False, scale_on_device=False
-        )
-        mock_cpp.read_full.assert_called_once_with("file.fits", 0, False)
-
-    def test_read_no_cache_raw_scale_nommap(self, mock_cpp):
-        """Test use_cache=False, raw_scale=True, mmap=False."""
-        io.read(
-            "file.fits",
-            hdu=0,
-            use_cache=False,
-            raw_scale=True,
-            mmap=False,
-            scale_on_device=False,
-        )
-        mock_cpp.read_full_unmapped_raw.assert_called_once_with("file.fits", 0)
-
-    def test_read_no_cache_raw_scale_mmap(self, mock_cpp):
-        """Test use_cache=False, raw_scale=True, mmap=True."""
-        io.read(
-            "file.fits",
-            hdu=0,
-            use_cache=False,
-            raw_scale=True,
-            mmap=True,
-            scale_on_device=False,
-        )
-        mock_cpp.read_full_raw.assert_called_once_with("file.fits", 0, True)
-
-    def test_read_no_cache_no_raw_scale_nommap(self, mock_cpp):
-        """Test use_cache=False, raw_scale=False, mmap=False uses read_full_nocache."""
-        io.read(
-            "file.fits",
-            hdu=0,
-            use_cache=False,
-            raw_scale=False,
-            mmap=False,
-            scale_on_device=False,
-        )
-        mock_cpp.read_full_nocache.assert_called_once_with("file.fits", 0, False)
-
-    def test_read_no_cache_no_raw_scale_mmap(self, mock_cpp):
-        """Test use_cache=False, raw_scale=False, mmap=True uses read_full_nocache."""
-        io.read(
-            "file.fits",
-            hdu=0,
-            use_cache=False,
-            raw_scale=False,
-            mmap=True,
-            scale_on_device=False,
-        )
-        mock_cpp.read_full_nocache.assert_called_once_with("file.fits", 0, True)
+    @pytest.mark.parametrize("raw_scale", [True, False])
+    @pytest.mark.parametrize("use_cache", [True, False])
+    @pytest.mark.parametrize("mmap", ["auto", True, False])
+    def test_read_raw_scale(self, mock_cpp, raw_scale, use_cache, mmap):
+        """raw_scale asks for the stored numbers, whatever else is set."""
+        io.read("file.fits", hdu=0, use_cache=use_cache, raw_scale=raw_scale, mmap=mmap)
+        mock_cpp.read_full.assert_called_once_with("file.fits", 0, raw=raw_scale)
 
     # No device-placement test here: with ``cpp`` mocked, ``to_device`` is the
     # only thing a device= test could reach, and it needs a real device.

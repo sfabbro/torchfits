@@ -40,13 +40,8 @@ mkdir -p "$OUT_DIR"
 # Absolute, so an absolute OUT_DIR is not glued onto $ROOT below.
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
-# The build cells copy the tree without .git, where CMake refuses (rather than
-# re-vendors) an extern/cfitsio whose stamp does not match the checked-in
-# VERSIONS.txt / vendor.sh / patches. Re-vendor a missing or stale tree here.
-if ! bash extern/vendor.sh --check-stamp; then
-  echo "== vendoring cfitsio (missing or stale; needed by every build) =="
-  bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
-fi
+# The build cells copy the tree without .git, where CMake never fetches rawlight.
+bash extern/vendor.sh
 
 PIXI_PY="$(pixi run python -c 'import sys; print(sys.executable)')"
 PIXI_PREFIX="$(dirname "$(dirname "$PIXI_PY")")"
@@ -62,9 +57,10 @@ build_cell_steps() {
   local copy="$WORK/py$py"
   mkdir -p "$copy"
   echo "== py$py: copying tree =="
-  tar -C "$ROOT" -cf - \
+  # -h: extern/rawlight can be a link.
+  tar -C "$ROOT" -chf - \
     --exclude=.git --exclude=.pixi --exclude=dist-local --exclude=dist \
-    --exclude=build --exclude='*.egg-info' --exclude=__pycache__ \
+    --exclude=build --exclude=target --exclude='*.egg-info' --exclude=__pycache__ \
     --exclude='.venv' --exclude='venv*' --exclude=docs \
     . | tar -C "$copy" -xf -
   if [[ -n "$PRERELEASE" ]]; then

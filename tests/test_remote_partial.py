@@ -366,6 +366,27 @@ def test_cutout_of_a_large_image_fetches_only_its_rows(server, www):
     )
 
 
+def test_many_cutouts_fetch_only_their_rows(server, www):
+    base, log = server
+    array = (np.arange(1500 * 2000) % 65521).astype(np.float32).reshape(1500, 2000)
+    path = www / "many.fits"
+    path.write_bytes(image_hdu(array, primary=True))
+    url = f"{base}/many.fits"
+    corners = [(900, 700), (0, 1400), (1900, 710)]
+    since = _mark(log)
+    got = torchfits.read_cutouts(url, 0, corners, 100)
+    _same(got, torchfits.read_cutouts(str(path), 0, corners, 100))
+    fetched = sum(h[2] for h in _hits(log, "/many.fits", since))
+    assert fetched <= 210 * 8000 + 2 * 64 * 1024
+    with torchfits.open_subset_reader(url) as remote:
+        _same(remote.read_cutouts(corners, 100), got)
+    corners = [(1950, 0), (3, 1490)]
+    _same(
+        torchfits.read_cutouts(url, 0, corners, 100, fill=0),
+        torchfits.read_cutouts(str(path), 0, corners, 100, fill=0),
+    )
+
+
 def test_cutout_of_an_image_after_pcount_parameters(server, www):
     # CFITSIO reads an image from after its PCOUNT parameter values; the
     # range plan started at the data unit, so a cutout fetched rows short
@@ -1279,19 +1300,6 @@ def test_eager_remote_scans_survive_a_fill_between_batches(
     _same_table(pa.Table.from_batches(got), pa.Table.from_batches(want))
 
 
-def test_only_range_cache_files_retry_a_replaced_refusal(tmp_path, monkeypatch):
-    from torchfits._io_engine.range_cache import fill_race_on_cache_file
-
-    monkeypatch.setenv("TORCHFITS_RANGE_CACHE", str(tmp_path / "rc"))
-    exc = RuntimeError("FITS file was replaced on disk after this handle was opened")
-    data = tmp_path / "rc" / f"{'a' * 32}-{'b' * 12}.fits"
-    assert fill_race_on_cache_file(data, exc)
-    assert not fill_race_on_cache_file(data, RuntimeError("read error"))
-    # A user's own file really was replaced: never retried.
-    assert not fill_race_on_cache_file(tmp_path / "user.fits", exc)
-    assert not fill_race_on_cache_file(tmp_path / "rc" / f"{'a' * 32}.json", exc)
-
-
 def test_remote_scan_resumes_a_window_after_a_fill_race(server, catalog):
     from torchfits._io_engine import remote_partial
 
@@ -1540,11 +1548,10 @@ def test_compressed_table_window_fetches_only_its_tiles(server, ztable):
 
 
 def test_where_scan_with_shape_cells_survives_fill_races(server, catalog, monkeypatch):
-    """A remote ``scan(where=, shape_cells=True)`` whose native reads are
+    """A remote ``scan(where=, shape_cells=True)`` whose native filter is
     refused by a range-cache fill race (another reader filling the same
-    cache file) resumes and yields exactly the rows of a local scan: the
-    filtered read falls back to the evaluator at the refused window, whose
-    row reads retry the race on a reopened handle."""
+    cache file) resumes and yields exactly the rows of a local scan: it falls
+    back to the evaluator at the refused window."""
     import pyarrow as pa
 
     import torchfits._C as cpp
@@ -1567,24 +1574,16 @@ def test_where_scan_with_shape_cells_survives_fill_races(server, catalog, monkey
     expected = table(T.scan(str(catalog), **kwargs))
     assert expected.column("VEC").type.list_size == 2  # TDIM (3,2): shaped
     race = RuntimeError("FITS file was replaced on disk after this handle was opened")
-    calls = {
-        "read_fits_table_filtered_raw": 0,
-        "read_fits_table_rows_raw_from_handle": 0,
-    }
-    refuse = {
-        "read_fits_table_filtered_raw": {2},
-        "read_fits_table_rows_raw_from_handle": {2, 3},
-    }
-    for name in calls:
+    calls = []
+    real = cpp.read_fits_table_filtered_raw
 
-        def flaky(*args, _real=getattr(cpp, name), _name=name, **kw):
-            calls[_name] += 1
-            if calls[_name] in refuse[_name]:
-                raise race
-            return _real(*args, **kw)
+    def flaky(*args, **kw):
+        calls.append(args)
+        if len(calls) == 2:
+            raise race
+        return real(*args, **kw)
 
-        monkeypatch.setattr(cpp, name, flaky)
+    monkeypatch.setattr(cpp, "read_fits_table_filtered_raw", flaky)
     got = table(T.scan(url, **kwargs))
     assert got.equals(expected)
-    assert calls["read_fits_table_filtered_raw"] == 2
-    assert calls["read_fits_table_rows_raw_from_handle"] > 3
+    assert len(calls) == 2

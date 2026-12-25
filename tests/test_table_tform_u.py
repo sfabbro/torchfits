@@ -1,8 +1,4 @@
-"""TFORM 'U' (CFITSIO's unsigned 16-bit code) reads as uint16 on every path.
-
-It read as int16 (40000 as -25536), and the reads that leave their columns
-to fits_read_col (which has no U reader) raised "bad binary table datatype".
-"""
+"""TFORM 'U' (CFITSIO's unsigned 16-bit code) reads as uint16 on every path."""
 
 from __future__ import annotations
 
@@ -29,7 +25,7 @@ def _u_table(path: Path, tform: str = "1U", sibling: str = "1I", cards=()) -> st
     n = len(U_VALUES)
     if sibling == "1I":
         sibling_dtype, sibling_cells = ">i2", I_VALUES
-    else:  # 8X: a bit column keeps the read on fits_read_col
+    else:
         sibling_dtype, sibling_cells = "u1", [1, 2, 3, 4, 255]
     rows = np.zeros(n, dtype=[("U", ">u2", (repeat,)), ("S", sibling_dtype)])
     rows["U"] = [[u] * repeat for u in U_VALUES]
@@ -146,16 +142,52 @@ def test_u_column_under_the_tzero_convention_keeps_its_values(tmp_path):
     assert got.tolist() == [u for u in want if u > 32768]
 
 
-@pytest.mark.parametrize("mmap", [True, "auto"])
-@pytest.mark.parametrize("cards", [(), (_card("TZERO1", 32768),)], ids=["", "tzero"])
-def test_update_rows_writes_back_the_uint16_a_read_returns(tmp_path, mmap, cards):
-    # The mmap writer took uint16 only under the TZERO convention, so writing
-    # back what a read returns raised "update_rows mmap dtype mismatch for U"
-    # (mmap="auto" then fell back to CFITSIO, which has no U writer).
-    path = _u_table(tmp_path / "u.fits", cards=cards)
-    before = torchfits.table.read_torch(path)["U"].tolist()
-    payload = torch.tensor([50000, 3], dtype=torch.uint16)
-    torchfits.table.update_rows(path, {"U": payload}, row_slice=slice(1, 3), mmap=mmap)
-    got = torchfits.table.read_torch(path)["U"]
-    assert got.dtype == torch.uint16
-    assert got.tolist() == [before[0], 50000, 3, *before[3:]]
+@pytest.mark.parametrize(
+    ("code", "dtype", "offset"),
+    [
+        ("S", np.int8, 0),
+        ("S", np.int8, -128),
+        ("U", np.uint16, 0),
+        ("U", np.int16, 32768),
+        ("V", np.uint32, 0),
+        ("V", np.uint32, 1 << 31),
+    ],
+)
+def test_edits_write_the_values_a_read_returns(tmp_path, code, dtype, offset):
+    width = np.dtype(dtype).itemsize
+    primary = _header([_card("SIMPLE", True), _card("BITPIX", 8), _card("NAXIS", 0)])
+    cards = [
+        _card("XTENSION", "BINTABLE"),
+        _card("BITPIX", 8),
+        _card("NAXIS", 2),
+        _card("NAXIS1", width),
+        _card("NAXIS2", 5),
+        _card("PCOUNT", 0),
+        _card("GCOUNT", 1),
+        _card("TFIELDS", 1),
+        _card("TTYPE1", "C"),
+        _card("TFORM1", "1" + code),
+    ]
+    if offset:
+        cards.append(_card("TZERO1", offset))
+    data = bytes(range(5 * width))
+    path = str(tmp_path / "t.fits")
+    Path(path).write_bytes(primary + _header(cards) + data.ljust(_BLOCK, b"\0"))
+
+    def read():
+        return torchfits.table.read_torch(path)["C"].numpy()
+
+    want = read()
+    if not offset:
+        assert want.dtype == dtype
+    low, high = np.iinfo(dtype).min + offset, np.iinfo(dtype).max + offset
+    new = np.array([high, low, low + 3], dtype=want.dtype)
+    for mmap in True, "auto", False:
+        new = new[::-1].copy()
+        torchfits.table.update_rows(path, {"C": new}, slice(1, 4), mmap=mmap)
+        want[1:4] = new
+        assert read().tolist() == want.tolist()
+    torchfits.table.append_rows(path, {"C": new})
+    torchfits.table.insert_rows(path, {"C": new}, row=0)
+    assert read().tolist() == [*new, *want, *new]
+    assert torchfits.read_header(path, 1)["TFORM1"].strip() == "1" + code

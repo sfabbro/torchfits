@@ -231,31 +231,6 @@ def test_architecture_md_env_tables_cover_every_source_getenv() -> None:
     )
 
 
-def test_architecture_md_names_every_vendored_cfitsio_patch() -> None:
-    """docs/architecture.md counts the vendored CFITSIO patches and names each.
-
-    The count went stale twice in 1.4.1, and one patch went unnamed.
-    """
-    section = re.search(
-        r"^### Vendored CFITSIO patches\n(.*?)(?=^### )",
-        (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8"),
-        re.M | re.S,
-    )
-    assert section, "docs/architecture.md has no 'Vendored CFITSIO patches' section"
-    text = section.group(1)
-    tags = sorted(
-        p.name.removeprefix("cfitsio-4.7.0-").removesuffix(".patch")
-        for p in (ROOT / "extern" / "patches").glob("cfitsio-*.patch")
-    )
-    count = re.search(r"applies the (\d+) `extern/patches/", text)
-    assert count, "the section no longer states how many patches vendor.sh applies"
-    assert int(count.group(1)) == len(tags), (
-        f"the section says {count.group(1)} patches; extern/patches holds {len(tags)}"
-    )
-    unnamed = [tag for tag in tags if f"`{tag}`" not in text]
-    assert not unnamed, f"patches the section does not name: {unnamed}"
-
-
 def test_cpp_env_flags_go_through_the_canonical_helpers() -> None:
     """No hand-rolled ``getenv`` parsing of a TORCHFITS_* flag in cpp_src.
 
@@ -824,56 +799,6 @@ def test_owed_behavior_notes_match_the_implementation() -> None:
     assert "scripts/torch_support.json" in release
     assert "torch_lanes.json" not in release
     assert "1.0.0rc5" not in release
-
-
-def _tracked_files() -> list[str]:
-    listed = subprocess.run(
-        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=False
-    )
-    if listed.returncode != 0:
-        pytest.skip(f"not a git checkout: {listed.stderr.strip()}")
-    return listed.stdout.split()
-
-
-def test_documented_vendor_commands_pass_the_versions_file() -> None:
-    """Every `./extern/vendor.sh` a reader is told to run must actually work.
-
-    Measured 2026-09-27: `bash extern/vendor.sh` with no `--cfitsio-version`
-    exits 1 with `Failed to resolve CFITSIO version from: ` — an empty spec and
-    no hint about the required argument. That bare form is what three docs and
-    a CMake error message told people to run, including the "build from source"
-    recipe in docs/install.md and the troubleshooting entry for a failing
-    vendor.sh. Every working caller (all five workflows, all eight scripts)
-    passes `extern/VERSIONS.txt`; the four that did not were the four that
-    could never have worked.
-    """
-    offenders: list[str] = []
-    # Instruction surfaces only: the files a reader copies commands out of.
-    # Tests and historical harness reports quote these commands in prose and
-    # docstrings, where `--cfitsio-version` need not be on the same line.
-    surfaces = (
-        ".github/",
-        "docs/",
-        "examples/",
-        "scripts/",
-        "src/",
-    )
-    for relative in _tracked_files():
-        if not relative.startswith(surfaces) and "/" in relative:
-            continue
-        try:
-            text = (ROOT / relative).read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
-        for number, line in enumerate(text.splitlines(), start=1):
-            if "./extern/vendor.sh" not in line:
-                continue
-            if "--cfitsio-version" not in line:
-                offenders.append(f"{relative}:{number}: {line.strip()}")
-    assert not offenders, (
-        "these lines run vendor.sh with no --cfitsio-version, which exits 1 "
-        "with an empty-spec error: " + "; ".join(offenders)
-    )
 
 
 def test_ci_release_gate_matches_local_release_gate() -> None:

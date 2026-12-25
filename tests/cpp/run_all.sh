@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Build and run every standalone C++ self-check in tests/cpp.
 #
-# Why a script rather than copy-pasteable commands in each file: three of these
-# link the torch-free core library and CFITSIO's static archive, which are not
-# installed into the pixi environment -- they exist only in the build tree
+# Why a script rather than copy-pasteable commands in each file: two of these
+# link the torch-free core library and rawlight, from the build tree
 # (build/<wheel-tag>/) that `pixi run dev` writes. The runner finds them there,
 # writes the FITS fixture with torchfits, and needs nothing else.
 #
@@ -41,47 +40,32 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/torchfits-cpp-tests.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # --- locate the built artifacts ------------------------------------------
-# `pixi run dev` builds into build/<wheel-tag>/: the torch-free core library
-# and CFITSIO's static archive (cfitsio_build/libcfitsio.a). CFITSIO's headers
-# are the vendored tree. Same discovery as
-# tests/test_core_library.py::_core_build_artifacts; nothing is hardcoded.
-# Each find result is checked before dirname, since dirname "" is "." and would
-# defeat the missing-build guard below.
-CFITSIO_DIR="extern/cfitsio"
+# `pixi run dev` builds both libraries into build/<wheel-tag>/. The loaded core
+# says which of these folders is its own.
 CORE_BUILD="$("${PY_CMD[@]}" -c 'from torchfits import _core; print(_core.core_library_build_id().partition(" dir=")[2])')"
 CORE_LIB=""
+RAWLIGHT_LIB=""
 if [[ "$CORE_BUILD" == "$REPO"/build/* ]]; then
   CORE_LIB="$(find "$CORE_BUILD" -maxdepth 1 \( -name 'libtorchfits_core.dylib' -o -name 'libtorchfits_core.so' \) 2>/dev/null | head -1)"
+  RAWLIGHT_LIB="$(find "$CORE_BUILD/rawlight/release" -maxdepth 1 \( -name 'librawlight_compat.dylib' -o -name 'librawlight_compat.so' \) 2>/dev/null | head -1)"
 fi
-CFITSIO_ARCHIVE=""
-[[ -n "$CORE_LIB" ]] && CFITSIO_ARCHIVE="$(find "$(dirname "$CORE_LIB")/cfitsio_build" -maxdepth 1 -name 'libcfitsio.a' 2>/dev/null | head -1)"
 
-if [[ ! -f "$CFITSIO_DIR/fitsio.h" || -z "$CORE_LIB" || -z "$CFITSIO_ARCHIVE" ]]; then
-  echo "error: could not find the built core library and CFITSIO under build/" >&2
+if [[ -z "$CORE_LIB" || -z "$RAWLIGHT_LIB" ]]; then
+  echo "error: could not find the built core library and rawlight under build/" >&2
   echo "       run 'pixi run dev' first." >&2
   exit 1
 fi
 
-# CFITSIO's archive needs zlib, and bzip2 / libcurl when the build found them
-# (the pixi env has both; a bare CI runner may have neither, and the build then
-# leaves them out). Link what the archive actually references.
 ENV_PREFIX="${CONDA_PREFIX:-$REPO/.pixi/envs/default}"
-INCLUDES=(-I "$CPP_SRC" -I "$CFITSIO_DIR")
-CFITSIO_LINK=("$CFITSIO_ARCHIVE" -L "$ENV_PREFIX/lib")
-CFITSIO_UNDEFINED="$(nm "$CFITSIO_ARCHIVE" 2>/dev/null | awk '$1 == "U" { print $2 }' || true)"
-if [[ -z "$CFITSIO_UNDEFINED" ]] || grep -Eq '^_?BZ2_' <<<"$CFITSIO_UNDEFINED"; then
-  CFITSIO_LINK+=(-lbz2)
-fi
-CFITSIO_LINK+=(-lz)
-if [[ -z "$CFITSIO_UNDEFINED" ]] || grep -Eq '^_?curl_' <<<"$CFITSIO_UNDEFINED"; then
-  CFITSIO_LINK+=(-lcurl)
-fi
-RPATHS=(-Wl,-rpath,"$(dirname "$CORE_LIB")" -Wl,-rpath,"$ENV_PREFIX/lib")
+INCLUDES=(-I "$CPP_SRC" -I extern/rawlight/compat/include -I extern/rawlight/include)
+LIBRARIES=("$CORE_LIB" "$RAWLIGHT_LIB")
+RPATHS=()
+for folder in "$(dirname "$CORE_LIB")" "$(dirname "$RAWLIGHT_LIB")" "$ENV_PREFIX/lib"; do
+  RPATHS+=(-Wl,-rpath,"$folder")
+done
 
-# --- fixture for the checks that need a FITS file on disk ------------------
-# test_fitsreader_threads requires >= 2 usable HDUs; test_open_for_write_conflict
-# and test_raw_fd_retry require any readable FITS file. One multi-extension MEF
-# satisfies all three, written with torchfits itself.
+# --- fixture for the check that needs a FITS file on disk ------------------
+# test_fitsreader_threads needs >= 2 usable HDUs.
 FIXTURE="$WORK/mef.fits"
 if ! "${PY_CMD[@]}" - "$FIXTURE" <<'PY'
 import sys
@@ -111,7 +95,7 @@ then
   exit 1
 fi
 
-# name | needs_cfitsio(yes/no) | extra sources/flags for the COMPILE step | args for the RUN step
+# name | links the libraries(yes/no) | extra sources/flags for the COMPILE step | args for the RUN step
 #
 # test_bswap_helpers is compiled with the same SIMD baseline the project builds
 # with (CMakeLists.txt adds -mssse3 for x86_64). Without it a default x86_64
@@ -129,14 +113,7 @@ CASES=(
   "test_bswap_helpers|no|$X86_BASELINE||"
   "test_parallel_for_nesting|no|$CPP_SRC/core/parallel.cpp -lpthread|4"
   "test_fork_after_pool|no|$CPP_SRC/core/parallel.cpp -lpthread||"
-  "test_open_for_write_conflict|yes||@FIXTURE"
-  "test_raw_fd_retry|yes||@FIXTURE"
   "test_fitsreader_threads|yes||@FIXTURE"
-  "test_tile_parallel_threads|yes||@WORK"
-  "test_hcompress_parallel|yes||"
-  "test_cfitsio_open_close_threads|yes||"
-  "test_rice_decode_reference|yes||"
-  "test_cfitsio_record_buffers|yes||@WORK"
 )
 
 # --- run one check under a timeout -----------------------------------------
@@ -169,10 +146,10 @@ PY
 status=0
 echo
 for entry in "${CASES[@]}"; do
-  IFS='|' read -r name needs_cf extra run_args <<<"$entry"
+  IFS='|' read -r name links extra run_args <<<"$entry"
   bin="$WORK/$name"
 
-  if [[ "$needs_cf" == "yes" ]]; then
+  if [[ "$links" == "yes" ]]; then
     cmd=("${CXX_CMD[@]}" -std=c++17 "${INCLUDES[@]}")
   else
     cmd=("${CXX_CMD[@]}" -std=c++17 -I "$CPP_SRC")
@@ -180,18 +157,17 @@ for entry in "${CASES[@]}"; do
   # extra holds COMPILE-time inputs only.
   [[ -n "$extra" ]] && cmd+=($extra)
 
-  if [[ "$needs_cf" == "yes" ]]; then
-    cmd+=("tests/cpp/$name.cpp" "$CORE_LIB" "${CFITSIO_LINK[@]}" -lpthread)
+  if [[ "$links" == "yes" ]]; then
+    cmd+=("tests/cpp/$name.cpp" "${LIBRARIES[@]}" -lpthread)
     cmd+=("${RPATHS[@]}")
   else
     cmd+=("tests/cpp/$name.cpp")
   fi
   cmd+=(-o "$bin")
 
-  # Expand scratch paths as single arguments, even when TMPDIR contains spaces.
+  # Expand the path as a single argument, even when TMPDIR contains spaces.
   case "$run_args" in
     @FIXTURE) set -- "$FIXTURE" ;;
-    @WORK) set -- "$WORK" ;;
     "") set -- ;;
     *) set -- "$run_args" ;;
   esac

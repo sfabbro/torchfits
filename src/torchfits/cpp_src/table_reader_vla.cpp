@@ -24,8 +24,6 @@ extern "C" int ffgbyt(fitsfile* fptr, LONGLONG nbytes, void* buffer, int* status
 
 namespace torchfits {
 
-// Read a Variable Length Array column
-// Returns a list of tensors (one per row) as views into one flat buffer.
 // A variable-length column reads in the dtype its fixed-width form has
 // under an integer offset convention (TSCAL = 1): int8 for 'PB' with
 // TZERO = -128, uint16 / uint32 / uint64 for 'PI' / 'PJ' / 'PK' with
@@ -55,21 +53,7 @@ std::optional<native::ScalarType> vla_convention_dtype(const ColumnInfo& col) {
     return std::nullopt;
 }
 
-std::vector<native::Tensor> TableReader::read_vla_column(int col_idx, long start_row, long num_rows, const ColumnInfo& col) {
-    auto flat = read_vla_column_flat(col_idx, start_row, num_rows, col);
-    native::Tensor& values = flat.first;
-    native::Tensor& offs = flat.second;
-    std::vector<native::Tensor> column_data;
-    column_data.reserve(static_cast<size_t>(num_rows));
-    const int64_t* op = offs.data_ptr<int64_t>();
-    for (long i = 0; i < num_rows; i++) {
-        column_data.push_back(values.slice(0, op[i], op[i + 1]));
-    }
-    return column_data;
-}
-
-// Read a VLA column as flat values + row offsets for fast Arrow ListArray construction.
-std::pair<native::Tensor, native::Tensor> TableReader::read_vla_column_flat(
+TableReader::ColumnData TableReader::read_vla_column(
     int col_idx, long start_row, long num_rows, const ColumnInfo& col
 ) {
     {
@@ -88,25 +72,13 @@ std::pair<native::Tensor, native::Tensor> TableReader::read_vla_column_flat(
     std::vector<LONGLONG> repeats(descriptor_count, 0);
     std::vector<LONGLONG> heap_offsets(descriptor_count, 0);
     int status = 0;
-    if (!read_vla_descriptors(col, start_row, num_rows, repeats, heap_offsets)) {
-        fits_read_descriptsll(
-            fptr_, col_idx + 1, start_row, num_rows, repeats.data(), heap_offsets.data(),
-            &status);
-    }
+    fits_read_descriptsll(
+        fptr_, col_idx + 1, start_row, num_rows, repeats.data(), heap_offsets.data(), &status);
     if (status != 0) {
-        status = 0;
-        for (long i = 0; i < num_rows; i++) {
-            long row = start_row + i;
-            fits_read_descriptll(
-                fptr_, col_idx + 1, row, &repeats[i], &heap_offsets[i], &status);
-            if (status != 0) {
-                char err_msg[81];
-                fits_get_errstatus(status, err_msg);
-                throw std::runtime_error(
-                    "Failed to read VLA descriptor for column " + col.name +
-                    " row " + std::to_string(row) + ": " + std::string(err_msg));
-            }
-        }
+        char err_msg[81];
+        fits_get_errstatus(status, err_msg);
+        throw std::runtime_error(
+            "Failed to read VLA descriptors for column " + col.name + ": " + std::string(err_msg));
     }
 
     size_t elem_bytes = 0;
@@ -270,61 +242,13 @@ std::pair<native::Tensor, native::Tensor> TableReader::read_vla_column_flat(
                    values.scalar_type() != native::kBool) {
             values = apply_scale_and_nulls(col, values);
         }
-        return std::make_pair(values, offs);
+        return ColumnData{values, offs};
     };
 
     if (total > 0) {
         decode_vla_heap(col, heap_base, repeats, heap_offsets, elem_bytes, offsets, values);
     }
     return finish();
-}
-
-// The (element count, heap offset) descriptors of rows [start_row,
-// start_row + num_rows) from the row bytes, read a chunk of rows at a time
-// (fits_read_descriptsll positions and reads every row's 8 or 16 bytes on
-// its own). False, having read nothing usable, when the layout is not the
-// one expected; the caller then asks CFITSIO.
-bool TableReader::read_vla_descriptors(const ColumnInfo& col, long start_row, long num_rows,
-                                       std::vector<LONGLONG>& repeats,
-                                       std::vector<LONGLONG>& heap_offsets) {
-    const long width = col.storage_bytes;
-    const long row_bytes = row_width_bytes_;
-    if (num_rows <= 0 || (width != 8 && width != 16) || row_bytes <= 0 ||
-        col.byte_offset < 0 || col.byte_offset + width > row_bytes) {
-        return num_rows <= 0;
-    }
-    constexpr long kChunkBytes = 1L << 20;
-    const long chunk_rows = std::max(1L, kChunkBytes / row_bytes);
-    std::vector<uint8_t> buf(static_cast<size_t>(std::min(chunk_rows, num_rows) * row_bytes));
-    for (long done = 0; done < num_rows; done += chunk_rows) {
-        const long n = std::min(chunk_rows, num_rows - done);
-        int status = 0;
-        fits_read_tblbytes(fptr_, start_row + done, 1, static_cast<LONGLONG>(n) * row_bytes,
-                           buf.data(), &status);
-        if (status != 0) {
-            fits_clear_errmsg();
-            return false;
-        }
-        const uint8_t* cell = buf.data() + col.byte_offset;
-        for (long r = 0; r < n; ++r, cell += row_bytes) {
-            const size_t k = static_cast<size_t>(done + r);
-            if (width == 8) {
-                // 'P': unsigned 32-bit fields, as CFITSIO reads them
-                // (ffgdessll) and writes them (ffpdes stores heap offsets up
-                // to UINT_MAX): a heap may lie between 2 and 4 GiB.
-                repeats[k] = static_cast<LONGLONG>(
-                    internal::bswap_32(internal::load_unaligned<uint32_t>(cell)));
-                heap_offsets[k] = static_cast<LONGLONG>(
-                    internal::bswap_32(internal::load_unaligned<uint32_t>(cell + 4)));
-            } else {
-                repeats[k] = static_cast<LONGLONG>(
-                    internal::bswap_64(internal::load_unaligned<uint64_t>(cell)));
-                heap_offsets[k] = static_cast<LONGLONG>(
-                    internal::bswap_64(internal::load_unaligned<uint64_t>(cell + 8)));
-            }
-        }
-    }
-    return true;
 }
 
 // Copy the heap cells of the rows described by (repeats, heap_offsets) into
@@ -335,8 +259,7 @@ bool TableReader::read_vla_descriptors(const ColumnInfo& col, long start_row, lo
 // rows in one pass per row (memcpy, a vectorised byte swap, or T/F decode).
 // Descriptors may point anywhere in the heap, in any order, shared or
 // overlapping: each row is located on its own, only the reads are merged.
-// Raw storage values, like fits_read_col with scaling off; `finish` applies
-// TSCAL/TZERO/TNULL.
+// Values as they are stored; `finish` applies TSCAL/TZERO/TNULL.
 void TableReader::decode_vla_heap(
     const ColumnInfo& col, LONGLONG heap_base, const std::vector<LONGLONG>& repeats,
     const std::vector<LONGLONG>& heap_offsets, size_t elem_bytes,

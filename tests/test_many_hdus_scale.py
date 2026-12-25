@@ -73,21 +73,6 @@ def _write_mef(path, n_ext: int, first_rows: int = 2) -> None:
             fh.write(data + b"\0" * ((-len(data)) % BLOCK))
 
 
-@pytest.fixture(autouse=True, scope="module")
-def _stdio_reads():
-    """These tests read rchar as a proxy for the header walk: it counts what
-    CFITSIO asked for only when it reads through stdio. Read-ahead windows
-    (big-block file systems, or TORCHFITS_READ_BLOCK) read ahead by design."""
-    from torchfits import _core
-
-    previous = _core.set_read_block_bytes(-1)
-    torchfits.clear_file_cache()
-    try:
-        yield
-    finally:
-        _core.set_read_block_bytes(previous)
-
-
 def _rchar() -> int:
     with open("/proc/self/io") as fh:
         for line in fh:

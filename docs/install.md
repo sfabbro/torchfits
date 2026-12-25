@@ -2,9 +2,9 @@
 
 `torchfits` is distributed as prebuilt binary wheels for **Linux (x86_64,
 aarch64, glibc 2.28+)** and **macOS 14+ (Apple Silicon arm64)** supporting
-**Python 3.11–3.15** and **PyTorch 2.12 or newer**. CFITSIO is vendored
-directly into the wheels, so no C++ compiler, system libraries, or manual build
-steps are required.
+**Python 3.11–3.15** and **PyTorch 2.12 or newer**. The wheels contain
+everything that reads and writes FITS files, so no compiler, system libraries,
+or manual build steps are required.
 
 ## Quick install
 
@@ -85,20 +85,19 @@ platform without a published wheel. The build itself needs no PyTorch.
 
 ### Prerequisites
 - Python 3.11+
-- C++20 compiler (GCC 10+, Clang 14+)
+- C and C++20 compilers (GCC 10+, Clang 14+)
+- [Rust](https://www.rust-lang.org/tools/install) 1.88+, for
+  [rawlight](https://github.com/astroai/rawlight), which reads and writes the files
+- Git, which fetches the source of rawlight
 - [CMake](https://cmake.org/) 3.21+ and [Ninja](https://ninja-build.org/)
 - At runtime: [PyTorch](https://pytorch.org/) ≥ 2.12, [NumPy](https://numpy.org/) ≥ 2.4.6, and [PyArrow](https://arrow.apache.org/docs/python/) ≥ 26
 
 === "Linux"
 
     ```bash
-    sudo apt install build-essential cmake ninja-build zlib1g-dev
-    # optional: BZIP2_1 and .bz2 files
-    sudo apt install libbz2-dev
+    sudo apt install build-essential cmake ninja-build git
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
     ```
-
-    CFITSIO needs the zlib headers. In a conda or pixi environment, its
-    `zlib` and `bzip2` packages serve instead.
 
     In a conda or pixi environment, prefer its own compiler (`cxx-compiler`).
     With a compiler from outside it (a cluster's `gcc` module, the system
@@ -111,46 +110,27 @@ platform without a published wheel. The build itself needs no PyTorch.
 
     ```bash
     xcode-select --install
-    brew install cmake ninja
+    brew install cmake ninja rust
     ```
 
 === "Windows"
 
-    Windows is unsupported in 1.4; use WSL2.
+    Windows is unsupported; use WSL2.
 
 ### Build steps
 
 ```bash
 git clone https://github.com/astroai/torchfits.git
 cd torchfits
-./extern/vendor.sh --cfitsio-version extern/VERSIONS.txt   # downloads the pinned CFITSIO
 
 # Runtime dependencies, then the build backend (the build needs no PyTorch)
 pip install torch numpy pyarrow scikit-build-core nanobind
 pip install --no-deps --no-build-isolation -e .
 ```
 
-To link against a system-installed CFITSIO instead of the vendored source:
-
-```bash
-pip install -e . --no-deps --no-build-isolation --config-settings=cmake.args="-DTORCHFITS_USE_VENDORED_CFITSIO=OFF"
-```
-
-A system CFITSIO lacks the bug and memory-safety fixes torchfits applies to
-its vendored copy ([Vendored CFITSIO patches](architecture.md#vendored-cfitsio-patches)).
-
-### Optional libraries
-
-Builds link libbz2 when available (conda prefix or system via CMake), which
-enables `BZIP2_1` tile compression and transparent reading of whole-file `.bz2`
-FITS. Without it, `.bz2` inputs raise an actionable error.
-
-To check what a build was compiled with, print its flag. It lives on the
-private compiled module, so treat this as a diagnostic, not an API:
-
-```bash
-python -c "import torchfits._C as c; print('bzip2:', c.HAS_BZIP2)"
-```
+The build fetches the commit of rawlight that `extern/VERSIONS.txt` names, and the
+crates that it needs. A source archive of a release contains all of that and
+builds without a network.
 
 ---
 
@@ -197,14 +177,11 @@ ship in the wheel's `dist-info/licenses/` folder:
 
 | Component | Where it ends up | Licence |
 |---|---|---|
-| [CFITSIO](https://heasarc.gsfc.nasa.gov/fitsio/) | compiled into `libtorchfits_core` | CFITSIO (NASA) licence, plus the H-compress and `iraffits.c` notices |
+| [rawlight](https://github.com/astroai/rawlight), the crates it uses and Rust's standard library | compiled into `librawlight_compat` | MIT, Zlib, and the bzip2 licence (BSD-style) |
 | [nanobind](https://github.com/wjakob/nanobind) and its robin-map | compiled into `_C` and `_core` | BSD-3-Clause; MIT |
-| libbz2 | bundled in Linux wheels | bzip2 licence (BSD-style) |
 
-zlib, and libcurl on macOS, come from the system. PyTorch, NumPy and PyArrow
-are installed as separate packages under their own licences (BSD-3-Clause,
-BSD-3-Clause, Apache-2.0). The build leaves out CFITSIO's Fortran wrappers,
-which use `cfortran.h` (LGPL-2+ or its own cfortran licence).
+PyTorch, NumPy and PyArrow are installed as separate packages under their own
+licences (BSD-3-Clause, BSD-3-Clause, Apache-2.0).
 
 ---
 
@@ -230,9 +207,9 @@ are unsupported.
 An old torchfits wheel tied to one PyTorch minor. Upgrade torchfits: current
 wheels work with every PyTorch from 2.12 on.
 
-**`./extern/vendor.sh --cfitsio-version extern/VERSIONS.txt` fails**
+**`extern/vendor.sh` fails**
 
-The script requires `--cfitsio-version`; run with no arguments it prints its
-usage and exits 1. Beyond that, ensure `curl`, `tar` and `patch` are installed and
-reachable (a sha256 mismatch against the pinned CFITSIO tarball also fails
-here, by design). If behind a proxy, set `HTTPS_PROXY`.
+The build runs it to fetch rawlight with `git` and `cargo`. Make sure that both are
+installed and that GitHub and crates.io can be reached (behind a proxy, set
+`HTTPS_PROXY`). It also stops when the files are not the ones that
+`extern/VERSIONS.txt` names.

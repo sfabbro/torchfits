@@ -167,9 +167,10 @@ applying `BSCALE`/`BZERO`.
     assert stamp.shape == (64, 64)
     assert torch.equal(stamp, torchfits.read("image.fits")[500:564, 1000:1064])
 
-    # Many cutouts of one file: keep it open between them
-    with torchfits.open_subset_reader("image.fits", hdu=0) as reader:
-        stamps = [reader.read_subset(x, 0, x + 64, 64) for x in range(0, 512, 64)]
+    # Many cutouts of one size: the first column and row of each
+    corners = [(x, 0) for x in range(0, 512, 64)]
+    stamps = torchfits.read_cutouts("image.fits", 0, corners, 64)
+    assert stamps.shape == (8, 64, 64)
     ```
 
 === "CLI"

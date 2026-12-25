@@ -7,12 +7,10 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <unistd.h>
 
 #include "table_reader.h"
 #include "hardware.h"
+#include "table_gather.h"
 
 namespace torchfits {
 
@@ -20,17 +18,14 @@ namespace torchfits {
 // (1-based; num_rows = -1 means through the last row). The predicate is
 // evaluated only inside the window, so a windowed scan maps and compares
 // just its own rows; a window past the end clamps to the table.
-std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mmap_filtered(
+std::vector<std::pair<std::string, TableReader::ColumnData>> TableReader::read_columns_mmap_filtered(
     const std::vector<std::string>& column_names,
     const std::vector<TableFilter>& filters,
     long start_row, long num_rows) {
 
     ensure_table_hdu();
     if (filters.empty()) {
-        // Need to convert read_columns_mmap result (nb::dict) to map<string, Tensor>?
-        // Or just throw error -> filters shouldn't be empty here if called correctly.
-        // But for robustness:
-         throw std::runtime_error("Filters cannot be empty in read_columns_mmap_filtered");
+        throw std::runtime_error("Filters cannot be empty in read_columns_mmap_filtered");
     }
     if (is_ascii_) {
         // ASCII tables store numeric fields as text; the mmap layout does
@@ -50,21 +45,11 @@ std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mm
     struct stat sb;
     if (fstat(fd, &sb) == -1) { throw std::runtime_error("Failed to stat file"); }
 
-    void* map_ptr = mmap(nullptr, sb.st_size, PROT_READ, MAP_SHARED, fd, 0);
-    if (map_ptr == MAP_FAILED) { throw std::runtime_error("Failed to mmap"); }
+    const MMapHandle map(fd, static_cast<size_t>(sb.st_size));
+    if (map.data() == nullptr) { throw std::runtime_error("Failed to mmap"); }
 
-    // Unmaps only; the descriptor belongs to the reader.
-    MMapHandle guard(map_ptr, (size_t)sb.st_size, -1);
-
-    uint8_t* base_ptr = static_cast<uint8_t*>(map_ptr);
-
-    // fast-forward to data
-    int status = 0;
-    LONGLONG headstart, data_start, data_end;
-    fits_get_hduaddrll(fptr_, &headstart, &data_start, &data_end, &status);
-    if (status) throw std::runtime_error("Failed to get HDU address");
-
-    uint8_t* data_ptr = base_ptr + data_start;
+    const LONGLONG data_start = data_offset();
+    const uint8_t* data_ptr = map.data() + data_start;
     if (start_row < 1) {
         throw std::runtime_error(
             "Invalid start row: " + std::to_string(start_row));
@@ -264,28 +249,7 @@ std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mm
 
     // Resolve the output columns before scanning, so an unsupported one
     // fails before the predicate pass rather than after it.
-    std::vector<int> out_col_indices;
-    if (column_names.empty()) {
-        for(int i=0; i<ncols_; ++i) out_col_indices.push_back(i);
-    } else {
-         for(const auto& name : column_names) {
-             bool found = false;
-             for(int i=0; i<ncols_; ++i) {
-                 if(columns_[i].name == name) {
-                     // Repeats resolve once: the assembly loop moves each
-                     // entry out (moved-from tensor on a duplicated index).
-                     if (std::find(out_col_indices.begin(), out_col_indices.end(), i) == out_col_indices.end()) {
-                         out_col_indices.push_back(i);
-                     }
-                     found = true;
-                     break;
-                 }
-             }
-             // Unknown output columns fail loudly here too — a silent
-             // skip returns wrong-shaped data for a non-empty request.
-             if (!found) throw std::runtime_error("Column not found: " + name);
-         }
-    }
+    const std::vector<int> out_col_indices = resolve_columns(column_names);
 
     // Resolve TSCAL/TZERO for gathered columns: the unsigned-int post-pass
     // below relies on unsigned_offset being populated, and scaled (non-
@@ -570,7 +534,7 @@ std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mm
             } else if (ctx.is_float) {
                 const float target = (float)ctx.filter->val_d;
                 for (long i = start; i < end; i++) {
-                    uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
+                    const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
                     uint32_t tmp; std::memcpy(&tmp, val_ptr, 4);
                     tmp = bswap_32(tmp);
                     float val; std::memcpy(&val, &tmp, 4);
@@ -589,7 +553,7 @@ std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mm
             } else if (ctx.is_double) {
                 const double target = ctx.filter->val_d;
                 for (long i = start; i < end; i++) {
-                    uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
+                    const uint8_t* val_ptr = data_ptr + i * row_width_bytes_ + offset;
                     uint64_t tmp; std::memcpy(&tmp, val_ptr, 8);
                     tmp = bswap_64(tmp);
                     double val; std::memcpy(&val, &tmp, 8);
@@ -607,8 +571,8 @@ std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mm
             } else {
                 // Fallback for byte type
                 for (long i = start; i < end; i++) {
-                    uint8_t* row_ptr = data_ptr + i * row_width_bytes_;
-                    uint8_t* val_ptr = row_ptr + ctx.offset;
+                    const uint8_t* row_ptr = data_ptr + i * row_width_bytes_;
+                    const uint8_t* val_ptr = row_ptr + ctx.offset;
                     bool match = false;
                     if (ctx.is_byte) {
                         const int64_t val =
@@ -665,174 +629,39 @@ std::vector<std::pair<std::string, native::Tensor>> TableReader::read_columns_mm
         }
     }
 
-    // Gather results (num_valid==0 → empty tensors, keyed schema preserved)
-    std::unordered_map<int, native::Tensor> result;
-    long num_valid = valid_indices.size();
-
+    // Gather the rows that are left. Without any, the columns are empty.
+    const long num_valid = static_cast<long>(valid_indices.size());
+    std::vector<std::pair<std::string, ColumnData>> result;
     for (int col_idx : out_col_indices) {
         const auto& col = columns_[col_idx];
-
-        // Allocate output tensor
-        std::vector<int64_t> shape;
-        shape.push_back(num_valid);
-         if (col.type == FITSColumnType::STRING) {
-            shape.push_back(is_ascii_ ? col.width : col.repeat);
-        } else if (col.repeat > 1) {
+        std::vector<int64_t> shape{num_valid};
+        if (col.type == FITSColumnType::STRING || col.repeat > 1) {
             shape.push_back(col.repeat);
         }
-
-        auto options = native::TensorOptions().dtype(
-            col.type == FITSColumnType::BIT ? native::kBool : col.torch_type);
-        native::Tensor out_tensor = native::empty(shape, options);
-
-        if (num_valid == 0) {
-            // Same dtype as a non-empty result (uint16/uint32/uint64, int8):
-            // an empty window must not come back in the storage type.
-            if (col.is_unsigned_int) {
-                out_tensor = apply_unsigned_offset(
-                    std::move(out_tensor), col.unsigned_target_type);
-            }
-            result[col_idx] = out_tensor;
-            continue;
-        }
-
-        // item_size is the byte-swap unit; a complex cell is two of them
-        // (real, imaginary), each swapped on its own.
-        int item_size = 0;
-        int items_per_value = 1;
-        if (col.type == FITSColumnType::DOUBLE || col.type == FITSColumnType::LONG) item_size = 8;
-        else if (col.type == FITSColumnType::FLOAT || col.type == FITSColumnType::INT) item_size = 4;
-        else if (col.type == FITSColumnType::SHORT) item_size = 2;
-        else if (col.type == FITSColumnType::COMPLEX_FLOAT) { item_size = 4; items_per_value = 2; }
-        else if (col.type == FITSColumnType::COMPLEX_DOUBLE) { item_size = 8; items_per_value = 2; }
-        else item_size = 1;
-
-        // Cell size in storage bytes. BIT columns are bit-packed, so the
-        // repeat (bit count) must not be used as a byte count — that would
-        // over-read into adjacent columns / past EOF.
-        size_t cell_size = 0;
-        if (col.type == FITSColumnType::STRING) {
-            cell_size = static_cast<size_t>(is_ascii_ ? col.width : col.repeat);
-        } else if (col.type == FITSColumnType::BIT) {
-            cell_size = (static_cast<size_t>(col.repeat) + 7) / 8;
-        } else {
-            cell_size = static_cast<size_t>(item_size) * static_cast<size_t>(items_per_value) *
-                        static_cast<size_t>(std::max(1, col.repeat));
-        }
-        uint8_t* out_ptr = (uint8_t*)out_tensor.data_ptr();
-
-        // LOGICAL: storage is ASCII 'T'/'F' — raw memcpy into a bool tensor
-        // would decode both as true (both nonzero).
-        // Every element of a vector cell (rL), as read_columns_mmap does.
-        if (col.type == FITSColumnType::LOGICAL) {
-            bool* out_bool = static_cast<bool*>(out_tensor.data_ptr());
-            const long repeat = std::max(1L, (long)col.repeat);
-            native::parallel_for(0, num_valid, 2048, [&](long start, long end) {
-                for (long k = start; k < end; k++) {
-                    const uint8_t* src =
-                        data_ptr + valid_indices[k] * row_width_bytes_ + col.byte_offset;
-                    bool* row_out = out_bool + k * repeat;
-                    for (long j = 0; j < repeat; j++) {
-                        row_out[j] = (src[j] == 'T' || src[j] == '1' || src[j] == 1);
-                    }
-                }
-            });
-            result[col_idx] = out_tensor;
-            continue;
-        }
-
-        // BIT: unpack MSB-first bits into bools (mirrors read_columns_mmap).
-        if (col.type == FITSColumnType::BIT) {
-            bool* out_bool = static_cast<bool*>(out_tensor.data_ptr());
-            const long repeat = std::max(1L, (long)col.repeat);
-            native::parallel_for(0, num_valid, 2048, [&](long start, long end) {
-                for (long k = start; k < end; k++) {
-                    const uint8_t* row_in =
-                        data_ptr + valid_indices[k] * row_width_bytes_ + col.byte_offset;
-                    bool* row_out = out_bool + k * repeat;
-                    for (long j = 0; j < repeat; j++) {
-                        const uint8_t packed = row_in[j / 8];
-                        row_out[j] = ((packed >> (7 - (j % 8))) & 0x1U) != 0;
-                    }
-                }
-            });
-            result[col_idx] = out_tensor;
-            continue;
-        }
-
-        // Parallel gathering with contiguous block detection.
-        // Each thread processes a disjoint range of valid_indices and writes
-        // to output at deterministic offsets, so no synchronization needed.
+        native::Tensor values = native::empty(
+            shape, native::TensorOptions().dtype(
+                       col.type == FITSColumnType::BIT ? native::kBool : col.torch_type));
+        uint8_t* const cells = static_cast<uint8_t*>(values.data_ptr());
+        const auto gather = table_gather::plan_column_gather(col, row_width_bytes_);
         native::parallel_for(0, num_valid, 2048, [&](long start, long end) {
-            long k = start;
-            while (k < end) {
-                long run_start_k = k;
-                long run_start_row = valid_indices[k];
-                // Extend run while rows are consecutive, but stop at the
-                // thread-chunk boundary to avoid overlapping with another thread.
-                while (k + 1 < end && valid_indices[k+1] == valid_indices[k] + 1) {
-                    k++;
+            for (long k = start; k < end;) {
+                // Rows side by side are gathered together.
+                long next = k + 1;
+                while (next < end && valid_indices[next] == valid_indices[next - 1] + 1) {
+                    ++next;
                 }
-                long run_len = k - run_start_k + 1;
-
-                const uint8_t* src_base = data_ptr + run_start_row * row_width_bytes_ + col.byte_offset;
-                uint8_t* dst_base = out_ptr + run_start_k * cell_size;
-
-                if (item_size == 1 && row_width_bytes_ == cell_size) {
-                    std::memcpy(dst_base, src_base, run_len * cell_size);
-                } else {
-                    for (long r = 0; r < run_len; ++r) {
-                        const uint8_t* src = src_base + r * row_width_bytes_;
-                        uint8_t* dst = dst_base + r * cell_size;
-
-                        if (item_size == 1) {
-                            std::memcpy(dst, src, cell_size);
-                        } else if (item_size == 2) {
-                            int n_items = cell_size / 2;
-                            uint16_t* d = (uint16_t*)dst;
-                            for(int j=0; j<n_items; ++j) {
-                                uint16_t val; std::memcpy(&val, src + j*2, 2);
-                                d[j] = bswap_16(val);
-                            }
-                        } else if (item_size == 4) {
-                            int n_items = cell_size / 4;
-                            uint32_t* d = (uint32_t*)dst;
-                            for(int j=0; j<n_items; ++j) {
-                                uint32_t val; std::memcpy(&val, src + j*4, 4);
-                                d[j] = bswap_32(val);
-                            }
-                        } else if (item_size == 8) {
-                            int n_items = cell_size / 8;
-                            uint64_t* d = (uint64_t*)dst;
-                            for(int j=0; j<n_items; ++j) {
-                                uint64_t val; std::memcpy(&val, src + j*8, 8);
-                                d[j] = bswap_64(val);
-                            }
-                        }
-                    }
-                }
-                k++;
+                table_gather::run_column_gather(
+                    gather, data_ptr + valid_indices[k] * row_width_bytes_, 0, next - k,
+                    cells + static_cast<size_t>(k) * gather.out_bytes);
+                k = next;
             }
         });
-
-        // Apply unsigned integer offset for uint16/uint32 FITS convention.
         if (col.is_unsigned_int) {
-            out_tensor = apply_unsigned_offset(
-                std::move(out_tensor), col.unsigned_target_type);
+            values = apply_unsigned_offset(std::move(values), col.unsigned_target_type);
         }
-        result[col_idx] = out_tensor;
+        result.emplace_back(col.name, ColumnData{std::move(values), {}});
     }
-
-    // Order by file/request column index (see read_columns signature comment).
-    std::vector<std::pair<std::string, native::Tensor>> ordered;
-    ordered.reserve(out_col_indices.size());
-    for (int col_idx : out_col_indices) {
-        auto it = result.find(col_idx);
-        if (it != result.end()) {
-            ordered.emplace_back(columns_[col_idx].name, std::move(it->second));
-        }
-    }
-    return ordered;
+    return result;
 }
 
 }  // namespace torchfits

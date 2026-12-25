@@ -19,7 +19,6 @@ import torch
 import torchfits
 from torchfits._io_engine._hdu_splice import scan_hdus
 from torchfits.cli.main import main
-from torchfits._io_engine.paths import has_bz2_support
 
 
 @pytest.fixture
@@ -100,8 +99,6 @@ def test_gzip_input_and_output(mef, tmp_path):
 
 
 def test_bzip2_table_hdu_copy_and_compression(mef, tmp_path):
-    if not has_bz2_support():
-        pytest.skip("torchfits built without bzip2 support")
     source = tmp_path / "mef.fits.bz2"
     source.write_bytes(bz2.compress(mef.read_bytes()))
     out = tmp_path / "table.fits"

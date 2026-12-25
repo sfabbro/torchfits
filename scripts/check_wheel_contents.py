@@ -24,14 +24,12 @@ from archive_safety import zip_safety_problems
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Licence text that must travel with the wheel: the project's own, vendored
-# CFITSIO, the libbz2 Linux wheels bundle, and nanobind + robin-map, which are
-# compiled into the extension.
+# Licence text that must travel with the wheel: the project's own, that of
+# rawlight and its crates, and nanobind + robin-map, which are compiled into the
+# extension.
 REQUIRED_LICENCE_SUFFIXES = (
     "LICENSE",
-    "CFITSIO-LICENSE.txt",
-    "CFITSIO-NOTICES.txt",
-    "BZIP2-LICENSE.txt",
+    "RAWLIGHT-LICENSES.txt",
     "NANOBIND-LICENSE.txt",
     "ROBIN-MAP-LICENSE.txt",
 )
@@ -58,10 +56,10 @@ STUB_REQUIRED_SYMBOLS = ("class FITSFile", "class TableReader", "def read_full("
 # Linux wheel (see tests/test_check_wheel_contents.py).
 EXTENSION_MODULE_STEMS = ("_C", "_core")
 
-# Prefix of the single non-module library the wheel must carry. Prefixed, not
-# equality-matched, so a second copy left over from an earlier build is still
-# recognised as a (duplicate) core library and reported.
-CORE_LIBRARY_PREFIX = "libtorchfits_core"
+# Stems of the two libraries that the modules load: the core, and rawlight,
+# which reads and writes the files. A second copy left over from an earlier
+# build could be the one that is loaded.
+LIBRARY_STEMS = ("librawlight_compat", "libtorchfits_core")
 
 
 def _fail(problems: list[str]) -> int:
@@ -100,10 +98,9 @@ def check(wheel: Path) -> int:
             problems.append(message)
 
     # --- compiled extension -------------------------------------------------
-    # Three native artifacts ship: the tensor extension, the metadata
-    # module over the torch-free library, and that library. The split is only
-    # real if the library actually travels -- without it, `_core` fails to
-    # dlopen and every metadata call breaks on a clean install.
+    # Four native artifacts ship: the tensor extension, the metadata module, and
+    # the two libraries under them. They are real only if the libraries travel
+    # too -- without them, every call breaks on a clean install.
     native = [n for n in names if n.endswith((".so", ".pyd", ".dylib", ".dll"))]
     require(
         all(n.startswith("torchfits/") for n in native),
@@ -127,11 +124,9 @@ def check(wheel: Path) -> int:
         f"expected exactly two extension modules (_C, _core), got {modules}",
     )
     require(
-        len(libraries) == 1 and Path(libraries[0]).name.startswith(CORE_LIBRARY_PREFIX),
-        f"expected {CORE_LIBRARY_PREFIX} as the only non-module library, "
-        f"got {libraries}. The extension resolves its CFITSIO symbols against "
-        "it, so _C cannot import without it, and a second copy left over from "
-        "an earlier build is a mismatched-pair ImportError waiting to happen.",
+        sorted(Path(n).name.split(".")[0] for n in libraries) == list(LIBRARY_STEMS),
+        f"expected exactly one {' and one '.join(LIBRARY_STEMS)} beside the "
+        f"modules, got {libraries}",
     )
 
     # --- typing support (PEP 561 + the generated native stub) ---------------

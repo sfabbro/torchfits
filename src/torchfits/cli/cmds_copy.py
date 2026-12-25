@@ -137,7 +137,7 @@ def _copy_one(pair: tuple[str, str], hdu: str | None = None) -> None:
     input_path, output_path = pair
     if has_cfitsio_filter(input_path):
         raise UsageError(
-            f"{input_path}: copy does not apply CFITSIO [...] filters; select "
+            f"{input_path}: copy does not apply [...] sections; select "
             "HDUs with -e, an image section with cutout, rows or columns with "
             "convert"
         )

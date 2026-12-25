@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 from .. import fits_schema
 from .._int_codes import CONVENTION_OFFSET
 from .._fits_structure import BINARY_TABLE_XTENSIONS
-from .._table.cache import _acquire_cpp_reader
 from .._where import parse_where_expression, where_columns_from_ast
 from .._table_engine import (
     WhereReadPlan,
@@ -30,7 +29,6 @@ from .._table.arrow_convert import (
 from ._read_schema import (
     _all_table_columns,
     _attach_fits_metadata,
-    _can_use_mmap_row_path_for_full_read,
     _empty_table_with_schema,
 )
 
@@ -351,13 +349,7 @@ def _try_torch_tensor_where_filter(
         return None
 
     try:
-        if mmap and _can_use_mmap_row_path_for_full_read(
-            path, hdu, read_cols, header=header
-        ):
-            chunk = cpp.read_fits_table(path, hdu, read_cols, True)
-        else:
-            reader = _acquire_cpp_reader(path, hdu, cpp)
-            chunk = reader.read_rows(read_cols, 1, -1)
+        chunk = cpp.read_fits_table(path, hdu, read_cols, mmap)
     except (
         RuntimeError,
         OSError,

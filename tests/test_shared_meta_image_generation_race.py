@@ -1,7 +1,6 @@
 """Image readers must not publish a replaced file's metadata.
 
-``read_full_cached``, ``read_full_nocache`` and ``resolve_hdu_name_cached``
-look up the shared per-path metadata, open the file, scan to the HDU and then
+``read_full`` and ``resolve_hdu_name_cached`` look up the shared per-path metadata, open the file, scan to the HDU and then
 store what they found (image shape, compression flag, BSCALE/BZERO, EXTNAME
 index). When the file was replaced while the scan ran, the validator cleared
 those caches and rotated the generation; the in-flight reader then stored the
@@ -83,15 +82,12 @@ SCRIPT = textwrap.dedent(
         shape = tuple(_core.read_shape(path, last)[1])
         if shape != (32, 32):
             return f"read_shape={shape}"
-        got = tuple(cpp.read_full_cached(path, last, False).shape)
+        got = tuple(cpp.read_full(path, last).shape)
         if got != (32, 32):
-            return f"read_full_cached={got}"
+            return f"read_full={got}"
         return None
 
-    run("read_full_cached", lambda: cpp.read_full_cached(path, last, False),
-        new, shape_is_new)
-    run("read_full_nocache", lambda: cpp.read_full_nocache(path, last, False),
-        new, shape_is_new)
+    run("read_full", lambda: cpp.read_full(path, last), new, shape_is_new)
 
     def name_is_new():
         got = cpp.resolve_hdu_name_cached(path, "SCI")

@@ -47,14 +47,8 @@ TORCHFITS_CORE_API int thread_limit();
 
 // Threads a parallel_for issued from the calling thread can actually use right
 // now: min(thread_count(), thread_limit()), and 1 on a pool worker (a nested
-// call runs inline there). Callers that prepare per-thread state (one CFITSIO
-// handle per thread for tile decoding) size it with this.
+// call runs inline there).
 TORCHFITS_CORE_API int available_threads();
-
-// Images whose stored pixels take at least this many bytes are read in
-// pieces on the pool (pread_converted in fits_detail.h, and
-// read_scaled_image_pieces in tile_parallel.h).
-constexpr std::size_t kParallelReadBytes = 2 * 1024 * 1024;
 
 namespace detail {
 

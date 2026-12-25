@@ -44,8 +44,6 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Resolve supported torch range
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Vendor CFITSIO
-        run: bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
       - name: Install dependencies (newest torch)
         run: |
           python -m pip install --upgrade pip wheel setuptools

@@ -17,10 +17,6 @@ from .._table.write import _resolve_table_hdu_index_and_columns
 from .._table_engine import validate_table_backend
 
 
-def _column_tform_code_and_repeat(tform: Any) -> tuple[str, int] | None:
-    return fits_schema.tform_code_and_repeat(tform)
-
-
 def _fits_tform_is_bit(tform: Any) -> bool:
     return fits_schema.tform_is_bit(tform)
 
@@ -270,94 +266,6 @@ def _unsigned_column_dtypes(
         for col, dtype_name in dtype_names.items()
         if selected_columns is None or col in selected_columns
     }
-
-
-_FULL_READ_SUPPORTED_CODES = frozenset({"L", "B", "I", "J", "K", "E", "D"})
-
-
-def _can_use_full_read_path(
-    path: str,
-    hdu: int,
-    columns: Optional[list[str]],
-    *,
-    reject_scaled: bool,
-    header: Any = None,
-) -> bool:
-    """Whether all selected columns are scalar (repeat==1) rows of supported codes.
-
-    ``reject_scaled`` additionally bails out on TSCAL/TZERO columns (needed by the
-    raw mmap row path, which cannot apply scaling; the torch table path can).
-    """
-    if header is None:
-        import torchfits
-
-        try:
-            header = torchfits.read_header(path, hdu)
-        except (OSError, ValueError):
-            return False
-    if str(header.get("XTENSION", "")).strip().upper() == "TABLE":
-        # ASCII tables store cells as fixed-width text with no binary row
-        # layout; the raw/mmap row path cannot decode them, so reject it.
-        return False
-    try:
-        tf_count = int(header.get("TFIELDS", 0))
-    except (TypeError, ValueError):
-        return False
-    if tf_count <= 0:
-        return False
-
-    selected = set(columns) if columns else None
-    any_selected = False
-
-    from ..fits_schema import _reader_column_name
-
-    seen: set[str] = set()
-    for i in range(1, tf_count + 1):
-        si = str(i)
-        # TTYPE-less (and repeated-name) columns surface in the readers as
-        # COL<i> and still constrain the scalar-only fast paths.
-        name = _reader_column_name(header.get("TTYPE" + si), i, seen)
-        if selected is not None and name not in selected:
-            continue
-        any_selected = True
-
-        if reject_scaled and (
-            header.get("TSCAL" + si) is not None or header.get("TZERO" + si) is not None
-        ):
-            return False
-
-        parsed = _column_tform_code_and_repeat(header.get("TFORM" + si))
-        if parsed is None:
-            return False
-        code, repeat = parsed
-        if code not in _FULL_READ_SUPPORTED_CODES:
-            return False
-        if repeat != 1:
-            return False
-
-    return any_selected
-
-
-def _can_use_mmap_row_path_for_full_read(
-    path: str,
-    hdu: int,
-    selected_columns: Optional[list[str]],
-    header: Any = None,
-) -> bool:
-    return _can_use_full_read_path(
-        path, hdu, selected_columns, reject_scaled=True, header=header
-    )
-
-
-def _can_use_torch_table_path_for_full_read(
-    path: str,
-    hdu: int,
-    selected_columns: Optional[list[str]],
-    header: Any = None,
-) -> bool:
-    return _can_use_full_read_path(
-        path, hdu, selected_columns, reject_scaled=False, header=header
-    )
 
 
 def _arrow_type_from_tform(

@@ -9,7 +9,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Read and write FITS files as PyTorch tensors and Arrow tables. Cutouts,
-`where=` filters, and a shell CLI are included. CFITSIO is in the wheel.
+`where=` filters, and a shell CLI are included. The files are read and written by
+[rawlight](https://github.com/astroai/rawlight), which is in the wheel.
 Arrow columns are zero-copy views over the decoded buffers, and header or
 Arrow reads do not import PyTorch.
 

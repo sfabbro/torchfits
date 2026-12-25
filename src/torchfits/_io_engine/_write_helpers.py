@@ -2603,11 +2603,13 @@ def _logical_cell(item: Any) -> tuple[Any, tuple[int, ...], bool, bool] | None:
             # An element of an array cell: a masked one is a null.
             node = None if node is np.ma.masked else node[()]
         if isinstance(node, (list, tuple, np.ndarray)):
-            shapes = {walk(child) for child in node}
-            if len(shapes) > 1 or None in shapes:
-                return None
-            inner = shapes.pop() if shapes else ()
-            return (len(node), *(inner or ()))
+            shape = None
+            for child in node:
+                inner = walk(child)
+                if inner is None or shape not in (None, inner):
+                    return None
+                shape = inner
+            return (len(node), *(shape or ()))
         if isinstance(node, (bool, np.bool_)):
             codes.append(int(node))
             has_bool = True
@@ -4816,7 +4818,7 @@ def _check_ascii_table_columns(
         if _past_ascii_int_exact(value):
             raise ValueError(
                 f"column {name!r}: an ASCII table holds integers up to "
-                f"{ASCII_INT_EXACT} in magnitude exactly (CFITSIO writes them "
+                f"{ASCII_INT_EXACT} in magnitude exactly (they are written "
                 f"through float64){hint}"
             )
 

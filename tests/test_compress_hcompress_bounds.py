@@ -1,4 +1,4 @@
-"""HCOMPRESS_1 never writes past its tile buffer (cfitsio-4.7.0-hcompress-bounds).
+"""HCOMPRESS_1 never writes past its tile buffer.
 
 A small tile of high-entropy 32-bit integers encodes to more bytes than
 CFITSIO's ``nx * 4.4 + 26`` tile buffer. The bit-plane writer stored past the

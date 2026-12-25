@@ -329,10 +329,7 @@ def test_compressed_image_write_is_valid(tmp_path, codec, dtype, kw):
     data = _image(dtype)
     if codec == "PLIO_1":
         data = np.abs(data) % (2**24)
-    try:
-        torchfits.write(str(path), data, compress=codec, checksum=True, **kw)
-    except ValueError as exc:  # e.g. a build without bzip2
-        pytest.skip(str(exc))
+    torchfits.write(str(path), data, compress=codec, checksum=True, **kw)
     # astropy and the fitsio wheel's CFITSIO have no BZIP2_1 decoder.
     check(path, cross_read=codec != "BZIP2_1")
 

@@ -57,6 +57,23 @@ inline void logical_codes(const uint8_t* src, size_t n, bool from_bool,
     }
 }
 
+// The bytes of a bit (X) column, from `repeat` values for each row (see
+// logical_codes). A row fills whole bytes, from the highest bit of the first.
+inline std::vector<uint8_t> packed_bits(const uint8_t* src, size_t rows, size_t repeat,
+                                        bool from_bool, const std::string& column) {
+    const size_t row_bytes = (repeat + 7) / 8;
+    std::vector<uint8_t> bytes(rows * row_bytes, 0);
+    std::vector<unsigned char> codes(repeat);
+    for (size_t r = 0; r < rows; ++r) {
+        logical_codes(src + r * repeat, repeat, from_bool, LogicalTarget::kBit, column,
+                      codes.data());
+        for (size_t k = 0; k < repeat; ++k) {
+            bytes[r * row_bytes + k / 8] |= static_cast<uint8_t>(codes[k] << (7 - k % 8));
+        }
+    }
+    return bytes;
+}
+
 // ---------------------------------------------------------------------------
 // Row-packed binary-table writes
 // ---------------------------------------------------------------------------

@@ -63,8 +63,8 @@ below, stop and add a `[dependencies]` entry in `pixi.toml` (or a feature's
 
 ```
 src/torchfits/          Python package
-src/torchfits/cpp_src/  C++ native extension (nanobind + CFITSIO)
-extern/cfitsio/         Vendored CFITSIO sources (via extern/vendor.sh)
+src/torchfits/cpp_src/  C++ native extension (nanobind)
+extern/rawlight/        Source of rawlight, in Rust (via extern/vendor.sh)
 tests/                  Unit and integration tests
 docs/                   Documentation (zensical)
 overrides/              Docs theme templates (zensical custom_dir)
@@ -84,17 +84,21 @@ release's final rc. The docs build excludes that directory.
 
 ## Native extension
 
-The C++ extension is built by [scikit-build-core](https://scikit-build-core.readthedocs.io/) with [nanobind](https://nanobind.readthedocs.io/) bindings. Populate vendored sources with:
+The C++ extension is built by [scikit-build-core](https://scikit-build-core.readthedocs.io/) with [nanobind](https://nanobind.readthedocs.io/) bindings.
+It calls [rawlight](https://github.com/astroai/rawlight), which reads and writes the
+FITS files. CMake builds that with cargo.
+
+In a git checkout, CMake runs `extern/vendor.sh`, which fetches the commit of
+rawlight in `extern/VERSIONS.txt` into `extern/rawlight/`. To work on both at once,
+build your own copy of rawlight instead:
 
 ```bash
-./extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
+bash extern/vendor.sh --from ../rawlight   # makes extern/rawlight a link to it
 ```
 
-The run stamps `extern/cfitsio/.torchfits-vendor-stamp` with the sha256 of
-`extern/VERSIONS.txt`, `extern/vendor.sh` and the applied `extern/patches/`. CMake
-re-checks it on every configure: in a git checkout a missing or stale stamp
-re-vendors, elsewhere it stops the build. `bash extern/vendor.sh --check-stamp`
-reports the same thing without building.
+Delete the link to go back. To move torchfits to another commit of rawlight, change
+the two hashes in `extern/VERSIONS.txt`, as its comment says, and run
+`pixi run python scripts/rust_licences.py`, which collects the licences of the crates.
 
 Rebuild after C++ changes:
 
@@ -106,7 +110,7 @@ pixi run dev
 
 - **No inline RAII structs in `.cpp` files.** Use the shared guards from the headers below instead.
 - `FitsHandleGuard` (`fits_handle.h`) — RAII wrapper that always `fits_close_file`s a privately owned `fitsfile*`.
-- `MMapHandle` (`hardware.h`) — RAII wrapper for `mmap` regions. Construct with a filename (open + mmap) or adopt an existing mapping via `MMapHandle(ptr, size, fd)`.
+- `MMapHandle` (`hardware.h`) — a read-only mapping of a file. Construct it with a descriptor and the size of the file; `data()` is null when the system cannot map it.
 - If a new resource requires RAII, add the guard to the appropriate shared header rather than defining an inline struct at the usage site.
 
 ## Testing

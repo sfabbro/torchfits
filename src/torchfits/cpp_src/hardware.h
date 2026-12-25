@@ -1,10 +1,10 @@
 #pragma once
 
-#include <cstdlib>
-#include <string>
-#include <mutex>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <sys/mman.h>
 
-#include "core/core_export.h"
 #include "internal_utils.h"
 
 namespace torchfits {
@@ -14,70 +14,29 @@ inline bool host_is_little_endian() {
     return *reinterpret_cast<const uint8_t*>(&x) == 1;
 }
 
-// RAII wrapper for mmap
+// A mapping of a file for reading, which ends with this object.
 class MMapHandle {
 public:
-    void* ptr = nullptr;
-    size_t size = 0;
-    int fd = -1;
-    bool owner = false;
-
     MMapHandle() = default;
-    TORCHFITS_CORE_API explicit MMapHandle(const std::string& filename);
-    TORCHFITS_CORE_API explicit MMapHandle(const std::string& filename, bool writable);
-    TORCHFITS_CORE_API explicit MMapHandle(void* ptr, size_t size, int fd, bool owner = true);
-
-    // Move constructor
-    MMapHandle(MMapHandle&& other) noexcept
-        : ptr(other.ptr), size(other.size), fd(other.fd), owner(other.owner) {
-        other.ptr = nullptr;
-        other.size = 0;
-        other.fd = -1;
-        other.owner = false;
+    // Stays empty when the system cannot map the file.
+    MMapHandle(int fd, size_t size) : size_(size) {
+        void* address = ::mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, 0);
+        if (address != MAP_FAILED) data_ = static_cast<const uint8_t*>(address);
     }
-
-    // Move assignment
+    MMapHandle(MMapHandle&& other) noexcept { *this = std::move(other); }
     MMapHandle& operator=(MMapHandle&& other) noexcept {
-        if (this != &other) {
-            cleanup();
-            ptr = other.ptr;
-            size = other.size;
-            fd = other.fd;
-            owner = other.owner;
-            other.ptr = nullptr;
-            other.size = 0;
-            other.fd = -1;
-            other.owner = false;
-        }
+        std::swap(data_, other.data_);
+        std::swap(size_, other.size_);
         return *this;
     }
-
     ~MMapHandle() {
-        cleanup();
+        if (data_ != nullptr) ::munmap(const_cast<uint8_t*>(data_), size_);
     }
+    const uint8_t* data() const { return data_; }
 
-    // Out-of-line definitions live in libtorchfits_core (hardware.cpp), so
-    // the torch-linked extension and the torch-free metadata core map the same
-    // file rather than each compiling their own copy of the mmap bookkeeping.
-    TORCHFITS_CORE_API void cleanup();
-
-    // Give up ownership of the descriptor without closing it, for the
-    // open -> fstat -> validate -> mmap sequence: a guard has to own the fd
-    // from the moment it is opened (the validation step can throw, and a raw
-    // int on the stack is not closed by unwinding), but the mapping that
-    // finally owns it does not exist yet. Only valid on a handle constructed
-    // as an fd-only owner (ptr == nullptr) -- calling it on a mapped handle
-    // would strand the mapping. Returns the descriptor, or -1 if this handle
-    // does not own one.
-    int detach_fd() noexcept {
-        if (!owner) {
-            return -1;
-        }
-        owner = false;
-        const int released = fd;
-        fd = -1;
-        return released;
-    }
+private:
+    const uint8_t* data_ = nullptr;
+    size_t size_ = 0;
 };
 
 // Convenience wrappers that accept signed integer types commonly used in

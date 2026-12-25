@@ -141,33 +141,11 @@ def range_cache_root() -> Path:
     return cache_root() / "ranges"
 
 
-# Consecutive "replaced" refusals a handle reader of a range-cache data file
-# retries (see fill_race_on_cache_file) before it gives up. Each refusal is
+# Consecutive "replaced" refusals that a remote scan retries
+# (remote_partial.is_fill_race) before it gives up. Each refusal is
 # another reader's fill of new bytes, and a version has finitely many; a busy
 # neighbour on a loaded machine can land several in a row on one batch.
 FILL_RACE_RETRIES = 10
-
-
-def fill_race_on_cache_file(path: Any, exc: BaseException) -> bool:
-    """True when *exc* is a native "replaced on disk" refusal of a range-cache
-    data file, which the caller may retry on a reopened handle.
-
-    Another reader of the same URL (thread or process) filling other ranges
-    changes the file's mtime/ctime under an open handle. Within one version
-    the bytes of a data file only ever go from hole to fetched, and a new
-    version is a new file name (the old one is unlinked, so a reopen fails),
-    so the reopened handle reads the same file and the same bytes. Any other
-    file keeps the refusal: there it means the file was really replaced.
-    """
-    if "replaced on disk" not in str(exc):
-        return False
-    try:
-        data = Path(path)
-        if data.suffix != ".fits" or "-" not in data.stem:
-            return False
-        return data.parent.resolve() == range_cache_root().resolve()
-    except (OSError, TypeError, ValueError, RuntimeError):
-        return False
 
 
 def range_cache_budget() -> int:

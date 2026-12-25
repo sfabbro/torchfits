@@ -1,14 +1,12 @@
-"""Crafted inputs for the CFITSIO fixes carried in extern/patches/.
+"""Damaged and extreme files that crashed CFITSIO 4.7.0 fail cleanly, or read.
 
-Each case below is a file that crashed or read out of bounds in the vendored
-cfitsio-4.7.0 (SIGFPE, SIGSEGV, stack smashing, or an AddressSanitizer
-report) and now fails with a Python exception, or reads correctly. The
-crafted reads run in a child interpreter so that a regression shows up as a
-failed test with the child's signal instead of killing the test session.
-Under the sanitizer workflow the child inherits LD_PRELOAD, so an
-out-of-bounds read that happens to return garbage still fails there.
-
-Each test names the extern/patches/ file whose fix it covers.
+Each case below is a file that crashed or read out of bounds there (SIGFPE,
+SIGSEGV, stack smashing, or an AddressSanitizer report), and now fails with a
+Python exception, or reads correctly. The crafted reads run in a child
+interpreter so that a regression shows up as a failed test with the child's
+signal instead of killing the test session. Under the sanitizer workflow the
+child inherits LD_PRELOAD, so an out-of-bounds read in torchfits' own code
+that happens to return garbage still fails there.
 """
 
 from __future__ import annotations
@@ -157,7 +155,7 @@ def _truncate_tile(path: Path) -> None:
     code = ">qq" if "Q" in tform else ">ii"
     buf = bytearray(path.read_bytes())
     _, offset = struct.unpack_from(code, buf, descriptor)
-    # Half the compressed bytes: the decoder needs the rest and, unpatched,
+    # Half the compressed bytes: the decoder needs the rest, and must not
     # read on past the end of the tile buffer to find them.
     struct.pack_into(code, buf, descriptor, length // 2, offset)
     path.write_bytes(bytes(buf))
@@ -165,7 +163,7 @@ def _truncate_tile(path: Path) -> None:
 
 @pytest.mark.parametrize("dtype", [torch.uint8, torch.int16, torch.int32])
 def test_truncated_rice_tile_raises(tmp_path: Path, dtype: torch.dtype) -> None:
-    """ricecomp-input-bounds: uint8/int16/int32 exercise fits_rdecomp_byte,
+    """uint8/int16/int32 exercise fits_rdecomp_byte,
     fits_rdecomp_short and fits_rdecomp."""
     path = _write_compressed(tmp_path / "rice.fits", dtype, "RICE_1")
     _truncate_tile(path)
@@ -174,7 +172,7 @@ def test_truncated_rice_tile_raises(tmp_path: Path, dtype: torch.dtype) -> None:
 
 @pytest.mark.parametrize("dtype", [torch.int16, torch.int32])
 def test_truncated_hcompress_tile_raises(tmp_path: Path, dtype: torch.dtype) -> None:
-    """hdecompress-input-bounds: int16 -> fits_hdecompress, int32 ->
+    """Int16 -> fits_hdecompress, int32 ->
     fits_hdecompress64."""
     path = _write_compressed(tmp_path / "hcomp.fits", dtype, "HCOMPRESS_1")
     _truncate_tile(path)
@@ -183,7 +181,7 @@ def test_truncated_hcompress_tile_raises(tmp_path: Path, dtype: torch.dtype) -> 
 
 @pytest.mark.parametrize("dtype", [torch.int16, torch.int32])
 def test_hcompress_tile_with_zero_ny_raises(tmp_path: Path, dtype: torch.dtype) -> None:
-    """hdecompress-input-bounds: an H-compress stream is magic(2) nx(4) ny(4)
+    """An H-compress stream is magic(2) nx(4) ny(4)
     ...; ny == 0 divided by zero in decode() (SIGFPE on x86)."""
     path = _write_compressed(tmp_path / "hcomp-ny0.fits", dtype, "HCOMPRESS_1")
     _, _, tile, _ = _compressed_tile(path)
@@ -196,7 +194,7 @@ def test_hcompress_tile_with_zero_ny_raises(tmp_path: Path, dtype: torch.dtype) 
 
 @pytest.mark.parametrize("algorithm", ["GZIP_1", "GZIP_2"])
 def test_truncated_gzip_tile_raises(tmp_path: Path, algorithm: str) -> None:
-    """zcompress-truncated-input: uncompress2mem_from_mem grew its output
+    """uncompress2mem_from_mem grew its output
     buffer forever once a truncated tile ran out of input (the read hung)."""
     path = _write_compressed(tmp_path / "gzip.fits", torch.int32, algorithm)
     _truncate_tile(path)
@@ -219,7 +217,7 @@ else:
 def test_compressed_image_without_tiles_raises(
     tmp_path: Path, znaxis1: int, ztile1: int
 ) -> None:
-    """znaxis-zero-tiles: ZNAXIS1 = 0 with ZTILE1 = 1 made the tile count 0 and
+    """ZNAXIS1 = 0 with ZTILE1 = 1 made the tile count 0 and
     imcomp_get_compressed_image_par divided LONG_MAX by it (SIGFPE) as soon as
     the HDU was opened -- even counting HDUs crashed (found by the fuzz lane)."""
     path = _write_compressed(tmp_path / "ztiles.fits", torch.int16, "RICE_1")
@@ -256,7 +254,7 @@ def _write_many_axis_image(path: Path, naxis: int) -> Path:
 
 
 def test_image_section_of_many_axis_image_raises(tmp_path: Path) -> None:
-    """copy-image-section-naxis: fits_copy_image_section (extended syntax
+    """Fits_copy_image_section (extended syntax
     "[a:b,c:d]") read all NAXISn into a 9-element stack array before
     rejecting NAXIS > 4."""
     path = _write_many_axis_image(tmp_path / "axes60.fits", 60)
@@ -265,10 +263,8 @@ def test_image_section_of_many_axis_image_raises(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("naxis", [100, 999])
-def test_image_with_more_axes_than_cfitsio_caches_raises(
-    tmp_path: Path, naxis: int
-) -> None:
-    """image-naxis-cache: ffpinit cached every NAXISn in
+def test_image_with_more_than_99_axes_raises(tmp_path: Path, naxis: int) -> None:
+    """Ffpinit cached every NAXISn in
     FITSfile.imgnaxis[99]."""
     path = _write_many_axis_image(tmp_path / f"axes{naxis}.fits", naxis)
     out = _assert_read_raises(str(path))
@@ -276,7 +272,7 @@ def test_image_with_more_axes_than_cfitsio_caches_raises(
 
 
 def test_ten_axis_image_reads_raise(tmp_path: Path) -> None:
-    """getcol-ndim: fits_read_subset/fits_read_pix walked NAXIS > 9 past a
+    """Fits_read_subset/fits_read_pix walked NAXIS > 9 past a
     naxes[9] array; torchfits also refuses such images before calling them."""
     path = _write_many_axis_image(tmp_path / "axes10.fits", 10)
     with pytest.raises(RuntimeError, match="at most 9 axes"):
@@ -296,7 +292,7 @@ def test_ten_axis_image_reads_raise(tmp_path: Path) -> None:
 def test_table_with_a_non_integer_naxis_raises(
     tmp_path: Path, xtension: str, naxis1: object, naxis2: object
 ) -> None:
-    """getkey-naxes-status: ffgttb returned `*status == BAD_NAXES` (0) for a
+    """Ffgttb returned `*status == BAD_NAXES` (0) for a
     NAXIS1/NAXIS2 that is not an integer, so ffbinit/ffainit went on with
     TFIELDS, PCOUNT and NAXIS2 never read and calloc'd column descriptors
     for an uninitialised TFIELDS -- petabyte requests (AddressSanitizer
@@ -324,7 +320,7 @@ def test_table_with_a_non_integer_naxis_raises(
 
 
 def test_ascii_table_with_too_many_fields_raises(tmp_path: Path) -> None:
-    """getkey-tfields: ffgttb compared instead of assigning BAD_TFIELDS, so
+    """Ffgttb compared instead of assigning BAD_TFIELDS, so
     TFIELDS > 999 opened as a valid ASCII table."""
     fields = 1000
     cards = [
@@ -347,8 +343,8 @@ def test_ascii_table_with_too_many_fields_raises(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("mmap", [True, False])
 def test_ascii_string_column_ignores_narrower_tdisp(tmp_path: Path, mmap: bool) -> None:
-    """getcols-vla-strings: upstream 113781d cuts ffgcls2 strings to the
-    TDISPn width; the vendored patch keeps whole fields (a display hint must
+    """upstream 113781d cuts ffgcls2 strings to the
+    TDISPn width; torchfits reads whole fields (a display hint must
     not truncate data)."""
     cards = [
         _card("XTENSION", "TABLE"),
@@ -377,9 +373,8 @@ def test_ascii_string_column_ignores_narrower_tdisp(tmp_path: Path, mmap: bool) 
 
 
 def test_vla_string_descriptor_past_heap_raises(tmp_path: Path) -> None:
-    """getcols-vla-strings: a 1PA string whose descriptor points past the
-    heap. torchfits reads it as bytes through its own descriptor checks, not
-    through the ffgcls2 path the patch hardens."""
+    """A 1PA string whose descriptor points past the
+    heap."""
     heap = b"abcdefgh"
     cards = [
         _card("XTENSION", "BINTABLE"),
@@ -412,9 +407,9 @@ def test_vla_string_descriptor_past_heap_raises(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------
-# cfitsio-4.7.0-flush-write-error.patch: a write that fails at the stdio
-# flush (here EFBIG from RLIMIT_FSIZE) used to be dropped by ffflsh(), so
-# closing the file reported success with its last block never written.
+# A write that fails at the last flush (here EFBIG from RLIMIT_FSIZE) used to
+# be dropped, so closing the file reported success with its last block never
+# written.
 
 _FLUSH_FAILURE = """
 import atexit, os, resource, signal, sys
@@ -462,7 +457,7 @@ def test_write_error_at_flush_is_reported(tmp_path: Path) -> None:
     ids=["int32-max", "negative"],
 )
 def test_any_zdither0_decodes_inside_the_dither_table(tmp_path, stored, equivalent):
-    """zdither0-range: a tile's dither offsets start at table index (tile + ZDITHER0 - 2) mod
+    """A tile's dither offsets start at table index (tile + ZDITHER0 - 2) mod
     10000. CFITSIO summed the tile and ZDITHER0 in int: ZDITHER0 = 2**31 - 1
     (a fuzzed file) overflowed to a negative index and read before the table
     (a segfault about one read in twenty), as did a negative ZDITHER0. Any
@@ -502,7 +497,7 @@ def test_absolute_quantization_handles_empty_and_extreme_tiles(tmp_path, dtype, 
 def test_quantized_tile_with_few_good_pixels_keeps_them(
     tmp_path, dtype, quantize_level
 ):
-    """quantize-tile-ngood: a 5-pixel tile with 3 good pixels keeps all 3.
+    """A 5-pixel tile with 3 good pixels keeps all 3.
 
     FnNoise3 used to report no good pixels for such a row, so the tile was
     quantized from dummy extrema and finite pixels read back as NaN.

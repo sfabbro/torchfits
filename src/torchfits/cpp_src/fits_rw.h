@@ -1,11 +1,9 @@
 #pragma once
 
 #include <algorithm>
-#include <chrono>
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
 #include <sys/stat.h>
 #include <nanobind/nanobind.h>
@@ -32,12 +30,7 @@ struct HDUInfo {
     std::vector<std::tuple<std::string, std::string, std::string>> header;
 };
 
-native::Tensor read_full_cached(const std::string& path, int hdu_num, bool use_mmap);
-native::Tensor read_full_unmapped_raw(const std::string& path, int hdu_num);
-native::Tensor read_full_nocache(const std::string& path, int hdu_num, bool use_mmap);
 int resolve_hdu_name_cached(const std::string& filename, const std::string& hdu_name);
-std::vector<native::Tensor> read_images_batch(const std::vector<std::string>& paths, int hdu_num, bool use_mmap = true);
-std::vector<native::Tensor> read_hdus_batch(const std::string& path, const std::vector<int>& hdus, bool use_mmap);
 std::pair<FITSFile*, std::vector<HDUInfo>> open_and_read_headers(const std::string& path, int mode);
 // Write one string per table row to string column `colnum`, starting at
 // `first_row`. Each row should already be padded to the column's full width.
@@ -135,19 +128,8 @@ void invalidate_shared_meta(const std::string& filename);
 void clear_shared_read_meta_cache();
 
 // Drop every thread's cached TableReader for `filename` (defined in
-// table_bindings.cpp). Writers call this before opening a file READWRITE:
-//
-// a cached reader holds a CFITSIO handle open READONLY, and CFITSIO refuses to
-// reopen a file READWRITE while such a handle is still registered in its
-// FptrTable. Measured: the second open returns FILE_NOT_OPENED (104), and
-// returns 0 again once the READONLY handle is closed.
-//
-// The status is raised inside CFITSIO's fits_already_open() (vendored
-// extern/cfitsio/cfileio.c), which is the *function* that performs the
-// same-file lookup -- not a status code. The status it sets is the generic
-// FILE_NOT_OPENED, whose own name ("could not open the named file") points away
-// from the cache-conflict meaning. That mismatch is why this retry used to carry
-// a bare 104 and a comment naming a constant that does not exist.
+// table_bindings.cpp). Writers call this, because these readers know the rows
+// and columns that the file had before, and keep it open for nothing.
 void evict_cached_reader(const std::string& filename);
 // Drop every thread's cached TableReaders (clear_shared_read_meta_cache).
 void evict_all_cached_readers();
@@ -187,90 +169,12 @@ inline void drop_failed_open(fitsfile** fptr, int status) {
     }
 }
 
-// Whether `path` names an existing regular file this process may write: the
-// only case in which FILE_NOT_OPENED can be a READONLY handle that is still
-// open in another thread, and so worth waiting out.
-inline bool is_writable_regular_file(const std::string& path) {
-    struct stat st;
-    return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
-           ::access(path.c_str(), W_OK) == 0;
-}
-
-// A read on another thread holds its cached reader's READONLY handle for the
-// length of the read, out of reach of the eviction. Waiting out such a read
-// costs at most this long before the conflict is reported.
-constexpr std::chrono::milliseconds kWriteOpenRetryBudget{detail::kWriteOpenRetryMs};
-
-// Open `path` for writing, retrying if a cached READONLY handle for it was
-// registered in-process. The retry drops that handle and re-opens, so
-// read-then-mutate sequences work without the caller knowing about the cache.
-// A read in flight on another thread holds its handle until the read ends, so
-// for a writable regular file the evict-and-retry repeats with a short backoff
-// for up to kWriteOpenRetryBudget.
-//
-// Known limitation, measured: CFITSIO reuses FILE_NOT_OPENED for the
-// READONLY-blocks-READWRITE refusal, so this retry also fires on any *ordinary*
-// failure to open -- a missing directory, a path that is a directory, a
-// permissions error. When the retry cannot fix the conflict, the two are
-// indistinguishable by status alone, so the failure is reported with both
-// explanations rather than CFITSIO's bare "could not open the named file",
-// which names neither. Measured: the most common cause is a *live* reader from
-// torchfits.open_table_reader(), which owns its own CFITSIO handle; eviction
-// only drops the cache, so the retry cannot release it and the write must wait
-// for the caller to close the reader.
-//
-// Throws std::runtime_error in that one case, so every caller's message improves
-// at once. Callers' `if (status != 0)` branches still handle every other status;
-// this is the only path that throws from here, and it is documented as such.
-//
-// ``wait_for_readers`` lets the retry sleep, so only a caller that runs
-// without the GIL may pass true: a reader thread needs the GIL to finish its
-// read and hand its handle back, so waiting while holding it only delays the
-// failure.
-inline int open_fits_for_write(fitsfile** fptr, const std::string& path,
-                               bool wait_for_readers = false) {
+// Open `path` for writing. A caller that gets a status has no handle to close.
+inline int open_fits_for_write(fitsfile** fptr, const std::string& path) {
     int status = 0;
     *fptr = nullptr;
     open_fits_readwrite_raw(fptr, path, &status);
     drop_failed_open(fptr, status);
-    if (status == FILE_NOT_OPENED) {
-        // Evict and retry. A reader busy on another thread re-caches its
-        // handle when its read ends, so keep evicting and retrying with a
-        // short backoff while the path is a writable file (any other
-        // FILE_NOT_OPENED cannot clear by waiting, and fails after one retry).
-        const bool may_wait = wait_for_readers && is_writable_regular_file(path);
-        // New reads of this file hold off while we wait, so readers taking
-        // turns back to back cannot keep it open for the whole budget.
-        std::optional<detail::PendingWrite> pending;
-        if (may_wait) pending.emplace(path);
-        const auto deadline = std::chrono::steady_clock::now() + kWriteOpenRetryBudget;
-        std::chrono::milliseconds delay{1};
-        for (;;) {
-            evict_cached_reader(path);
-            status = 0;
-            *fptr = nullptr;
-            open_fits_readwrite_raw(fptr, path, &status);
-            drop_failed_open(fptr, status);
-            if (status != FILE_NOT_OPENED || !may_wait ||
-                std::chrono::steady_clock::now() >= deadline) {
-                break;
-            }
-            std::this_thread::sleep_for(delay);
-            delay = std::min(delay * 2, std::chrono::milliseconds{50});
-        }
-        if (status == FILE_NOT_OPENED) {
-            throw std::runtime_error(
-                "Failed to open '" + path + "' for writing: CFITSIO still reports "
-                "the file as already open after every cached reader was dropped. "
-                "The usual cause is a reader that is still open -- one obtained "
-                "from torchfits.open_table_reader() holds its "
-                "own CFITSIO handle, which cache eviction cannot release, and a "
-                "read running on another thread for the whole retry window holds "
-                "one too; close it (or drop the reference) and retry. Otherwise "
-                "the path is probably not writable: a missing parent directory, "
-                "or insufficient permissions.");
-        }
-    }
     return status;
 }
 

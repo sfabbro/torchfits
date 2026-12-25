@@ -1,5 +1,9 @@
 # Upgrading to 2.0
 
+torchfits 2.0 does not contain CFITSIO any more:
+[rawlight](https://github.com/astroai/rawlight), written in Rust, reads and
+writes the files. Pixels, tables and headers are the same as before.
+
 torchfits 2.0 opens local files only, and fetches remote ones with its own
 code. Some file names and URLs that 1.4 passed on to CFITSIO now raise an error
 that names the replacement. Nothing changes for plain file names, for
@@ -45,3 +49,42 @@ command-line tools still read lists of paths from standard input
 | `url[1][1:100,1:200]` for `http(s)://` only | for `s3://`, `gs://`, `az://` and `vos:` URLs too |
 | `https://` needed a build with libcurl | works in every build |
 | An `@` anywhere in an `http(s)://` URL was refused | only credentials (`https://user:password@host/`) are refused: set [`TORCHFITS_HTTP_AUTHORIZATION`](architecture.md#environment-variables) |
+
+## Files
+
+- Tiles that are compressed with GZIP have other bytes than those that 1.4 wrote,
+  because another library compresses them. They expand to the same numbers, and
+  every program that read them before still does.
+- Every build reads and writes bzip2: `.fits.bz2` files and `BZIP2_1` tiles.
+  `torchfits._C.HAS_BZIP2` is gone.
+
+## Reading images
+
+- `mmap=` has no effect on images. It still says how tables are read.
+- `TORCHFITS_NETWORK_FS` and `TORCHFITS_READ_BLOCK` are gone. torchfits finds out
+  by itself how fast a file system answers.
+- New: [`read_cutouts()`](api-core-io.md#read_cutouts) reads many cutouts of one
+  size in one call.
+- Compressed images with more than three axes are read whole. 1.4 read them only
+  with `read_subset()`.
+- A section with steps backwards through a compressed image, such as
+  `img.fits.fz[1][13:4:2,*]`, begins with pixel 13, as in an image that is not
+  compressed. 1.4 began with pixel 12 here.
+
+## Changing tables
+
+- A table can be changed while `open_table_reader()` has the file open, which
+  raised an error before. The reader sees the change at its next read.
+- `mmap=` of `table.update_rows()` has no effect. `mmap=True` refused columns
+  with a scale or with arrays of variable length, which now work.
+- Rows can be changed, added and inserted in tables with columns of the types
+  `S`, `U` and `V`, which are not in the FITS standard.
+
+## Building from source
+
+- The build needs Rust 1.88 or later and a C compiler, and no zlib, bzip2 or
+  libcurl. `extern/vendor.sh` needs no arguments. See
+  [Building from source](install.md#building-from-source).
+- `TORCHFITS_USE_VENDORED_CFITSIO` and the other options about CFITSIO are gone.
+  torchfits cannot be linked to a CFITSIO of the system.
+- The libraries in a wheel do not export CFITSIO for other programs to use.

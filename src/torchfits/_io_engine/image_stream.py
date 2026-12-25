@@ -17,7 +17,7 @@ stored value 0: zero in signed-integer and float images, the storage offset
 Tile-compressed images (``compress=``) are written as an empty primary plus
 one compressed image extension, exactly as ``write(compress=...)`` lays them
 out. Sections must be bands of whole tile rows along the first (slowest) axis,
-written in order; each band is encoded on the core thread pool like a
+written in order; each band is encoded on several threads like a
 whole-image write, so memory stays at one band of tiles.
 """
 

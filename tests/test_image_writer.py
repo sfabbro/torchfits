@@ -3,7 +3,7 @@
 A writer builds one image HDU section by section and publishes the file only
 on a clean close. Every image it writes must read back exactly like
 ``torchfits.write`` of the whole array -- uncompressed (any section order)
-and tile-compressed (bands of whole tile rows, encoded on the thread pool,
+and tile-compressed (bands of whole tile rows, encoded on several threads,
 byte-identical heap) -- and a failed or abandoned stream must leave no file.
 """
 
@@ -17,18 +17,6 @@ import pytest
 import torch
 
 import torchfits
-from torchfits import _core
-
-
-@pytest.fixture
-def tile_parallel():
-    """Parallel band encoding even for small test images."""
-    min_pixels = _core.tile_parallel_min_pixels()
-    _core.set_tile_parallel_min_pixels(1)
-    try:
-        yield
-    finally:
-        _core.set_tile_parallel_min_pixels(min_pixels)
 
 
 def _hdu_layout(raw: bytes) -> list[tuple[int, int, int]]:
@@ -299,11 +287,10 @@ def test_sequential_block_shape_errors(tmp_path):
         ("RICE_1", {"tile_shape": (32, 64), "quantize_level": 8.0, "dither_seed": 3}),
     ],
 )
-def test_compressed_bands_match_write(tmp_path, tile_parallel, codec, kwargs):
+def test_compressed_bands_match_write(tmp_path, codec, kwargs):
     img = _mosaic((300, 257))
     img[5, 7] = float("nan")  # NaN stays NaN in quantized codecs
     tile = (kwargs.get("tile_shape") or (16 if codec == "HCOMPRESS_1" else 1,))[0]
-    before = _core.tile_parallel_stats()[1]
     out = tmp_path / "stream.fits"
     with torchfits.image.writer(
         out, img.shape, torch.float32, compress=codec, header={"OBJECT": "M"}, **kwargs
@@ -319,7 +306,6 @@ def test_compressed_bands_match_write(tmp_path, tile_parallel, codec, kwargs):
     assert torch.equal(torch.nan_to_num(a), torch.nan_to_num(b))
     assert _data_unit(out, 1) == _data_unit(ref, 1)
     assert torchfits.read_header(str(out), hdu=1)["OBJECT"] == "M"
-    assert _core.tile_parallel_stats()[1] > before  # bands took the pool
 
 
 @pytest.mark.parametrize(
@@ -327,7 +313,7 @@ def test_compressed_bands_match_write(tmp_path, tile_parallel, codec, kwargs):
     [torch.uint8, torch.int8, torch.int16, torch.uint16, torch.int32, torch.uint32],
 )
 @pytest.mark.parametrize("codec", ["RICE_1", "GZIP_1"])
-def test_compressed_integer_round_trip(tmp_path, tile_parallel, dtype, codec):
+def test_compressed_integer_round_trip(tmp_path, dtype, codec):
     img = _ints(dtype, (3, 40, 33))
     out = tmp_path / "int.fits"
     with torchfits.image.writer(
@@ -345,7 +331,7 @@ def test_compressed_integer_round_trip(tmp_path, tile_parallel, dtype, codec):
 
 @pytest.mark.parametrize("dtype", [torch.int16, torch.uint16, torch.int32, torch.int8])
 @pytest.mark.parametrize("codec", ["RICE_1", "GZIP_1"])
-def test_int_to_float_matches_write(tmp_path, tile_parallel, dtype, codec):
+def test_int_to_float_matches_write(tmp_path, dtype, codec):
     """fpack -i2f parity: image.writer(int_to_float=True) stores the same
     quantized float32 image, byte for byte, as write(int_to_float=True)."""
     img = _ints(dtype, (3, 40, 33))

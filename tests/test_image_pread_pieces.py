@@ -1,12 +1,6 @@
-"""Uncompressed images from 2 MiB up are pread in 512 KiB pieces on the core
-pool, each converted while in cache; smaller ones in one pread and one pass
-(``pread_converted`` in ``fits_detail.h``). Every stored type and FITS
-integer convention must read the same pixels as the mapped path, in the
-primary HDU and an extension, below the pool's threshold and above it at a
-size that ends mid-piece. Float images go there only from 2 MiB up, with
-more than one thread and without BSCALE/BZERO; the others are read by
-CFITSIO.
-"""
+"""Plain images of every stored type and FITS integer convention, small and
+large: in the primary HDU and an extension, below the size from which several
+threads read and above it, at sizes that end in the middle of a piece."""
 
 import numpy as np
 import pytest
@@ -46,7 +40,7 @@ def _image(dtype: torch.dtype, nbytes: int) -> torch.Tensor:
 @pytest.mark.parametrize("hdu", [0, 1])
 @pytest.mark.parametrize("size", list(SIZES), ids=str)
 @pytest.mark.parametrize("dtype", DTYPES, ids=str)
-def test_pieces_read_the_same_pixels_as_the_map(tmp_path, dtype, size, hdu):
+def test_plain_images_read_back(tmp_path, dtype, size, hdu):
     data = _image(dtype, SIZES[size])
     path = str(tmp_path / "image.fits")
     torchfits.write(path, data if hdu == 0 else [torch.zeros(0), data])
@@ -58,8 +52,6 @@ def test_pieces_read_the_same_pixels_as_the_map(tmp_path, dtype, size, hdu):
 
 
 def test_reads_from_many_threads_at_once(tmp_path):
-    """Concurrent large reads share the pool: a read issued from inside
-    another one's pieces runs its own pieces inline."""
     from concurrent.futures import ThreadPoolExecutor
 
     images = [_image(torch.float32, SIZES["pool"] + 4096 * k) for k in range(6)]
@@ -82,8 +74,7 @@ def _fits_bytes(cards: list[str], data_be: bytes) -> bytes:
 @pytest.mark.parametrize("size", ["small", "pool"], ids=str)
 def test_scaled_float_images_stay_float32(tmp_path, size):
     """A BITPIX -32 image with BSCALE/BZERO reads as float32 with the scale
-    applied (in double, then rounded), small or large, through every full
-    read entry: the raw paths only take unscaled floats."""
+    applied (in double, then rounded), small or large."""
     raw = _image(torch.float32, SIZES[size]).numpy()
     rows, width = raw.shape
     path = tmp_path / "scaled.fits"
@@ -98,18 +89,10 @@ def test_scaled_float_images_stay_float32(tmp_path, size):
     ]
     path.write_bytes(_fits_bytes(cards, raw.astype(">f4").tobytes()))
     want = torch.from_numpy((raw.astype(np.float64) * 2.5 - 3.0).astype(np.float32))
-    from torchfits import _C
-
-    readers = {
-        "read": lambda mmap: torchfits.read(str(path), mmap=mmap),
-        "read_full_cached": lambda mmap: _C.read_full_cached(str(path), 0, mmap),
-        "read_full_nocache": lambda mmap: _C.read_full_nocache(str(path), 0, mmap),
-    }
-    for name, read in readers.items():
-        for mmap in (False, True, False):  # the third read is served from caches
-            got = read(mmap)
-            assert got.dtype == torch.float32, name
-            torch.testing.assert_close(got, want, rtol=0, atol=0, msg=name)
+    for mmap in (False, True, False):
+        got = torchfits.read(str(path), mmap=mmap)
+        assert got.dtype == torch.float32
+        torch.testing.assert_close(got, want, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64], ids=str)
@@ -124,8 +107,7 @@ def test_large_compressed_float_images_decode(tmp_path, dtype):
 
 
 def test_one_thread_reads_the_same_pixels(tmp_path):
-    """With TORCHFITS_NUM_THREADS=1 an image above the pool's threshold is
-    one pread and one pass (CFITSIO for floats): the same pixels."""
+    """TORCHFITS_NUM_THREADS=1 gives the same pixels for a large image."""
     import os
     import subprocess
     import sys

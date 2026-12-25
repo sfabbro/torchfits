@@ -1,9 +1,8 @@
 """Structure tests for the native read strategies behind ``table.read``.
 
-``_read_scan._read_cpp_table_chunk`` tries ``read_full_raw`` /
-``read_selected_rows`` / ``read_row_window`` (``_table/_read_strategies.py``);
-each falls back from the mmap reader to the buffered reader, and an invalid
-geometry error always propagates instead of degrading to a slower path.
+``_read_scan._read_cpp_table_chunk`` asks ``read_selected_rows`` or
+``read_row_window`` (``_table/_read_strategies.py``). An invalid geometry error
+always propagates instead of degrading to a slower path.
 """
 
 from __future__ import annotations
@@ -39,27 +38,11 @@ def test_old_private_names_stay_importable():
     )
 
 
-def test_full_read_falls_back_from_mmap_to_buffered(table_path, monkeypatch):
-    real = cpp.read_fits_table_raw
-    calls = []
+def test_row_window_falls_back_to_the_scan(table_path, monkeypatch):
+    def refuse(*args):
+        raise RuntimeError("no such read")
 
-    def flaky(path, hdu, cols, use_mmap):
-        calls.append(use_mmap)
-        if use_mmap:
-            raise RuntimeError("mmap layout unsupported")
-        return real(path, hdu, cols, use_mmap)
-
-    monkeypatch.setattr(cpp, "read_fits_table_raw", flaky)
-    table = _plain_read(table_path, columns=["A", "B"])
-    assert table.column("A").to_pylist() == list(range(6))
-    assert calls == [True, False]
-
-
-def test_row_window_falls_back_from_mmap_to_buffered(table_path, monkeypatch):
-    def mmap_fails(*args):
-        raise RuntimeError("mmap layout unsupported")
-
-    monkeypatch.setattr(cpp, "read_fits_table_rows_raw", mmap_fails)
+    monkeypatch.setattr(cpp, "read_fits_table_rows_raw", refuse)
     table = _plain_read(table_path, columns=["A"], row_slice=(2, 5))
     assert table.column("A").to_pylist() == [2, 3, 4]
 

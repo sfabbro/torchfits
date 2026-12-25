@@ -1,12 +1,12 @@
-// TableReader::read_columns: column resolution, dispatch to the buffered or
-// CFITSIO column path, and the post-pass that applies TSCAL/TZERO, TNULL and
-// the unsigned-integer conventions shared with the mmap and VLA readers.
+// TableReader::read_columns: which columns, their outputs, and the scaling, null
+// and unsigned conventions that are applied to them.
 
 #include <algorithm>
 #include <complex>
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 
 #include "table_reader.h"
@@ -118,78 +118,45 @@ native::Tensor TableReader::apply_unsigned_offset(native::Tensor raw, native::Sc
         native::dtype_name(target));
 }
 
-// Output tensors of a read's fixed-width columns. A buffered read gathers
-// every column out of the same rows, so its outputs may share one allocation
-// (table_gather::allocate_outputs); the CFITSIO column path allocates one
-// buffer per column, as it always did.
-void TableReader::allocate_fixed_columns(
-    const std::vector<std::pair<int, std::vector<int64_t>>>& shapes, bool shared,
-    std::unordered_map<int, ColumnData>& result) const {
-    if (!shared) {
-        for (const auto& [col_idx, shape] : shapes) {
-            result[col_idx] = ColumnData(
-                native::empty(shape, native::TensorOptions().dtype(columns_[col_idx].torch_type)));
+// The columns with these names, or all of them. A repeated name counts once, and
+// of several columns with one name the first is meant.
+std::vector<int> TableReader::resolve_columns(const std::vector<std::string>& names) const {
+    std::vector<int> found;
+    if (names.empty()) {
+        found.resize(columns_.size());
+        std::iota(found.begin(), found.end(), 0);
+        return found;
+    }
+    for (const std::string& name : names) {
+        const auto column = std::find_if(columns_.begin(), columns_.end(),
+                                         [&](const ColumnInfo& col) { return col.name == name; });
+        if (column == columns_.end()) {
+            std::string available;
+            for (const ColumnInfo& col : columns_) {
+                available += (available.empty() ? "" : ", ") + col.name;
+            }
+            throw std::runtime_error(
+                "Column not found: " + name + ". Available columns: " + available);
         }
-        return;
+        const int index = static_cast<int>(column - columns_.begin());
+        if (std::find(found.begin(), found.end(), index) == found.end()) {
+            found.push_back(index);
+        }
     }
-    std::vector<std::pair<std::vector<int64_t>, native::ScalarType>> specs;
-    specs.reserve(shapes.size());
-    for (const auto& [col_idx, shape] : shapes) {
-        specs.emplace_back(shape, columns_[col_idx].torch_type);
-    }
-    std::vector<native::Tensor> tensors = table_gather::allocate_outputs(specs);
-    for (size_t k = 0; k < shapes.size(); ++k) {
-        result[shapes[k].first] = ColumnData(std::move(tensors[k]));
-    }
+    return found;
 }
 
-// Read columns from the table
-// Returns column data in file order (request order when column_names is
-// given), so callers that pair columns against TFORM/TTYPE cards (e.g. the
-// table rewrite path) never see an arbitrary hash iteration order.
 std::vector<std::pair<std::string, TableReader::ColumnData>> TableReader::read_columns(
     const std::vector<std::string>& column_names,
-    long start_row, long num_rows, bool vla_flat) {
+    long start_row, long num_rows, bool may_map) {
 
     ensure_table_hdu();
     if (num_rows == -1) {
         num_rows = nrows_;
     }
 
-    // Resolve requested columns first so unknown names fail loudly even
-    // for empty tables (an early `{}` silently dropped them). A repeated
-    // name resolves once: the assembly loop moves each entry out, so a
-    // duplicated index would hand back a moved-from (null) tensor.
-    std::vector<int> col_indices;
-    if (column_names.empty()) {
-        // Read all columns
-        for (int i = 0; i < ncols_; i++) {
-            col_indices.push_back(i);
-        }
-    } else {
-        // Read specified columns
-        for (const auto& name : column_names) {
-            bool found = false;
-            for (int i = 0; i < ncols_; i++) {
-                if (columns_[i].name == name) {
-                    if (std::find(col_indices.begin(), col_indices.end(), i) == col_indices.end()) {
-                        col_indices.push_back(i);
-                    }
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                std::string available;
-                for (int k = 0; k < ncols_; k++) {
-                    if (k > 0) available += ", ";
-                    available += columns_[k].name;
-                }
-                throw std::runtime_error(
-                    "Column not found: " + name + ". Available columns: " + available);
-            }
-        }
-    }
+    // First, so that unknown names fail for empty tables too.
+    const std::vector<int> col_indices = resolve_columns(column_names);
 
     // An empty window (0-row table, or num_rows == 0) still returns every
     // requested column, as an empty tensor of the dtype a non-empty read
@@ -221,45 +188,16 @@ std::vector<std::pair<std::string, TableReader::ColumnData>> TableReader::read_c
         ensure_column_scale(col_idx);
     }
 
-    int status = 0;
-    // Keyed by column INDEX, not name: FITS permits duplicate TTYPE cards,
-    // and a name-keyed map silently overwrote the earlier column. The
-    // assembly loop below then moved the same entry out twice, so the
-    // surviving column came back as a null tensor (None in Python).
+    // By column index, because several columns can have one name.
     std::unordered_map<int, ColumnData> result;
 
-    auto cfitsio_read_datatype = [](const ColumnInfo& col) -> int {
-        switch (col.type) {
-            case FITSColumnType::LOGICAL: return TLOGICAL;
-            case FITSColumnType::BIT: return TBIT;
-            case FITSColumnType::BYTE: return TBYTE;
-            case FITSColumnType::SHORT: return TSHORT;
-            case FITSColumnType::INT: return TINT;
-            case FITSColumnType::LONG: return TLONGLONG;
-            case FITSColumnType::FLOAT: return TFLOAT;
-            case FITSColumnType::DOUBLE: return TDOUBLE;
-#ifdef TCOMPLEX
-            case FITSColumnType::COMPLEX_FLOAT: return TCOMPLEX;
-#endif
-#ifdef TDBLCOMPLEX
-            case FITSColumnType::COMPLEX_DOUBLE: return TDBLCOMPLEX;
-#endif
-            case FITSColumnType::STRING: return TBYTE; // Read strings as bytes
-            default: return TFLOAT;
-        }
-    };
-
-
-    // Shapes of the fixed-width (non-VLA) output columns; allocated below,
-    // once the read path is known.
-    std::vector<std::pair<int, std::vector<int64_t>>> fixed_shapes;
-    fixed_shapes.reserve(col_indices.size());
+    // The columns of fixed width, and the shapes and types of their outputs.
+    std::vector<int> fixed_columns;
+    std::vector<std::pair<std::vector<int64_t>, native::ScalarType>> outputs;
     for (int col_idx : col_indices) {
         const auto& col = columns_[col_idx];
 
-
         if (col.type == FITSColumnType::VARIABLE) {
-            // VLA columns will be handled separately
             continue;
         }
 
@@ -298,143 +236,16 @@ std::vector<std::pair<std::string, TableReader::ColumnData>> TableReader::read_c
             allocation_element_bytes,
             "Invalid table geometry for column " + col.name + " allocation");
 
-        fixed_shapes.emplace_back(col_idx, std::move(shape));
+        fixed_columns.push_back(col_idx);
+        outputs.emplace_back(std::move(shape), col.torch_type);
     }
-
-    // Row-buffered reads (tiled pread, else fits_read_tblbytes) for every
-    // fixed-width binary projection, single columns included: CFITSIO's
-    // fits_read_col walks the same row span block by block, so a 1-column
-    // read of a 20-column table cost more than the 2-column buffered read.
-    // VLA / BIT / complex stay on fits_read_col.
-    long requested_bytes = 0;
-    bool has_vla = false;
-    bool has_bit = false;
-    bool has_complex = false;
-    for (int col_idx : col_indices) {
-        const auto& col = columns_[col_idx];
-        if (col.type == FITSColumnType::VARIABLE) {
-            has_vla = true;
-        } else if (col.type == FITSColumnType::BIT) {
-            has_bit = true;
-        } else if (col.type == FITSColumnType::COMPLEX_FLOAT || col.type == FITSColumnType::COMPLEX_DOUBLE) {
-            has_complex = true;
-        } else {
-            // long math: width/repeat are int and their product can
-            // overflow int for absurd TFORM repeats before it lands in
-            // this long accumulator.
-            requested_bytes = internal::checked_nonnegative_add<long>(
-                requested_bytes, col.storage_bytes,
-                "Invalid table geometry for projected columns");
-        }
+    std::vector<native::Tensor> tensors = table_gather::allocate_outputs(outputs);
+    for (size_t k = 0; k < fixed_columns.size(); ++k) {
+        result[fixed_columns[k]].values = std::move(tensors[k]);
     }
-
-    bool use_buffered = false;
-    if (table_buffered_read_enabled() &&
-        !is_ascii_ && !has_vla && !has_bit && !has_complex && row_width_bytes_ > 0) {
-        use_buffered = requested_bytes > 0;
-    }
-
-    allocate_fixed_columns(fixed_shapes, use_buffered && num_rows > 0, result);
 
     // ASCII-table null fields, by column (read_ascii_columns).
     std::unordered_map<int, std::vector<char>> ascii_nulls;
-
-    auto read_column_by_column = [&](const std::vector<int>& cols) {
-        // TFORM U and V: CFITSIO's column readers have no case for them ("bad
-        // binary table datatype"), so their cells come out of the raw rows.
-        std::vector<int> raw_cols;
-        for (int col_idx : cols) {
-            if (columns_[col_idx].fits_typecode == TUSHORT ||
-                columns_[col_idx].fits_typecode == TULONG) {
-                raw_cols.push_back(col_idx);
-            }
-        }
-        if (!raw_cols.empty()) {
-            read_columns_tblbytes(raw_cols, start_row, num_rows, result);
-        }
-        // Read column by column
-        for (int col_idx : cols) {
-            const auto& col = columns_[col_idx];
-
-            if (std::find(raw_cols.begin(), raw_cols.end(), col_idx) != raw_cols.end()) {
-                continue;
-            }
-            if (col.type == FITSColumnType::VARIABLE) {
-                // Read VLA column
-                if (vla_flat) {
-                    auto flat = read_vla_column_flat(col_idx, start_row, num_rows, col);
-                    result[col_idx] = ColumnData(std::move(flat.first), std::move(flat.second), true);
-                } else {
-                    result[col_idx] = ColumnData(read_vla_column(col_idx, start_row, num_rows, col));
-                }
-            } else {
-                // Read fixed width column
-                native::Tensor tensor = result[col_idx].fixed_data;
-
-                int status = 0;
-                // Use fits_read_col to read directly into tensor memory
-                // Note: fits_read_col handles byte swapping automatically!
-
-                int datatype = cfitsio_read_datatype(col);
-
-                long firstelem = 1;
-                long nelements = internal::checked_nonnegative_multiply<long>(
-                    num_rows, static_cast<long>(col.repeat),
-                    "Invalid table geometry for column " + col.name + " element count");
-
-                if (col.type == FITSColumnType::STRING) {
-                    // Binary table: read as raw bytes (an ASCII table's
-                    // fields are read by read_ascii_columns).
-                    fits_read_col(fptr_, datatype, col_idx + 1, start_row, firstelem, nelements,
-                                  nullptr, tensor.data_ptr(), nullptr, &status);
-                } else if (col.type == FITSColumnType::LOGICAL) {
-                     fits_read_col(fptr_, TBYTE, col_idx + 1, start_row, firstelem, nelements,
-                                  nullptr, tensor.data_ptr(), nullptr, &status);
-
-                     // Convert logical byte to 1/0. CFITSIO converts logical
-                     // columns to the integer values 1/0 when read as TBYTE;
-                     // raw bytes may also be 'T'/'F' or '1'/'0'.
-                     uint8_t* data = (uint8_t*)tensor.data_ptr();
-                     for (long i = 0; i < nelements; i++) {
-                         data[i] = (data[i] == 'T' || data[i] == '1' || data[i] == 1) ? 1 : 0;
-                     }
-                } else {
-                    #ifdef DEBUG_TABLE
-                    fprintf(stderr, "Reading col %d (%s), type %d, datatype %d, rows %ld\n",
-                            col_idx+1, col.name.c_str(), (int)col.type, datatype, num_rows);
-                    #endif
-                    // Raw storage codes: apply TSCAL/TZERO in-memory below.
-                    // Leaving CFITSIO auto-scale on overflows int destinations
-                    // when physical values exceed the storage type range.
-                    {
-                        int scale_status = 0;
-                        fits_set_tscale(fptr_, col_idx + 1, 1.0, 0.0, &scale_status);
-                    }
-                    if (col.type == FITSColumnType::BIT && col.repeat % 8 != 0) {
-                        // CFITSIO's TBIT reader walks every byte of each
-                        // cell, pad bits included, before the next row, so
-                        // a multi-row read is misaligned unless the repeat
-                        // fills whole bytes. Read one row at a time.
-                        auto* dst = static_cast<char*>(tensor.data_ptr());
-                        for (long r = 0; r < num_rows && status == 0; ++r) {
-                            fits_read_col(fptr_, datatype, col_idx + 1, start_row + r, firstelem,
-                                          static_cast<long>(col.repeat), nullptr,
-                                          dst + r * static_cast<long>(col.repeat), nullptr, &status);
-                        }
-                    } else {
-                        fits_read_col(fptr_, datatype, col_idx + 1, start_row, firstelem, nelements,
-                                      nullptr, tensor.data_ptr(), nullptr, &status);
-                    }
-                }
-
-                if (status != 0) {
-                     char err_msg[81];
-                     fits_get_errstatus(status, err_msg);
-                     throw std::runtime_error("Failed to read column " + col.name + ": " + std::string(err_msg));
-                }
-            }
-        }
-    };
 
     if (num_rows == 0) {
         // Nothing to read: the fixed-width tensors above are already
@@ -442,38 +253,29 @@ std::vector<std::pair<std::string, TableReader::ColumnData>> TableReader::read_c
         for (int col_idx : col_indices) {
             const auto& col = columns_[col_idx];
             if (col.type != FITSColumnType::VARIABLE) continue;
-            if (vla_flat) {
-                // The dtype a non-empty read of the column has.
-                const auto convention = vla_convention_dtype(col);
-                native::ScalarType dtype = col.torch_type;
-                if (convention) {
-                    dtype = *convention;
-                } else if (col.scaled && !col.is_unsigned_int &&
-                           col.torch_type != native::kBool) {
-                    dtype = native::kFloat64;
-                }
-                native::Tensor values = native::empty(
-                    {0}, native::TensorOptions().dtype(dtype));
-                native::Tensor offsets = native::zeros(
-                    {1}, native::TensorOptions().dtype(native::kInt64));
-                result[col_idx] = ColumnData(values, offsets, true);
-            } else {
-                result[col_idx] = ColumnData(std::vector<native::Tensor>{});
+            // The dtype a non-empty read of the column has.
+            const auto convention = vla_convention_dtype(col);
+            native::ScalarType dtype = col.torch_type;
+            if (convention) {
+                dtype = *convention;
+            } else if (col.scaled && !col.is_unsigned_int && col.torch_type != native::kBool) {
+                dtype = native::kFloat64;
             }
-        }
-    } else if (use_buffered) {
-        try {
-            read_columns_buffered(col_indices, start_row, num_rows, result);
-        } catch (const std::exception&) {
-            // Fallback for CFITSIO edge cases where tblbytes reads fail.
-            read_column_by_column(col_indices);
+            result[col_idx] = ColumnData{
+                native::empty({0}, native::TensorOptions().dtype(dtype)),
+                native::zeros({1}, native::TensorOptions().dtype(native::kInt64))};
         }
     } else if (is_ascii_) {
         // Every field converted from its text, with the TNULLn rule for
         // null fields (table_reader_ascii.cpp).
         read_ascii_columns(col_indices, start_row, num_rows, result, ascii_nulls);
     } else {
-        read_column_by_column(col_indices);
+        read_fixed_columns(fixed_columns, start_row, num_rows, may_map, result);
+        for (int col_idx : col_indices) {
+            const auto& col = columns_[col_idx];
+            if (col.type != FITSColumnType::VARIABLE) continue;
+            result[col_idx] = read_vla_column(col_idx, start_row, num_rows, col);
+        }
     }
 
     // Post-process with one map lookup per column. The per-column order
@@ -486,7 +288,7 @@ std::vector<std::pair<std::string, TableReader::ColumnData>> TableReader::read_c
     for (int col_idx : col_indices) {
         const auto& col = columns_[col_idx];
         auto it = result.find(col_idx);
-        if (it == result.end() || !it->second.fixed_data.defined()) {
+        if (it == result.end()) {
             continue;
         }
         // (1) FITS TSCAL/TZERO in-memory (float64). FLOAT/DOUBLE columns
@@ -497,45 +299,42 @@ std::vector<std::pair<std::string, TableReader::ColumnData>> TableReader::read_c
              col.type == FITSColumnType::COMPLEX_DOUBLE)) {
             // apply_scale_and_nulls casts to float64 and would drop the
             // imaginary part. Scale both components in the complex dtype.
-            scale_complex_inplace(it->second.fixed_data, col.tscale, col.tzero);
+            scale_complex_inplace(it->second.values, col.tscale, col.tzero);
         } else if (col.scaled &&
             col.type != FITSColumnType::STRING &&
             col.type != FITSColumnType::LOGICAL &&
             col.type != FITSColumnType::VARIABLE) {
-            it->second.fixed_data = apply_scale_and_nulls(col, it->second.fixed_data);
+            it->second.values = apply_scale_and_nulls(col, it->second.values);
         }
         // (2) BIT->bool coercion.
         if (col.type == FITSColumnType::BIT) {
-            it->second.fixed_data = it->second.fixed_data.to(native::kBool);
+            // Unscaled ones are bytes that are 0 or 1 already.
+            it->second.values = col.scaled ? it->second.values.to(native::kBool)
+                                               : it->second.values.view(native::kBool);
         }
         // (3) Unsigned integer offset for the uint16/uint32 convention.
         // Unsigned columns never enter block (1) (scaled == false), so
         // this only runs on unscaled integer storage, as before.
         if (col.is_unsigned_int) {
-            it->second.fixed_data = apply_unsigned_offset(
-                std::move(it->second.fixed_data), col.unsigned_target_type);
+            it->second.values = apply_unsigned_offset(
+                std::move(it->second.values), col.unsigned_target_type);
         }
         // (4) ASCII null fields of a column TSCAL/TZERO made float64:
         // NaN, whatever their stored value scaled to.
         if (!ascii_nulls.empty()) {
             auto nulls = ascii_nulls.find(col_idx);
             if (nulls != ascii_nulls.end()) {
-                nan_ascii_null_fields(it->second.fixed_data, nulls->second);
+                nan_ascii_null_fields(it->second.values, nulls->second);
             }
         }
     }
 
-    // Order by file/request column index (see signature comment).
     std::vector<std::pair<std::string, ColumnData>> ordered;
     ordered.reserve(col_indices.size());
     for (int col_idx : col_indices) {
-        auto it = result.find(col_idx);
-        if (it != result.end()) {
-            ordered.emplace_back(columns_[col_idx].name, std::move(it->second));
-        }
+        ordered.emplace_back(columns_[col_idx].name, std::move(result.at(col_idx)));
     }
     return ordered;
-
 }
 
 }  // namespace torchfits

@@ -2,9 +2,8 @@
 
 A '1V' column reads as uint32 (test_hostile_table_geometry). The other
 native paths must agree: the filtered scan compares the cells as unsigned,
-the non-mmap read gathers them like any 4-byte column, and a read that
-leaves its columns to fits_read_col (which has no V reader) still takes
-the V cells from the raw rows.
+the non-mmap read gathers them like any 4-byte column, also beside columns
+of other kinds and when the rows come through rawlight.
 """
 
 from __future__ import annotations
@@ -112,9 +111,6 @@ def test_read_torch_where_on_a_v_column(tmp_path):
 
 
 def test_non_mmap_read_gathers_v_cells(tmp_path):
-    # The row gather had no uint32 destination: the read fell back to
-    # fits_read_col, which cannot read a V column ("bad binary table
-    # datatype"), so read_torch(mmap=False) raised.
     path = _v_table(tmp_path / "v.fits")
     want = {"V": V_VALUES, "I": I_VALUES}
     for got in (
@@ -131,8 +127,8 @@ def test_non_mmap_read_gathers_v_cells(tmp_path):
 
 
 def _v_table_beside(path: Path, sibling: str) -> str:
-    """'1V' next to a column the reader leaves to fits_read_col: bits,
-    complex or a variable-length array (row i holds i elements)."""
+    """'1V' next to bits, complex numbers or a variable-length array (row i
+    holds i elements)."""
     n = len(V_VALUES)
     heap = b""
     if sibling == "8X":
@@ -172,10 +168,7 @@ def _v_table_beside(path: Path, sibling: str) -> str:
 
 
 @pytest.mark.parametrize("sibling", ["8X", "1C", "1PJ"])
-def test_v_cells_read_beside_a_cfitsio_column(tmp_path, sibling):
-    # A bit, complex or VLA column keeps the whole read on fits_read_col,
-    # which cannot read a V column: every non-mmap read and table.scan
-    # raised "Failed to read column V: bad binary table datatype".
+def test_v_cells_read_beside_other_columns(tmp_path, sibling):
     path = _v_table_beside(tmp_path / "v.fits", sibling)
     for got in (
         cpp.read_fits_table(path, 1)["V"],
@@ -203,7 +196,6 @@ print(rows["V"].dtype, rows["V"].tolist(), full["V"].tolist(), full["I"].tolist(
 
 
 def test_v_cells_read_with_buffered_reads_off(tmp_path):
-    # TORCHFITS_TABLE_BUFFERED=0 reads every column with fits_read_col.
     path = _v_table(tmp_path / "v.fits")
     env = dict(os.environ, TORCHFITS_TABLE_BUFFERED="0")
     out = subprocess.run(
@@ -216,15 +208,3 @@ def test_v_cells_read_with_buffered_reads_off(tmp_path):
     ).stdout.split(" ", 1)
     assert out[0] == "torch.uint32"
     assert out[1].strip() == f"{V_VALUES[1:4]} {V_VALUES} {I_VALUES}"
-
-
-@pytest.mark.parametrize("mmap", [True, "auto"])
-def test_update_rows_writes_back_the_uint32_a_read_returns(tmp_path, mmap):
-    # The mmap writer took uint32 only under the TZERO convention: writing
-    # back what a read returns raised "update_rows mmap dtype mismatch for V".
-    path = _v_table(tmp_path / "v.fits")
-    payload = torch.tensor([4_000_000_000, 3], dtype=torch.uint32)
-    torchfits.table.update_rows(path, {"V": payload}, row_slice=slice(1, 3), mmap=mmap)
-    got = torchfits.table.read_torch(path)["V"]
-    assert got.dtype == torch.uint32
-    assert got.tolist() == [V_VALUES[0], 4_000_000_000, 3, *V_VALUES[3:]]

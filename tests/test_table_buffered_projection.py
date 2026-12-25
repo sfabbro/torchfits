@@ -1,12 +1,11 @@
 """Buffered (mmap=False) table reads: single/few-column projections and windows.
 
-Every fixed-width projection now goes through the row-buffered reader (a tiled
-pread + per-column gather), single columns included; before, a single column
-used CFITSIO's ``fits_read_col``. The values must not depend on that choice:
-each read here is compared with the same read made column by column through
-``fits_read_col`` (``TORCHFITS_TABLE_BUFFERED=0`` in a subprocess), across
-TSCAL/TZERO, TNULL, unsigned, signed-byte, logical, string and vector columns,
-and across tile boundaries.
+Threads read pieces of rows from the file and gather the columns out of them.
+The values must not depend on that: each read here is compared with the same
+read in one thread through rawlight's table functions
+(``TORCHFITS_TABLE_BUFFERED=0`` in a subprocess), across TSCAL/TZERO, TNULL,
+unsigned, signed-byte, logical, string and vector columns, and across the ends
+of pieces.
 """
 
 from __future__ import annotations
@@ -131,8 +130,8 @@ sys.stdout.buffer.write(pickle.dumps(out))
 """
 
 
-def _column_by_column(path: str) -> list[dict[str, np.ndarray]]:
-    """The same reads through ``fits_read_col`` (buffered reader disabled)."""
+def _through_rawlight(path: str) -> list[dict[str, np.ndarray]]:
+    """The same reads through rawlight's table functions."""
     env = dict(os.environ, TORCHFITS_TABLE_BUFFERED="0", KMP_DUPLICATE_LIB_OK="TRUE")
     proc = subprocess.run(
         [sys.executable, "-c", _REFERENCE_SCRIPT, path, pickle.dumps(READS).hex()],
@@ -161,11 +160,11 @@ def table_path(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def reference(table_path):
-    return _column_by_column(table_path)
+    return _through_rawlight(table_path)
 
 
 @pytest.mark.parametrize("case", range(len(READS)))
-def test_buffered_projection_matches_fits_read_col(table_path, reference, case):
+def test_buffered_projection_matches_rawlight(table_path, reference, case):
     cols, start, n = READS[case]
     got = cpp.read_fits_table_rows(table_path, 1, cols, start, n, False)
     _assert_same(got, reference[case])

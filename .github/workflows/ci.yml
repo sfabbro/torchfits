@@ -70,9 +70,8 @@ jobs:
             python-version: "3.13"
             torch: min
           # Linux aarch64 is a published wheel platform; without this cell
-          # its native code (the NEON byte-swap branch on Linux, the arm64
-          # build of CFITSIO) was first exercised by build_wheels.yml at tag
-          # time.
+          # its native code (the NEON byte-swap branch on Linux, rawlight's
+          # NEON kernels) was first exercised by build_wheels.yml at tag time.
           - os: ubuntu-24.04-arm
             python-version: "3.13"
             torch: tested
@@ -88,8 +87,6 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Resolve supported torch range
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Vendor CFITSIO
-        run: bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip wheel setuptools
@@ -120,8 +117,6 @@ jobs:
           python-version: "3.13"
       - name: Resolve supported torch range
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Vendor CFITSIO
-        run: bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
       - name: Install
         run: |
           sudo apt-get update
@@ -138,9 +133,9 @@ jobs:
           fitsverify 2>&1 | head -3 || true
           pytest tests/test_write_validity.py -q -rs
 
-  # Line coverage: Python (pytest-cov) and native (the extension,
-  # the torch-free core and vendored CFITSIO, built with
-  # -DTORCHFITS_COVERAGE=ON, summarised by gcovr), published as the job
+  # Line coverage: Python (pytest-cov) and native (the extension and the
+  # torch-free core, built with -DTORCHFITS_COVERAGE=ON, summarised by gcovr;
+  # rawlight has tests of its own), published as the job
   # summary and as an artifact. Informational: it reports, it does not gate.
   coverage:
     name: Coverage (Python and native)
@@ -153,8 +148,6 @@ jobs:
           python-version: "3.13"
       - name: Resolve supported torch range
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Vendor CFITSIO
-        run: bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
       - name: Install (instrumented build)
         env:
           CMAKE_ARGS: -DTORCHFITS_COVERAGE=ON
@@ -180,13 +173,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           mkdir -p reports
-          # --gcov-ignore-errors=all: CFITSIO's generated lexer and parser
-          # name .l/.y sources that no longer exist after generation.
           # --gcov-ignore-parse-errors: counters that forked children also bumped
           # can still read as negative or huge; line hit/miss is what counts.
-          gcovr --root . --gcov-ignore-errors=all \
-            --gcov-ignore-parse-errors=all \
-            --filter src/torchfits/cpp_src/ --filter extern/cfitsio/ \
+          gcovr --root . --gcov-ignore-parse-errors=all \
+            --filter src/torchfits/cpp_src/ \
             --txt reports/cpp-coverage.txt --print-summary \
             > reports/cpp-coverage-summary.txt
           python -m coverage report --format=total > reports/python-total.txt
@@ -195,7 +185,7 @@ jobs:
             echo
             echo "Python (torchfits): $(cat reports/python-total.txt)% of lines"
             echo
-            echo "Native (cpp_src + vendored CFITSIO):"
+            echo "Native (cpp_src):"
             echo '```'
             cat reports/cpp-coverage-summary.txt
             echo '```'
@@ -210,7 +200,7 @@ jobs:
           if-no-files-found: ignore
 
   # Wheels are otherwise built only on a `v*` tag, so a packaging regression
-  # (dropped py.typed, missing native stub, absent vendored-CFITSIO licence,
+  # (dropped py.typed, missing native stub, absent third-party licence,
   # stale metadata version) would first appear during a release. Build one
   # wheel per PR and assert its contract instead.
   wheel-smoke:
@@ -224,15 +214,9 @@ jobs:
           python-version: "3.13"
       - name: Resolve supported torch range
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Vendor CFITSIO
-        run: bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
       - name: Install build dependencies
         # The build needs no PyTorch: the extension links no libtorch.
-        # libbz2-dev: release wheels link libbz2 (manylinux installs
-        # bzip2-devel in before-all) and cibw_test.sh asserts HAS_BZIP2.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libbz2-dev
           python -m pip install --upgrade pip wheel
           pip install nanobind scikit-build-core cmake ninja
       - name: Build wheel
@@ -264,8 +248,6 @@ jobs:
           python-version: "3.13"
       - name: Resolve supported torch range
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Vendor CFITSIO
-        run: bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
       - name: Install
         run: |
           python -m pip install --upgrade pip
@@ -290,8 +272,6 @@ jobs:
           python-version: "3.13"
       - name: Resolve supported torch range
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Vendor CFITSIO
-        run: bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt
       - name: Install
         run: |
           python -m pip install --upgrade pip wheel setuptools

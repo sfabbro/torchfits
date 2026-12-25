@@ -21,7 +21,6 @@ import warnings
 import pytest
 
 from torchfits._fits_verify import check_standard, parse_value
-from torchfits._io_engine.paths import has_bz2_support
 from torchfits.cli.main import main
 
 B = 2880
@@ -345,13 +344,7 @@ def _truncated_mef() -> bytes:
     "compress",
     [
         pytest.param(gzip.compress, id="gz"),
-        pytest.param(
-            bz2.compress,
-            id="bz2",
-            marks=pytest.mark.skipif(
-                not has_bz2_support(), reason="this build reads no .bz2 files"
-            ),
-        ),
+        pytest.param(bz2.compress, id="bz2"),
     ],
 )
 def test_truncated_compressed_file_is_io_error(tmp_path, capsys, compress):

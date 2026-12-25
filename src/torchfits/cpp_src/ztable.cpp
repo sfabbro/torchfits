@@ -35,7 +35,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <fitsio.h>
-#include <zlib.h>
+#include <rawlight_core.h>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -44,12 +44,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
-#include <climits>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -60,26 +57,11 @@
 
 namespace nb = nanobind;
 
-// CFITSIO internals (fitsio2.h has no C++ linkage guards).
-extern "C" {
-int ffgbyt(fitsfile* fptr, LONGLONG nbytes, void* buffer, int* status);
-int fits_rcomp(int a[], int nx, unsigned char* c, int clen, int nblock);
-int fits_rcomp_short(short a[], int nx, unsigned char* c, int clen, int nblock);
-int fits_rcomp_byte(signed char a[], int nx, unsigned char* c, int clen, int nblock);
-int fits_rdecomp(unsigned char* c, int clen, unsigned int array[], int nx, int nblock);
-int fits_rdecomp_short(unsigned char* c, int clen, unsigned short array[], int nx, int nblock);
-int fits_rdecomp_byte(unsigned char* c, int clen, unsigned char array[], int nx, int nblock);
-}
-#ifndef REPORT_EOF
-#define REPORT_EOF 0
-#endif
-
 namespace torchfits {
 namespace ztable {
 namespace {
 
 enum Codec { kGzip1 = 1, kGzip2 = 2, kRice1 = 3 };
-constexpr int kRiceBlock = 32;
 
 [[noreturn]] void corrupt(const std::string& what) {
     // std::invalid_argument surfaces in Python as ValueError.
@@ -89,7 +71,7 @@ constexpr int kRiceBlock = 32;
 [[noreturn]] void fits_fail(const std::string& what, int status) {
     char text[FLEN_STATUS];
     fits_get_errstatus(status, text);
-    throw std::runtime_error(what + ": CFITSIO status " + std::to_string(status) + " (" + text + ")");
+    throw std::runtime_error(what + ": FITS status " + std::to_string(status) + " (" + text + ")");
 }
 
 int64_t checked_mul(int64_t a, int64_t b, const char* what) {
@@ -222,146 +204,27 @@ bool rice_ok(char letter) { return letter == 'B' || letter == 'I' || letter == '
 
 // --- codecs ----------------------------------------------------------------
 
-// Inflate a gzip (or zlib) stream into exactly `want` bytes.
-void gunzip_exact(const uint8_t* src, size_t n, uint8_t* dst, size_t want, const char* what) {
-    z_stream zs;
-    std::memset(&zs, 0, sizeof(zs));
-    if (inflateInit2(&zs, 15 + 32) != Z_OK) throw std::runtime_error("zlib inflateInit2 failed");
-    struct Guard {
-        z_stream* z;
-        ~Guard() { inflateEnd(z); }
-    } guard{&zs};
-    uint8_t scratch[64];
-    bool in_scratch = false;
-    size_t in_left = n, out_left = want;
-    const uint8_t* in = src;
-    uint8_t* out = dst;
-    for (;;) {
-        if (zs.avail_in == 0 && in_left > 0) {
-            const uInt chunk = static_cast<uInt>(std::min<size_t>(in_left, 1u << 30));
-            zs.next_in = const_cast<Bytef*>(in);
-            zs.avail_in = chunk;
-            in += chunk;
-            in_left -= chunk;
-        }
-        if (zs.avail_out == 0) {
-            if (out_left > 0) {
-                const uInt chunk = static_cast<uInt>(std::min<size_t>(out_left, 1u << 30));
-                zs.next_out = out;
-                zs.avail_out = chunk;
-                out += chunk;
-                out_left -= chunk;
-            } else {
-                // Every declared byte is out: the stream may only end now.
-                zs.next_out = scratch;
-                zs.avail_out = sizeof(scratch);
-                in_scratch = true;
-            }
-        }
-        const int ret = inflate(&zs, Z_NO_FLUSH);
-        if (in_scratch && zs.avail_out != sizeof(scratch))
-            corrupt(std::string(what) + " expands past its declared size");
-        if (ret == Z_STREAM_END) {
-            if (!in_scratch && (zs.avail_out != 0 || out_left != 0))
-                corrupt(std::string(what) + " is shorter than its declared size");
-            return;
-        }
-        if (ret == Z_BUF_ERROR) {
-            if (zs.avail_in == 0 && in_left == 0) corrupt(std::string(what) + " is a truncated gzip stream");
-            continue;
-        }
-        if (ret != Z_OK)
-            corrupt(std::string(what) + " is not a valid gzip stream (zlib: " + (zs.msg ? zs.msg : "error") + ")");
-    }
+// Unpack a gzip (or zlib) stream into exactly `want` bytes.
+void gunzip(const uint8_t* src, int64_t n, uint8_t* dst, int64_t want, const std::string& what) {
+    if (rl_gunzip(src, n, dst, want) != RL_OK) corrupt(what + ": " + rl_error());
 }
 
-// gzip-compress (level 1, gzip wrapper: what CFITSIO writes).
-std::vector<uint8_t> gzip(const uint8_t* src, size_t n) {
-    z_stream zs;
-    std::memset(&zs, 0, sizeof(zs));
-    if (deflateInit2(&zs, Z_BEST_SPEED, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK)
-        throw std::runtime_error("zlib deflateInit2 failed");
-    struct Guard {
-        z_stream* z;
-        ~Guard() { deflateEnd(z); }
-    } guard{&zs};
-    std::vector<uint8_t> out(static_cast<size_t>(deflateBound(&zs, static_cast<uLong>(std::min<size_t>(n, ULONG_MAX)))) + 64);
-    size_t in_left = n, produced = 0;
-    const uint8_t* in = src;
-    while (true) {
-        if (zs.avail_in == 0 && in_left > 0) {
-            const uInt chunk = static_cast<uInt>(std::min<size_t>(in_left, 1u << 30));
-            zs.next_in = const_cast<Bytef*>(in);
-            zs.avail_in = chunk;
-            in += chunk;
-            in_left -= chunk;
-        }
-        if (produced == out.size()) out.resize(out.size() * 2 + 1024);
-        const size_t room = std::min<size_t>(out.size() - produced, 1u << 30);
-        zs.next_out = out.data() + produced;
-        zs.avail_out = static_cast<uInt>(room);
-        const int ret = deflate(&zs, in_left == 0 ? Z_FINISH : Z_NO_FLUSH);
-        produced += room - zs.avail_out;
-        if (ret == Z_STREAM_END) break;
-        if (ret != Z_OK && ret != Z_BUF_ERROR) throw std::runtime_error("zlib deflate failed");
-    }
-    out.resize(produced);
-    return out;
+// Decode `want` bytes of big-endian numbers of `elem_bytes` (1, 2, 4).
+void rice_decode(const uint8_t* src, int64_t n, uint8_t* dst, int64_t want, int64_t elem_bytes,
+                 const std::string& what) {
+    if (rl_rice_decode(src, n, static_cast<int32_t>(elem_bytes), dst, want) != RL_OK) corrupt(what + ": " + rl_error());
 }
 
-// RICE_1-decode `nelem` values of `elem_bytes` (1, 2, 4) into big-endian bytes.
-void rice_decode(const uint8_t* src, size_t n, uint8_t* dst, int64_t nelem, int elem_bytes, const char* what) {
-    if (n > static_cast<size_t>(INT_MAX) || nelem > INT_MAX) corrupt(std::string(what) + " is too large for RICE_1");
-    const int nx = static_cast<int>(nelem);
-    const int clen = static_cast<int>(n);
-    auto* c = const_cast<unsigned char*>(src);
-    int rc = 0;
-    if (elem_bytes == 1) {
-        rc = fits_rdecomp_byte(c, clen, dst, nx, kRiceBlock);
-    } else if (elem_bytes == 2) {
-        std::vector<unsigned short> tmp(static_cast<size_t>(nx));
-        rc = fits_rdecomp_short(c, clen, tmp.data(), nx, kRiceBlock);
-        for (int i = 0; i < nx; ++i) {
-            dst[2 * i] = static_cast<uint8_t>(tmp[i] >> 8);
-            dst[2 * i + 1] = static_cast<uint8_t>(tmp[i]);
-        }
-    } else {
-        std::vector<unsigned int> tmp(static_cast<size_t>(nx));
-        rc = fits_rdecomp(c, clen, tmp.data(), nx, kRiceBlock);
-        for (int i = 0; i < nx; ++i) {
-            dst[4 * i] = static_cast<uint8_t>(tmp[i] >> 24);
-            dst[4 * i + 1] = static_cast<uint8_t>(tmp[i] >> 16);
-            dst[4 * i + 2] = static_cast<uint8_t>(tmp[i] >> 8);
-            dst[4 * i + 3] = static_cast<uint8_t>(tmp[i]);
-        }
-    }
-    if (rc != 0) corrupt(std::string(what) + " is not a valid RICE_1 stream");
-}
-
-// RICE_1-encode big-endian values; empty result when the codec cannot.
-std::vector<uint8_t> rice_encode(const uint8_t* src, int64_t nelem, int elem_bytes) {
-    if (nelem > INT_MAX / 4) throw std::invalid_argument("tile too large for RICE_1 (use fewer rows per tile)");
-    const int nx = static_cast<int>(nelem);
-    const int64_t cap64 = nelem * elem_bytes * 2 + 64;
-    if (cap64 > INT_MAX) throw std::invalid_argument("tile too large for RICE_1 (use fewer rows per tile)");
-    std::vector<uint8_t> out(static_cast<size_t>(cap64));
-    int rc = -1;
-    if (elem_bytes == 1) {
-        rc = fits_rcomp_byte(reinterpret_cast<signed char*>(const_cast<uint8_t*>(src)), nx, out.data(),
-                             static_cast<int>(cap64), kRiceBlock);
-    } else if (elem_bytes == 2) {
-        std::vector<short> tmp(static_cast<size_t>(nx));
-        for (int i = 0; i < nx; ++i)
-            tmp[i] = static_cast<short>(static_cast<uint16_t>((src[2 * i] << 8) | src[2 * i + 1]));
-        rc = fits_rcomp_short(tmp.data(), nx, out.data(), static_cast<int>(cap64), kRiceBlock);
-    } else {
-        std::vector<int> tmp(static_cast<size_t>(nx));
-        for (int i = 0; i < nx; ++i)
-            tmp[i] = static_cast<int>(static_cast<uint32_t>(load_be(src + 4 * static_cast<size_t>(i), 4)));
-        rc = fits_rcomp(tmp.data(), nx, out.data(), static_cast<int>(cap64), kRiceBlock);
-    }
-    if (rc < 0) throw std::runtime_error("RICE_1 compression failed");
-    out.resize(static_cast<size_t>(rc));
+// Compress `n` bytes with RICE_1 as big-endian numbers of `rice_bytes`, or with gzip when that is 0.
+std::vector<uint8_t> compress(const uint8_t* src, size_t n, int64_t rice_bytes) {
+    std::vector<uint8_t> out(RL_PACKED_ROOM(n));
+    const auto len = static_cast<int64_t>(n), room = static_cast<int64_t>(out.size());
+    int64_t used = 0;
+    const int32_t code =
+        rice_bytes == 0 ? rl_gzip(src, len, out.data(), room, &used)
+                        : rl_rice_encode(src, len, static_cast<int32_t>(rice_bytes), out.data(), room, &used);
+    if (code != RL_OK) throw std::runtime_error(std::string("cannot compress a table: ") + rl_error());
+    out.resize(static_cast<size_t>(used));
     return out;
 }
 
@@ -501,9 +364,6 @@ struct Block {
     int64_t off = 0;  // in the compressed heap
 };
 
-// --- output ---------------------------------------------------------------
-
-
 // --- decoding a (tile, column) block --------------------------------------
 
 void pwrite_all(int fd, const uint8_t* p, size_t n, int64_t pos) {
@@ -589,10 +449,9 @@ void decode_block(const Layout& L, const Column& col, int64_t tile, const uint8_
     if (!expands_plausibly(blk.len, full)) corrupt(what + " declares more bytes than its compressed size can hold");
     std::vector<uint8_t> cm(static_cast<size_t>(full));
     if (!col.vla && col.codec == kRice1) {
-        rice_decode(src, static_cast<size_t>(blk.len), cm.data(), full / col.width, static_cast<int>(col.width),
-                    what.c_str());
+        rice_decode(src, blk.len, cm.data(), full, col.width, what);
     } else {
-        gunzip_exact(src, static_cast<size_t>(blk.len), cm.data(), static_cast<size_t>(full), what.c_str());
+        gunzip(src, blk.len, cm.data(), full, what);
     }
     uint8_t* rows = out.rows + col.row_offset;
     const int sw = (!col.vla && col.codec == kGzip2) ? shuffle_width(col.elem) : 0;
@@ -637,9 +496,9 @@ void decode_block(const Layout& L, const Column& col, int64_t tile, const uint8_
         if (clen == vbytes) {
             std::memcpy(vdst, csrc, static_cast<size_t>(vbytes));  // stored uncompressed
         } else if (col.codec == kRice1) {
-            rice_decode(csrc, static_cast<size_t>(clen), vdst, vlen, static_cast<int>(col.vla_elem_bytes), rw.c_str());
+            rice_decode(csrc, clen, vdst, vbytes, col.vla_elem_bytes, rw);
         } else {
-            gunzip_exact(csrc, static_cast<size_t>(clen), vdst, static_cast<size_t>(vbytes), rw.c_str());
+            gunzip(csrc, clen, vdst, vbytes, rw);
             const int64_t eb = col.vla_elem_bytes;
             if (col.codec == kGzip2 && (eb == 2 || eb == 4 || eb == 8)) {
                 std::vector<uint8_t> tmp(vdst, vdst + vbytes);
@@ -798,8 +657,7 @@ void decode_impl(const std::string& src_path, int hdu, const std::string& out_pa
                     std::vector<uint8_t> cm(static_cast<size_t>(full));
                     const std::string what =
                         "tile " + std::to_string(j.tile + 1) + " of column " + std::to_string(j.col + 1);
-                    gunzip_exact(buf.data() + j.src, static_cast<size_t>(j.blk.len), cm.data(),
-                                 static_cast<size_t>(full), what.c_str());
+                    gunzip(buf.data() + j.src, j.blk.len, cm.data(), full, what);
                     int64_t lo = INT64_MAX, hi = 0;
                     for (int64_t k = 0; k < (full - fixed) / 16; ++k) {
                         const int64_t clen = load_descriptor(cm.data() + fixed + 16 * k, 8);
@@ -1042,14 +900,14 @@ EncodeResult encode_impl(const std::string& src_path, int hdu, const std::string
                             const int64_t vlen = static_cast<int64_t>(a.size()) / eb;
                             std::vector<uint8_t> z;
                             if (col.codec == kRice1) {
-                                z = rice_encode(a.data(), vlen, static_cast<int>(eb));
+                                z = compress(a.data(), a.size(), eb);
                             } else if (col.codec == kGzip2 && (eb == 2 || eb == 4 || eb == 8)) {
                                 std::vector<uint8_t> s(a.size());
                                 for (int64_t el = 0; el < vlen; ++el)
                                     for (int64_t k = 0; k < eb; ++k) s[static_cast<size_t>(k * vlen + el)] = a[static_cast<size_t>(el * eb + k)];
-                                z = gzip(s.data(), s.size());
+                                z = compress(s.data(), s.size(), 0);
                             } else {
-                                z = gzip(a.data(), a.size());
+                                z = compress(a.data(), a.size(), 0);
                             }
                             if (z.size() < a.size()) a.swap(z);  // else stored as is
                         }
@@ -1068,11 +926,7 @@ EncodeResult encode_impl(const std::string& src_path, int hdu, const std::string
                         for (int64_t r = 0; r < tr; ++r)
                             std::memcpy(cm.data() + r * col.row_bytes, src + r * naxis1, static_cast<size_t>(col.row_bytes));
                     }
-                    if (col.codec == kRice1) {
-                        p.blob = rice_encode(cm.data(), n, static_cast<int>(col.width));
-                    } else {
-                        p.blob = gzip(cm.data(), cm.size());
-                    }
+                    p.blob = compress(cm.data(), cm.size(), col.codec == kRice1 ? col.width : 0);
                 }
             });
         }
@@ -1105,7 +959,7 @@ EncodeResult encode_impl(const std::string& src_path, int hdu, const std::string
                         store_be64(pairs + 16 * r, static_cast<uint64_t>(a.size()));
                         store_be64(pairs + 16 * r + 8, static_cast<uint64_t>(p.arr_off[static_cast<size_t>(r)]));
                     }
-                    p.blob = gzip(d.data(), d.size());
+                    p.blob = compress(d.data(), d.size(), 0);
                 }
             });
         }

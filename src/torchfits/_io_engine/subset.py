@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Optional, Tuple, Type, cast
 
 if TYPE_CHECKING:
@@ -15,7 +16,7 @@ from ._hdu_lookup import (
     raise_hdu_index_error,
     resolve_hdu_name,
 )
-from .paths import fetch_whole, is_remote_read_url, require_bz2_support
+from .paths import fetch_whole, is_remote_read_url
 
 
 def redact_uri(uri: str) -> str:
@@ -24,21 +25,6 @@ def redact_uri(uri: str) -> str:
     from torchfits._sources.base import redact_uri as redact
 
     return redact(uri)
-
-
-def _localize_subset(
-    url: str, hdu: int | str, x1: int, y1: int, x2: int, y2: int
-) -> tuple[str, int] | None:
-    """Sparse local copy holding what a window of *url* needs, or ``None``."""
-    from .remote_partial import is_partial_url, localize_subset, partial_enabled
-
-    if not (partial_enabled() and is_partial_url(url)):
-        return None
-    found = localize_subset(url, hdu, x1, y1, x2, y2)
-    if found is None:
-        return None
-    local, index = found
-    return local.path, index
 
 
 def _open_cached_copy(url: str, path: str, hdu: int | str) -> Any:
@@ -64,9 +50,8 @@ class _RemoteSubset:
 
     Each cutout fetches what its window needs into the sparse local copy and
     reads it with a native ``SubsetReader`` on that copy. The native reader is
-    reopened whenever new bytes landed since it was opened, because CFITSIO
-    buffers (and its decompressed-tile cache) may hold blocks read before
-    they were fetched.
+    reopened whenever new bytes landed since it was opened, because it may
+    keep bytes that it read before they were fetched.
     """
 
     def __init__(self, url: str, hdu: int | str, local: Any, index: int) -> None:
@@ -110,13 +95,29 @@ class _RemoteSubset:
         self._pid = os.getpid()
 
     def read(self, x1: int, y1: int, x2: int, y2: int) -> Tensor:
+        with self._locked():
+            return cast(
+                "Tensor", self._fetched([(x1, y1, x2, y2)]).read(x1, y1, x2, y2)
+            )
+
+    def read_cutouts(
+        self, corners: Tensor, width: int, height: int, out: Any, threads: int
+    ) -> Tensor | None:
+        boxes = [(x, y, x + width, y + height) for x, y in corners.tolist()]
+        with self._locked():
+            return cast(
+                "Tensor | None",
+                self._fetched(boxes).read_cutouts(corners, width, height, out, threads),
+            )
+
+    def _locked(self) -> threading.Lock:
         if os.getpid() != self._pid:
             # A forked child may have inherited the lock held mid-cutout.
             self._lock = threading.Lock()
-        with self._lock:
-            return self._read(x1, y1, x2, y2)
+        return self._lock
 
-    def _read(self, x1: int, y1: int, x2: int, y2: int) -> Tensor:
+    def _fetched(self, boxes: list[tuple[int, int, int, int]]) -> Any:
+        """The native reader, once the local copy has what these boxes need."""
         from .range_fetch import RangeSourceChanged
         from .remote_partial import ensure_subset
 
@@ -125,17 +126,19 @@ class _RemoteSubset:
             self._native = None
             self._relocalize()
         try:
-            ensure_subset(self.local, self.index, x1, y1, x2, y2)
+            for box in boxes:
+                ensure_subset(self.local, self.index, *box)
         except RangeSourceChanged:
             # The remote file changed: read the new version from now on.
             self._relocalize()
-            ensure_subset(self.local, self.index, x1, y1, x2, y2)
+            for box in boxes:
+                ensure_subset(self.local, self.index, *box)
         entry = self.local.entry
         if self._native is None or self._generation != entry.generation:
             self.close()
             self._native = _open_cached_copy(self.url, self.local.path, self.index)
             self._generation = entry.generation
-        return cast("Tensor", self._native.read(x1, y1, x2, y2))
+        return self._native
 
     def close(self) -> None:
         if self._native is not None:
@@ -148,28 +151,10 @@ class _RemoteSubset:
 class SubsetReader:
     """Persistent subset reader for repeated cutouts on one image HDU."""
 
-    def __init__(
-        self,
-        path: str,
-        hdu: int | str = 0,
-        device: str = "cpu",
-        *,
-        one_shot: bool = False,
-    ):
-        """``one_shot``: the reader serves one cutout, so the native reader
-        maps the image on its read instead of when opened."""
+    def __init__(self, path: str, hdu: int | str = 0, device: str = "cpu"):
         import torchfits._C as cpp
-        from .paths import coerce_fits_path, guard_fits_path
 
-        path = coerce_fits_path(path)
-        if not isinstance(path, str):
-            raise ValueError("path must be a string")
-        guard_fits_path(path)
-        require_bz2_support(path)
-        if not isinstance(hdu, (int, str)):
-            raise ValueError("hdu must be an integer or string")
-        if isinstance(hdu, int) and hdu < 0:
-            raise_hdu_index_error(path, hdu)
+        path = _checked_path(path, hdu)
         validate_device(device)
         self._device = device
         self._reader: Any = None
@@ -184,9 +169,7 @@ class SubsetReader:
         if isinstance(hdu, str):
             hdu = resolve_hdu_name(path, hdu)
 
-        self._reader = call_with_lookup(
-            path, hdu, cpp.SubsetReader, path, int(hdu), one_shot
-        )
+        self._reader = call_with_lookup(path, hdu, cpp.SubsetReader, path, int(hdu))
 
     @property
     def hdu(self) -> int:
@@ -201,13 +184,34 @@ class SubsetReader:
         return int(self._reader.height), int(self._reader.width)
 
     def read_subset(self, x1: int, y1: int, x2: int, y2: int) -> Tensor:
-        if self._remote is not None:
-            out = self._remote.read(int(x1), int(y1), int(x2), int(y2))
-        else:
-            out = cast("Tensor", self._reader.read(int(x1), int(y1), int(x2), int(y2)))
+        """The box with the corners (x1, y1)-(x2, y2), half-open."""
+        source = self._remote if self._remote is not None else self._reader
+        out = cast("Tensor", source.read(int(x1), int(y1), int(x2), int(y2)))
         if str(self._device) != "cpu":
             out = to_device(out, self._device)
         return out
+
+    def read_cutouts(
+        self,
+        corners: Any,
+        size: int | Sequence[int],
+        *,
+        out: Tensor | None = None,
+        fill: float | None = None,
+        threads: int | None = None,
+    ) -> Tensor:
+        """Many cutouts of one size in one call, as :func:`torchfits.read_cutouts`."""
+        source = self._remote if self._remote is not None else self._reader
+        return _read_cutouts(
+            source.read_cutouts,
+            lambda: self.shape,
+            corners,
+            size,
+            out=out,
+            fill=fill,
+            device=self._device,
+            threads=threads,
+        )
 
     def close(self) -> None:
         if self._remote is not None:
@@ -230,6 +234,21 @@ class SubsetReader:
         self.close()
 
 
+def _checked_path(path: Any, hdu: Any) -> str:
+    """``path`` as a string that may be read, when ``hdu`` can name an HDU."""
+    from .paths import coerce_fits_path, guard_fits_path
+
+    path = coerce_fits_path(path)
+    if not isinstance(path, str):
+        raise ValueError("path must be a string")
+    guard_fits_path(path)
+    if not isinstance(hdu, (int, str)):
+        raise ValueError("hdu must be an integer or string")
+    if isinstance(hdu, int) and hdu < 0:
+        raise_hdu_index_error(path, hdu)
+    return path
+
+
 def open_subset_reader(
     path: str, hdu: int | str = 0, device: str = "cpu"
 ) -> SubsetReader:
@@ -237,9 +256,157 @@ def open_subset_reader(
     return SubsetReader(path=path, hdu=hdu, device=device)
 
 
-def read_subset_once(
+def read_subset(
     path: str, hdu: int | str, x1: int, y1: int, x2: int, y2: int
 ) -> Tensor:
-    """One cutout of an image HDU, through a one-shot native reader."""
-    with SubsetReader(path, hdu, one_shot=True) as reader:
-        return reader.read_subset(x1, y1, x2, y2)
+    """One cutout of an image HDU."""
+    import torchfits._C as cpp
+
+    path = _checked_path(path, hdu)
+    box = int(x1), int(y1), int(x2), int(y2)
+    if is_remote_read_url(path):
+        with SubsetReader(path, hdu) as reader:
+            return reader.read_subset(*box)
+    if isinstance(hdu, str):
+        hdu = resolve_hdu_name(path, hdu)
+    return call_with_lookup(path, hdu, cpp.read_subset, path, int(hdu), *box)
+
+
+def read_cutouts(
+    path: str,
+    hdu: int | str,
+    corners: Any,
+    size: int | Sequence[int],
+    *,
+    out: Tensor | None = None,
+    fill: float | None = None,
+    device: str = "cpu",
+    threads: int | None = None,
+) -> Tensor:
+    """See :func:`torchfits.read_cutouts`."""
+    import torchfits._C as cpp
+
+    path = _checked_path(path, hdu)
+    if is_remote_read_url(path):
+        with SubsetReader(path, hdu, device) as reader:
+            return reader.read_cutouts(
+                corners, size, out=out, fill=fill, threads=threads
+            )
+    validate_device(device)
+    index = resolve_hdu_name(path, hdu) if isinstance(hdu, str) else int(hdu)
+    return call_with_lookup(
+        path,
+        index,
+        lambda: _read_cutouts(
+            lambda *args: cpp.read_cutouts(path, index, *args),
+            lambda: cpp.read_shape(path, index)[1][-2:],
+            corners,
+            size,
+            out=out,
+            fill=fill,
+            device=device,
+            threads=threads,
+        ),
+    )
+
+
+def _read_cutouts(
+    read: Callable[..., Any],
+    image_shape: Callable[[], Sequence[int]],
+    corners: Any,
+    size: int | Sequence[int],
+    *,
+    out: Tensor | None,
+    fill: float | None,
+    device: str,
+    threads: int | None,
+) -> Tensor:
+    """Cutouts through ``read(corners, width, height, out, threads)``, which
+    needs every one of them inside of the image.
+
+    It fills ``out``, or returns a new tensor when that has another type."""
+    import torch
+
+    corners = torch.as_tensor(corners, dtype=torch.int64, device="cpu")
+    if corners.numel() == 0:
+        corners = corners.reshape(0, 2)
+    if corners.ndim != 2 or corners.shape[1] != 2:
+        raise ValueError(
+            "corners must be n pairs (x, y), the first column and row of each "
+            f"cutout; got the shape {tuple(corners.shape)}"
+        )
+    height, width = (size, size) if isinstance(size, int) else map(int, size)
+    if height < 1 or width < 1:
+        raise ValueError(f"size must be positive; got {size!r}")
+
+    rows, columns = (height, width) if fill is None else image_shape()
+    box = min(width, columns), min(height, rows)
+    is_smaller = box != (width, height)
+    # A cutout that reaches out of the image is read where it fits, and moved.
+    inside = corners
+    if fill is not None:
+        last = torch.tensor([columns - box[0], rows - box[1]])
+        inside = corners.minimum(last).clamp(min=0)
+
+    into = out
+    if out is not None and (
+        is_smaller or out.device.type != "cpu" or not out.is_contiguous()
+    ):
+        into = None
+    cutouts = read(inside, *box, into, threads or 0)
+    if cutouts is None:
+        assert out is not None
+        cutouts = out
+    elif out is not None:
+        shape = (*cutouts.shape[:-2], height, width)
+        if out.shape != shape:
+            raise ValueError(
+                f"out has the shape {tuple(out.shape)}, but the cutouts have {shape}"
+            )
+        cutouts = cutouts.to(out.dtype)
+    if fill is not None:
+        moved = is_smaller | (inside != corners).any(dim=1)
+        if bool(moved.any()):
+            cutouts = _fill_outside(
+                cutouts, inside, corners, height, width, moved, fill
+            )
+    if out is None:
+        return to_device(cutouts, device) if str(device) != "cpu" else cutouts
+    return out if cutouts is out else out.copy_(cutouts)
+
+
+def _fill_outside(
+    boxes: Tensor,
+    inside: Tensor,
+    corners: Tensor,
+    height: int,
+    width: int,
+    moved: Tensor,
+    fill: float,
+) -> Tensor:
+    """The cutouts at ``corners``, when ``boxes`` were read at ``inside``."""
+    import torch
+
+    if not boxes.dtype.is_floating_point:
+        limits = torch.iinfo(boxes.dtype)
+        if not (float(fill).is_integer() and limits.min <= fill <= limits.max):
+            raise ValueError(
+                f"fill={fill} does not fit into the {boxes.dtype} of the image; "
+                "pass a floating point tensor as out="
+            )
+    rows, columns = boxes.shape[-2:]
+    cutouts = boxes
+    if (rows, columns) != (height, width):
+        cutouts = boxes.new_empty((*boxes.shape[:-2], height, width))
+    for i in moved.nonzero().flatten().tolist():
+        (x, y), (x0, y0) = corners[i].tolist(), inside[i].tolist()
+        left, right = max(x, x0), min(x + width, x0 + columns)
+        top, bottom = max(y, y0), min(y + height, y0 + rows)
+        pixels = None
+        if left < right and top < bottom:
+            pixels = boxes[i][..., top - y0 : bottom - y0, left - x0 : right - x0]
+            pixels = pixels.clone()
+        cutouts[i] = fill
+        if pixels is not None:
+            cutouts[i][..., top - y : bottom - y, left - x : right - x] = pixels
+    return cutouts

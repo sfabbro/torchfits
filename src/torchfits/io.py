@@ -55,7 +55,6 @@ from ._io_engine.hdu_api import read_num_hdus as _read_num_hdus_impl
 from ._io_engine.hdu_api import read_shape as _read_shape_impl
 from ._io_engine.hdu_api import read_table_info as _read_table_info_impl
 from ._io_engine.paths import has_url_scheme, is_remote_read_url
-from ._io_engine.image_meta import resolve_image_mmap as _resolve_image_mmap_impl
 from ._worker_threads import share_cpus_in_worker
 
 _log = _stdlib_logging.getLogger(__name__)
@@ -120,12 +119,6 @@ def _read_check_cache(*args: Any, **kwargs: Any) -> Any:
     )
 
 
-def _resolve_image_mmap(
-    path: str, hdu: int, mmap: bool | str, cache_capacity: int
-) -> Any:
-    return _resolve_image_mmap_impl(path, hdu, mmap, cache_capacity)
-
-
 def read(
     path: Any,
     hdu: Any = 0,
@@ -172,8 +165,8 @@ def read(
         start_row, num_rows = _rows_of_slice(path, hdu, row_slice)
     # Small-read fast path: a plain image read replays the native call a
     # previous identical read resolved, while the file's native metadata
-    # generation is unchanged. Option parsing, path guards, EXTNAME lookup,
-    # HDU-type dispatch and the mmap policy were all settled by that read.
+    # generation is unchanged. Option parsing, path guards, EXTNAME lookup and
+    # HDU-type dispatch were all settled by that read.
     # A device read replays the same host read, then moves the tensor in one
     # transfer (the dispatcher's own device route).
     plan_key: Any = None
@@ -213,15 +206,7 @@ def read(
             )
         )
     ):
-        # use_cache=False (or cache_capacity <= 0) reads through the
-        # uncached native entry point; it is part of the plan's identity.
-        nocache = use_cache is False or cache_capacity <= 0
-        plan_key = (
-            path,
-            hdu if type(hdu) is not list else tuple(hdu),
-            mmap,
-            mode if not nocache else mode + ":nocache",
-        )
+        plan_key = (path, hdu if type(hdu) is not list else tuple(hdu))
         native: Any = cpp
         if type(native) is _LazyNativeModule:
             native = sys.modules.get("torchfits._C") or _import_native_module()
@@ -239,14 +224,12 @@ def read(
             else:
                 try:
                     if type(index) is tuple:
-                        data = native.read_hdus_batch(path, list(index), plan[2])
+                        data = native.read_hdus_batch(path, list(index))
                         if len(data) != len(index):
                             raise RuntimeError("short multi-HDU read")
                         data = list(data)
-                    elif nocache:
-                        data = native.read_full_nocache(path, index, plan[2])
                     else:
-                        data = native.read_full(path, index, plan[2])
+                        data = native.read_full(path, index)
                     if (
                         type(hdu) is not int
                         and (
@@ -272,7 +255,7 @@ def read(
                     # The full dispatcher below raises the typed error (or
                     # serves what the replay could not); remember not to
                     # replay this generation again.
-                    _small_read_plans[plan_key] = (generation, None, False)
+                    _small_read_plans[plan_key] = (generation, None)
                     plan_key = None
                 else:
                     # Outside the try: a device that cannot take the tensor
@@ -284,7 +267,7 @@ def read(
     from ._io_engine._read_pipeline import read_unified as _read_unified_impl
     from ._io_engine.image import batch_to_device as _batch_to_device_impl
 
-    plan_sink: dict[str, Any] | None = {} if plan_key is not None else None
+    plan_sink: list[bool] | None = [] if plan_key is not None else None
     result = _read_unified_impl(
         cpp_module=_cpp_module(),
         path=path,
@@ -308,7 +291,6 @@ def read(
         },
         autodetect_hdu=_autodetect_hdu_impl,
         batch_to_device=_batch_to_device_impl,
-        resolve_image_mmap=_resolve_image_mmap,
         read_check_cache=_read_check_cache,
         read_header=_read_header_fast_impl,
         read_exc_types=_READ_EXC_TYPES,
@@ -332,12 +314,12 @@ def _plannable_device(device: str) -> bool:
 
 
 def _record_small_read_plan(
-    plan_key: tuple[str, Any, Any, str],
+    plan_key: tuple[str, Any],
     generation: int,
-    plan_sink: dict[str, Any] | None,
+    plan_sink: list[bool] | None,
     result: Any,
 ) -> None:
-    path, hdu, mmap, _mode = plan_key
+    path, hdu = plan_key
     torch_mod = sys.modules.get("torch")
     if type(hdu) is tuple:
         # Several HDUs of one file: replay them as one native multi-HDU read
@@ -359,17 +341,12 @@ def _record_small_read_plan(
             )
         except (*_READ_EXC_TYPES, TypeError):
             return
-        plan: tuple[int, Any, bool] = (
-            generation,
-            indices,
-            bool(_resolve_image_mmap(path, indices[0], mmap, 0)),
-        )
+        plan: tuple[int, Any] = (generation, indices)
     elif type(hdu) is int:
-        # Served by the dispatcher's plain CPU image path, which reported the
-        # mmap it used; any other route leaves the sink empty.
+        # Any route but the one native read leaves the sink empty.
         if not plan_sink:
             return
-        plan = (generation, hdu, plan_sink["mmap"])
+        plan = (generation, hdu)
     else:
         # An EXTNAME goes through the generic image route; only a plain image
         # tensor result may be replayed, as a read of the resolved index.
@@ -377,13 +354,7 @@ def _record_small_read_plan(
             return
         try:
             native = sys.modules.get("torchfits._C") or _import_native_module()
-            index = int(native.resolve_hdu_name_cached(path, hdu))
-            capacity = 0 if _mode.endswith(":nocache") else 10
-            plan = (
-                generation,
-                index,
-                bool(_resolve_image_mmap(path, index, mmap, capacity)),
-            )
+            plan = (generation, int(native.resolve_hdu_name_cached(path, hdu)))
         except (*_READ_EXC_TYPES, TypeError):
             return
     if len(_small_read_plans) >= _SMALL_READ_PLANS_MAX:
@@ -492,8 +463,7 @@ def read_hdus(
 ) -> list[Any]:
     """Read multiple HDUs from a single FITS file. Returns a list of tensors.
 
-    ``mmap`` is ``True``, ``False`` or ``"auto"`` (the default, as for
-    :func:`read`: a plain read, no mapping).
+    ``mmap`` is accepted as in :func:`read`, and makes no difference.
     """
     share_cpus_in_worker()
     from ._io_engine.image import read_hdus as _read_hdus_impl
@@ -521,9 +491,51 @@ def read_subset(
 ) -> Tensor:
     """Read a rectangular subset from an image HDU: box corners (x1, y1)-(x2, y2), half-open."""
     share_cpus_in_worker()
-    from ._io_engine.subset import read_subset_once
+    from ._io_engine.subset import read_subset as _read_subset_impl
 
-    return read_subset_once(path, hdu, x1, y1, x2, y2)
+    return _read_subset_impl(path, hdu, x1, y1, x2, y2)
+
+
+def read_cutouts(
+    path: str,
+    hdu: int | str,
+    corners: Any,
+    size: int | Sequence[int],
+    *,
+    out: Tensor | None = None,
+    fill: float | None = None,
+    device: str = "cpu",
+    threads: int | None = None,
+) -> Tensor:
+    """Read many cutouts of one size from an image HDU into one tensor.
+
+    ``corners`` holds the first column and row ``(x, y)`` of each cutout: a
+    list, an array or a tensor of shape ``(n, 2)``. ``size`` is ``(height,
+    width)``, or one number for squares. The result has the shape ``(n, height,
+    width)``, or ``(n, ..., height, width)`` for a cube, whose planes are all
+    read. Every pixel is the one that :func:`read_subset` returns.
+
+    All cutouts are read in one native call, without the GIL and on several
+    threads. A tile that several of them need is decoded once, and the pages of
+    the file are read in the order in which they are stored.
+
+    A cutout that reaches out of the image raises ``ValueError``, unless
+    ``fill`` gives the value of the pixels that are missing.
+
+    ``out`` is a tensor of the result's shape to read into, for example the
+    pinned memory of a training loop. It may have any type: the pixels are read
+    as ``float32`` or ``float64`` when it has one of them. The result is ``out``
+    then, and otherwise a new tensor on ``device``.
+
+    ``threads`` limits the threads of this call. The default is what
+    :func:`torchfits.get_num_threads` says.
+    """
+    share_cpus_in_worker()
+    from ._io_engine.subset import read_cutouts as _read_cutouts_impl
+
+    return _read_cutouts_impl(
+        path, hdu, corners, size, out=out, fill=fill, device=device, threads=threads
+    )
 
 
 def write_subset(
@@ -1066,6 +1078,7 @@ __all__ = [
     "read_batch",
     "read_batch_info",
     "read_colnames",
+    "read_cutouts",
     "read_extname",
     "read_hdu_type",
     "read_header",

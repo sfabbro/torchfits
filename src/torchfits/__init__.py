@@ -50,6 +50,7 @@ _ROOT_FUNCTIONS: dict[str, tuple[str, str]] = {
     "read_tensor": ("torchfits.io", "read_tensor"),
     "read_hdus": ("torchfits.io", "read_hdus"),
     "read_subset": ("torchfits.io", "read_subset"),
+    "read_cutouts": ("torchfits.io", "read_cutouts"),
     "write_subset": ("torchfits.io", "write_subset"),
     "open_subset_reader": ("torchfits.io", "open_subset_reader"),
     "open_table_reader": ("torchfits.io", "open_table_reader"),
@@ -143,6 +144,7 @@ __all__ = tuple(
         "read_tensor",
         "read_hdus",
         "read_subset",
+        "read_cutouts",
         "write_subset",
         "open_subset_reader",
         "open_table_reader",
@@ -324,6 +326,7 @@ if TYPE_CHECKING:
     from .io import open_table_reader as open_table_reader
     from .io import read as read
     from .io import read_batch as read_batch
+    from .io import read_cutouts as read_cutouts
     from .io import read_hdus as read_hdus
     from .io import read_subset as read_subset
     from .io import read_tensor as read_tensor

@@ -2,11 +2,11 @@
 
 The native stack is two libraries now:
 
-* ``libtorchfits_core`` — CFITSIO, the shared per-path metadata cache, the
-  FITS inspection rules, and its own thread pool. No libtorch, no nanobind.
+* ``libtorchfits_core`` — the shared per-path metadata cache, the FITS
+  inspection rules, and its own thread pool. No libtorch, no nanobind.
 * ``torchfits._C`` — the torch-linked extension. It binds the same
-  ``FitsFile``/``TableReader`` classes and resolves its ``fits_*`` symbols
-  against the core.
+  ``FitsFile``/``TableReader`` classes. Both call ``librawlight_compat``, which
+  reads and writes the files.
 
 Two things make that split worth anything, and both are easy to lose silently:
 
@@ -201,9 +201,8 @@ def test_shape_and_image_info_state_their_axis_order(tmp_path) -> None:
 def test_scaled_image_metadata_round_trips(sample, tmp_path) -> None:
     """The core's BSCALE detection must agree with what a read actually applies.
 
-    ``read_full_raw_with_scale`` reports the factors the tensor reader decided
-    on, which is the independent consumer of the same detection. If the two
-    disagreed, a ``BZERO`` file would be described one way and read another.
+    If the two disagreed, a ``BZERO`` file would be described one way and read
+    another.
 
     A ``uint16`` image is the real scaled case: torchfits stores it as BITPIX=16
     with ``BZERO=32768``, which is exactly the offset the unsigned convention
@@ -217,21 +216,17 @@ def test_scaled_image_metadata_round_trips(sample, tmp_path) -> None:
 
     with core.Metadata(str(unsigned)) as md:
         scaled, trusted, bscale, bzero = md.scale_info(0)
-    raw, reader_scaled, reader_bscale, reader_bzero = cpp.read_full_raw_with_scale(
-        str(unsigned), 0, False
-    )
     assert scaled is True and trusted is True
     assert (bscale, bzero) == pytest.approx((1.0, 32768.0))
-    assert reader_scaled is True
-    assert (reader_bscale, reader_bzero) == pytest.approx((bscale, bzero))
-    # read_full_raw_with_scale hands back the stored (offset) values plus the
-    # factors; applying them must reproduce what was written.
-    restored = raw.to(torch.int32) + int(reader_bzero)
+    # The factors turn the stored numbers into what was written, like a read.
+    stored = cpp.read_full(str(unsigned), 0, raw=True)
+    restored = stored.to(torch.int32) + int(bzero)
     assert torch.equal(restored, torch.from_numpy(values.astype(np.int32)))
+    assert torch.equal(cpp.read_full(str(unsigned), 0), torch.from_numpy(values))
 
     with core.Metadata(sample["image"]) as md:
         assert md.scale_info(0) == (False, True, 1.0, 0.0)
-    assert float(torchfits._cpp.read_full_raw(sample["image"], 0, False).max()) == (
+    assert float(cpp.read_full(sample["image"], 0, raw=True).max()) == (
         pytest.approx(45.0)
     )  # arange(16) * 3.0
 
@@ -249,35 +244,30 @@ def test_shapes_and_typenames_stay_correct_for_a_bintable(sample) -> None:
     assert naxis2 == ["2"]
 
 
-def _core_build_artifacts(repo_root: Path) -> tuple[Path, Path] | None:
-    """Locate the built core library and its static CFITSIO, or None.
+def _core_build_artifacts(repo_root: Path) -> list[Path] | None:
+    """The built core library and the one of rawlight, or None.
 
-    The FitsReader thread probe links the real library rather than recompiling
+    The FitsReader thread probe links the real libraries rather than recompiling
     the sources, because the defect it guards is about the interaction between
-    FitsReader and the CFITSIO cursor it holds. Skips when there is no build.
+    FitsReader and the cursor of the file it holds. Skips when there is no build.
     """
     # The checkout can contain older builds for other wheel tags. The loaded
-    # core records the build directory, so probes link the same CFITSIO build
-    # as the extension they exercise.
+    # core records the build directory, so the probe links the same build as the
+    # extension.
     build_name = core.core_library_build_id().partition(" dir=")[2]
     build_dir = Path(build_name) if build_name else repo_root / "build"
     if build_dir.parent != repo_root / "build":
         return None
-    libs = [
-        p
-        for p in build_dir.glob("libtorchfits_core.*")
-        if p.suffix in {".dylib", ".so"}
+    libraries = [
+        library
+        for folder, name in (
+            (build_dir, "libtorchfits_core"),
+            (build_dir / "rawlight" / "release", "librawlight_compat"),
+        )
+        for library in folder.glob(f"{name}.*")
+        if library.suffix in {".dylib", ".so"}
     ]
-    if not libs:
-        return None
-    archives = [
-        p
-        for p in build_dir.glob("cfitsio_build/libcfitsio.*")
-        if p.suffix in {".a", ".so", ".dylib"}
-    ]
-    if not archives:
-        return None
-    return libs[0], archives[0]
+    return libraries if len(libraries) == 2 else None
 
 
 def _compile_probe(args: list[str]) -> None:
@@ -300,7 +290,7 @@ def _compile_probe(args: list[str]) -> None:
 def test_fitsreader_is_safe_to_share_across_threads(tmp_path: Path) -> None:
     """One ``Metadata`` handle, many threads: every answer must match its HDU.
 
-    CFITSIO keeps a single mutable current-HDU cursor per ``fitsfile``, and
+    There is a single mutable current-HDU cursor per ``fitsfile``, and
     ``FitsReader``'s accessors used to release the lock between the move and the
     query that depended on it. Python could not reach that -- the ``Metadata``
     bindings hold the GIL -- so it needed a C++ probe, and on a 37-HDU
@@ -317,7 +307,6 @@ def test_fitsreader_is_safe_to_share_across_threads(tmp_path: Path) -> None:
     artifacts = _core_build_artifacts(repo_root)
     if artifacts is None:
         pytest.skip("no build tree with libtorchfits_core; run `pixi run dev` first")
-    library, cfitsio = artifacts
 
     mef = tmp_path / "mef.fits"
     torchfits.HDUList(
@@ -346,18 +335,20 @@ def test_fitsreader_is_safe_to_share_across_threads(tmp_path: Path) -> None:
             "-I",
             str(repo_root / "src" / "torchfits" / "cpp_src"),
             "-I",
-            str(repo_root / "extern" / "cfitsio"),
+            str(repo_root / "extern" / "rawlight" / "compat" / "include"),
+            "-I",
+            str(repo_root / "extern" / "rawlight" / "include"),
             str(source),
-            str(library),
-            str(cfitsio),
+            *map(str, artifacts),
             "-lpthread",
             "-o",
             str(executable),
         ]
     )
     env = dict(os.environ)
-    env["DYLD_LIBRARY_PATH"] = f"{library.parent}:{env.get('DYLD_LIBRARY_PATH', '')}"
-    env["LD_LIBRARY_PATH"] = f"{library.parent}:{env.get('LD_LIBRARY_PATH', '')}"
+    folders = os.pathsep.join(str(library.parent) for library in artifacts)
+    for variable in ("DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH"):
+        env[variable] = f"{folders}:{env.get(variable, '')}"
     result = subprocess.run(
         [str(executable), str(mef)],
         capture_output=True,
@@ -373,211 +364,9 @@ def test_fitsreader_is_safe_to_share_across_threads(tmp_path: Path) -> None:
     assert "all checks passed" in result.stdout
 
 
-def test_cfitsio_readonly_handle_blocks_readwrite_open(tmp_path: Path) -> None:
-    """The CFITSIO contract ``open_fits_for_write``'s one-shot retry rests on.
-
-    ``fits_rw.h`` opens a file READWRITE and, on ``FILE_NOT_OPENED``, evicts any
-    cached ``TableReader`` and retries once. That works because CFITSIO refuses
-    to reopen a file READWRITE while one of its handles is still registered
-    READONLY -- six of the nine write call sites in ``table_ops.cpp`` rely on it,
-    since only the three in ``fits_bindings.cpp`` evict first.
-
-    The status is load-bearing and nothing else in the suite could notice it
-    changing, so it is pinned here rather than left to a comment. This was worth
-    pinning because the comment above the retry named ``fits_already_open`` as
-    if it were the status; it is a CFITSIO *function*. Looking 104 up in
-    ``fitsio.h`` yields ``FILE_NOT_OPENED`` -- "could not open the named file" --
-    which reads as unrelated to a cache conflict, and made the retry look like
-    dead code to a reviewer on this audit.
-
-    The probe also records that the same status is returned for a missing
-    directory, so the retry is unavoidably broad. That is a stated limitation of
-    the workaround, not a defect, and the assertion exists so that if CFITSIO
-    ever starts distinguishing the two, the narrow fix is obvious.
-    """
-    repo_root = Path(__file__).resolve().parents[1]
-    artifacts = _core_build_artifacts(repo_root)
-    if artifacts is None:
-        pytest.skip("no build tree with libtorchfits_core; run `pixi run dev` first")
-    library, _cfitsio = artifacts
-
-    # A real FITS file with a readable primary HDU: CFITSIO answers 252
-    # (UNKNOWN_REC) for an empty one, which would make the first assertion pass
-    # for the wrong reason.
-    path = tmp_path / "conflict.fits"
-    torchfits.write(
-        str(path), torch.arange(16, dtype=torch.int16).reshape(4, 4), overwrite=True
-    )
-
-    source = repo_root / "tests" / "cpp" / "test_open_for_write_conflict.cpp"
-    executable = tmp_path / "test_open_for_write_conflict"
-    # Link the shared core rather than the static CFITSIO archive: the core
-    # force-loads the whole archive (CMakeLists.txt, "so the core really is *the*
-    # CFITSIO"), so every fits_* symbol resolves and zlib/bzip2/curl come along
-    # transitively. Naming those libraries here instead would hard-code a
-    # platform-specific link line.
-    _compile_probe(
-        [
-            "-std=c++17",
-            "-O2",
-            "-I",
-            str(repo_root / "extern" / "cfitsio"),
-            str(source),
-            str(library),
-            "-o",
-            str(executable),
-        ]
-    )
-    env = dict(os.environ)
-    env["DYLD_LIBRARY_PATH"] = f"{library.parent}:{env.get('DYLD_LIBRARY_PATH', '')}"
-    env["LD_LIBRARY_PATH"] = f"{library.parent}:{env.get('LD_LIBRARY_PATH', '')}"
-    result = subprocess.run(
-        [str(executable), str(path)],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-        env=env,
-    )
-    assert result.returncode == 0, (
-        f"CFITSIO no longer refuses a READWRITE open while a READONLY handle is "
-        f"held, or stopped returning FILE_NOT_OPENED when nothing is held:\n"
-        f"{result.stdout}\n{result.stderr}"
-    )
-    assert "all checks passed" in result.stdout
-
-
-def _run_core_probe(name: str, tmp_path: Path) -> subprocess.CompletedProcess:
-    """Build tests/cpp/<name>.cpp against the built core and run it in tmp_path."""
-    repo_root = Path(__file__).resolve().parents[1]
-    artifacts = _core_build_artifacts(repo_root)
-    if artifacts is None:
-        pytest.skip("no build tree with libtorchfits_core; run `pixi run dev` first")
-    library, _cfitsio = artifacts
-    executable = tmp_path / name
-    # The shared core carries the whole CFITSIO archive (see the probe above).
-    _compile_probe(
-        [
-            "-std=c++17",
-            "-O2",
-            "-I",
-            str(repo_root / "src" / "torchfits" / "cpp_src"),
-            "-I",
-            str(repo_root / "extern" / "cfitsio"),
-            str(repo_root / "tests" / "cpp" / f"{name}.cpp"),
-            str(library),
-            "-lpthread",
-            "-o",
-            str(executable),
-        ]
-    )
-    workdir = tmp_path / "files"
-    workdir.mkdir()
-    env = dict(os.environ)
-    env["DYLD_LIBRARY_PATH"] = f"{library.parent}:{env.get('DYLD_LIBRARY_PATH', '')}"
-    env["LD_LIBRARY_PATH"] = f"{library.parent}:{env.get('LD_LIBRARY_PATH', '')}"
-    return subprocess.run(
-        [str(executable), str(workdir)],
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-        env=env,
-    )
-
-
-def test_hcompress_tiles_are_byte_identical_in_parallel(tmp_path: Path) -> None:
-    """HCOMPRESS tiles coded concurrently equal the serial bytes and pixels.
-
-    The vendored HCOMPRESS coder keeps its bit-stream state per call
-    (``extern/patches/cfitsio-4.7.0-h{,de}compress-reentrant``), so the
-    tile-parallel paths run its tiles concurrently instead of one at a time
-    under the CFITSIO lock. The probe covers what Python cannot set: lossy
-    scales (relative and absolute) and decode-time smoothing, on int16,
-    int32 (64-bit coder) and dithered float32. Measured: linked against a
-    CFITSIO whose coder still shares its statics without the lock, it fails.
-    """
-    result = _run_core_probe("test_hcompress_parallel", tmp_path)
-    assert result.returncode == 0, (
-        f"parallel HCOMPRESS differs from serial:\n{result.stdout}\n{result.stderr}"
-    )
-    assert "all checks passed" in result.stdout
-
-
-def test_rice_decoders_match_cfitsio(tmp_path: Path) -> None:
-    """The vendored RICE_1 decoders behave exactly like CFITSIO's own.
-
-    ``extern/patches/cfitsio-4.7.0-ricecomp-word-decode`` decodes the bit
-    stream a 64-bit word at a time (GCC and Clang). The probe runs it against
-    a copy of CFITSIO's byte-wise decoders on valid, truncated, padded,
-    corrupt and random streams of 8-, 16- and 32-bit pixels and requires the
-    same status, messages and output bytes from every call. Measured: a
-    decoder that trusts one bit too many of its register fails it.
-    """
-    result = _run_core_probe("test_rice_decode_reference", tmp_path)
-    assert result.returncode == 0, (
-        f"RICE_1 decoders differ from CFITSIO's:\n{result.stdout}\n{result.stderr}"
-    )
-    assert "all checks passed" in result.stdout
-
-
-def test_cfitsio_never_uses_a_record_that_did_not_load(tmp_path: Path) -> None:
-    """A record whose read failed is not served, copied through or written back.
-
-    ``extern/patches/cfitsio-4.7.0-read-error-record`` leaves the buffer of a
-    record that did not load holding no record, as ``fits_flush_buffer(f, 1)``
-    leaves every buffer. The probe calls CFITSIO's byte routines straight
-    after either state (they worked out a negative length from the record
-    number -1), retries a write whose record failed to load, and runs writes
-    into such a record on a file open for writing, which wrote the bytes the
-    failed read left over the record on disk; a long write stopped partway
-    by a file size limit did the same to its last record. Measured: against
-    CFITSIO develop all twelve cases fail (other bytes, a crash, the primary
-    header overwritten, up to a whole record rewritten).
-    """
-    result = _run_core_probe("test_cfitsio_record_buffers", tmp_path)
-    assert result.returncode == 0, (
-        f"CFITSIO used a buffer whose record did not load:\n"
-        f"{result.stdout}\n{result.stderr}"
-    )
-    assert "all checks passed" in result.stdout
-
-
-def test_cfitsio_survives_concurrent_first_opens(tmp_path: Path) -> None:
-    """Eight threads start CFITSIO together, then open/create/close in a loop.
-
-    Their first calls are dithered reads released at once, so CFITSIO's
-    first-use state (initialisation flag, dither table, decimal-point cache)
-    is set up concurrently; then every thread opens, reads, writes, reopens,
-    deletes and fails to open files. This build checks that every read agrees
-    across threads and every file reads back; built with -fsanitize=thread
-    (the probe's header) it is the race harness for the vendored CFITSIO
-    locking patches.
-    """
-    result = _run_core_probe("test_cfitsio_open_close_threads", tmp_path)
-    assert result.returncode == 0, (
-        f"concurrent CFITSIO opens failed:\n{result.stdout}\n{result.stderr}"
-    )
-    assert "all checks passed" in result.stdout
-
-
-def test_read_then_write_survives_a_cached_table_reader(tmp_path: Path) -> None:
-    """Read-then-mutate on the public API must work, and must say why if it cannot.
-
-    A cached ``TableReader`` leaves a CFITSIO handle registered READONLY, so
-    mutating the same file needs the eviction-and-retry in
-    ``open_fits_for_write``. ``append_rows`` evicts the cache itself first (via
-    ``_mutation_cache_barrier``), so the warm-cache case is the easy one; it is
-    pinned here because it is ordinary usage and the release smoke only ever
-    writes *then* reads.
-
-    The second half is the finding. A reader from ``torchfits.open_table_reader``
-    is a *live* handle: it owns its own CFITSIO handle, so eviction cannot
-    release it and CFITSIO keeps refusing the READWRITE open. That is a
-    reasonable thing for a user to do -- open a reader, then write -- and it used
-    to fail with CFITSIO's bare "could not open the named file", which names
-    neither the cause nor the fix. It now names both.
-    """
+def test_a_table_can_change_while_readers_have_it_open(tmp_path: Path) -> None:
+    """Neither a cached reader nor one from ``open_table_reader`` is in the way of
+    a writer, and both then read the rows that the file has now."""
     path = tmp_path / "read_then_write.fits"
     torchfits.table.write(
         str(path),
@@ -592,30 +381,13 @@ def test_read_then_write_survives_a_cached_table_reader(tmp_path: Path) -> None:
     torchfits.table.append_rows(str(path), rows={"A": np.array([3], dtype=np.int32)})
     assert torchfits.table.read(str(path), hdu=1).column("A").to_pylist() == [1, 2, 3]
 
-    # A live reader handle cannot be evicted, so the write must still fail --
-    # but the error has to tell the user which of the two causes it is.
-    reader = torchfits.open_table_reader(str(path), hdu=1)
-    assert reader.num_rows() == 3
-    with pytest.raises(RuntimeError) as excinfo:
+    with torchfits.open_table_reader(str(path), hdu=1) as reader:
+        assert reader.num_rows() == 3
         torchfits.table.append_rows(
             str(path), rows={"A": np.array([4], dtype=np.int32)}
         )
-    message = str(excinfo.value)
-    assert "open_table_reader" in message, message
-    assert "close it" in message, message
-    # The old message named neither the cause nor the remedy.
-    assert "could not open the named file" not in message, message
-
-    # Once the reader is released the same write succeeds, so the message is
-    # accurate advice rather than a dead end.
-    del reader
-    torchfits.table.append_rows(str(path), rows={"A": np.array([4], dtype=np.int32)})
-    assert torchfits.table.read(str(path), hdu=1).column("A").to_pylist() == [
-        1,
-        2,
-        3,
-        4,
-    ]
+        assert reader.num_rows() == 4
+        assert reader.read_torch()["A"].tolist() == [1, 2, 3, 4]
 
 
 def test_thread_pool_survives_worker_side_nesting(tmp_path: Path) -> None:

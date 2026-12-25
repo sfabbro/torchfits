@@ -211,10 +211,7 @@ def test_stage_decode_fits_unwraps_a_bzip2_body(shared, tmp_path):
     import bz2
 
     from torchfits._io_engine._hdu_splice import scan_hdus
-    from torchfits._io_engine.paths import has_bz2_support
 
-    if not has_bz2_support():
-        pytest.skip("torchfits built without bzip2 support")
     plain = tmp_path / "plain.fits"
     torchfits.write(str(plain), torch.arange(12, dtype=torch.int16).reshape(3, 4))
     torchfits.insert_hdu(str(plain), torch.rand(30, 20), index=1, compress="RICE_1")

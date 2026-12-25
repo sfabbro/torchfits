@@ -144,10 +144,10 @@ def test_cpp_getattr_rejects_undocumented_native_names():
     import torchfits._C as native
     import torchfits._cpp as cpp
 
-    assert hasattr(native, "HAS_BZIP2")
-    with pytest.raises(AttributeError, match="HAS_BZIP2"):
-        getattr(cpp, "HAS_BZIP2")
-    assert "HAS_BZIP2" not in dir(cpp)
+    assert hasattr(native, "__core_build_id__")
+    with pytest.raises(AttributeError, match="__core_build_id__"):
+        getattr(cpp, "__core_build_id__")
+    assert "__core_build_id__" not in dir(cpp)
 
 
 def test_where_public_surface_matches_table_predicate_semantics():

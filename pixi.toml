@@ -12,45 +12,35 @@ authors = ["Seb Fabbro <sebfabbro@gmail.com>"]
 [package.build]
 backend = { name = "pixi-build-cmake", version = "*"}
 
-# Keep the conda package byte-identical in behavior to the wheels: compile
-# the SAME sha256-pinned, patched vendored CFITSIO (extern/VERSIONS.txt) so
-# every channel carries the PLIO buffer fix + BZIP2_1 support, plus the same
-# tuned I/O constants.
+# rawlight (extern/rawlight, at the commit of extern/VERSIONS.txt) is written in
+# Rust, with kernels in C.
 [package.build.config]
-extra-args = [
-    "-DTORCHFITS_USE_VENDORED_CFITSIO=ON",
-    "-DTORCHFITS_NIOBUF=80",
-    "-DTORCHFITS_MINDIRECT=8640",
-]
+compilers = ["c", "cxx", "rust"]
 
 # Build dependencies - tools needed to build the package
-# Note: cmake, ninja, and cxx-compiler are automatically provided by pixi-build-cmake
+# Note: cmake, ninja, and the compilers above are automatically provided by pixi-build-cmake.
+# git fetches rawlight (extern/vendor.sh).
 # The extension links no libtorch, so PyTorch is a run dependency only. The
 # ``pytorch`` floors below are rendered from scripts/torch_support.json by
 # scripts/release_lane.py (no upper bound).
 [package.build-dependencies]
+git = "*"
 nanobind = ">=3.0.1"
 scikit-build-core = ">=1.0.3"
 cmake = ">=3.21"
 ninja = ">=1.10"
 python = ">=3.11"
 
-# Host dependencies - libraries that will be linked into the package.
-# CFITSIO itself is the sha256-pinned vendored tree (TORCHFITS_USE_VENDORED_CFITSIO),
-# not a conda cfitsio package. bzip2 is libbz2 for the BZIP2_1 codec, matching
-# packaging/conda/recipe.yaml.
+# Host dependencies - libraries that will be linked into the package
 [package.host-dependencies]
 python = ">=3.11"
 nanobind = ">=3.0.1"
-zlib = ">=1.2.13"
-bzip2 = ">=1.0.8"
 
 # Run dependencies - packages needed at runtime
 [package.run-dependencies]
 pytorch = ">=2.12"
 numpy = ">=2.4.6"
 pyarrow = ">=26.0.0"
-zlib = ">=1.2.13"
 
 # Workspace dependencies - development environment
 [dependencies]
@@ -63,6 +53,8 @@ pip = ">=24.0"
 scikit-build-core = ">=1.0.3"
 cmake = ">=3.21"
 ninja = ">=1.10"
+# Builds rawlight. The C and C++ compilers are those of the system.
+rust = ">=1.88"
 nanobind = ">=3.0.1"
 pytorch = ">=2.12"
 numpy = ">=2.4.6"

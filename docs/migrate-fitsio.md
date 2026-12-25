@@ -5,17 +5,19 @@ The [Cookbook](cookbook.md) shows every common task with the
 equivalent side by side, and runs both. This page lists what else changes,
 then maps CFITSIO and CCfits calls and the command-line tools.
 
-torchfits is built on CFITSIO like fitsio, so files, keywords and
-compression codecs carry over. What changes is that data come back as
+torchfits reads and writes the same files, keywords and compression codecs as
+CFITSIO, and its pixels are equal bit for bit, but it does not contain CFITSIO:
+[rawlight](https://github.com/astroai/rawlight) does the work, and each reader
+owns its state. What changes is that data come back as
 `torch.Tensor` and Arrow tables, and that every call opens, reads and closes
 on its own: no handle to manage, safe in DataLoader workers.
 
 ## What else changes
 
 - **No handle.** `torchfits.read(path, hdu="SCI")` replaces
-  `fitsio.FITS(path)["SCI"].read()`. For many cutouts of one file,
-  `torchfits.open_subset_reader()` keeps it open, the way a `fitsio.FITS`
-  handle does.
+  `fitsio.FITS(path)["SCI"].read()`. Many cutouts of one
+  file are one call of `torchfits.read_cutouts()`, and files that were read
+  last stay open, so nothing has to be closed.
 - **Cutout boxes are `(x1, y1, x2, y2)`.** `read_subset()` takes the column
   range first, 0-based and half-open; fitsio's `fits[0][y1:y2, x1:x2]` takes
   rows first.
@@ -71,9 +73,9 @@ The C and C++ calls and the torchfits call that does the same job:
 | `fits_img_compress` / `fits_set_compression_type` | -- | `write(..., compress="RICE_1", tile_shape=...)` |
 | `fits_read_tblbytes` loops for out-of-core tables | -- | `table.scan()` / `table.writer()` |
 
-The bundled CFITSIO is 4.7.0 with local fixes (`extern/patches/` in the
-source tree); torchfits calls it without the global lock wherever CFITSIO is
-reentrant, so threads and DataLoader workers read in parallel.
+There is no global lock and no shared table of open files, so threads and
+DataLoader workers read in parallel. What a name in CFITSIO's extended syntax
+may contain is listed in [Upgrading to 2.0](migrate-2.0.md#file-names).
 
 ## fpack, funpack, fitsverify, ftools and STILTS
 

@@ -163,7 +163,7 @@ torchfits.read(
 | `path` | `str`, `PathLike`, or sequence | *(required)* | One FITS path or a list/tuple of paths; a sequence returns one result per path |
 | `hdu` | `int`, `str`, sequence, or `None` | `0` | HDU index, EXTNAME, a list/tuple of HDUs from one path, or `None`/`"auto"` for autodetection |
 | `device` | `str` | `"cpu"` | `"cpu"`, `"cuda"`, `"mps"` |
-| `mmap` | `bool` or `str` | `"auto"` | `True`, `False`, or `"auto"`. On an image `"auto"` is `False` (a `pread` into the tensor) and `True` maps an uncompressed image; on a table `"auto"` reads the mapped file. See the tip below |
+| `mmap` | `bool` or `str` | `"auto"` | For tables: `True`, `False`, or `"auto"`, which reads the mapped file. Images are read in the same way with every value. See the tip below |
 | `mode` | `str` | `"auto"` | `"auto"`, `"image"`, or `"table"` |
 | `return_header` | `bool` | `False` | Return `(data, Header)` tuple |
 | `fp16` | `bool` | `False` | Convert image results to `torch.float16`; if both precision flags are true, `fp16` takes precedence |
@@ -188,13 +188,10 @@ The options after `return_header` are keyword-only. Unknown keywords raise
 `ValueError`.
 
 !!! tip "When to mmap"
-    Leave `mmap="auto"`. An uncompressed image is read with `pread` into the
-    output tensor, which is as fast as a mapping or faster; `mmap=True` maps
-    it instead, and a tile-compressed image is never mapped. Either way the
-    image comes back as an ordinary tensor that owns its memory. A table is
-    read by column runs over the mapped file, with a buffered fallback for
-    variable-length and scaled columns; pass `mmap=False` when many workers
-    open the same files or on a cold network filesystem. See
+    Leave `mmap="auto"`. A table is read in pieces of rows, and mapped only
+    when the columns are a small part of each row; pass `mmap=False` when many
+    workers open the same files or on a cold network filesystem. An image does not need the choice: it always comes back as an
+    ordinary tensor that owns its memory. See
     [Defaults → Reading](compatibility.md#reading); for datasets, the
     [Data module](api-data.md).
 
@@ -334,7 +331,7 @@ torchfits.read_tensor(
 | `path` | `str` | *(required)* | FITS file path |
 | `hdu` | `int` or `str` | `0` | HDU index or EXTNAME |
 | `device` | `str` | `"cpu"` | `"cpu"`, `"cuda"`, `"mps"` |
-| `mmap` | `bool` | `True` | `True` maps an eligible uncompressed image; `False` reads it with `pread`, as `read()` does by default. A string such as `"auto"` raises `ValueError` |
+| `mmap` | `bool` | `True` | Has no effect any more. A string such as `"auto"` raises `ValueError` |
 | `fp16` | `bool` | `False` | Read as float16 |
 | `bf16` | `bool` | `False` | Read as bfloat16 |
 | `raw_scale` | `bool` | `False` | Skip BSCALE/BZERO, return native storage dtype |
@@ -348,7 +345,8 @@ Do not pass it.
 
 !!! info "When to use"
     Read an IMAGE HDU as a single tensor (spectrum, image, or cube). For
-    multi-extension files use `read_hdus()`; for cutouts use `read_subset()`.
+    multi-extension files use `read_hdus()`; for cutouts use `read_subset()`,
+    and for many of them `read_cutouts()`.
 
 !!! tip "Dtypes and GPU reads"
     Pass `device="cuda"` or `device="mps"` to place the result on a device.
@@ -405,12 +403,17 @@ serve, download into the remote cache first, then cut out locally.
 stamp = torchfits.read_subset("mosaic.fits", hdu=0, x1=0, y1=0, x2=256, y2=256)
 ```
 
-A local uncompressed image is cut out of a memory mapping. On a network file
-system (CephFS such as CANFAR's `/arc`, NFS, SMB, Lustre, GPFS, BeeGFS, FUSE)
-every page fault is a round trip to a server, so the window is read instead
-with up to eight concurrent `pread` calls straight into the result: rows
-close together in one request each, full-width rows as one run.
-`TORCHFITS_NETWORK_FS=1` takes that path on any file system, `=0` never.
+Only the rows or the tiles that a window needs are read, and what is close
+together in one request. How many requests are made at the same time follows
+from how long the last ones took: one when the file is in the page cache, up to
+8 on a disk, and up to 64 on a network file system (CephFS such as CANFAR's
+`/arc`, NFS, Lustre, GPFS).
+
+The images that were read last stay open, so a loop of `read_subset` over a few
+files costs little more than the pixels. For a compressed image, torchfits also
+remembers where decoding can start inside its tiles, so that later windows in
+the same tile are much faster than the first ones. For many windows of one
+size, [`read_cutouts()`](#read_cutouts) is faster still.
 
 Image sections on the path (1-based inclusive) work the same way
 users expect from `imcopy` / CFITSIO, e.g.
@@ -438,6 +441,62 @@ compress="RICE")` for tile compression.
 
 ---
 
+## `read_cutouts()`
+
+Read many cutouts of one size from an image HDU in one call, on several threads.
+
+```python
+torchfits.read_cutouts(
+    path, hdu, corners, size, *, out=None, fill=None, device="cpu", threads=None
+)
+```
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | *(required)* | FITS file path or URL |
+| `hdu` | `int` or `str` | *(required)* | HDU index or EXTNAME |
+| `corners` | tensor, array or list | *(required)* | `n` pairs `(x, y)`: the first column and the first row of each cutout, counted from 0. A fraction is cut off, as in `read_subset()` |
+| `size` | `int` or `(int, int)` | *(required)* | `(height, width)` of all cutouts, or one number for squares |
+| `out` | `Tensor` or `None` | `None` | Read into this tensor of the shape `(n, ..., height, width)` instead of a new one. Any type; `float32` and `float64` are filled without a detour for every image, other types when they are the type of the image |
+| `fill` | number or `None` | `None` | The value of pixels outside of the image. Without it a cutout that reaches over an edge is a `ValueError` |
+| `device` | `str` | `"cpu"` | Where the new tensor goes; not used with `out` |
+| `threads` | `int` or `None` | `None` | At most so many threads; by default as many as [`get_num_threads()`](#threads) says |
+
+**Returns:** a `torch.Tensor` of the shape `(n, height, width)` with the type
+that `read_subset()` returns, or `out`. The leading axes of a cube come after
+`n`: `(n, planes, height, width)`.
+
+```python
+import torch
+
+import torchfits
+
+x = torch.tensor([1200, 80, 3500])  # columns and rows of three stars
+y = torch.tensor([340, 77, 2100])
+corners = torch.stack([x, y], dim=1) - 32
+stamps = torchfits.read_cutouts("mosaic.fits.fz", 1, corners, 64)
+# stamps.shape = (3, 64, 64), with the stars at stamps[:, 32, 32]
+
+# Near an edge, with zeros where the image ends
+stamps = torchfits.read_cutouts("mosaic.fits.fz", 1, corners, 128, fill=0)
+
+# Into a batch that is used again, as float32 whatever the file stores
+batch = torch.empty(256, 64, 64, pin_memory=torch.cuda.is_available())
+torchfits.read_cutouts("mosaic.fits.fz", 1, corners, 64, out=batch[:3])
+```
+
+Unlike `read_subset()`, it does not clip: all cutouts have one size, so one that
+reaches over an edge is an error that names it, or gets `fill` there. `fill=nan`
+needs a floating point image, or a floating point `out`.
+
+!!! info "When to use"
+    A batch of stamps around the objects of a catalog. For cutouts of different
+    sizes use `read_subset()`. In a `DataLoader`,
+    [`FitsCutoutDataset`](api-data.md#fitscutoutdataset) reads its batches in
+    this way.
+
+---
+
 ## `open_subset_reader()`
 
 Reusable reader for repeated cutout access on a single image HDU. Opens the
@@ -451,7 +510,9 @@ torchfits.open_subset_reader(path, hdu=0, device="cpu")
 `device` places each cutout.
 
 **Returns:** a `SubsetReader`, which is also a context manager. Call
-`reader(x1, y1, x2, y2)` (or `reader.read_subset(...)`) for each cutout;
+`reader(x1, y1, x2, y2)` (or `reader.read_subset(...)`) for each cutout, or
+`reader.read_cutouts(corners, size, out=None, fill=None, threads=None)` for many
+of one size;
 `reader.shape` is the `(height, width)` of the image plane (a cube's
 leading axes are left out). Close it with the `with` block or
 `reader.close()`.
@@ -460,12 +521,15 @@ leading axes are left out). Close it with the `with` block or
 with torchfits.open_subset_reader("mosaic.fits", hdu=0) as reader:
     stamp1 = reader(0, 0, 256, 256)
     stamp2 = reader(128, 128, 256, 256)
+    stamps = reader.read_cutouts([(0, 0), (512, 40)], 256)
 ```
 
 !!! info "When to use"
-    Many cutouts from the same large mosaic without reopening the file each
-    time. Each cutout is read as by `read_subset`, through one mapping made
-    when the reader opens, or with preads on a network file system.
+    Many cutouts from the same large mosaic. A reader keeps its file open
+    until you close it, and once that pays off, it keeps the compressed image
+    in memory.
+    Several threads may use one reader at the same time. It goes on reading
+    the file that it opened, also when another file takes its name.
 
 ---
 
@@ -482,7 +546,7 @@ torchfits.read_hdus(path, hdus, *, device="cpu", mmap="auto", return_header=Fals
 | `path` | `str` | *(required)* | FITS file path |
 | `hdus` | `list[int or str]` or `tuple[int or str, ...]` | *(required)* | Image HDU indices or EXTNAME strings |
 | `device` | `str` | `"cpu"` | Target device |
-| `mmap` | `bool` or `str` | `"auto"` | `True`, `False`, or `"auto"` (as for `read()`: a plain read) |
+| `mmap` | `bool` or `str` | `"auto"` | `True`, `False`, or `"auto"`. Has no effect on images |
 | `return_header` | `bool` | `False` | Also return a parallel list of `Header` objects |
 
 **Returns:** `list[torch.Tensor]`, or `(list[torch.Tensor], list[Header])`
@@ -928,7 +992,7 @@ torchfits.write(
 `compress=` takes a codec name, case-insensitive: `RICE_1` (also `"rice"`
 or `"r"`), `GZIP_1` (`"gzip"`, `"g"`), `GZIP_2`, `HCOMPRESS_1`
 (`"hcompress"`, `"h"`), `PLIO_1` (`"plio"`, `"p"`) or `BZIP2_1` (`"bzip2"`,
-`"b"`; a torchfits build without bzip2 raises `ValueError`). `True` is
+`"b"`). `True` is
 `RICE_1`, and `"NONE"` writes uncompressed, as `False` does.
 
 - Integer images are lossless with every codec.
@@ -1138,7 +1202,7 @@ with torchfits.image.writer(
   Sections must be bands of whole tile rows along the first axis
   (`tile_rows` rows, the tile height; only the last band may be shorter),
   written in order -- anything else raises `ValueError`. Each band's tiles
-  are encoded on the thread pool like a whole-image write; the compressed
+  are encoded on several threads like a whole-image write; the compressed
   data are byte-identical to `write()` of the whole array for a fixed
   `dither_seed`. 1-3 dimensional images only; `close()` refuses an image
   that is not complete.
@@ -1513,18 +1577,3 @@ the parent has read cannot lower it; `set_num_threads` in the worker's
 initializer can. In a `DataLoader` worker torchfits applies a share of the
 CPUs on its own ([Workers and threads](performance.md#datasets-and-loaders)); once
 `set_num_threads` has been called, that share is left alone.
-
-## File-system reads
-
-On a file system that prefers large I/O (`st_blksize` above 8 KiB: Lustre
-and CephFS report 4 MiB, NFS its `rsize`), read-only files are read with
-`pread` through read-ahead windows that grow, as the kernel's own
-read-ahead does, from 16 KiB to that block, instead of through stdio's 8 KiB
-buffer. A tile-compressed image then takes tens of read calls instead of
-about one per tile, and no more bytes: a parallel decode keeps each
-thread's windows to its own band of tiles, and every window stops at the
-end of the image's data. Local file systems keep stdio, and so does a build
-against an environment CFITSIO. `TORCHFITS_READ_BLOCK` overrides it for
-files opened afterwards: `0` or `off` keeps stdio everywhere, a byte count
-forces that block
-([Environment variables](architecture.md#environment-variables)).

@@ -40,7 +40,6 @@ def test_num_hdus_does_not_move_the_read_cursor(image_file):
     assert C.get_num_hdus(f) == 2
     assert f.get_num_hdus() == 2
     assert tuple(f.read_tensor(0).shape) == (8, 8)
-    assert tuple(C.read_full(f, 0).shape) == (8, 8)
     f.close()
 
 

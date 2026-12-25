@@ -2091,14 +2091,12 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
         self.rank = rank
         self.world_size = world_size
 
-    def _default_cutout_coords(
-        self, height: int, width: int, ch: int, cw: int, rng: Any
-    ) -> tuple[int, int, int, int]:
-        max_y = max(0, height - ch)
-        max_x = max(0, width - cw)
+    def _default_corner(self, height: int, width: int, rng: Any) -> tuple[int, int]:
+        max_y = max(0, height - self.cutout_size[0])
+        max_x = max(0, width - self.cutout_size[1])
         y1 = rng.randint(0, max_y) if max_y > 0 else 0
         x1 = rng.randint(0, max_x) if max_x > 0 else 0
-        return x1, y1, min(width, x1 + cw), min(height, y1 + ch)
+        return x1, y1
 
     def _stage_root(self) -> tuple[Path, Path]:
         """``(root, stage_root)`` for this iterator's staged downloads.
@@ -2139,6 +2137,35 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
                         daemon=True,
                     ).start()
 
+    def _cuts(self, readers: list[Any], rng: Any) -> Iterator[list[torch.Tensor]]:
+        """What the readers have in each window of one file."""
+        height, width = readers[0].shape
+        ch, cw = self.cutout_size
+        if self.cutout_generator is not None:
+            for _ in range(self.cutouts_per_file):
+                x1, y1, x2, y2 = self.cutout_generator(height, width, ch, cw)
+                yield [r.read_subset(x1, y1, x2, y2) for r in readers]
+            return
+        left, count = self.cutouts_per_file, 1
+        while left > 0:
+            corners = [
+                self._default_corner(height, width, rng)
+                for _ in range(min(count, left))
+            ]
+            size = min(ch, height), min(cw, width)
+            blocks = [r.read_cutouts(corners, size) for r in readers]
+            yield from map(list, zip(*blocks))
+            left -= len(corners)
+            # The more in one call, the faster, up to 16 MiB for each reader.
+            count = min(64, 1 + (1 << 24) // blocks[0][0].nbytes)
+
+    def _channels(self, cuts: list[torch.Tensor]) -> torch.Tensor:
+        # A copy, so that a shuffle buffer does not keep the other cutouts that
+        # were read with this one.
+        if len(cuts) > 1 or (self.add_channel_dim and cuts[0].ndim == 2):
+            return torch.stack(cuts, dim=0)
+        return cuts[0].clone()
+
     def _cutout_stream(self, stage_root: Path, scope: PrefetchScope) -> Iterator[Any]:
         from torchfits.io import open_subset_reader
 
@@ -2147,7 +2174,6 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
         )
 
         rng = random.Random(worker_seed)
-        ch, cw = self.cutout_size
 
         for i, idx in enumerate(indices):
             file_ref = sharded_files[idx]
@@ -2200,60 +2226,15 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
                             ("mask", self.mask_hdus, mask_readers),
                         ],
                     )
-                    height, width = flux_readers[0].shape
-                    for _ in range(self.cutouts_per_file):
-                        if self.cutout_generator is not None:
-                            x1, y1, x2, y2 = self.cutout_generator(
-                                height, width, ch, cw
-                            )
-                        else:
-                            x1, y1, x2, y2 = self._default_cutout_coords(
-                                height, width, ch, cw, rng
-                            )
-
-                        flux_cuts = [
-                            r.read_subset(x1, y1, x2, y2) for r in flux_readers
-                        ]
-                        if len(flux_cuts) == 1:
-                            flux = (
-                                flux_cuts[0].unsqueeze(0)
-                                if self.add_channel_dim and flux_cuts[0].ndim == 2
-                                else flux_cuts[0]
-                            )
-                        else:
-                            flux = torch.stack(flux_cuts, dim=0)
-
-                        if self.ivar_hdus is not None:
-                            ivar_cuts = [
-                                r.read_subset(x1, y1, x2, y2) for r in ivar_readers
-                            ]
-                            ivar = (
-                                torch.stack(ivar_cuts, dim=0)
-                                if len(ivar_cuts) > 1
-                                else (
-                                    ivar_cuts[0].unsqueeze(0)
-                                    if self.add_channel_dim and ivar_cuts[0].ndim == 2
-                                    else ivar_cuts[0]
-                                )
-                            )
-                        else:
-                            ivar = None
-
-                        if self.mask_hdus is not None:
-                            mask_cuts = [
-                                r.read_subset(x1, y1, x2, y2) for r in mask_readers
-                            ]
-                            mask = (
-                                torch.stack(mask_cuts, dim=0)
-                                if len(mask_cuts) > 1
-                                else (
-                                    mask_cuts[0].unsqueeze(0)
-                                    if self.add_channel_dim and mask_cuts[0].ndim == 2
-                                    else mask_cuts[0]
-                                )
-                            )
-                        else:
-                            mask = None
+                    readers = [*flux_readers, *ivar_readers, *mask_readers]
+                    bands = len(flux_readers)
+                    for cuts in self._cuts(readers, rng):
+                        flux, *others = (
+                            self._channels(cuts[i : i + bands])
+                            for i in range(0, len(cuts), bands)
+                        )
+                        mask = others.pop() if mask_readers else None
+                        ivar = others.pop() if ivar_readers else None
                         if mask is not None:
                             # Same validity convention as the map-style readers.
                             mask = _as_validity_mask(

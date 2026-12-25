@@ -155,9 +155,8 @@ python examples/example_megapipe_cutout_collage.py
 
 ### Benchmarking Cutout Performance
 
-`torchfits.open_subset_reader` maps the uncompressed data segment once and
-performs row-level slicing and endian swapping into PyTorch tensors, so a
-training loop does not reopen the mosaic on every stamp. Time a given mosaic
+`torchfits.read_cutouts` reads a whole batch of stamps in one call on several
+threads, and mosaics that were read last stay open between calls. Time a given mosaic
 on your host with `examples/example_megapipe_cutout_collage.py`.
 
 ![MegaPipe multi-band cutout collage](assets/gallery/megapipe_cutout_collage.png)

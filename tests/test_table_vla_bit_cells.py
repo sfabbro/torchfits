@@ -25,7 +25,7 @@ CELLS = [np.array([True, False, True]), np.array([False])]
 def test_table_write_refuses_bool_cells_for_a_bit_vla(tmp_path, fmt, cells):
     path = tmp_path / "t.fits"
     with pytest.raises(
-        ValueError, match=r"column 'x' has format .*: CFITSIO writes no bool"
+        ValueError, match=r"column 'x' has format .*: bool cells cannot be"
     ):
         torchfits.table.write(str(path), {"x": cells}, schema={"x": {"format": fmt}})
     assert not path.exists()
@@ -33,7 +33,7 @@ def test_table_write_refuses_bool_cells_for_a_bit_vla(tmp_path, fmt, cells):
 
 def test_table_writer_refuses_bool_cells_for_a_bit_vla(tmp_path):
     path = tmp_path / "t.fits"
-    with pytest.raises(ValueError, match="CFITSIO writes no bool"):
+    with pytest.raises(ValueError, match="bool cells cannot be"):
         with torchfits.table.writer(str(path), schema={"x": {"format": "1PX"}}) as w:
             w.write({"x": CELLS})
 

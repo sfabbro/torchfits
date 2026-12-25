@@ -1,4 +1,4 @@
-"""BZIP2_1 tile compression (enabled by extern/patches/cfitsio-4.7.0-bzip2.patch).
+"""BZIP2_1 tile compression.
 
 - Float tiles >= 149 px wide failed to write: the output buffer size used the
   signed zbitpix (-32/-64), so it went negative (status 113) or too small.
@@ -12,11 +12,6 @@ import pytest
 import torch
 
 import torchfits
-from torchfits._io_engine.paths import has_bz2_support
-
-pytestmark = pytest.mark.skipif(
-    not has_bz2_support(), reason="this build has no BZIP2 support (HAVE_BZIP2)"
-)
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
@@ -45,5 +40,7 @@ def test_bzip2_short_tile_is_rejected(tmp_path):
     raw[at : at + len(short)] = short
     open(path, "wb").write(bytes(raw))
 
-    with pytest.raises(RuntimeError, match="uncompressing"):
+    with pytest.raises(
+        RuntimeError, match="compressed tile data is truncated or corrupt"
+    ):
         torchfits.read(path, hdu=1)

@@ -1,15 +1,15 @@
 """The `tests/cpp` self-checks that pytest *can* build, plus guards on the rest.
 
-`tests/cpp/` holds seven standalone C++ programs. Two are driven by
-`test_native_tree.py` (the bracket detector and the byte-swap helpers). This
-file adds one that needs nothing but a compiler and `core/parallel.cpp`:
-`test_parallel_for_nesting`, whose regression is a **deadlock** in
-`core::parallel_for` when a worker issues a nested call (CP-001).
+Two of the standalone C++ programs in `tests/cpp/` are driven by
+`test_native_tree.py` (the bracket detector and the byte-swap helpers), and
+`test_core_library.py` drives `test_fitsreader_threads` against the
+`pixi run dev` build tree. This file adds one that needs nothing but a compiler
+and `core/parallel.cpp`: `test_parallel_for_nesting`, whose regression is a
+**deadlock** in `core::parallel_for` when a worker issues a nested call
+(CP-001).
 
-The CFITSIO-linked ones are not wired here: `test_core_library.py` drives
-`test_open_for_write_conflict` and `test_fitsreader_threads` against the
-`pixi run dev` build tree, and the rest run only through `run_all.sh`. The
-tests below keep the runner and `tests/cpp/README.md` honest about that.
+The rest run only through `run_all.sh`. The tests below keep the runner and
+`tests/cpp/README.md` honest about that.
 """
 
 from __future__ import annotations
@@ -17,9 +17,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
-import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -117,24 +115,16 @@ def test_every_cpp_self_check_is_in_the_runner() -> None:
     )
 
 
-def test_library_linked_self_checks_are_documented_as_manual() -> None:
-    """The CFITSIO-linked checks must stay honestly described.
+def test_runner_only_self_checks_are_documented_as_manual() -> None:
+    """The checks that pytest does not run must stay honestly described.
 
-    They cannot be built by a pytest fixture (no standalone CFITSIO library is
-    installed, and a CI job links it statically into the extension), so the
-    README has to say so rather than let a reader assume CI covers them. The
-    README must also point at whatever *does* cover each one's Python-visible
-    half, so "manual" never reads as "unverified".
+    The README has to say so rather than let a reader assume that the suite
+    covers them.
     """
     readme = (CHECKS / "README.md").read_text(encoding="utf-8")
     for name in sorted(p.stem for p in CHECKS.glob("*.cpp")):
         assert name in readme, f"{name} is not mentioned in tests/cpp/README.md"
-    assert "test_raw_fd_cap.py::" in readme, (
-        "test_raw_fd_retry's Python half (the retained-descriptor cap) is not "
-        "named in tests/cpp/README.md, so a reader would take the cap for "
-        "unverified"
-    )
-    assert "no pytest fixture builds" in readme or "stay behind the" in readme, (
+    assert "no pytest fixture builds" in readme, (
         "tests/cpp/README.md no longer says why the runner-only checks are "
         "not run by pytest"
     )
@@ -157,250 +147,3 @@ def test_readme_cites_only_tests_that_exist() -> None:
         assert re.search(rf"^\s*def {re.escape(name)}\(", source, re.MULTILINE), (
             f"README cites tests/{filename}::{name}, which is not defined there"
         )
-
-
-# --- the CFITSIO link gate ------------------------------------------------
-#
-# `check_core_link.cmake` is the only thing standing between a build that ships
-# a broken wheel and one that does not: it fails the build when `_C` carries an
-# undefined `fits_*`/`ff*` symbol that nothing will fill at import time. It had
-# **no test at all**, and it makes one assumption about the shape of `nm`
-# output -- untested, and false for one of the two formats ld64 emits.
-#
-# These tests drive the real gate. A stand-in `nm` is the injection point, so
-# the parsing under test is the shipped one rather than a copy of it; a copy
-# would agree with whatever the copy says.
-
-GATE = CPP_SRC / "check_core_link.cmake"
-
-_FAKE_NM = """#!/bin/sh
-# Stand-in `nm`: prints the undefined-symbol list in a chosen shape so the
-# gate's decision can be exercised on any host, without a broken library.
-# The gate calls it two ways -- `-m -u` on macOS, `-D --undefined-only` on
-# ELF -- and both print the same list here; the caller supplies the shape.
-# R2_NM_RC != 0 makes it fail, which is how the "nm is broken" paths get tested.
-if [ -n "${R2_NM_RC:-}" ]; then
-  echo "fake nm: cannot read $2" >&2
-  exit "$R2_NM_RC"
-fi
-printf '%s' "$R2_NM_OUT"
-"""
-
-# `_ffclos` bound against the core. Two spellings: current ld64 puts the
-# library on the same line, older ld64 ends the line with "from:" and names it
-# on the next.
-NM_MAC_BOUND_SINGLELINE = (
-    "                 (undefined) external _ffclos (from libtorchfits_core)\n"
-)
-NM_MAC_BOUND_TWOLINE = (
-    '                 "_ffclos", referenced from:\n'
-    "                   libtorchfits_core.dylib (which is installed)\n"
-)
-NM_MAC_UNBOUND = "                 (undefined) external _ffclos\n"
-# ELF prints the type letter and padding before the symbol.
-NM_ELF_BOUND = "                 U _ffclos\n"
-NM_ELF_UNBOUND = "                 U _ffclos (dynamic)\n"
-
-
-def _run_gate(
-    tmp_path: Path, nm_output: str, nm_rc: int = 0
-) -> subprocess.CompletedProcess[str]:
-    """Run the real gate with `nm` replaced, and report what it decided."""
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir(exist_ok=True)
-    nm = fake_bin / "nm"
-    nm.write_text(_FAKE_NM, encoding="utf-8")
-    nm.chmod(0o755)
-    target = tmp_path / "libtorchfits_fake.so"
-    target.write_bytes(b"")
-    env = {
-        **os.environ,
-        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
-        "R2_NM_OUT": nm_output,
-    }
-    if nm_rc:
-        env["R2_NM_RC"] = str(nm_rc)
-    return subprocess.run(
-        ["cmake", f"-DCMAKE_TARGET={target}", "-P", str(GATE)],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
-    )
-
-
-@pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake not installed")
-def test_core_link_gate_fails_on_an_unbound_cfitsio_symbol(tmp_path: Path) -> None:
-    """The gate must still have teeth: an unresolved `ff*` fails the build.
-
-    Without this, a gate that matched nothing at all would pass every build
-    and the coverage would be indistinguishable from a working check.
-    """
-    result = _run_gate(
-        tmp_path, NM_MAC_UNBOUND if sys.platform == "darwin" else NM_ELF_UNBOUND
-    )
-    assert result.returncode != 0, (
-        "check_core_link.cmake passed a library with an undefined CFITSIO "
-        f"symbol; it must fail the build. Output: {result.stdout}{result.stderr}"
-    )
-    assert "undefined CFITSIO symbol" in (result.stdout + result.stderr), (
-        f"the gate failed for the wrong reason: {result.stdout}{result.stderr}"
-    )
-
-
-@pytest.mark.skipif(
-    sys.platform != "darwin", reason="the two-line nm -m form is macOS-only"
-)
-@pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake not installed")
-def test_core_link_gate_accepts_both_ways_nm_names_a_bound_symbol(
-    tmp_path: Path,
-) -> None:
-    """A *correctly bound* symbol must pass in either `nm -m` spelling.
-
-    Older ld64 ends the symbol's line with `referenced from:` and names the
-    library on the next line, so the gate has to recognise that shape too. When
-    it did not, every bound CFITSIO symbol read as unresolved and the build
-    failed with "libtorchfits_core must export CFITSIO" on a library that was
-    exporting it perfectly well -- and only on the toolchain that prints it.
-    """
-    for label, output in (
-        ("single-line", NM_MAC_BOUND_SINGLELINE),
-        ("two-line", NM_MAC_BOUND_TWOLINE),
-    ):
-        result = _run_gate(tmp_path, output)
-        assert result.returncode == 0, (
-            f"check_core_link.cmake rejected a correctly bound symbol in the "
-            f"{label} `nm -m` form: {result.stdout}{result.stderr}"
-        )
-
-
-@pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake not installed")
-def test_core_link_gate_never_reports_success_without_looking(tmp_path: Path) -> None:
-    """If `nm` fails, the gate must not say the library resolved everything.
-
-    When `nm` cannot read the target, the macOS branch set its result to empty
-    and fell through to the success message, so a build in which the gate
-    examined nothing at all still logged "resolves every CFITSIO symbol" --
-    a positive claim with zero evidence behind it, on the branch that produces
-    every shipped macOS wheel. The ELF branch already skipped loudly; this
-    says the message may only appear when a symbol list was actually parsed.
-    """
-    result = _run_gate(tmp_path, "", nm_rc=1)
-    output = result.stdout + result.stderr
-    assert "resolves every CFITSIO symbol" not in output, (
-        "check_core_link.cmake reported success although nm failed and nothing "
-        f"was examined: {output}"
-    )
-    assert "skipping" in output, (
-        f"a failed nm should say so rather than pass quietly: {output}"
-    )
-
-
-_FAKE_ELF_NM = """#!/bin/sh
-# `nm -D --defined-only <core>` lists what the core exports; any other call
-# lists the target's undefined symbols.
-case " $* " in
-  *" --defined-only "*) printf '%s' "$R2_NM_CORE" ;;
-  *) printf '%s' "$R2_NM_OUT" ;;
-esac
-"""
-_FAKE_READELF = """#!/bin/sh
-printf ' 0x0000000000000001 (NEEDED)  Shared library: [libtorchfits_core.so]\\n'
-"""
-
-
-def _run_elf_gate(
-    tmp_path: Path, undefined: str, core_defined: str
-) -> subprocess.CompletedProcess[str]:
-    """Drive the ELF branch (as on Linux) with fake nm/readelf, from any host."""
-    fake_bin = tmp_path / "elfbin"
-    fake_bin.mkdir(exist_ok=True)
-    for name, body in (("nm", _FAKE_ELF_NM), ("readelf", _FAKE_READELF)):
-        tool = fake_bin / name
-        tool.write_text(body, encoding="utf-8")
-        tool.chmod(0o755)
-    target = tmp_path / "_C.so"
-    target.write_bytes(b"")
-    core = tmp_path / "libtorchfits_core.so"
-    core.write_bytes(b"")
-    env = {
-        **os.environ,
-        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
-        "R2_NM_OUT": undefined,
-        "R2_NM_CORE": core_defined,
-    }
-    return subprocess.run(
-        [
-            "cmake",
-            f"-DCMAKE_TARGET={target}",
-            f"-DCORE_LIBRARY={core}",
-            "-DCHECK_CORE_LINK_FORCE_ELF=1",
-            "-P",
-            str(GATE),
-        ],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
-    )
-
-
-@pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake not installed")
-def test_elf_gate_ignores_mangled_cpp_names_containing_fits(tmp_path: Path) -> None:
-    """A C++ core function such as detail::open_fits_readonly is not CFITSIO.
-
-    Its mangled name contains "_fits_", and the ELF gate read it as an unbound
-    CFITSIO symbol, failing every Linux build once _C imported it.
-    """
-    undefined = (
-        "                 U ffclos\n"
-        "                 U _ZN9torchfits6detail17open_fits_readonlyEPP8fitsfileRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE\n"
-    )
-    core_defined = "0000000000012340 T ffclos\n0000000000012400 T _ZN9torchfits6detail17open_fits_readonlyE\n"
-    result = _run_elf_gate(tmp_path, undefined, core_defined)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "resolves every CFITSIO symbol" in result.stdout + result.stderr
-
-
-@pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake not installed")
-def test_elf_gate_still_fails_on_a_cfitsio_symbol_the_core_lacks(
-    tmp_path: Path,
-) -> None:
-    result = _run_elf_gate(
-        tmp_path,
-        "                 U ffclos\n                 U ffpcks\n",
-        "0000000000012340 T ffclos\n",
-    )
-    assert result.returncode != 0
-    assert "ffpcks" in result.stdout + result.stderr
-
-
-@pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake not installed")
-def test_elf_gate_ignores_libc_ff_names(tmp_path: Path) -> None:
-    """libc's fflush/ffs/ffsl/ffsll match the ``ff`` prefix but are not CFITSIO."""
-    undefined = "".join(
-        f"                 U {name}\n"
-        for name in (
-            "ffclos",
-            "fflush@GLIBC_2.2.5",
-            "ffs@GLIBC_2.2.5",
-            "ffsl",
-            "ffsll@GLIBC_2.27",
-        )
-    )
-    result = _run_elf_gate(tmp_path, undefined, "0000000000012340 T ffclos\n")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "resolves every CFITSIO symbol" in result.stdout + result.stderr
-
-
-@pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake not installed")
-def test_elf_gate_still_flags_cfitsio_names_near_libc_ones(tmp_path: Path) -> None:
-    """The libc exclusions are whole names: ffsrow is still CFITSIO."""
-    result = _run_elf_gate(
-        tmp_path,
-        "                 U fflush\n                 U ffsrow\n",
-        "0000000000012340 T ffclos\n",
-    )
-    assert result.returncode != 0
-    output = result.stdout + result.stderr
-    assert "ffsrow" in output and "fflush" not in output.split("symbol(s):")[-1]
