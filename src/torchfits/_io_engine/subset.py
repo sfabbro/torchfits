@@ -5,18 +5,23 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, Optional, Tuple, Type, cast
+from typing import TYPE_CHECKING, Any, Optional, Tuple, Type, TypeVar, cast
 
 if TYPE_CHECKING:
     from torch import Tensor
 
+from .._errors import TorchFitsError
 from .device import to_device, validate_device
 from ._hdu_lookup import (
     call_with_lookup,
+    no_image_error,
     raise_hdu_index_error,
     resolve_hdu_name,
 )
 from .paths import fetch_whole, is_remote_read_url
+
+
+_T = TypeVar("_T")
 
 
 def redact_uri(uri: str) -> str:
@@ -25,6 +30,17 @@ def redact_uri(uri: str) -> str:
     from torchfits._sources.base import redact_uri as redact
 
     return redact(uri)
+
+
+def _cut(path: str, hdu: int, func: Callable[..., _T], *args: Any) -> _T:
+    """``func(*args)`` for a local file, with errors that name the file."""
+    try:
+        return call_with_lookup(path, hdu, func, *args, expect="image")
+    except RuntimeError as exc:
+        if isinstance(exc, TorchFitsError):
+            raise
+        error = no_image_error(path, hdu, 2)
+        raise error or RuntimeError(f"HDU {hdu} of {path}: {exc}") from exc
 
 
 def _open_cached_copy(url: str, path: str, hdu: int | str) -> Any:
@@ -169,7 +185,7 @@ class SubsetReader:
         if isinstance(hdu, str):
             hdu = resolve_hdu_name(path, hdu)
 
-        self._reader = call_with_lookup(path, hdu, cpp.SubsetReader, path, int(hdu))
+        self._reader = _cut(path, int(hdu), cpp.SubsetReader, path, int(hdu))
 
     @property
     def hdu(self) -> int:
@@ -269,7 +285,7 @@ def read_subset(
             return reader.read_subset(*box)
     if isinstance(hdu, str):
         hdu = resolve_hdu_name(path, hdu)
-    return call_with_lookup(path, hdu, cpp.read_subset, path, int(hdu), *box)
+    return _cut(path, int(hdu), cpp.read_subset, path, int(hdu), *box)
 
 
 def read_cutouts(
@@ -294,7 +310,7 @@ def read_cutouts(
             )
     validate_device(device)
     index = resolve_hdu_name(path, hdu) if isinstance(hdu, str) else int(hdu)
-    return call_with_lookup(
+    return _cut(
         path,
         index,
         lambda: _read_cutouts(

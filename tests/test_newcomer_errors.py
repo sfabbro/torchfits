@@ -1,0 +1,74 @@
+"""What somebody gets who takes the wrong HDU, file, filter or column for the first time."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+import torch
+
+import torchfits
+from torchfits.data import FitsCutoutDataset, FitsImageDataset
+
+IMAGE = torch.arange(100 * 80, dtype=torch.float32).reshape(80, 100)
+
+CUTS = {
+    "read_subset": lambda path, hdu: torchfits.read_subset(path, hdu, 0, 0, 8, 8),
+    "read_cutouts": lambda path, hdu: torchfits.read_cutouts(path, hdu, [(0, 0)], 8),
+    "open_subset_reader": torchfits.open_subset_reader,
+    "FitsCutoutDataset": lambda path, hdu: FitsCutoutDataset([(path, hdu, 0, 0, 8)])[0],
+    "FitsImageDataset": lambda path, hdu: FitsImageDataset([path], hdu=hdu)[0],
+}
+
+
+@pytest.fixture
+def packed(tmp_path):
+    path = str(tmp_path / "packed.fits.fz")
+    torchfits.write(path, IMAGE, compress="GZIP_1")
+    return path
+
+
+@pytest.fixture
+def catalog(tmp_path):
+    path = str(tmp_path / "catalog.fits")
+    names = ["PSF", "REX", "PSF", "DEV"]
+    torchfits.table.write(path, {"ID": np.arange(4), "TYPE": names})
+    return path
+
+
+@pytest.mark.parametrize("call", CUTS.values(), ids=CUTS)
+def test_the_empty_first_hdu_of_a_compressed_file(packed, call):
+    with pytest.raises(torchfits.HDUTypeError, match="is empty.*pass hdu=1"):
+        call(packed, 0)
+
+
+@pytest.mark.parametrize("call", CUTS.values(), ids=CUTS)
+def test_a_table_where_an_image_was_expected(catalog, call):
+    with pytest.raises(torchfits.HDUTypeError, match="is a binary table, not an image"):
+        call(catalog, 1)
+
+
+def test_read_tensor_of_a_table(catalog):
+    with pytest.raises(torchfits.HDUTypeError, match="is a binary table, not an image"):
+        torchfits.read_tensor(catalog, 1)
+
+
+def test_a_cutout_of_a_vector(tmp_path):
+    path = str(tmp_path / "vector.fits")
+    torchfits.write(path, torch.arange(7.0))
+    with pytest.raises(torchfits.HDUTypeError, match="is an array with one axis"):
+        torchfits.read_subset(path, 0, 0, 0, 2, 2)
+
+
+def test_a_directory(tmp_path):
+    with pytest.raises(torchfits.FITSFormatError, match="is a directory"):
+        torchfits.read(str(tmp_path))
+
+
+def test_damaged_pixels_name_the_file(packed):
+    header = torchfits.read_header(packed, 1)
+    with open(packed, "r+b") as file:
+        file.seek(-2880, 2)
+        assert header["PCOUNT"] > 2880
+        file.write(b"\xa5" * 2000)
+    with pytest.raises(RuntimeError, match=r"HDU 1 of .*packed\.fits\.fz: .*tile"):
+        torchfits.read_cutouts(packed, 1, [(0, y) for y in range(70)], 8)

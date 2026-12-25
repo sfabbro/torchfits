@@ -67,6 +67,8 @@ def format_error(path: Any, hdu: Any = None) -> FITSFormatError | None:
     from .._fits_structure import FitsStructureError, iter_fits_hdus
 
     base = local_read_path(path)
+    if os.path.isdir(base):
+        return FITSFormatError.for_path(base, "is a directory, not a FITS file")
     try:
         with open(base, "rb") as handle:
             size = os.fstat(handle.fileno()).st_size
@@ -189,6 +191,35 @@ def hdu_kind_error(path: Any, hdu: Any, expected: str) -> HDUTypeError | None:
         return None
     label: Any = hdu if isinstance(hdu, int) else f"{index} ({hdu!r})"
     return HDUTypeError.for_hdu(path, label, actual, expected, hint=hint)
+
+
+def no_image_error(path: str, hdu: Any, axes: int) -> HDUTypeError | None:
+    """:class:`HDUTypeError` when the array of ``hdu`` has fewer than ``axes`` axes.
+
+    A ``.fits.fz`` file begins with an empty HDU, so the message says where the
+    first image is. ``None`` when the HDU has enough axes or cannot be read.
+    """
+    from .. import _core_api
+    from .hdu_api import autodetect_hdu
+
+    try:
+        found = len(_core_api.read_shape(path, hdu)[1])
+    except Exception:
+        return None
+    if found >= axes:
+        return None
+    hint = ""
+    try:
+        image = autodetect_hdu(path)
+        if len(_core_api.read_shape(path, image)[1]) >= axes:
+            hint = f"the first image is in HDU {image}: pass hdu={image}"
+    except Exception:
+        pass  # no image in this file
+    if found == 0:
+        return HDUTypeError.for_hdu(path, hdu, "empty", "image", hint=hint)
+    return HDUTypeError.for_hdu(
+        path, hdu, "an array with one axis", "an image with two axes", hint=hint
+    )
 
 
 def unknown_columns_error(

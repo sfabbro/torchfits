@@ -1009,6 +1009,13 @@ def _load_image_payload(
         # One flux HDU, no companions (the common image dataset): the same
         # tensor the general path below builds, without its bookkeeping.
         flux = _read_image(path, hdus[0], device=device, mmap=mmap)
+        if flux.shape == (0,):
+            from .._io_engine._hdu_lookup import no_image_error
+
+            # Batches of empty tensors would only fail inside of the model.
+            error = no_image_error(path, hdus[0], 1)
+            if error is not None:
+                raise error
         if add_channel_dim and flux.ndim == 2:
             flux = flux.unsqueeze(0)
         return flux

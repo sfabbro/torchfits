@@ -80,7 +80,9 @@ def read_image(
     if isinstance(hdu, str):
         hdu = resolve_hdu_name(path, hdu)
 
-    data = call_with_lookup(path, hdu, lambda: _cpp.read_full(path, hdu, raw=raw_scale))
+    data = call_with_lookup(
+        path, hdu, lambda: _cpp.read_full(path, hdu, raw=raw_scale), expect="image"
+    )
 
     if fp16:
         data = data.to(torch.float16)
