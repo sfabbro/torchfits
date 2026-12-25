@@ -625,22 +625,6 @@ def _header_cards_to_mapping(header_cards: Any) -> dict[str, Any]:
     return out
 
 
-def _column_tform_map(header_map: dict[str, Any]) -> dict[str, str]:
-    out: dict[str, str] = {}
-    name_by_idx = _column_name_index_map(header_map)
-    tform_by_idx: dict[int, str] = {}
-    for key, value in header_map.items():
-        key_u = str(key).upper()
-        if key_u.startswith("TFORM"):
-            suffix = key_u[5:]
-            if suffix.isdigit():
-                tform_by_idx[int(suffix)] = str(value)
-
-    for idx, name in name_by_idx.items():
-        out[name] = tform_by_idx.get(idx, "")
-    return out
-
-
 def _column_name_index_map(header_map: dict[str, Any]) -> dict[int, str]:
     """Column index -> name, as every reader names the columns.
 
@@ -1250,6 +1234,7 @@ def _resolve_table_hdu_index_and_columns(
     from bolide import _native
 
     from .._io_engine.paths import guard_fits_path
+    from ..fits_schema import _iter_tfields_indexed
 
     guard_fits_path(path)
     handle = call_with_lookup(path, None, _native.FitsFile, path)
@@ -1292,10 +1277,10 @@ def _resolve_table_hdu_index_and_columns(
             raise ValueError(f"HDU {target_idx} is not a table (type={hdu_type})")
 
         header_map = _header_cards_to_mapping(handle.header(target_idx))
-        col_map = _column_name_index_map(header_map)
-        columns = [col_map[idx] for idx in sorted(col_map)]
-        tform_map = _column_tform_map(header_map)
-        return target_idx, header_map, columns, tform_map
+        tform_map = {
+            name: tform for _idx, name, tform, _tdim in _iter_tfields_indexed(header_map)
+        }
+        return target_idx, header_map, list(tform_map), tform_map
     finally:
         try:
             handle.close()

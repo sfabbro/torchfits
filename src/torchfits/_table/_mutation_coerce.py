@@ -23,8 +23,10 @@ from .._int_codes import (
     CONVENTION_OFFSET,
     OFFSET_CONVENTION,
     ascii_integer_storage,
+    convention_dtype_of,
     exact_integer_dtype,
 )
+from .._native_arrays import dtype_name
 from .._io_engine.caches import invalidate_path_caches as _invalidate_path_caches
 from .._table.utils import _arrow_column_to_python
 from ..fits_schema import parse_tform
@@ -236,22 +238,55 @@ def _default_table_column_values(
     return np.zeros(shape, dtype=dtype)
 
 
-def _column_scaling_map(
-    header_map: dict[str, Any], unsigned: dict[str, str]
-) -> dict[str, tuple[float, float]]:
-    """``{name: (TSCAL, TZERO)}`` of the scaled, non-unsigned-convention columns."""
+def _column_maps(
+    header_map: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, str], dict[str, tuple[float, float]]]:
+    """What the cards of a table say of its columns, by name, in one pass:
+    ``TNULLn``; the dtype name of the unsigned conventions
+    (``unsigned_column_dtype_names_from_header``); and ``(TSCAL, TZERO)`` of
+    the other scaled columns."""
     from ..fits_schema import iter_table_columns
 
-    out: dict[str, tuple[float, float]] = {}
+    tnull: dict[str, Any] = {}
+    unsigned: dict[str, str] = {}
+    scaling: dict[str, tuple[float, float]] = {}
+    binary = str(header_map.get("XTENSION", "")).strip().upper() != "TABLE"
     for col in iter_table_columns(header_map):
-        if col.name in unsigned:
-            continue
+        if col.tnull is not None:
+            tnull[col.name] = col.tnull
         # TSCAL 0 is a scale (every cell reads as TZERO), not a missing card.
         tscal = 1.0 if col.tscal is None else float(col.tscal)
         tzero = 0.0 if col.tzero is None else float(col.tzero)
-        if tscal != 1.0 or tzero != 0.0:
-            out[col.name] = (tscal, tzero)
-    return out
+        if tscal == 1.0 and tzero == 0.0:
+            continue
+        dtype = None
+        if binary and tscal == 1.0:
+            dtype = convention_dtype_of(col.tform_info.code, tzero)
+        if dtype is None:
+            scaling[col.name] = (tscal, tzero)
+        else:
+            unsigned[col.name] = dtype
+    return tnull, unsigned, scaling
+
+
+# The dtype of the values that a column of each TFORM code stores as they are.
+_STORED_DTYPES = {**CODE_DTYPE, "E": "float32", "D": "float64"}
+
+
+def _stored_as_given(value: Any, tform: str | None) -> Any:
+    """A tensor or array with one value for each row, of the dtype that a
+    column of TFORM *tform* without a scale stores, as the array to write:
+    nothing about it is left to check. None for any other value."""
+    import numpy as np
+
+    info = parse_tform(tform or "")
+    if info.vla or info.repeat != 1 or value.ndim != 1:
+        return None
+    if dtype_name(value) != _STORED_DTYPES.get(info.code or ""):
+        return None
+    if type(value) is np.ndarray:
+        return value if value.dtype.isnative else None
+    return value.detach().cpu().numpy()
 
 
 # An ASCII-table integer field, ``Iw``. Only the table type tells it apart:
@@ -852,6 +887,8 @@ def _normalize_mutation_rows(
     columns replaced by exact stored codes, which the writer must store
     without TSCAL/TZERO.
     """
+    import numpy as np
+
     from .._io_engine._write_helpers import check_column_kind, text_bytes_for_format
 
     rows_by_name = {str(k): v for k, v in rows.items()}
@@ -896,8 +933,20 @@ def _normalize_mutation_rows(
             deferred_defaults.append(col_name)
             continue
 
+        value = rows_by_name[col_name]
+        if (
+            binary_table
+            and type(value) in (torch.Tensor, np.ndarray)
+            and col_name not in (scaling or {})
+            and col_name not in (unsigned_dtypes or {})
+        ):
+            arr = _stored_as_given(value, tform_map.get(col_name))
+            if arr is not None and expected_rows in (None, len(arr)):
+                expected_rows = len(arr)
+                normalized[col_name] = arr
+                continue
         # A string column as read_torch returns it, bytes, is text.
-        value = text_bytes_for_format(rows_by_name[col_name], tform_map.get(col_name))
+        value = text_bytes_for_format(value, tform_map.get(col_name))
         check_column_kind(
             col_name, value, tform_map.get(col_name), ascii_table=not binary_table
         )

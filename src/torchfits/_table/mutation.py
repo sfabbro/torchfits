@@ -26,10 +26,8 @@ from .._int_codes import convention_dtype_of
 from ..fits_schema import (
     NON_INTEGER_TFORM_CODES,
     parse_tform,
-    unsigned_column_dtype_names_from_header,
 )
 from .._table.utils import (
-    _column_tnull_map,
     _naxis2_row_count,
     _normalize_row_slice,
 )
@@ -45,7 +43,7 @@ from ._mutation_coerce import (
     _check_column_codes,
     _check_tnull_column,
     _column_null_cells,
-    _column_scaling_map,
+    _column_maps,
     _coerce_rows_from_arrow,
     _exact_int_list,
     nulls_of_format,
@@ -511,9 +509,7 @@ def append_rows(
 
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
     _reject_unknown_columns(rows, columns, path, target_hdu, "append_rows")
-    tnull_map = _column_tnull_map(header_map)
-    unsigned = unsigned_column_dtype_names_from_header(header_map)
-    scaling = _column_scaling_map(header_map, unsigned)
+    tnull_map, unsigned, scaling = _column_maps(header_map)
     normalized, expected_rows, stored = _normalize_mutation_rows(
         rows,
         columns,
@@ -569,9 +565,7 @@ def insert_rows(
         )
 
     _reject_unknown_columns(rows, columns, path, target_hdu, "insert_rows")
-    tnull_map = _column_tnull_map(header_map)
-    unsigned = unsigned_column_dtype_names_from_header(header_map)
-    scaling = _column_scaling_map(header_map, unsigned)
+    tnull_map, unsigned, scaling = _column_maps(header_map)
     normalized, expected_rows, stored = _normalize_mutation_rows(
         rows,
         columns,
@@ -666,10 +660,7 @@ def update_rows(
 
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
     _reject_unknown_columns(rows, columns, path, target_hdu, "update_rows")
-    from ..fits_schema import unsigned_column_dtype_names_from_header
-
-    unsigned_names = unsigned_column_dtype_names_from_header(header_map)
-    scaling = _column_scaling_map(header_map, unsigned_names)
+    tnull_map, unsigned_names, scaling = _column_maps(header_map)
 
     codes = _update_column_codes(tform_map)
 
@@ -684,7 +675,7 @@ def update_rows(
         unsigned_names,
         scaling,
         ascii_table=not _is_binary_table(header_map),
-        tnull_map=_column_tnull_map(header_map),
+        tnull_map=tnull_map,
     )
     if expected_rows is None:
         return
