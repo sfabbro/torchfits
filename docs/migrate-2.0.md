@@ -60,6 +60,11 @@ command-line tools still read lists of paths from standard input
   every program that read them before still does.
 - Every build reads `.fits.bz2` files, and reads and writes `BZIP2_1` tiles.
 
+- A change of a header or of some table rows computes the new `DATASUM` from the old
+  one and from the bytes that change, as `write_subset()` did before. 1.4 read all
+  data of the HDU again, so data that were damaged already got a checksum that fits.
+  `write_checksums()` still does that.
+
 ## Reading images
 
 - `read_subset()`, `open_subset_reader()` and `FitsCutoutDataset` raise

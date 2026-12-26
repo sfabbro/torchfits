@@ -800,8 +800,8 @@ def update_header(
     new cards fit in the header's blank padding only header bytes change;
     otherwise the file is rewritten to a copy that replaces it atomically.
     With ``checksum="keep"`` (default) an HDU that carried
-    ``CHECKSUM``/``DATASUM`` gets them recomputed; ``"write"`` also adds
-    them where absent. Whole-file compressed (``.gz``) and remote files are
+    ``CHECKSUM``/``DATASUM`` keeps them up to date, without a look at its
+    data; ``"write"`` computes both, and adds them where absent. Whole-file compressed (``.gz``) and remote files are
     refused. Same code path as ``torchfits setkey``.
     """
     from ._io_engine._header_edit import update_header as _update_header_impl

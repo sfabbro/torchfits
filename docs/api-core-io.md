@@ -1450,9 +1450,10 @@ torchfits.update_header(
   lines (one string or a list). The edits run in that order: delete,
   rename, set, history, comment.
 - `hdu` is an index or an EXTNAME (case-insensitive, as in `read()`).
-- `checksum="keep"` (default) recomputes `CHECKSUM`/`DATASUM` on an HDU that
-  carried them, so `verify_checksums` keeps passing; `checksum="write"`
-  also adds them where absent.
+- `checksum="keep"` (default) brings `CHECKSUM` up to date on an HDU that
+  carried it and `DATASUM`, without reading the data, so `verify_checksums` keeps
+  passing; `checksum="write"` computes both from the data, and also adds them
+  where absent.
 
 The whole request is checked before any byte is written, so a refused call
 leaves the file unchanged:
@@ -1496,6 +1497,11 @@ result = torchfits.verify_checksums(path, hdu=0)
 ```
 
 `write_checksums()` edits the header like [`update_header()`](#update_header).
+
+Changes of a header, of pixels and of table rows keep the checksums of an HDU that
+has them up to date. The new `DATASUM` follows from the old one and from the bytes
+that change. So a small change of a large table takes little time, and data that
+were damaged before it still fail `verify_checksums()`.
 
 ---
 
