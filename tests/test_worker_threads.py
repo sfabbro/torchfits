@@ -17,8 +17,10 @@ import torch
 from torch.utils.data import DataLoader
 
 import torchfits
-from torchfits import _core
+from bolide import _native
 from torchfits.data import FitsImageDataset, FitsImageIterableDataset
+
+POOL_THREADS = _native.threads()
 
 
 @pytest.fixture()
@@ -32,7 +34,7 @@ def files(tmp_path):
 
 
 def _limit_of_this_process(_batch):
-    return _core.thread_limit()
+    return _native.threads()
 
 
 def _worker_limits(ds, workers):
@@ -49,20 +51,20 @@ def _worker_limits(ds, workers):
 @pytest.mark.parametrize("dataset", [FitsImageDataset, FitsImageIterableDataset])
 def test_a_worker_decodes_on_its_share_of_the_cpus(files, monkeypatch, dataset):
     monkeypatch.delenv("TORCHFITS_NUM_THREADS", raising=False)
-    before = _core.thread_limit()
+    before = _native.threads()
     kwargs = {"return_label": False} if dataset is FitsImageDataset else {}
     ds = dataset(files, hdu=0, **kwargs)
-    assert _worker_limits(ds, 2) == {max(1, _core.usable_cpus() // 2)}
+    assert _worker_limits(ds, 2) == {max(1, _native.processors() // 2)}
     # The main process keeps its own setting.
-    assert _core.thread_limit() == before
+    assert _native.threads() == before
     list(DataLoader(ds, batch_size=1, num_workers=0))
-    assert _core.thread_limit() == before
+    assert _native.threads() == before
 
 
 def test_an_explicit_thread_count_is_left_alone(files, monkeypatch):
     monkeypatch.setenv("TORCHFITS_NUM_THREADS", "3")
     ds = FitsImageDataset(files, hdu=0, return_label=False)
-    assert _worker_limits(ds, 2) == {_core.thread_limit()}
+    assert _worker_limits(ds, 2) == {_native.threads()}
 
 
 class _PlainDataset(torch.utils.data.Dataset):
@@ -116,10 +118,10 @@ def test_a_plain_dataset_reads_on_its_share_of_the_cpus(
     from such a dataset, ran eight 8-thread pools and read RICE frames at
     0.58x of fitsio's rate."""
     monkeypatch.delenv("TORCHFITS_NUM_THREADS", raising=False)
-    before = _core.thread_limit()
+    before = _native.threads()
     ds = _PlainDataset(_table_file(tmp_path) if kind == "table" else files, read)
-    assert _worker_limits(ds, 2) == {max(1, _core.usable_cpus() // 2)}
-    assert _core.thread_limit() == before
+    assert _worker_limits(ds, 2) == {max(1, _native.processors() // 2)}
+    assert _native.threads() == before
 
 
 @pytest.fixture()
@@ -127,34 +129,33 @@ def restore_cap(monkeypatch):
     """set_num_threads changes this process: put the cap and flag back."""
     from torchfits import _worker_threads
 
-    before = _core.thread_limit()
+    before = _native.threads()
     monkeypatch.setattr(_worker_threads, "_EXPLICIT", False)
     try:
         yield
     finally:
-        _core.set_thread_limit(before)
+        _native.set_thread_limit(before)
 
 
 def test_set_num_threads_caps_this_process(restore_cap):
     torchfits.set_num_threads(1)
-    assert _core.thread_limit() == 1
     assert torchfits.get_num_threads() == 1
     torchfits.set_num_threads(10_000)
     # The cap never raises the pool above its size.
-    assert torchfits.get_num_threads() == _core.thread_count()
+    assert torchfits.get_num_threads() == POOL_THREADS
 
 
 @pytest.mark.parametrize("bad", [0, -2, 1.5, True, "2", None])
 def test_set_num_threads_rejects_anything_but_a_positive_int(restore_cap, bad):
-    before = _core.thread_limit()
+    before = _native.threads()
     with pytest.raises(ValueError, match="integer >= 1"):
         torchfits.set_num_threads(bad)
-    assert _core.thread_limit() == before
+    assert _native.threads() == before
 
 
 def test_get_num_threads_without_a_cap_is_the_pool_size(restore_cap):
-    _core.set_thread_limit(0)
-    assert torchfits.get_num_threads() == _core.thread_count()
+    _native.set_thread_limit(0)
+    assert torchfits.get_num_threads() == POOL_THREADS
 
 
 def test_set_num_threads_wins_over_the_worker_share(files, monkeypatch, restore_cap):
@@ -165,4 +166,4 @@ def test_set_num_threads_wins_over_the_worker_share(files, monkeypatch, restore_
     monkeypatch.delenv("TORCHFITS_NUM_THREADS", raising=False)
     torchfits.set_num_threads(3)
     ds = _PlainDataset(files, torchfits.read)
-    assert _worker_limits(ds, 2) == {3}
+    assert _worker_limits(ds, 2) == {min(3, POOL_THREADS)}

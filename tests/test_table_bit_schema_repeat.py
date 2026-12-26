@@ -20,7 +20,7 @@ def test_mismatched_bit_repeat_raises(tmp_path):
             T.write({str(tmp_path / "b.fits")!r}, {{"B": x}},
                     schema={{"B": {{"format": "1X"}}}}, overwrite=True)
         except Exception as exc:
-            assert "bits per row" in str(exc), exc
+            assert "per row" in str(exc), exc
             print("raised")
         else:
             print("no error")

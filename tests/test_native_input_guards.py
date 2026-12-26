@@ -1,6 +1,6 @@
 """The native module must reject or handle inputs the Python layer normally guards.
 
-These calls go straight to ``torchfits._C``. Crash cases run in a subprocess so
+These calls go straight to ``bolide._native``. Crash cases run in a subprocess so
 a regression fails instead of killing the test session.
 """
 
@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import torch
 
-import torchfits._C as C
+import native_calls as C
 from bolide import _native
 from torchfits._table.write import write as write_table
 
@@ -70,11 +70,11 @@ def test_native_writes_refuse_device_arrays(tmp_path):
     with pytest.raises(RuntimeError, match="CPU"):
         C.write_fits_file(image, [{"data": dev}], True)
     with pytest.raises(RuntimeError, match="CPU"):
-        C.write_fits_file_compressed_images(image, [{"data": dev}], True, "GZIP")
+        C.write_compressed_images(image, [{"data": dev}], "GZIP_1")
     with pytest.raises(RuntimeError, match="CPU"):
-        C.write_fits_table(table, {"a": col}, {}, True, None, "binary")
+        C.write_fits_table(table, {"a": col}, {}, True)
     with pytest.raises(RuntimeError, match="CPU"):
-        C.write_fits_table(table, {"v": [col, col]}, {}, True, None, "binary")
+        C.write_fits_table(table, {"v": [col, col]}, {}, True)
 
     write_table(table, {"a": np.zeros(4, dtype=np.float32)}, overwrite=True)
     with pytest.raises(RuntimeError, match="CPU"):
@@ -86,8 +86,8 @@ def test_native_writes_refuse_device_arrays(tmp_path):
 
 def test_ascii_schema_width_follows_the_code_letter(tmp_path):
     path = str(tmp_path / "ascii.fits")
-    C.write_fits_table(
-        path, {"s": ["hello", "worlds"]}, {}, True, {"s": {"format": "A10"}}, "ascii"
+    _native.write_table(
+        path, {"s": ["hello", "worlds"]}, schema={"s": {"format": "A10"}}, ascii=True
     )
     rows = C.read_fits_table(path, 1)["s"]
     assert [bytes(r).rstrip().decode() for r in rows.tolist()] == ["hello", "worlds"]
@@ -131,7 +131,7 @@ def test_bad_header_value_is_rejected_before_overwriting(tmp_path):
     path = str(tmp_path / "partial.fits")
     writers = (
         lambda hdus: C.write_fits_file(path, hdus, True),
-        lambda hdus: C.write_fits_file_compressed_images(path, hdus, True, "GZIP"),
+        lambda hdus: C.write_compressed_images(path, hdus, "GZIP_1"),
     )
     for write in writers:
         C.write_fits_file(path, [{"data": torch.ones(4, 4)}], True)
@@ -140,17 +140,12 @@ def test_bad_header_value_is_rejected_before_overwriting(tmp_path):
             write(hdus)
         assert torch.equal(C.read_full(path, 0), torch.ones(4, 4))
 
-    # A bad card on a later HDU must not leave earlier HDUs half-written.
-    path = str(tmp_path / "handle.fits")
-    f = C.open_fits_file(path, "w")
-    f.write_hdus([{"data": torch.ones(4, 4)}], False)
+    # Neither does a bad card on a later HDU.
     hdus = [{"data": torch.zeros(2, 2)}, {"data": torch.zeros(2), "header": {"X": [1]}}]
     with pytest.raises(RuntimeError, match="Unsupported FITS header value"):
-        f.write_hdus(hdus, False)
-    f.close()
-    g = C.open_fits_file(path, "r")
-    assert g.get_num_hdus() == 1
-    g.close()
+        C.write_fits_file(path, hdus, True)
+    assert C.read_num_hdus(path) == 1
+    assert torch.equal(C.read_full(path, 0), torch.ones(4, 4))
 
 
 def test_vla_rows_are_converted_to_the_column_type(tmp_path):
@@ -172,7 +167,7 @@ def test_vla_rows_are_converted_to_the_column_type(tmp_path):
     rows = [r.tolist() for r in C.read_fits_table(path, 1)["V"]]
     assert rows == [[0.0, 1.0, 2.0, 3.0], [-5.0], [7.0, 300.0]]
 
-    with pytest.raises(RuntimeError, match="dtype"):
+    with pytest.raises(RuntimeError, match="float16 values do not go into"):
         C.update_fits_table_rows(path, 1, {"V": [np.array([1.0], np.float16)]}, 1, 1)
 
 
@@ -195,13 +190,9 @@ def test_compressed_image_stream_applies_the_filename_policy(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_shared_meta_generation_applies_the_filename_policy():
-    # shared_meta_generation("|not-a-file") returned a generation id while
-    # read_num_hdus on that path raises Security Error.
+def test_reads_apply_the_filename_policy():
     with pytest.raises(RuntimeError, match="Security Error"):
         C.read_num_hdus("|not-a-file")
-    with pytest.raises(RuntimeError, match="Security Error"):
-        C.shared_meta_generation("|not-a-file")
 
 
 @pytest.mark.parametrize(

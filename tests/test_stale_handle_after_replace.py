@@ -31,17 +31,19 @@ def _run(code: str, tmp_path) -> str:
 def test_old_handle_does_not_read_replacement_bytes(tmp_path):
     out = _run(
         """
-        import os, sys, torch, torchfits._C as C
+        import os, sys, torch, torchfits
+        from bolide import _native as C
+        torchfits.read_num_hdus  # sets up the library for tensors
         d = sys.argv[1]
         p, newp = os.path.join(d, "a.fits"), os.path.join(d, "b.fits")
         old = torch.arange(64, dtype=torch.int16).reshape(8, 8)
-        C.write_fits_file(p, [{"data": old}], True)
+        C.write_file(p, [{"data": old}], replace=True)
         header = {f"K{i:03d}": i for i in range(60)}  # moves the data offset
-        C.write_fits_file(newp, [{"data": old + 1000, "header": header}], True)
-        h = C.open_fits_file(p, "r")
+        C.write_file(newp, [{"data": old + 1000, "header": header}], replace=True)
+        h = C.FitsFile(p)
         os.replace(newp, p)
-        assert C.read_full(p, 0).flatten()[0].item() == 1000
-        assert torch.equal(h.read_tensor(0), old)
+        assert torchfits.read(p, 0).flatten()[0].item() == 1000
+        assert torch.equal(h.read_image(0), old)
         print("ok")
         """,
         tmp_path,
@@ -52,16 +54,18 @@ def test_old_handle_does_not_read_replacement_bytes(tmp_path):
 def test_old_handle_does_not_take_replacement_scale(tmp_path):
     out = _run(
         """
-        import os, sys, torch, torchfits._C as C
+        import os, sys, torch, torchfits
+        from bolide import _native as C
+        torchfits.read_num_hdus  # sets up the library for tensors
         d = sys.argv[1]
         p, newp = os.path.join(d, "a.fits"), os.path.join(d, "b.fits")
         old = torch.arange(64, dtype=torch.int16).reshape(8, 8)
-        C.write_fits_file(p, [{"data": old}], True)
-        C.write_fits_file(newp, [{"data": old, "header": {"BZERO": 32768, "BSCALE": 1}}], True)
-        h = C.open_fits_file(p, "r")
+        C.write_file(p, [{"data": old}], replace=True)
+        C.write_file(newp, [{"data": old, "header": {"BZERO": 32768, "BSCALE": 1}}], replace=True)
+        h = C.FitsFile(p)
         os.replace(newp, p)
-        C.read_full(p, 0)
-        t = h.read_tensor(0)
+        torchfits.read(p, 0)
+        t = h.read_image(0)
         assert t.dtype == torch.int16, t.dtype
         assert torch.equal(t, old)
         print("ok")
@@ -76,15 +80,17 @@ def test_old_handle_raw_read_keeps_reading_the_file_it_opened(tmp_path):
     that replaced it: its descriptor was opened by name after the replace."""
     out = _run(
         """
-        import os, sys, torch, torchfits._C as C
+        import os, sys, torch, torchfits
+        from bolide import _native as C
+        torchfits.read_num_hdus  # sets up the library for tensors
         d = sys.argv[1]
         p, newp = os.path.join(d, "a.fits"), os.path.join(d, "b.fits")
         ones = torch.ones(8, 8, dtype=torch.uint8)
-        C.write_fits_file(p, [{"data": ones}], True)
-        C.write_fits_file(newp, [{"data": ones * 9}], True)
-        h = C.open_fits_file(p, "r")
+        C.write_file(p, [{"data": ones}], replace=True)
+        C.write_file(newp, [{"data": ones * 9}], replace=True)
+        h = C.FitsFile(p)
         os.replace(newp, p)
-        print(int(h.read_tensor(0, raw=True).flatten()[0]))
+        print(int(h.read_image(0, raw=True).flatten()[0]))
         """,
         tmp_path,
     )

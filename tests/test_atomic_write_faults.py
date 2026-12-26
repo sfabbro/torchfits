@@ -82,7 +82,10 @@ def test_write_overwrite_failure_keeps_original(original, data, compress):
 @pytest.mark.parametrize("compress", [False, True])
 def test_table_write_overwrite_failure_keeps_original(original, compress):
     before = original.read_bytes()
-    with _files_up_to(HEADER), pytest.raises((RuntimeError, OSError), match="File too large"):
+    with (
+        _files_up_to(HEADER),
+        pytest.raises((RuntimeError, OSError), match="File too large"),
+    ):
         table.write(
             str(original), {"B": np.arange(30_000)}, overwrite=True, compress=compress
         )

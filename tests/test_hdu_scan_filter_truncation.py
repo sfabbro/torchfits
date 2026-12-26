@@ -11,8 +11,7 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as C
-import torchfits._core as core
+from bolide import _native as core
 
 
 def _block(cards: list[str], data: bytes = b"") -> bytes:
@@ -55,7 +54,7 @@ def test_selector_and_whole_file_agree_on_truncation(cut, suffix):
     with pytest.raises(RuntimeError, match="at byte 5760"):
         core.read_num_hdus(name)
     with pytest.raises(RuntimeError, match="at byte 5760"):
-        C.FITSFile(name, 0).get_num_hdus()
+        core.FitsFile(name).num_hdus()
     assert torchfits.read(name).tolist() == [1, 2, 3, 4]
 
 
@@ -64,7 +63,7 @@ def test_complete_file_through_selectors_and_filters(tmp_path):
     torchfits.write(path, [torch.zeros(4, 4), torch.ones(3, 3)])
     for name in (path, path + "[1]", path + "[1][1:2,1:2]"):
         assert core.read_num_hdus(name) == 2
-        assert C.FITSFile(name, 0).get_num_hdus() == 2
+        assert core.FitsFile(name).num_hdus() == 2
 
 
 @pytest.mark.parametrize("suffix", ["", "[0]", "[1]"])
@@ -91,4 +90,4 @@ def test_metadata_num_hdus_checks_truncation_through_any_selector(tmp_path, suff
     path = tmp_path / "cut2.fits"
     path.write_bytes(image + _block(ext, b"\x01\x02\x03\x04") + _block(ext)[:120])
     with pytest.raises(RuntimeError, match="at byte 8640"):
-        core.Metadata(str(path) + suffix).num_hdus()
+        core.FitsFile(str(path) + suffix).num_hdus()

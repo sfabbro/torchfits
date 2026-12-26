@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import torchfits
-import torchfits._C as cpp
+import native_calls as cpp
 
 
 def _fits_card(key: str, value: str | int | bool | None = None) -> bytes:
@@ -126,13 +126,11 @@ def _patch_descriptors(
     return path
 
 
-def _assert_geometry_rejected_under_memory_limit(
-    path: Path, mmap: bool, expected: str
-) -> None:
+def _assert_geometry_rejected_under_memory_limit(path: Path, expected: str) -> None:
     script = """
 import resource
 import sys
-import torchfits._C as cpp
+from bolide import _native
 
 if sys.platform.startswith("linux"):
     status = open("/proc/self/status", encoding="ascii").read().splitlines()
@@ -142,15 +140,15 @@ if sys.platform.startswith("linux"):
     limit = (current_kib + 128 * 1024) * 1024
     resource.setrlimit(resource.RLIMIT_AS, (limit, resource.RLIM_INFINITY))
 try:
-    cpp.read_fits_table_rows(sys.argv[1], 1, [], 1, -1, sys.argv[2] == "1")
+    _native.Table(sys.argv[1], 1).read(None)
 except RuntimeError as exc:
-    if sys.argv[3] not in str(exc):
+    if sys.argv[2] not in str(exc):
         raise
 else:
     raise AssertionError("malformed table was accepted")
 """
     result = subprocess.run(
-        [sys.executable, "-c", script, str(path), str(int(mmap)), expected],
+        [sys.executable, "-c", script, str(path), expected],
         capture_output=True,
         text=True,
         timeout=60,
@@ -212,7 +210,8 @@ def test_negative_vla_descriptor_fields_are_rejected(
     path, _ = _vla_file(tmp_path / f"negative-Q-{repeat}-{offset}.fits", "Q")
     _patch_descriptors(path, "Q", [(repeat, offset), (1, 0), (1, 0)])
     with pytest.raises(
-        RuntimeError, match=r"Invalid VLA geometry for column V row 1: negative"
+        RuntimeError,
+        match=r"Invalid VLA geometry for column V row 1: .* are not in a heap",
     ):
         cpp.read_fits_table_rows(str(path), 1, ["V"], 1, 3, False)
 
@@ -225,7 +224,7 @@ def test_fixed_tform_repeat_outside_supported_range_fails_at_open(
         str(path), {"X": np.arange(3, dtype=np.int32)}, overwrite=True
     )
     _replace_card(path, "TFORM1", "2147483648J")
-    with pytest.raises(RuntimeError, match=r"Invalid table geometry"):
+    with pytest.raises(RuntimeError, match=r"NAXIS1 = \d+ is not"):
         cpp.read_fits_table_rows(str(path), 1, ["X"], 1, 3, False)
 
 
@@ -235,7 +234,7 @@ def test_fixed_column_storage_cannot_exceed_naxis1(tmp_path: Path) -> None:
         str(path), {"X": np.arange(3, dtype=np.int32)}, overwrite=True
     )
     _replace_card(path, "NAXIS1", 1)
-    with pytest.raises(RuntimeError, match=r"Invalid table geometry"):
+    with pytest.raises(RuntimeError, match=r"NAXIS1 = \d+ is not"):
         cpp.read_fits_table_rows(str(path), 1, ["X"], 1, 3, False)
 
 
@@ -245,17 +244,16 @@ def test_ascii_width_cannot_exceed_naxis1(tmp_path: Path) -> None:
         str(path), {"X": np.array(["a", "b", "c"])}, overwrite=True, table_type="ascii"
     )
     _replace_card(path, "TFORM1", "A2147483647")
-    with pytest.raises(RuntimeError, match=r"Invalid table geometry"):
+    with pytest.raises(RuntimeError, match=r"too wide to fit in table"):
         cpp.read_fits_table_rows(str(path), 1, ["X"], 1, 3, False)
 
 
-@pytest.mark.parametrize("mmap", [False, True])
 @pytest.mark.parametrize("damage", ["truncated", "oversized"])
 @pytest.mark.parametrize("kind", ["fixed", "vla"])
 def test_physical_table_extent_fails_before_allocation(
-    tmp_path: Path, kind: str, damage: str, mmap: bool
+    tmp_path: Path, kind: str, damage: str
 ) -> None:
-    path = tmp_path / f"{kind}-{damage}-{mmap}.fits"
+    path = tmp_path / f"{kind}-{damage}.fits"
     if kind == "fixed":
         torchfits.table.write(
             str(path), {"X": np.arange(3, dtype=np.int32)}, overwrite=True
@@ -268,7 +266,7 @@ def test_physical_table_extent_fails_before_allocation(
     else:
         _replace_card(path, "NAXIS2", 16_777_216)
 
-    _assert_geometry_rejected_under_memory_limit(path, mmap, "Invalid table geometry")
+    _assert_geometry_rejected_under_memory_limit(path, "Invalid table geometry")
 
 
 def test_tform_v_is_a_four_byte_unsigned_field(tmp_path: Path) -> None:

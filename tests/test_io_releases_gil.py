@@ -15,7 +15,7 @@ import time
 import torch
 
 import torchfits
-import torchfits._C as cpp
+from bolide import _native
 
 
 def _other_thread_ran_once(call) -> tuple[bool, float]:
@@ -59,12 +59,12 @@ def test_checksum_write_and_verify_let_other_threads_run(tmp_path) -> None:
     path = str(tmp_path / "big.fits")
     torchfits.write(path, torch.ones(4096, 4096, dtype=torch.float32), overwrite=True)
 
-    ran, duration = _other_thread_ran_during(lambda: cpp.write_hdu_checksums(path, 0))
+    ran, duration = _other_thread_ran_during(lambda: _native.write_checksums(path, 0))
     assert ran, f"no other thread ran during a {duration * 1e3:.1f} ms checksum write"
 
     result: list[tuple[int, int]] = []
     ran, duration = _other_thread_ran_during(
-        lambda: result.append(cpp.verify_hdu_checksums(path, 0))
+        lambda: result.append(_native.verify_checksums(path, 0))
     )
     assert ran, f"no other thread ran during a {duration * 1e3:.1f} ms checksum verify"
     assert tuple(result[0]) == (1, 1)
@@ -72,7 +72,7 @@ def test_checksum_write_and_verify_let_other_threads_run(tmp_path) -> None:
 
 
 def test_opening_a_gzip_file_lets_other_threads_run(tmp_path) -> None:
-    """CFITSIO inflates a whole .gz file into memory when it opens it."""
+    """A whole .gz file is inflated into memory when it is opened."""
     import gzip
     import shutil
 
@@ -86,7 +86,7 @@ def test_opening_a_gzip_file_lets_other_threads_run(tmp_path) -> None:
 
     handles: list[object] = []
     ran, duration = _other_thread_ran_during(
-        lambda: handles.append(cpp.open_fits_file(str(packed), "r"))
+        lambda: handles.append(_native.FitsFile(str(packed)))
     )
     assert ran, f"no other thread ran during a {duration * 1e3:.1f} ms .gz open"
     for handle in handles:

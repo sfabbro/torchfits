@@ -192,7 +192,7 @@ def test_clear_cache_is_the_engine_clear_once(
     clear_file_cache(); the engine call now does it once, and the cached read
     results and counters are cleared with it.
     """
-    import torchfits._C as cpp
+    from torchfits._io_engine import caches
 
     path = str(tmp_path / "t.fits")
     torchfits.write(path, torch.ones((2, 2)), overwrite=True)
@@ -201,10 +201,17 @@ def test_clear_cache_is_the_engine_clear_once(
     assert torchfits.get_cache_performance()["total_requests"] > 0
 
     calls: list[None] = []
-    real = cpp.clear_shared_read_meta_cache
-    monkeypatch.setattr(
-        cpp, "clear_shared_read_meta_cache", lambda: (calls.append(None), real())[1]
-    )
+    real = caches._native.forget_all_files
+
+    class Native:
+        def __getattr__(self, name: str):
+            return getattr(real.__self__, name)
+
+        def forget_all_files(self) -> None:
+            calls.append(None)
+            real()
+
+    monkeypatch.setattr(caches, "_native", Native())
     torchfits.cache.clear_cache()
     assert len(calls) == 1
     stats = torchfits.cache.get_cache_stats()

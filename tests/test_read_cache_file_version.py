@@ -179,7 +179,7 @@ def test_extname_swap_inside_window_is_not_cached_under_new_version(tmp_path) ->
     assert int(torchfits.read(p, hdu="FLUX", use_cache=False)[0, 0]) == 2
     # Once the native metadata has moved on (the window ended), the Python
     # data cache must not keep serving what the in-window read stored.
-    torchfits._C.clear_shared_read_meta_cache()
+    torchfits.clear_file_cache(data=False)
     assert rh() == 2, rh()
     assert plain() == 2, plain()
     print("OK")
@@ -208,7 +208,7 @@ def test_hard_link_setkey_on_other_name_is_seen(tmp_path) -> None:
     assert os.stat(a).st_ino == os.stat(b).st_ino
     assert rh() == 2, rh()
     assert plain() == 2, plain()
-    torchfits._C.clear_shared_read_meta_cache()
+    torchfits.clear_file_cache(data=False)
     assert rh() == 2, rh()
     print("OK")
     """

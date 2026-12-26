@@ -1,17 +1,12 @@
-"""Real CFHT observations through the torch-free core.
+"""Real CFHT observations through the native library, without torch.
 
-``tests/test_core_library.py`` proves the split is *correct*: ``_core`` and
-``_C`` must never answer differently. It proves that on synthetic files,
-because a synthetic file is the only kind whose expected values can be written
-down by hand.
-
-Real observations are the other half, and they are strictly harder input:
+Real observations are strictly harder input than files made by a test:
 
 * the MegaPipe mosaics are single-HDU 1.6 GB files of 21404x20347 pixels, so
   every shape question is asked of a file that does not fit in cache and whose
   header repeats keywords hundreds of times (``HISTORY``);
 * the MegaCam frames are Rice-compressed MEFs (``1PB(nnnn)`` tiles, 37-41 HDUs
-  each) where CFITSIO reports *every* HDU as a compressed ``IMAGE`` even though
+  each) where *every* HDU is a compressed ``IMAGE`` even though
   ``read_table_info`` still answers for HDU 1 -- a distinction a synthetic
   fixture cannot accidentally get right;
 * real primaries are ``NAXIS=0``, so ``NAXIS1`` is genuinely absent and
@@ -27,8 +22,7 @@ once::
     bash scripts/fetch_cfht_megapipe_sample.sh  # ~5 GB, 3 1.6 GB mosaics
 
 Without the samples every test here skips, so a clone without 9 GB of CFHT data
-still gets a green suite. The point is the parity: if the core and the
-torch-linked extension ever disagree about a real frame, this file fails.
+still gets a green suite.
 """
 
 from __future__ import annotations
@@ -42,9 +36,7 @@ from typing import Any
 
 import pytest
 
-core = pytest.importorskip("torchfits._core")
-
-C = pytest.importorskip("torchfits._C")
+from bolide import _native as core
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = REPO_ROOT / "benchmarks_data"
@@ -86,71 +78,12 @@ KEYS = ("DATE-OBS", "INSTRUME", "TELESCOP", "FILTER", "OBJECT", "NAXIS")
 CARD_WIDTH = 80
 
 
-def _try(fn: Any, *args: Any) -> Any:
-    """Return the probe's value, or its error text.
-
-    Comparing the error text alongside the value is deliberate: "the core
-    raised where the extension answered" is a disagreement, and so is "both
-    raised but the core said something different about which keyword was
-    missing".
-    """
+def _try(read: Any, *args: Any) -> Any:
+    """The answer, or what the error says."""
     try:
-        return fn(*args)
+        return read(*args)
     except (RuntimeError, ValueError) as exc:
         return f"{type(exc).__name__}: {exc}"
-
-
-def _record(module: Any, path: str, hdu: int) -> dict[str, Any]:
-    """Every path-level probe the core exposes, as one comparable record."""
-    return {
-        "num_hdus": _try(module.read_num_hdus, path),
-        "hdu_type": _try(module.read_hdu_type, path, hdu),
-        "shape": _try(module.read_shape, path, hdu),
-        "nrows": _try(module.read_nrows, path, hdu),
-        "colnames": _try(module.read_colnames, path, hdu),
-        "table_info": _try(module.read_table_info, path, hdu),
-        "header_dict": _try(module.read_header_dict, path, hdu),
-        "keys": _try(lambda: module.read_keys(path, hdu, list(KEYS))),
-    }
-
-
-def test_every_hdu_of_every_real_frame_agrees_with_the_extension() -> None:
-    """All 409 (frame, HDU) records of the corpus, both modules, byte for byte.
-
-    This is the expensive one -- it opens each 300 MB Rice frame once per HDU --
-    and it is the test that would catch a real split, because it compares every
-    HDU of every real file rather than a representative handful.
-    """
-    checked = 0
-    for path in CORPUS:
-        name = path.name
-        num_hdus = core.read_num_hdus(str(path))
-        assert num_hdus >= 1
-        for hdu in range(num_hdus):
-            via_core = _record(core, str(path), hdu)
-            via_extension = _record(C, str(path), hdu)
-            assert via_core == via_extension, f"{name} HDU {hdu}: " + ", ".join(
-                f"{key}: core={via_core[key]!r} extension={via_extension[key]!r}"
-                for key in via_core
-                if via_core[key] != via_extension[key]
-            )
-            checked += 1
-    assert checked == sum(core.read_num_hdus(str(p)) for p in CORPUS)
-    assert checked >= len(CORPUS)
-
-
-def test_header_text_agrees_with_the_extension_on_real_frames() -> None:
-    """Header text is handle-based in ``_C``; compare the three ends of each file."""
-    for path in CORPUS:
-        num_hdus = core.read_num_hdus(str(path))
-        for hdu in sorted({0, min(1, num_hdus - 1), num_hdus - 1}):
-            handle = C.open_fits_file(str(path), "r")
-            try:
-                via_extension = C.read_header_string(handle, hdu)
-            finally:
-                handle.close()
-            via_core = core.read_header_string(str(path), hdu)
-            assert via_core == via_extension, f"{path.name} HDU {hdu}"
 
 
 def test_real_header_text_is_exactly_eighty_column_cards() -> None:
@@ -295,9 +228,6 @@ def test_real_corpus_is_readable_with_neither_torch_nor_numpy() -> None:
             ),
             "cards_hdu0": len(core.read_header_dict(str(path), 0)),
         }
-    for path in CORPUS:
-        assert C.read_num_hdus(str(path)) == expected[path.name]["num_hdus"]
-
     script = '''
 import importlib.abc, json, sys
 
@@ -315,7 +245,7 @@ class _Block(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, _Block())
 
 import torchfits
-import torchfits._core as core
+from bolide import _native as core
 
 
 def _safe(fn, *args):
@@ -342,8 +272,6 @@ for path in sys.argv[1:]:
 print(json.dumps({
     "torch_imported": "torch" in sys.modules,
     "numpy_imported": "numpy" in sys.modules,
-    "extension_imported": "torchfits._C" in sys.modules,
-    "build_ids_match": core.core_library_build_id() == core.__build_id__,
     "files": out,
 }))
 '''
@@ -357,10 +285,6 @@ print(json.dumps({
     payload = json.loads(result.stdout.strip().splitlines()[-1])
     assert payload["torch_imported"] is False
     assert payload["numpy_imported"] is False
-    # Stronger than "torch is absent": the torch-linked extension module itself
-    # was never imported, so nothing dlopened libtorch at all.
-    assert payload["extension_imported"] is False
-    assert payload["build_ids_match"] is True
     files = payload["files"]
     assert sorted(files) == sorted(expected)
     for name, record in expected.items():

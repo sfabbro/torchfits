@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 import torchfits
-import torchfits._core as core
+from bolide import _native as core
 
 
 def test_indented_bscale_is_not_a_keyword(tmp_path):

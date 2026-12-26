@@ -14,8 +14,7 @@ import numpy as np
 import pytest
 
 import torchfits
-import torchfits._C as _C
-import torchfits._core as core
+from bolide import _native as core
 from torchfits.hdu import Header
 from torchfits.header_parser import (
     FastHeaderParser,
@@ -472,7 +471,7 @@ def test_read_keys_agrees(tmp_path, name):
     assert _typed({k: core.read_keys(path, 0, [k])[k] for k in keys}) == want
     # Reversed: CFITSIO's lookup searched on from the card it read last.
     assert _typed(torchfits.read_keys(path, keys[::-1])) == want
-    assert _typed(_C.read_keys(path, 0, keys)) == want
+    assert _typed(core.FitsFile(path).keywords(0, keys)) == want
 
 
 def test_read_keys_takes_the_names_cfitsio_matched(tmp_path):
@@ -517,17 +516,8 @@ def test_native_card_lists_blank_high_bit_keyword_bytes(tmp_path):
     card lists raised UnicodeDecodeError on it."""
     path = _write(tmp_path / "high_bit.fits", CASES["high_bit"])
     want = [k for k in torchfits.read_header(path) if k.startswith("HIGH")]
-    handle = _C.open_fits_file(path, "r")
-    try:
-        lists = [
-            core.read_header_dict(path, 0),
-            _C.read_header_dict(path, 0),
-            _C.read_header(handle, 0),
-        ]
-    finally:
-        handle.close()
-    for cards in lists:
-        assert [c[0] for c in cards if c[0].startswith("HIGH")] == want
+    cards = core.read_header_dict(path, 0)
+    assert [c[0] for c in cards if c[0].startswith("HIGH")] == want
 
 
 def test_orphan_continue_card_survives_write(tmp_path):

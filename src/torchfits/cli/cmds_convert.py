@@ -293,8 +293,11 @@ def _where_row_indices(
     table: OpenTable, where: str, start: int = 0, stop: int | None = None
 ) -> Any:
     """Which rows of ``start:stop`` pass the test of ``--where``, from ``start`` on."""
+    from torchfits._native_arrays import numpy_export
+
     try:
-        return (table.find(where, start, stop) - start).numpy()
+        with numpy_export():
+            return table.find(where, start, stop) - start
     except (KeyError, ValueError) as exc:
         detail = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
         raise UsageError(f"--where: {detail}") from exc

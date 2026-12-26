@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 import torchfits
-import torchfits._C as cpp
+import native_calls as cpp
 import torchfits.table as table
 
 U16 = [0, 1, 32768, 65535]

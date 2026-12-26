@@ -540,12 +540,12 @@ def test_writer_attributes_survive_close(tmp_path):
 
 
 def test_native_stream_writer_close_publishes_the_row_count(tmp_path):
-    import torchfits._C as C
+    from bolide import _native
 
     path = str(tmp_path / "s.fits")
     torchfits.table.write(path, {"A": torch.tensor([1, 2], dtype=torch.int32)})
-    writer = C.TableStreamWriter(path, 1)
-    writer.write_rows({"A": torch.tensor([3, 4], dtype=torch.int32)})
+    writer = _native.TableStream(path, 1)
+    writer.write({"A": torch.tensor([3, 4], dtype=torch.int32)})
     # A read during the stream sees the rows committed so far ...
     assert torchfits.read_nrows(path, 1) == 2
     writer.close()

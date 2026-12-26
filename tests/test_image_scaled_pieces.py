@@ -141,7 +141,7 @@ def test_scaled_values_are_the_formula(tmp_path):
 def test_pcount_parameters_are_not_pixels(tmp_path):
     """PCOUNT=4 int16 parameters (11, 22, 33, 44) precede the image. CFITSIO
     skips them, and so does every thread."""
-    from torchfits import _core
+    from bolide import _native as _core
 
     pcount, scale, zero, blank = 4, 2.5, -3.0, -32768
     raw = np.random.default_rng(1).integers(-30000, 30000, size=(ROWS, WIDTH))
@@ -154,7 +154,6 @@ def test_pcount_parameters_are_not_pixels(tmp_path):
     path.write_bytes(_block(head) + data + b"\0" * (-len(data) % 2880))
     want = (raw.astype(np.float64) * scale + zero).astype(np.float32)
     want[raw == blank] = np.nan
-    limit = _core.thread_limit()
     try:
         for threads in (1, 4):
             _core.set_thread_limit(threads)
@@ -162,4 +161,4 @@ def test_pcount_parameters_are_not_pixels(tmp_path):
             assert np.isnan(got[0, 0]), threads
             np.testing.assert_array_equal(got, want)
     finally:
-        _core.set_thread_limit(limit)
+        _core.set_thread_limit(0)

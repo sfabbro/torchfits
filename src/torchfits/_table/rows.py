@@ -145,7 +145,8 @@ class OpenTable:
     def find(
         self, where: str, start: int = 0, stop: int | None = None, *, rows: Any = None
     ) -> Any:
-        """The numbers of the rows for which ``where`` holds, as an int64 tensor."""
+        """The numbers of the rows for which ``where`` holds: a tensor of int64, or an
+        array of NumPy inside of ``numpy_export()``."""
 
         def find(_columns: None, start: int, stop: int | None, **options: Any) -> Any:
             return self.native.find(options.pop("where"), start, stop, **options)

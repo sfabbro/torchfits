@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import os
 import weakref
-import warnings
 from collections import OrderedDict
 from types import MappingProxyType
 from threading import RLock
@@ -105,14 +104,9 @@ def cache_subsystem_policy(name: str) -> dict[str, bool]:
         ) from exc
 
 
-def clear_cache_subsystem(
-    name: str,
-    *,
-    cpp_module: Any = None,
-) -> None:
+def clear_cache_subsystem(name: str) -> None:
     """Clear one named FITS I/O cache subsystem."""
-    policy = cache_subsystem_policy(name)
-    clear_file_cache(**policy, cpp_module=cpp_module)
+    clear_file_cache(**cache_subsystem_policy(name))
 
 
 def _stat_target(path: str) -> str | None:
@@ -536,19 +530,6 @@ def invalidate_path_caches(path: str) -> None:
     # Close any open HDUList file handle so mutations can open the file for writing.
     _close_hdulist_for_path(path)
 
-    # Close the idle table readers of the path: what they know about its rows
-    # and columns is wrong once the file has changed.
-    try:
-        import torchfits._C as cpp
-
-        cpp.evict_cached_reader(path)
-    except ImportError:
-        pass  # torch-free / core-only process: no native readers to evict
-    except Exception:
-        # Best effort: a reader that stays cached is re-validated against
-        # the file signature on its next use.
-        _log.debug("evicting cached table readers for %r failed", path, exc_info=True)
-
     with cache_lock:
         _invalidate_path_caches_locked(path)
 
@@ -600,26 +581,6 @@ def get_cache_performance() -> dict[str, Any]:
     }
 
 
-def clear_python_caches(
-    *,
-    data: bool = True,
-    meta: bool = True,
-    hdu_types: bool = True,
-    stats: bool = True,
-) -> None:
-    """Clear Python-side root FITS I/O caches."""
-    with cache_lock:
-        if data:
-            file_cache.clear()
-
-        if meta:
-            _native.forget_all_files()
-
-        if stats:
-            cache_stats.clear()
-            cache_stats.update(_CACHE_STATS_DEFAULT)
-
-
 def clear_file_cache(
     *,
     data: bool = True,
@@ -627,35 +588,14 @@ def clear_file_cache(
     hdu_types: bool = True,
     stats: bool = True,
     cpp: bool = True,
-    cpp_module: Any = None,
 ) -> None:
-    """Clear Python/C++ FITS I/O caches."""
-    clear_python_caches(
-        data=data,
-        meta=meta,
-        hdu_types=hdu_types,
-        stats=stats,
-    )
-    if not cpp:
-        return
-
-    try:
-        if cpp_module is None:
-            # ImportError is not hypothetical: importing the native extension
-            # runs a torch ABI check, so a torch-free or mismatched environment
-            # fails here.  There is then no native cache to clear, which is
-            # exactly what this hook is allowed to skip — including from the
-            # interpreter-exit handler that calls it.
-            import torchfits._C as _cpp
-
-            cpp_module = _cpp
-
-        # clear_file_cache() was removed with the shared-handle pool it used to
-        # guard; SharedReadMeta is the native state that actually exists.
-        cpp_module.clear_shared_read_meta_cache()
-    except (AttributeError, RuntimeError, ImportError) as exc:
-        warnings.warn(
-            f"clear_file_cache: C++ cache clear skipped ({exc!s})",
-            RuntimeWarning,
-            stacklevel=2,
-        )
+    """Clear Python and native FITS I/O caches."""
+    # What the native library knows about files and their HDUs is one cache.
+    if meta or cpp:
+        _native.forget_all_files()
+    with cache_lock:
+        if data:
+            file_cache.clear()
+        if stats:
+            cache_stats.clear()
+            cache_stats.update(_CACHE_STATS_DEFAULT)

@@ -7,9 +7,8 @@ and 'PC' came back as truncated float32 values.
 
 import struct
 
-import pytest
 
-import torchfits._C as C
+import native_calls as C
 
 
 def _card(key, value=None):
@@ -67,12 +66,12 @@ def test_variable_length_string_column(tmp_path):
     assert [bytes(t.tolist()) for t in got] == values
 
 
-def test_variable_length_complex_column_is_rejected(tmp_path):
+def test_variable_length_complex_column(tmp_path):
     path = str(tmp_path / "pc.fits")
-    heap = struct.pack(">ffff", 1.0, 2.0, 3.0, 4.0)
-    _write_vla_table(path, "1PC(2)", [(2, 0)], heap)
-    with pytest.raises(RuntimeError, match="not supported"):
-        C.read_fits_table(path, 1)
+    heap = struct.pack(">6f", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
+    _write_vla_table(path, "1PC(2)", [(2, 0), (1, 16)], heap)
+    rows = [row.tolist() for row in C.read_fits_table(path, 1)["V"]]
+    assert rows == [[1 + 2j, 3 + 4j], [5 + 6j]]
 
 
 def test_variable_length_uint64_column_is_exact(tmp_path):

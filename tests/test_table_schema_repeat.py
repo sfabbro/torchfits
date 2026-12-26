@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 import torchfits
-import torchfits._C as cpp
+import native_calls as cpp
 
 
 @pytest.mark.parametrize(

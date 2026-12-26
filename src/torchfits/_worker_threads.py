@@ -1,4 +1,5 @@
-"""Native thread caps: per process (set_num_threads) and per DataLoader worker."""
+"""Limits of the native library: from the environment, and for threads per process (set_num_threads) and
+per DataLoader worker."""
 
 from __future__ import annotations
 
@@ -17,21 +18,31 @@ _SHARED_FOR: Any = None
 _EXPLICIT = False
 
 
-def _size_from_environment() -> None:
-    text = os.environ.get("TORCHFITS_NUM_THREADS", "").strip()
+def _number_from_environment(name: str) -> int | None:
+    text = os.environ.get(name, "").strip()
     if text.isascii() and text.isdigit():
-        _native.set_threads(int(text))
+        return min(int(text), sys.maxsize)
+    return None
 
 
-_size_from_environment()
+def _limits_from_environment() -> None:
+    threads = _number_from_environment("TORCHFITS_NUM_THREADS")
+    if threads is not None:
+        _native.set_threads(threads)
+    files = _number_from_environment("TORCHFITS_MAX_CACHED_FDS")
+    if files is not None:
+        _native.keep_files(files or sys.maxsize)
+    memory = _number_from_environment("TORCHFITS_BLOCK_CACHE_BYTES")
+    if memory is not None:
+        _native.keep_memory(memory)
+
+
+_limits_from_environment()
 
 
 def limit_threads(threads: int) -> None:
     """Let no native call have more threads than this."""
-    from torchfits import _core
-
     _native.set_thread_limit(threads)
-    _core.set_thread_limit(threads)
 
 
 def set_num_threads(threads: int) -> None:

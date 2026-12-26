@@ -296,19 +296,12 @@ def test_compressed_tile_table_reads_agree_across_backends(frame_path: Path) -> 
         ), f"row_slice(10, 20) row {position} != whole-table row {row}"
 
 
-def test_mmap_refusal_on_a_real_vla_column_keeps_the_values(frame_path: Path) -> None:
+def test_mmap_on_a_real_vla_column_keeps_the_values(frame_path: Path) -> None:
     """``mmap=True`` must fall back, not lose data, on a heap-backed column.
 
-    CFITSIO answers ``VLA columns not supported for mmap`` here, and the
-    fallback is what turns that into a normal read. Comparing the mmap and
-    non-mmap answers is the only way to see that the fallback returned the same
-    table instead of an empty one.
+    Comparing the answers with and without is the only way to see that nobody
+    gets an empty table instead of the same one.
     """
-    import torchfits._C as cpp
-
-    with pytest.raises(RuntimeError, match="VLA columns not supported for mmap"):
-        cpp.read_fits_table_rows_raw(str(frame_path), HDU, [], 1, -1, True)
-
     via_mmap = table_api.read(frame_path, hdu=HDU, mmap=True)
     via_reader = table_api.read(frame_path, hdu=HDU, mmap=False)
     assert via_mmap.num_rows == via_reader.num_rows > 0

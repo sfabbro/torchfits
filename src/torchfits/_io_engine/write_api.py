@@ -162,7 +162,9 @@ def write(
     # never clobbers a file that another writer created meanwhile.
     if _is_one_native_call(path, data, compress):
         try:
-            _write_checked(path, data, header, compress, quantize, checksum, options, overwrite)
+            _write_checked(
+                path, data, header, compress, quantize, checksum, options, overwrite
+            )
         except FileExistsError:
             raise already_exists(path) from None
         except OSError:

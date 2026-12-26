@@ -80,7 +80,7 @@ def test_failed_column_write_stops_and_names_the_column(tmp_path):
     # so the native writer is driven directly.
     import numpy as np
 
-    import torchfits._C as cpp
+    import native_calls as cpp
 
     data = {
         "ok": np.array([1], dtype=np.int64),

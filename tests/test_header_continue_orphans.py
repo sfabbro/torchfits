@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 import torchfits
-import torchfits._core as core
+from bolide import _native as core
 from torchfits.header_parser import fast_parse_header, fast_parse_header_cards
 
 CARDS = [

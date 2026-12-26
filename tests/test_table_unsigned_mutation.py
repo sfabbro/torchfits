@@ -64,7 +64,7 @@ def test_uint64_update_rejects_negative_values(tmp_path):
 
 
 def test_native_update_int64_payload_on_uint64_column(tmp_path):
-    import torchfits._C as cpp
+    import native_calls as cpp
 
     path = str(tmp_path / "u64native.fits")
     torchfits.write(path, {"U": np.zeros(2, dtype=np.uint64)}, overwrite=True)

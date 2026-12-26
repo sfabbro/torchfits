@@ -14,7 +14,7 @@ import time
 import numpy as np
 
 import torchfits
-import torchfits._C as cpp
+import native_calls as cpp
 
 N_ROWS = 2_000_000
 N_DELETES = 20

@@ -205,39 +205,11 @@ def _ensure_runtime_init() -> None:
     if _RUNTIME_INITIALIZED:
         return
 
-    # Tensor entry points return torch tensors. The extension links no libtorch
-    # (results cross as DLPack capsules), so import torch here, once, rather
-    # than on the first result.
+    # Tensor entry points return torch tensors, so import torch here, once,
+    # rather than on the first result.
     import torch  # noqa: F401
 
-    native = import_module("torchfits._C")
-    _check_core_build_id(native)
-
     _RUNTIME_INITIALIZED = True
-
-
-def _check_core_build_id(native: Any) -> None:
-    """Fail if ``_C`` and the loaded ``libtorchfits_core`` are from different builds.
-
-    ``_C`` resolves its CFITSIO symbols against ``libtorchfits_core`` at load
-    time. A half-rebuilt checkout can leave a fresh ``_C`` next to a stale core,
-    which every compile-time check accepts and which only misbehaves once a
-    struct layout disagrees. This is the first point where both sides are
-    loaded, so it is where the comparison can be made.
-    """
-    extension_id = getattr(native, "__core_build_id__", None)
-    if extension_id is None:
-        return
-    from torchfits import _core as core
-
-    library_id = core.core_library_build_id()
-    if extension_id != library_id:
-        raise ImportError(
-            "torchfits._C and the libtorchfits_core it loaded are from different "
-            f"builds:\n  _C:      {extension_id}\n  library: {library_id}\n"
-            "Reinstall the package (pip install -e . --no-build-isolation) so every "
-            "native artifact comes from the same build."
-        )
 
 
 def __getattr__(name: str) -> Any:

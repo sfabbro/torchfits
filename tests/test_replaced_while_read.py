@@ -14,6 +14,7 @@ import pytest
 import torch
 
 import torchfits
+from bolide import _native
 
 N_VERSIONS = 4
 SECONDS = 0.5
@@ -279,12 +280,12 @@ def test_a_list_with_a_table_returns_one_file(tmp_path, monkeypatch):
 def test_an_open_file_counts_its_own_hdus(tmp_path):
     path = tmp_path / "table.fits"
     _write_table(str(path), 0)
-    file = torchfits._C.open_fits_file(str(path), "r")
+    file = _native.FitsFile(str(path))
     # The new file goes on where the open one ends.
     one = path.read_bytes()
     longer = tmp_path / "longer.fits"
     longer.write_bytes(one + one[2880:])
     os.replace(longer, path)
-    assert file.get_num_hdus() == 2
+    assert file.num_hdus() == 2
     file.close()
-    assert torchfits._C.read_num_hdus(str(path)) == 3
+    assert _native.read_num_hdus(str(path)) == 3

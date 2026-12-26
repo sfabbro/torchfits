@@ -108,11 +108,9 @@ def _planted(path, payload=b"ORIGINAL"):
     return path
 
 
-def test_clobber_of_a_literal_name_deletes_nothing_when_the_create_fails(tmp_path):
-    # create_fits_file unlinked a literal '[' path before CFITSIO's create:
-    # a name longer than 1024 bytes was deleted and the call returned 105.
-    import torchfits._C as cpp
-
+def test_a_long_literal_name_is_replaced(tmp_path):
+    # CFITSIO's names end after 1024 bytes: the file was deleted, and then the
+    # write failed.
     deep = tmp_path / "[br]"
     while len(str(deep)) < 1100:
         deep = deep / ("d" * 200)
@@ -123,34 +121,10 @@ def test_clobber_of_a_literal_name_deletes_nothing_when_the_create_fails(tmp_pat
         if exc.errno != errno.ENAMETOOLONG:
             raise
         pytest.skip("the OS refuses paths longer than 1024 bytes")
-    long_path = _planted(str(deep / "exists.fits"))
-    with pytest.raises(RuntimeError):
-        cpp.FITSFile("!" + long_path, 1)
-    assert open(long_path, "rb").read() == b"ORIGINAL"
+    path = _planted(str(deep / "exists.fits"))
+    torchfits.write(path, torch.ones(2, 2), overwrite=True)
+    assert torchfits.read(path).tolist() == [[1.0, 1.0], [1.0, 1.0]]
     assert os.listdir(deep) == ["exists.fits"]
-
-
-@pytest.mark.parametrize("prefix", ["!", "! ", " !  "])
-def test_clobber_prefix_of_a_literal_name_is_the_shared_prefix(bracket_dir, prefix):
-    # create_fits_file refused "! name"; it now strips the prefix
-    # clobber_prefix_length() defines, like every other native caller.
-    import torchfits._C as cpp
-
-    path = _planted(str(bracket_dir / "f.fits"))
-    f = cpp.FITSFile(prefix + path, 1)
-    f.write_image(np.ones((2, 2), np.float32))
-    f.close()
-    assert torchfits.read(path).tolist() == [[1.0, 1.0], [1.0, 1.0]]
-    assert os.listdir(bracket_dir) == ["f.fits"]
-
-
-def test_clobber_of_a_literal_name_replaces_the_file(bracket_dir):
-    import torchfits._C as cpp
-
-    path = _planted(str(bracket_dir / "f.fits"))
-    cpp.write_fits_file("!" + path, [{"data": torch.ones(2, 2)}], True, False)
-    assert torchfits.read(path).tolist() == [[1.0, 1.0], [1.0, 1.0]]
-    assert os.listdir(bracket_dir) == ["f.fits"]
 
 
 def test_a_slash_inside_a_filter_is_not_a_path_separator(tmp_path, monkeypatch):

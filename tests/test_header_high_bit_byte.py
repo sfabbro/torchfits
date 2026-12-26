@@ -11,8 +11,7 @@ import numpy as np
 import pytest
 
 import torchfits
-import torchfits._C as C
-import torchfits._core as core
+from bolide import _native as core
 
 
 def _card(text: str) -> bytes:
@@ -45,7 +44,7 @@ def test_accented_object_keeps_exptime(tmp_path, where):
     )
     # Six whole cards with END: the bad byte is blanked, not removed.
     assert len(core.read_header_string(path, 0)) == 480
-    assert len(C.read_header_string(C.FITSFile(path, 0), 0)) == 480
+    assert len(core.FitsFile(path).header_text(0)) == 480
     header = torchfits.read_header(path)
     assert header["EXPTIME"] == 12.5
     assert "XPTIME" not in header and "XPTIME =" not in header

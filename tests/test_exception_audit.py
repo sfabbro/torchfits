@@ -7,23 +7,11 @@ failures they exist for, so a real error (memory, I/O) propagates.
 
 from __future__ import annotations
 
-import logging
 
 import pytest
 
-import torchfits._C as cpp
 from torchfits._hdu.table_hdu_ref import TableHDURef
-from torchfits._io_engine import _write_helpers, caches
-
-
-def test_reader_eviction_failure_is_logged(monkeypatch, caplog, tmp_path):
-    def boom(path):
-        raise RuntimeError("evict failed")
-
-    monkeypatch.setattr(cpp, "evict_cached_reader", boom)
-    with caplog.at_level(logging.DEBUG, logger=caches.__name__):
-        caches.invalidate_path_caches(str(tmp_path / "x.fits"))
-    assert "evicting cached table readers" in caplog.text
+from torchfits._io_engine import _write_helpers
 
 
 class _Column:

@@ -81,7 +81,7 @@ def test_cache_policy_flags_match_clear_file_cache():
     """Every policy must be callable against ``clear_file_cache``."""
     import torchfits.io as io
 
-    accepted = set(inspect.signature(io.clear_file_cache).parameters) - {"cpp_module"}
+    accepted = set(inspect.signature(io.clear_file_cache).parameters)
     for name in (
         "fits_image_data",
         "fits_table_data",
@@ -117,20 +117,8 @@ def test_root_functions_preserve_real_signatures():
     assert torchfits.read is torchfits.io.read
 
 
-def test_cpp_public_surface_is_explicit_and_resolves():
-    """The raw binding surface is private. There is no torchfits.cpp alias."""
+def test_native_module_is_not_part_of_the_public_surface():
     import importlib
-
-    import torchfits._cpp as cpp
-
-    assert len(cpp.__all__) == len(set(cpp.__all__))
-    assert all(hasattr(cpp, name) for name in cpp.__all__)
-    assert "read_header_dict" in cpp.__all__
-    assert "resolve_hdu_name_cached" in cpp.__all__
-    assert "compute_stats" not in cpp.__all__
-
-    for gone in ("configure_cache", "get_cache_size", "clear_file_cache"):
-        assert gone not in cpp.__all__
 
     assert "cpp" not in torchfits.__all__
     with pytest.raises(AttributeError):
@@ -138,16 +126,6 @@ def test_cpp_public_surface_is_explicit_and_resolves():
     # A stale editable install still points at the deleted file.
     with pytest.raises((ModuleNotFoundError, FileNotFoundError)):
         importlib.import_module("torchfits.cpp")
-
-
-def test_cpp_getattr_rejects_undocumented_native_names():
-    import torchfits._C as native
-    import torchfits._cpp as cpp
-
-    assert hasattr(native, "__core_build_id__")
-    with pytest.raises(AttributeError, match="__core_build_id__"):
-        getattr(cpp, "__core_build_id__")
-    assert "__core_build_id__" not in dir(cpp)
 
 
 def test_where_public_surface_matches_table_predicate_semantics():

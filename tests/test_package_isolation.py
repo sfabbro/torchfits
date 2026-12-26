@@ -215,51 +215,7 @@ def test_sdist_readme_names_the_runtime_requirement_not_a_torch_version() -> Non
     )
 
 
-def _native_artifacts() -> list[Path]:
-    import torchfits._C as native
-    import torchfits._core as core
-
-    paths = {Path(native.__file__), Path(core.__file__)}
-    lib_dir = Path(native.__file__).parent
-    for library in ("libtorchfits_core.*", "libbolide_compat.*"):
-        paths.update(lib_dir.glob(library))
-    return sorted(paths)
-
-
-def test_native_extensions_link_no_libtorch() -> None:
-    """No native artifact names a libtorch library in its load commands.
-
-    A libtorch link ties the extension to one PyTorch minor's C++ ABI (there is
-    no stable one), which is what the per-minor release lanes existed to manage.
-    """
-    forbidden = (
-        b"libtorch.",
-        b"libtorch_cpu",
-        b"libtorch_python",
-        b"libc10.",
-        b"THPVariable_Wrap",
-    )
-    artifacts = _native_artifacts()
-    assert any(p.name.startswith("_C") for p in artifacts)
-    for path in artifacts:
-        payload = path.read_bytes()
-        hits = [name.decode() for name in forbidden if name in payload]
-        assert not hits, f"{path.name} references {hits}"
-
-
-def test_native_extension_imports_without_torch() -> None:
-    """Importing the extension (and reading metadata) never loads torch."""
-    script = """
-import sys
-import torchfits._C as C
-assert C.__core_build_id__
-assert not hasattr(C, "_check_torch_abi")
-assert "torch" not in sys.modules, "importing torchfits._C loaded torch"
-"""
-    subprocess.run([sys.executable, "-c", script], check=True)
-
-
-def test_native_extension_accepts_any_reported_torch_version(tmp_path) -> None:
+def test_any_reported_torch_version_is_accepted(tmp_path) -> None:
     """No import-time ABI gate: results reach torch through DLPack only."""
     path = tmp_path / "x.fits"
     script = f"""
@@ -358,39 +314,23 @@ print(json.dumps({
 def test_torchfits_source_does_not_reference_torchsky() -> None:
     offenders: list[str] = []
     for path in PACKAGE_ROOT.rglob("*"):
-        if path.suffix not in {".py", ".cpp", ".h"} and path.name != "CMakeLists.txt":
+        if path.suffix != ".py":
             continue
         if "torchsky" in path.read_text(encoding="utf-8", errors="ignore").lower():
             offenders.append(str(path.relative_to(PACKAGE_ROOT)))
     assert offenders == []
 
 
-def test_torchfits_contains_only_fits_native_sources() -> None:
-    native_root = PACKAGE_ROOT / "cpp_src"
-    # Positive half first. "Contains only FITS native sources" is a
-    # containment claim, so the container itself has to be asserted: with the
-    # four absence checks alone the test is satisfied by an empty package, and
-    # deleting or renaming cpp_src/ wholesale left it green. The positive
-    # anchor is the house style here -- test_check_duplicate_cpp.py carries
-    # `assert files, "the real cpp_src tree must not be empty"` for the
-    # same tree.
-    assert native_root.is_dir(), f"native source root is missing: {native_root}"
-    sources = sorted(
-        p.name for p in native_root.rglob("*") if p.suffix in {".cpp", ".h"}
-    )
-    assert sources, f"cpp_src must not be empty: {native_root}"
-    assert "fits_file.cpp" in sources, (
-        "the FITS native sources are what this package is allowed to contain; "
-        f"found {sources}"
-    )
-    assert not (native_root / "wcs.cpp").exists()
-    assert not (native_root / "healpix.cpp").exists()
+def test_torchfits_contains_only_python_for_fits() -> None:
+    """The native code is in bolide, WCS and the sphere are in torchsky."""
+    names = {path.suffix for path in PACKAGE_ROOT.rglob("*") if path.is_file()}
+    assert names <= {".py", ".pyc", ".pyi", ".typed", ""}, names
     assert not (PACKAGE_ROOT / "wcs").exists()
     assert not (PACKAGE_ROOT / "sphere").exists()
 
 
 def test_torchfits_python_sources_never_import_astropy_or_fitsio() -> None:
-    """Runtime I/O must use vendored CFITSIO + _C, not Python astropy/fitsio."""
+    """Runtime I/O must use bolide, not astropy or fitsio."""
     forbidden = (
         "import astropy",
         "from astropy",
@@ -414,7 +354,7 @@ def test_root_import_stays_runtime_light() -> None:
     script = """
 import sys
 import torchfits
-for name in ('torch', 'numpy', 'pyarrow', 'torchfits._C'):
+for name in ('torch', 'numpy', 'pyarrow'):
     assert name not in sys.modules, name
 """
     subprocess.run([sys.executable, "-c", script], check=True)
@@ -466,23 +406,6 @@ print(torch.__version__, flush=True)
     env = {**os.environ}
     env.pop("KMP_DUPLICATE_LIB_OK", None)
     subprocess.run([sys.executable, "-c", script], env=env, check=True)
-
-
-def test_removed_native_cache_environment_is_ignored() -> None:
-    """The removed TORCHFITS_CFITSIO_CACHE_* knobs must not break imports."""
-    env = {
-        **os.environ,
-        "TORCHFITS_CFITSIO_CACHE_MB": "256",
-        "TORCHFITS_CFITSIO_CACHE_FILES": "32",
-    }
-    result = subprocess.run(
-        [sys.executable, "-c", "import torchfits; torchfits.read"],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("mmap", [True, False])

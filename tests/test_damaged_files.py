@@ -448,7 +448,7 @@ def test_write_error_at_flush_is_reported(tmp_path: Path) -> None:
         timeout=120,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "Failed to close" in result.stdout
+    assert "the file is incomplete" in result.stdout
 
 
 @pytest.mark.parametrize(
