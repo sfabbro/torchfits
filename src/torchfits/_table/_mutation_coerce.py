@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import re
@@ -266,6 +267,11 @@ def _column_maps(
 _STORED_DTYPES = {**CODE_DTYPE, "E": "float32", "D": "float64"}
 
 
+@functools.cache
+def _native_dtype(name: str) -> Any:
+    return np.dtype(name)
+
+
 def _stored_as_given(value: Any, tform: str | None) -> Any:
     """A tensor or array with one value for each row, of the dtype that a
     column of TFORM *tform* without a scale stores, as the array to write:
@@ -273,10 +279,12 @@ def _stored_as_given(value: Any, tform: str | None) -> Any:
     info = parse_tform(tform or "")
     if info.vla or info.repeat != 1 or value.ndim != 1:
         return None
-    if dtype_name(value) != _STORED_DTYPES.get(info.code or ""):
-        return None
+    stored = _STORED_DTYPES.get(info.code or "")
     if type(value) is np.ndarray:
-        return value if value.dtype.isnative else None
+        # Two dtypes are compared in a fraction of the time that a name takes.
+        return value if stored and value.dtype == _native_dtype(stored) else None
+    if dtype_name(value) != stored:
+        return None
     return value.detach().cpu()
 
 

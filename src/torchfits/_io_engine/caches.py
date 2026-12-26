@@ -597,6 +597,8 @@ def clear_file_cache(
     # What the native library knows about files and their HDUs is one cache.
     if meta or cpp:
         _native.forget_all_files()
+    if cpp:
+        _native.give_memory_back()
     with cache_lock:
         if data:
             file_cache.clear()

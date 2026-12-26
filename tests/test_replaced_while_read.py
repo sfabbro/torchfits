@@ -276,6 +276,31 @@ def test_a_list_with_a_table_returns_one_file(tmp_path, monkeypatch):
     assert int(torchfits.read(path, hdu=1)["a"][0]) == 2
 
 
+def test_a_list_stays_with_one_file_when_a_link_changes(tmp_path, monkeypatch):
+    """The link names the first file before and after the read, but not all the
+    time."""
+    from torchfits._io_engine import _read_pipeline
+
+    files = [str(tmp_path / f"{v}.fits") for v in (1, 2)]
+    for v, file in enumerate(files, 1):
+        _write_table(file, v)
+    path = tmp_path / "now.fits"
+    path.symlink_to(files[0])
+    read_hdu, read = _read_pipeline._read_hdu, []
+
+    def read_and_change(*options):
+        read.append(read_hdu(*options))
+        path.unlink()
+        path.symlink_to(files[len(read) % 2])
+        return read[-1]
+
+    monkeypatch.setattr(_read_pipeline, "_read_hdu", read_and_change)
+    tables = torchfits.read(str(path), hdu=[1, 1])
+    assert [int(table["a"][0]) for table in tables] == [1, 1]
+    for table in tables:
+        _check_table(table)
+
+
 def test_an_open_file_counts_its_own_hdus(tmp_path):
     path = tmp_path / "table.fits"
     _write_table(str(path), 0)

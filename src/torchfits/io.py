@@ -311,6 +311,13 @@ def read_cutouts(
     :func:`torchfits.get_num_threads` says.
     """
     share_cpus_in_worker()
+    if out is None and fill is None and device == "cpu":
+        # A list of corners in a file on disk. In a new file, the way through Python
+        # would take a third of the time. Anything else, and whatever goes wrong, takes
+        # that way.
+        cutouts: Tensor | None = _native.cut_if_there(path, hdu, corners, size, threads)
+        if cutouts is not None:
+            return cutouts
     from ._io_engine.subset import read_cutouts as _read_cutouts_impl
 
     return _read_cutouts_impl(
