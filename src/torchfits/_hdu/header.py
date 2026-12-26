@@ -80,10 +80,15 @@ def _value_and_comment(value: Any) -> tuple[Any, str]:
 
 
 class Header(dict[str, Any]):
+    # The number of changes. This is the one of a header that nobody has changed.
+    _version = 0
+    # A header from a file shares its tuple with all others of that file, until it
+    # is changed (see _own_cards).
+    _cards: list[Card] | tuple[Card, ...]
+
     def __init__(self, cards: Any = None) -> None:
         super().__init__()
-        self._version = 0
-        self._cards: list[Card] = []
+        self._cards = []
         if cards:
             if isinstance(cards, Header):
                 for card in cards.cards:
@@ -100,7 +105,7 @@ class Header(dict[str, Any]):
                 # mapping exposes.
                 # The loop inlines _append_card/_set_mapping_for_card (headers with
                 # 100k HISTORY cards are built here).
-                card_list = self._cards
+                card_list = self._own_cards()
                 set_mapping = super().__setitem__
                 plain = (str, bool, int, float)
                 for card in cards:
@@ -156,7 +161,6 @@ class Header(dict[str, Any]):
     def _from_text(cls, text: str) -> "Header":
         """The Header of header text, as read_header gives it for a file."""
         new = cls.__new__(cls)
-        new._version = 0
         new._cards = _native.parse_header(text, Card, new)
         return new
 
@@ -168,7 +172,6 @@ class Header(dict[str, Any]):
         instead of 35). *cards* becomes the header's card list.
         """
         new = cls.__new__(cls)
-        new._version = 0
         new._cards = cards
         pairs = itemgetter(0, 1)
         # As __init__ maps them, in the order of their first cards: a value
@@ -276,7 +279,7 @@ class Header(dict[str, Any]):
 
     def clear(self) -> None:
         super().clear()
-        self._cards.clear()
+        self._cards = []
         self._version += 1
 
     def pop(self, *args: Any) -> Any:
@@ -343,14 +346,14 @@ class Header(dict[str, Any]):
             # One slice insert keeps the lines in order at a negative index
             # too: inserting at ``at + offset`` one by one put the second
             # line of ``insert(-1, ...)`` at index 0.
-            self._cards[at:at] = [
+            self._own_cards()[at:at] = [
                 Card(parsed.key, line, parsed.comment)
                 for line in _commentary_lines(parsed.value, parsed.key)
             ]
             self._rebuild_mapping_for_key(parsed.key)
             self._version += 1
             return
-        self._cards.insert(int(index), parsed)
+        self._own_cards().insert(int(index), parsed)
         # Rebuild rather than set: inserting ahead of existing cards changes
         # which occurrence is first, and first is what the mapping reports.
         self._rebuild_mapping_for_key(parsed.key)
@@ -373,7 +376,7 @@ class Header(dict[str, Any]):
         if remove_all:
             self._cards = [c for c in self._cards if c.key != key_s]
         else:
-            del self._cards[matches[0]]
+            del self._own_cards()[matches[0]]
         self._rebuild_mapping_for_key(key_s)
         self._version += 1
 
@@ -423,10 +426,17 @@ class Header(dict[str, Any]):
             "" if comment is None else str(comment),
         )
 
+    def _own_cards(self) -> list[Card]:
+        """The cards as a list that belongs to this header alone, to change it."""
+        cards = self._cards
+        if not isinstance(cards, list):
+            cards = self._cards = list(cards)
+        return cards
+
     def _append_card(
         self, card: Card, *, update_mapping: bool, bump: bool = True
     ) -> None:
-        self._cards.append(card)
+        self._own_cards().append(card)
         if update_mapping:
             self._set_mapping_for_card(card)
         if bump:
@@ -446,10 +456,10 @@ class Header(dict[str, Any]):
         if key in self:
             for idx, existing in enumerate(self._cards):
                 if existing.key == key:
-                    self._cards[idx] = card
+                    self._own_cards()[idx] = card
                     break
         else:
-            self._cards.append(card)
+            self._own_cards().append(card)
 
         super().__setitem__(key, value)
         if bump:
