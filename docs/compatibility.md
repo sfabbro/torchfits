@@ -862,11 +862,11 @@ variables are listed with their effect under
 | Setting | Default | Why |
 |---|---|---|
 | `mmap=` on image reads | `"auto"` | Has no effect. The pixels are read, converted and decoded piece by piece into the memory of the tensor. |
-| `mmap=` on table reads | `"auto"` (on) / `True` | Tables are read in pieces of rows, in parallel. With `mmap=False` they are never mapped, also when a read wants few of the bytes in each row (for filesystems where mapping is slow). |
+| `mmap=` on table reads | `"auto"` (on) / `True` | Has no effect. Tables are read in pieces of rows, in parallel, and only looked at in place when a read wants few of the bytes in each row. |
 | `decode_errors=` | `"strict"` | A byte the encoding cannot decode raises `UnicodeDecodeError` naming the column instead of changing string values silently; `"replace"` / `"ignore"` opt into a lossy decode. |
 | `shape_cells=` | `False` (through 1.x) | A `TDIMn` column reads as `(N, prod(cell))`; `shape_cells=True` gives each cell its `TDIM` shape. |
 | `apply_fits_nulls=` | `True` | `TNULL` cells read as nulls (Arrow) or NaN (scaled columns), never as the sentinel value. `where=` follows SQL three-valued logic, `NOT (...)` included: a null row is never selected by a negated predicate, so `NOT (A == 1)` and `A != 1` agree (see [How null rows are filtered](api-tables.md#row-filters-where)). |
-| `cache_capacity=` (read cache) | `10` results | Repeated reads of the same small HDU are served from memory; entries are dropped when the file changes, and `0` turns the cache off. |
+| `cache_capacity=` (read cache) | `10` results | `read()` keeps a table, or an image with its header, when it is read a second time, and serves further reads from memory; entries are dropped when the file changes, and `0` turns the cache off. Tables whose rows have different lengths are read again, because that is faster than a copy. |
 | `TORCHFITS_MAX_CACHED_FDS` | `256` files, or a quarter of the descriptors that the process may have | Files that stay open after a read, so that the next cutout, header or column does not start from the beginning again. Each one takes a descriptor, and other libraries in the process need some too. |
 | `where=` window (`read_torch`) | 64 MiB of rows, clamped to 65,536-4,194,304 rows | Bounds peak memory of a filtered read to the matching rows plus one window (4 MiB for a 1-byte column). |
 

@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterator
 from typing import Any, Optional, TypeVar, Union, cast
 
 from torchfits import _posix
-from torchfits._compression import STREAMED, open_wrapped, sniff
+from torchfits._compression import STREAMED, sniff
 from torchfits._env import durable
 from .caches import invalidate_path_caches
 from .paths import refuse_clobber_prefix
@@ -258,13 +258,17 @@ def _publishable_temp(
         if not target.lower().endswith(".gz"):
             return temp_path
         wrapper = "gzip"
-    import shutil
-
     packed_path = temp_path + (".gz" if wrapper == "gzip" else ".bz2")
-    packed = open_wrapped(packed_path, wrapper, "wb")
-    assert packed is not None
-    with open(temp_path, "rb") as src, packed as dst:
-        shutil.copyfileobj(src, dst)
+    if wrapper == "gzip":
+        from bolide import _native
+
+        _native.pack_gzip(temp_path, packed_path)
+    else:
+        import bz2
+        import shutil
+
+        with open(temp_path, "rb") as src, bz2.open(packed_path, "wb") as dst:
+            shutil.copyfileobj(src, dst)
     os.unlink(temp_path)
     return packed_path
 

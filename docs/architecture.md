@@ -119,7 +119,7 @@ complete (see [Atomic writes](api-core-io.md#atomic-writes)).
 | Path | Used for |
 |---|---|
 | Pieces of rows | Columns of fixed width. The row window is split into pieces of 256 KiB of whole rows, and each thread reads a piece and gathers all requested columns out of it. The pieces of a file that is packed as a whole come from memory |
-| Mapped rows | The same with `mmap=True`, when the requested columns take at most a quarter of each row: the pieces are parts of a mapping. The result is a copy, never a view |
+| Mapped rows | The same when the requested columns take at most a quarter of each row: the pieces are parts of a mapping. The result is a copy, never a view |
 | Heap | Variable-length columns |
 
 `TSCALn` and `TZEROn` are applied while the numbers are converted.
@@ -231,8 +231,7 @@ two versions:
 A program that changes a file in place, instead of replacing it, can be seen
 halfway. If it makes the file shorter while this process copies from a mapping of
 it, the read raises an error. (A mapping of your own, such as `numpy.memmap`, ends the
-process with SIGBUS then.) Plain images are mapped as described above, and tables with
-`mmap=True`.
+process with SIGBUS then.) Plain images and tables are mapped as described above.
 
 ---
 
@@ -410,8 +409,7 @@ Set them before starting workers, so every process inherits the same policy.
 ### Expert
 
 Controls for profiling, resource limits, and filesystems. Cache validation
-always runs. Use `mmap=` on reads of tables to select an I/O path, and
-Python logging to diagnose scaling.
+always runs. Use Python logging to diagnose scaling.
 
 | Variable | Default | Description |
 |---|---|---|

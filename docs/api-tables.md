@@ -108,7 +108,7 @@ torchfits.table.read(
 | `rows` | `list[int]` or `None` | `None` | Specific row indices |
 | `where` | `str` or `None` | `None` | SQL-like row filter (full dialect) |
 | `batch_size` | `int` | `65536` | Read batch size |
-| `mmap` | `bool` | `True` | Memory-mapped reads |
+| `mmap` | `bool` | `True` | Has no effect any more |
 | `decode_bytes` | `bool` | `True` | Decode byte-string columns |
 | `encoding` | `str` | `"ascii"` | Byte decoding encoding |
 | `decode_errors` | `str` | `"strict"` | `"strict"`, `"replace"` or `"ignore"`; see below |
@@ -244,8 +244,8 @@ torchfits.table.read_torch(
 | `start_row` | `int` | `1` | 1-based first row; `row_slice=(a, b)` equals `start_row=a+1, num_rows=b-a`; pass one or the other |
 | `num_rows` | `int` | `-1` | Row count (`-1` = through end; `0` returns every column empty, with its usual dtype, as a 0-row table does) |
 | `device` | `str` | `"cpu"` | `"cpu"`, `"cuda"`, `"mps"` |
-| `mmap` | `bool` or `str` | `"auto"` | `True` / `False` / `"auto"` (`"auto"` → mmap on) |
-| `cache_capacity` | `int` | `10` | Read-cache capacity; `0` disables the cache (as in [`read()`](api-core-io.md#read)) |
+| `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
+| `cache_capacity` | `int` | `10` | Has no effect any more. `read_torch` keeps no results |
 | `fast_header` | `bool` | `True` | As in [`read()`](api-core-io.md#read) |
 | `return_header` | `bool` | `False` | Also return the HDU `Header` |
 | `where` | `str` or `None` | `None` | Simple numeric filter (see below) |
@@ -279,8 +279,8 @@ numeric or logical columns. Expressions with `OR`, `IN`, `IS NULL`, or `NOT`,
 and comparisons of a character or vector column, raise `ValueError` — use
 `table.read(..., where=...)` for the full dialect. The predicate is evaluated
 one row window (about 64 MiB of rows) at a time and only matching rows are
-kept, so memory follows the result, not the table. With `mmap=True` (or
-`"auto"`) on an uncompressed local binary table, a conjunction of integer and
+kept, so memory follows the result, not the table. In an uncompressed local
+binary table, a conjunction of integer and
 float comparisons runs in the native scan, which gathers only the matching
 rows of each window; logical or scaled (`TSCAL`/`TZERO`) predicate or output
 columns, variable-length outputs, NaN/infinite literals and integer literals
@@ -1205,10 +1205,10 @@ finite number is evaluated while the rows are read, and the scan returns the
 selected rows as Arrow-ready buffers without importing PyTorch. It applies
 inside the requested window (`row_slice=`, and each `table.scan` /
 `scan_torch` batch window), so every window is read once and only its
-matching rows are gathered. It needs `mmap=True` (or `backend="cpp"`), an
+matching rows are gathered. It needs an
 uncompressed local binary table, and a projection without VLA or scaled
 (`TSCAL`/`TZERO`) columns. Anything else -- string or logical predicates,
-`OR` / `IN` / `NOT` / `IS NULL`, `rows=`, `mmap=False` -- uses the Arrow
+`OR` / `IN` / `NOT` / `IS NULL`, `rows=` -- uses the Arrow
 evaluator; both give the same rows and values. A predicate on a vector, N-D
 or variable-length column raises `ValueError` on every path.
 
@@ -1286,11 +1286,8 @@ The C-style forms `&&` / `&`, `||` / `|` and `~` stand for `AND`, `OR` and `NOT`
 
 ### `backend=` on `table.read` / `table.scan`
 
-| Value | Behavior |
-|---|---|
-| `"auto"` (default) | With `where=` and `mmap=True`, the native filtered scan when eligible (see Row filters), otherwise Arrow filter. With `mmap=False`, buffered read then filter. |
-| `"cpp"` | Prefer the native column / pushdown paths when safe |
-| `"torch"` | Chunked path via `table.scan_torch` |
+It has no effect any more. `"auto"`, `"cpp"` and `"torch"` are accepted, and any other
+value raises `ValueError`.
 
 Disk cache roots use the `TORCHFITS_*` variables in
 [Environment variables](architecture.md#environment-variables).

@@ -57,6 +57,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tables with many columns are read faster: a million rows of 50 columns take a
   sixth of the time, 20,000 of 400,000 rows that `rows=` names a fortieth, and the
   rows that `where=` finds about half.
+- `read()` keeps a result in its cache when it is read a second time, and not at the
+  first read, where the copy took longer than the read. The first read of a table
+  takes a fifth of the time, and `get_cache_performance()` counts hits from the third
+  read on.
+- `.fits.gz` files are written about 15 times as fast. They have about the same size.
+- `table.writer()` and `write_batches()` take Arrow batches with texts 4 times as fast.
 - Columns whose rows are arrays of different lengths are written 10 to 100 times as
   fast from tensors, NumPy arrays, lists and Arrow, also in batches, and rows are
   appended to them 4 to 14 times as fast. Tensors that require grad are taken too.

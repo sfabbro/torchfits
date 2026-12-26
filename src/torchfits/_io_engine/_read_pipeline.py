@@ -374,7 +374,9 @@ def _read_hdu(
     except Exception as exc:
         raise _failed(path, exc) from exc
 
-    if options.cache_capacity > 0 and key is not None:
+    # Rows of different lengths are a tensor each, and copying those takes longer than
+    # reading them.
+    if not (isinstance(data, dict) and any(type(x) is list for x in data.values())):
         store_cached_read(key, (data, header, version), options.cache_capacity)
     if isinstance(data, dict):
         data = move_table_columns(data, device)

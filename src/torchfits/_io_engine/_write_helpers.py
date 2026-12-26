@@ -3078,6 +3078,10 @@ class _FixedWidthStrings:
     def __len__(self) -> int:
         return int(self._array.shape[0])
 
+    @property
+    def width(self) -> int:
+        return int(self._array.dtype.itemsize)
+
     def tolist(self) -> list[str]:
         values: list[str] = self._array.astype(str).tolist()
         return values

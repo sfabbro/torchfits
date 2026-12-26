@@ -73,7 +73,7 @@ command-line tools still read lists of paths from standard input
   HDU that has the first image.
 - `FitsImageDataset` and its relatives raise it too for an HDU without data. In 1.4
   their items were empty tensors, for example for `hdu=0` of a `.fits.fz` file.
-- `mmap=` has no effect on images. It still says how tables are read.
+- `mmap=` has no effect any more, neither on images nor on tables. It is still accepted.
 - `TORCHFITS_NETWORK_FS` and `TORCHFITS_READ_BLOCK` are gone. torchfits finds out
   by itself how fast a file system answers.
 - New: [`read_cutouts()`](api-core-io.md#read_cutouts) reads many cutouts of one
@@ -92,8 +92,8 @@ command-line tools still read lists of paths from standard input
 - `where=` takes `=` as well as `==`.
 - A table can be changed while `open_table_reader()` has the file open, which
   raised an error before. The reader sees the change at its next read.
-- `mmap=` of `table.update_rows()` has no effect. `mmap=True` refused columns
-  with a scale or with arrays of variable length, which now work.
+- `mmap=True` of `table.update_rows()` refused columns with a scale or with arrays
+  of variable length, which now work.
 - Rows can be changed, added and inserted in tables with columns of the types
   `S`, `U` and `V`, which are not in the FITS standard.
 - Arrays of variable length can hold complex numbers (`PC`, `PM`), which raised an

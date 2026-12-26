@@ -1292,7 +1292,9 @@ class _StreamTableWriter(TableWriter):
             and not _can_use_cpp_table_writer(prepared)
         ):
             raise unwritable_columns_error(prepared)
-        data, nulls = split_logical_nulls(_normalize_cpp_table_data(prepared))
+        data, nulls = split_logical_nulls(
+            _normalize_cpp_table_data(prepared, fixed_strings=True)
+        )
         _warn_clipped_string_columns(data, schema)
         header = self._header
         if self._qparams:
@@ -1353,6 +1355,7 @@ class _StreamTableWriter(TableWriter):
 
     def _append(self, cols: dict[str, Any]) -> None:
         from .._io_engine._write_helpers import (
+            _FixedWidthStrings,
             _normalize_cpp_table_data,
             _prepare_unsigned_table_data_for_write,
             _stacked_cells,
@@ -1456,9 +1459,17 @@ class _StreamTableWriter(TableWriter):
             header=self._caller_header if self._ascii else None,
             laid_out=True,
         )
-        data, nulls = split_logical_nulls(_normalize_cpp_table_data(prepared))
+        data, nulls = split_logical_nulls(
+            _normalize_cpp_table_data(prepared, fixed_strings=True)
+        )
         for name, width in self._widths.items():
-            self._check_strings(name, data[name], width)
+            texts = data[name]
+            if isinstance(texts, _FixedWidthStrings):  # which are ASCII
+                if texts.width <= width:
+                    continue
+                # Most of it can be padding.
+                texts = data[name] = texts.tolist()
+            self._check_strings(name, texts, width)
         self._native.write(data, nulls)
 
     def _check_strings(self, name: str, values: list[str], width: int) -> None:

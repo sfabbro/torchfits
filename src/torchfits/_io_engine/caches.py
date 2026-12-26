@@ -12,6 +12,7 @@ from typing import Any
 
 from bolide import _native
 
+from .._native_arrays import is_tensor
 from .._posix import hold_over_fork
 from .device import move_table_columns, to_device
 from .paths import (
@@ -321,11 +322,7 @@ def _check_read_cache_locked(
         if cache_key is not None:
             if cache_key in file_cache:
                 cached_entry = file_cache.pop(cache_key)
-                if isinstance(cached_entry, tuple) and len(cached_entry) == 3:
-                    cached_data, cached_header, cached_sig = cached_entry
-                else:
-                    cached_data, cached_header = cached_entry
-                    cached_sig = None
+                cached_data, cached_header, cached_sig = cached_entry
 
                 # Entries carry the version of the file their bytes were read
                 # from (the read handle's descriptor, see read_fallback), so
@@ -337,6 +334,9 @@ def _check_read_cache_locked(
                 stale_cache_entry = cached_sig != cur_sig
                 if stale_cache_entry:
                     invalidate_path_caches(path)
+                    cache_stats["misses"] += 1
+                elif cached_data is None:  # read once, see store_cached_read
+                    file_cache[cache_key] = cached_entry
                     cache_stats["misses"] += 1
                 else:
                     cache_stats["hits"] += 1
@@ -368,6 +368,10 @@ def _check_read_cache_locked(
     return False, None, cache_key
 
 
+# From about this size on, PyTorch gets new memory each time, and bolide uses it again.
+_MANY_NUMBERS = 32 << 10
+
+
 def _clone_read_value(value: Any) -> Any:
     """Deep-copy tensors inside a cached read result.
 
@@ -375,44 +379,41 @@ def _clone_read_value(value: Any) -> Any:
     mutates ``result["flux"]`` in place would otherwise poison every later
     read served from the cache.
     """
-    import torch
-
     from torchfits.hdu import Header
 
     if isinstance(value, Header):
         return Header(list(value.cards))
-    if isinstance(value, torch.Tensor):
-        return value.clone()
-    if isinstance(value, dict):
-        out: dict[str, Any] = {}
-        for key, item in value.items():
-            if isinstance(item, torch.Tensor):
-                out[key] = item.clone()
-            elif isinstance(item, list):
-                out[key] = [
-                    entry.clone() if isinstance(entry, torch.Tensor) else entry
-                    for entry in item
-                ]
-            else:
-                out[key] = item
-        return out
-    if isinstance(value, list):
-        return [_clone_read_value(entry) for entry in value]
     if isinstance(value, tuple):
-        return tuple(_clone_read_value(entry) for entry in value)
-    return value
+        return tuple(_clone_read_value(item) for item in value)
+    if isinstance(value, dict):
+        return {name: _clone(column) for name, column in value.items()}
+    return _clone(value)
+
+
+def _clone(value: Any) -> Any:
+    if not is_tensor(value):
+        return value
+    is_large = value.numel() >= _MANY_NUMBERS
+    return _native.copy_tensor(value) if is_large else value.clone()
 
 
 def store_cached_read(cache_key: Any, value: Any, capacity: int) -> None:
-    """Store one read result and evict the oldest entry under the cache lock.
+    """Keep one read result, ``(data, header, version)``, when it is read again.
 
-    The stored copy is detached from the caller's tensors so later in-place
-    mutation of the returned data cannot corrupt future cache hits.
+    A copy takes about as long as the read itself, and most files are read only
+    once. So the first read only leaves a note that has no data, and the second
+    one a copy, so that later in-place changes of what the caller has cannot
+    corrupt a cache hit. The oldest entries make room.
     """
     if capacity <= 0 or cache_key is None:
         return
     with cache_lock:
-        file_cache[cache_key] = _clone_read_value(value)
+        *_, version = value
+        noted = file_cache.pop(cache_key, None)
+        is_again = noted is not None and noted[-1] == version
+        file_cache[cache_key] = (
+            _clone_read_value(value) if is_again else (None, None, version)
+        )
         while len(file_cache) > capacity:
             file_cache.popitem(last=False)
         cache_stats["cache_size"] = len(file_cache)

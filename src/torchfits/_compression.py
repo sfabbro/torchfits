@@ -11,7 +11,7 @@ wrapped file is not a FITS offset, so in-place edits refuse every wrapper.
 from __future__ import annotations
 
 import os
-from typing import IO, Literal, Optional, Union, cast
+from typing import IO, Optional, Union, cast
 
 # The magic numbers CFITSIO's file_is_compressed recognizes (drvrfile.c).
 _MAGIC = {
@@ -55,18 +55,16 @@ def sniff(path: Union[str, "os.PathLike[str]"]) -> Optional[str]:
 
 
 def open_wrapped(
-    path: Union[str, "os.PathLike[str]"],
-    wrapper: Optional[str],
-    mode: Literal["rb", "wb"] = "rb",
+    path: Union[str, "os.PathLike[str]"], wrapper: Optional[str]
 ) -> Optional[IO[bytes]]:
-    """*path* opened through a gzip or bzip2 *wrapper*, decompressing to read
-    or compressing to write; ``None`` for any other *wrapper*."""
+    """*path* opened to read what a gzip or bzip2 *wrapper* holds; ``None`` for any
+    other *wrapper*."""
     if wrapper == "gzip":
         import gzip
 
-        return cast(IO[bytes], gzip.open(path, mode))
+        return cast(IO[bytes], gzip.open(path))
     if wrapper == "bzip2":
         import bz2
 
-        return bz2.open(path, mode)
+        return bz2.open(path)
     return None

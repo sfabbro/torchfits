@@ -62,7 +62,7 @@ full = torchfits.read("mosaic.fits")
 also_full = torchfits.read_tensor("mosaic.fits", hdu=0)
 ```
 
-`mmap=` has no effect on images. They are read into the memory of the tensor
+`mmap=` has no effect any more. Images are read into the memory of the tensor
 ([Defaults → Reading](compatibility.md#reading)).
 
 **Cutouts.** `read_subset()` reads only the rows a box covers (only the

@@ -49,11 +49,6 @@ There is no separate `mask=` kwarg at the Dataset boundary. Custom transforms
 should branch on dict vs tensor if they need mask-aware wiring — see
 [custom transforms](api-transforms.md#writing-a-custom-transform).
 
-!!! tip "When to mmap"
-    `mmap=` is about tables. The default, `"auto"`, maps them; prefer
-    `mmap=False` when many workers open the same files, on cold network
-    filesystems, and for VLA / scaled tables.
-
 !!! tip "Disk cache"
     Remote downloads and example samples go under `TORCHFITS_CACHE_DIR`
     (default `$XDG_CACHE_HOME/torchfits`, or `~/.cache/torchfits`), in
@@ -112,7 +107,7 @@ loader = make_loader(ds, batch_size=32, num_workers=4)
 | `labels` | `list[int]` or `None` | `None` | Explicit per-file labels (overrides `label_key`) |
 | `transform` | `callable` or `None` | `None` | Applied to each payload |
 | `device` | `str` | `"cpu"` | Torch device |
-| `mmap` | `bool` or `str` | `"auto"` | How tables are read: `"auto"` maps them, `True` / `False` force one way. No effect on images |
+| `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `add_channel_dim` | `bool` | `False` | Prepend channel dim for 2D |
 | `cache_dir` | `str` or `Path` or `None` | `None` | Override remote prefetch directory |
 | `mask_is_dq` | `bool` | `False` | Keyword-only. Decode `mask_hdu` as a FITS `DQ` bitfield via `mask_from_dq` |
@@ -316,7 +311,7 @@ legacy = FitsMultiBandDataset(samples, [g])
 | `return_label` | `bool` or `None` | `None` | `None`: items are `(payload, label)` exactly when `labels=` is given; `True` without `labels=` raises `ValueError` |
 | `keep_dq` | `bool` | `False` | Also return the raw DQ bitfields under `"dq"` (zeros for a band without one), e.g. for augmentations that carry them |
 | `device` | `str` | `"cpu"` | Torch device |
-| `mmap` | `bool` or `str` | `True` | How tables are read: `"auto"` maps them, `True` / `False` force one way. No effect on images |
+| `mmap` | `bool` or `str` | `True` | Has no effect any more |
 | `cache_dir` | `str` or `Path` or `None` | `None` | Override remote prefetch directory |
 | `cache_layout` | `"blocks"`, `"fits"` or `None` | `None` | Keyword-only. Read each of the sample's files through a [decoded cache entry](api-remote.md#decoded-cache-layouts), as in `FitsTensorDataset` (one entry per file, multi-file samples included). Items are identical to plain reads |
 
@@ -396,7 +391,7 @@ ds = FitsSpectrumDataset(
 | `layout` | `str` | `"dict"` | `"dict"`, `"stack"`, or `"concat"` |
 | `transform` | `callable` or `None` | `None` | Applied to the laid-out payload |
 | `device` | `str` | `"cpu"` | Torch device |
-| `mmap` | `bool` or `str` | `"auto"` | How tables are read: `"auto"` maps them, `True` / `False` force one way. No effect on images |
+| `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `cache_dir` | `str` or `Path` or `None` | `None` | Override remote prefetch directory |
 
 **Returns per item:** payload per `layout` (see table above). When `labels=`
@@ -466,7 +461,7 @@ ds = FitsTensorIterableDataset(
 | `ivar_hdu` / `mask_hdu` | same arity as `hdu` | `None` | Companion HDUs (not flux channels) |
 | `transform` | `callable` or `None` | `None` | Applied to each payload |
 | `device` | `str` | `"cpu"` | Torch device |
-| `mmap` | `bool` or `str` | `"auto"` | How tables are read: `"auto"` maps them, `True` / `False` force one way. No effect on images |
+| `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `shuffle` | `bool` | `False` | Shuffle file order; a **different permutation each epoch** |
 | `shuffle_buffer_size` | `int` or `None` | `None` | Reservoir shuffle buffer (see [Distributed & Worker Sharding](#distributed-worker-sharding)) |
 | `seed` | `int` | `0` | Base seed for shuffling — the same `seed` replays the same *sequence* of epochs |
@@ -543,7 +538,7 @@ ds = FitsTableDataset(
 | `labels` | `list[int]` or `None` | `None` | Per-row integer labels (default 0 when omitted); one per row that `row_slice=` and `where=` keep, else `ValueError` |
 | `transform` | `callable` or `None` | `None` | Applied to each row dict |
 | `device` | `str` | `"cpu"` | Torch device |
-| `mmap` | `bool` or `str` | `"auto"` | Memory-mapped reads |
+| `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `return_label` | `bool` or `None` | `None` | Keyword-only. `None`/`True`: items are `(row_dict, label)`; `False`: the row dict alone (cannot be combined with `labels`) |
 | `lazy` | `bool` | `False` | Keyword-only. Read aligned row blocks on demand instead of loading the table at `__init__` (see below) |
 | `block_rows` | `int` | `256` | Keyword-only. Rows per block in lazy mode |
@@ -598,8 +593,6 @@ time and kept as one `int64` per selected row). Each `ds[i]` reads the
 `cache_blocks` blocks. Rows are identical to eager mode. The cache is per
 process: each DataLoader worker (forked or spawned) builds its own, so memory
 stays at roughly `workers × block_rows × cache_blocks` rows.
-`mmap="auto"` reads blocks with the buffered reader, since one mmap of the
-whole file per small block costs more than a `pread` of the block.
 
 Measured on a 2M-row, 8-column (84 MB) table, one process, warm page cache,
 `__getitem__` in a Python loop:
@@ -650,7 +643,7 @@ ds = FitsTableIterableDataset(
 | `cache_layout` | `"blocks"`, `"fits"` or `None` | `None` | Keyword-only. Read through a decoded cache entry, as in `FitsTableDataset` |
 | `transform` | `callable` or `None` | `None` | Applied to each row dict (or each chunk when `as_batches=True`) |
 | `device` | `str` | `"cpu"` | Torch device |
-| `mmap` | `bool` or `str` | `"auto"` | Memory-mapped reads |
+| `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `shuffle_buffer_size` | `int` or `None` | `None` | Reservoir shuffle of rows (per-row mode only: `ValueError` with `as_batches=True`) |
 | `seed` | `int` | `0` | Base seed for the shuffle buffer |
 | `rank` / `world_size` | `int` or `None` | `None` | Distributed shard; `None` resolves automatically (see [Distributed & Worker Sharding](#distributed-worker-sharding)) |

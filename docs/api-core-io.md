@@ -163,7 +163,7 @@ torchfits.read(
 | `path` | `str`, `PathLike`, or sequence | *(required)* | One FITS path or a list/tuple of paths; a sequence returns one result per path |
 | `hdu` | `int`, `str`, sequence, or `None` | `0` | HDU index, EXTNAME, a list/tuple of HDUs from one path, or `None`/`"auto"` for autodetection |
 | `device` | `str` | `"cpu"` | `"cpu"`, `"cuda"`, `"mps"` |
-| `mmap` | `bool` or `str` | `"auto"` | For tables: `True`, `False`, or `"auto"`, which reads the mapped file. Images are read in the same way with every value. See the tip below |
+| `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `mode` | `str` | `"auto"` | `"auto"`, `"image"`, or `"table"` |
 | `return_header` | `bool` | `False` | Return `(data, Header)` tuple |
 | `fp16` | `bool` | `False` | Convert image results to `torch.float16`; if both precision flags are true, `fp16` takes precedence |
@@ -174,7 +174,7 @@ torchfits.read(
 | `columns` | `list[str]` or `None` | `None` | Table columns to return; invalid with `mode="image"` |
 | `start_row` | `int` | `1` | 1-based first table row; invalid with `mode="image"` |
 | `num_rows` | `int` | `-1` | Number of table rows (`-1` reads through the end; `0` returns every column empty, with its usual dtype); invalid with `mode="image"` |
-| `cache_capacity` | `int` | `10` | Read-cache capacity; `0` disables cached reads |
+| `cache_capacity` | `int` | `10` | How many results the read cache keeps, each from its second read on; `0` disables it |
 | `fast_header` | `bool` | `True` | `False` reads through the unified-reader fallback; the header is the same either way: `read_header`'s values, plus each card comment as `KEY_COMMENT` |
 | `row_slice` | `slice`, `(start, stop)` or `None` | `None` | 0-based table row window, the same `row_slice=` as `table.read` and the table datasets (`(a, b)` is `start_row=a + 1, num_rows=b - a`; a window past the last row is clipped, a negative start or a step other than 1 is a `ValueError`); pass it or `start_row`/`num_rows`, not both (`ValueError`). It selects the rows of one table HDU: an image HDU or a list of HDUs is a `ValueError` |
 
@@ -186,14 +186,6 @@ if `return_header=True`. Multiple paths or HDUs return results in input order.
 The options after `return_header` are keyword-only. Unknown keywords raise
 `TypeError`; a `use_cache` that is not a boolean or `None` raises
 `ValueError`.
-
-!!! tip "When to mmap"
-    Leave `mmap="auto"`. A table is read in pieces of rows, and mapped only
-    when the columns are a small part of each row; pass `mmap=False` when many
-    workers open the same files or on a cold network filesystem. An image does not need the choice: it always comes back as an
-    ordinary tensor that owns its memory. See
-    [Defaults → Reading](compatibility.md#reading); for datasets, the
-    [Data module](api-data.md).
 
 !!! info "When to use"
     Use `read()` for quick exploration (`hdu=0` by default; `hdu=None`
@@ -545,7 +537,7 @@ torchfits.read_hdus(path, hdus, *, device="cpu", mmap="auto", return_header=Fals
 | `path` | `str` | *(required)* | FITS file path |
 | `hdus` | `list[int or str]` or `tuple[int or str, ...]` | *(required)* | Image HDU indices or EXTNAME strings |
 | `device` | `str` | `"cpu"` | Target device |
-| `mmap` | `bool` or `str` | `"auto"` | `True`, `False`, or `"auto"`. Has no effect on images |
+| `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `return_header` | `bool` | `False` | Also return a parallel list of `Header` objects |
 
 **Returns:** `list[torch.Tensor]`, or `(list[torch.Tensor], list[Header])`

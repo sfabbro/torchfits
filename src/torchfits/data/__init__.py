@@ -136,15 +136,14 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
     device : str
         Torch device for tensors.
     mmap : bool or str
-        Mmap policy.
+        Has no effect any more.
     return_label : bool or None
         ``None`` (default) and ``True`` return ``(row_dict, label)``;
         ``False`` returns the row dict alone (and refuses ``labels``).
     lazy : bool
         Read rows on demand in cached blocks instead of loading the table at
         ``__init__`` (default False). With ``where=`` only the selected row
-        numbers are kept in memory. ``mmap="auto"`` reads blocks with the
-        buffered reader (one mmap per small block costs more than a pread).
+        numbers are kept in memory.
     block_rows : int
         Rows per cached block in lazy mode (default 256).
     cache_blocks : int
