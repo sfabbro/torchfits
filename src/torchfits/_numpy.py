@@ -58,7 +58,9 @@ def has_numpy() -> bool:
 def tensor_array(tensor: Any) -> "np.ndarray":
     """The elements of a tensor as an array, not copied if they are on the CPU."""
     if has_numpy():
-        return tensor.detach().cpu().numpy()  # type: ignore[no-any-return]
+        # NumPy knows nothing of the flags that keep signs, as in x.conj().imag.
+        tensor = tensor.detach().cpu().resolve_conj().resolve_neg()
+        return tensor.numpy()  # type: ignore[no-any-return]
     return np.asarray(tensor)
 
 

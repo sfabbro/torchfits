@@ -15,6 +15,8 @@ from itertools import accumulate, chain
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any
 
+from bolide import _native
+
 from .._native_arrays import dtype_name, is_tensor
 from .._numpy import arrow_array, has_numpy, np, tensor_array
 
@@ -93,6 +95,13 @@ def _joined(value: Any) -> Ragged | None:
     """A list, a tuple or an object array with a tensor for each row, or with a NumPy array for each,
     or with a list of numbers for each, or None if it is anything else. All of them need one type of
     elements, and one axis."""
+    if type(value) is list:
+        found = _native.join_tensors(value, "numpy" if has_numpy() else "torch")
+        if found is not None and dtype_name(found[0]) in _TYPES:
+            values, starts = found
+            return Ragged(
+                values, starts if has_numpy() else np.asarray(starts), lambda: value
+            )
     if type(value) in (list, tuple):
         rows = value
     elif type(value) is np.ndarray and value.dtype == np.object_ and value.ndim == 1:

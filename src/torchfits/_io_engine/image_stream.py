@@ -160,7 +160,7 @@ def _block_array(block: Any, np_dtype: Any) -> Any:
         block = block.detach()
         if block.device.type != "cpu":
             block = block.cpu()
-        arr = tensor_array(block.resolve_conj())
+        arr = tensor_array(block)
     else:
         arr = np.asarray(block)
     if arr.dtype == np_dtype:

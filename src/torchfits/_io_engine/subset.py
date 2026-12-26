@@ -364,7 +364,10 @@ def _read_cutouts(
 
     into = out
     if out is not None and (
-        is_smaller or out.device.type != "cpu" or not out.is_contiguous()
+        is_smaller
+        or out.device.type != "cpu"
+        or not out.is_contiguous()
+        or out.is_neg()  # the pixels would show with the other sign
     ):
         into = None
     cutouts = read(inside, *box, into, operator.index(threads or 0))
