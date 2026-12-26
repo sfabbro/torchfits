@@ -197,6 +197,10 @@ time. What is known about a file belongs to the open file: where its HDUs are, t
 headers, the columns of its tables, and the places inside compressed tiles from which
 decoding can start.
 
+What a compressed table unpacks to stays with it too, once a read has taken some of
+the rows of a tile, or has unpacked the same tile a second time: up to 256 MiB for all
+open tables together.
+
 Each read asks the file system first which version of the file the name leads to
 (device, inode, size, mtime and ctime), and an open file is used only if it has that
 version. So a change by another program is seen at the next read, and a write in this
