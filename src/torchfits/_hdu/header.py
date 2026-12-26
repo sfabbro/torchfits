@@ -90,7 +90,11 @@ class Header(dict[str, Any]):
         super().__init__()
         self._cards = []
         if cards:
-            if isinstance(cards, Header):
+            if isinstance(cards, Header) and isinstance(cards._cards, tuple):
+                # Nobody has changed that header.
+                self._cards = cards._cards
+                dict.update(self, cards)
+            elif isinstance(cards, Header):
                 for card in cards.cards:
                     self._append_card(card, update_mapping=True, bump=False)
             elif isinstance(cards, dict):
@@ -155,7 +159,7 @@ class Header(dict[str, Any]):
         return (type(self), (list(self._cards),))
 
     def __copy__(self) -> "Header":
-        return type(self)(list(self._cards))
+        return type(self)(self)
 
     @classmethod
     def _from_text(cls, text: str) -> "Header":

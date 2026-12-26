@@ -83,6 +83,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 - Read a cutout from an open image without a second look at the file
+- Keep the checksums of an HDU up to date from the bytes that a change replaces,
+  instead of reading all its data again: header edits, and appended, inserted,
+  updated and deleted table rows
 
 ### Docs
 - Say that bolide's lock is held over a fork too

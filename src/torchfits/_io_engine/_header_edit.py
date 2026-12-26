@@ -7,7 +7,7 @@ applied through card update/delete only -- never a full header
 replay, which would duplicate HISTORY/COMMENT blocks -- inside
 :func:`._header_space.edit_header_safely`: in place when the new cards fit
 in the header's blank padding, else on a copy published atomically. An HDU
-that carried ``CHECKSUM``/``DATASUM`` gets them recomputed afterwards.
+that carried ``CHECKSUM``/``DATASUM`` keeps them up to date.
 
 Torch-free: only header metadata and the native card writers are used.
 """
@@ -19,6 +19,8 @@ import os
 import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
+
+from bolide import _native
 
 from .._compression import sniff
 from .._hdu.card import written_key_name
@@ -332,7 +334,7 @@ def plan_edit(path: str, hdus: Sequence[int], edit: HeaderEdit) -> list[HduPlan]
         original = get_header(path, hdu, autodetect_hdu=autodetect_hdu)
         header = Header(original)
         where = f"{path}[{hdu}]"
-        # An HDU that carried CHECKSUM/DATASUM gets them recomputed after the
+        # An HDU that carried CHECKSUM/DATASUM gets them brought up to date after the
         # edit (as fthedit / astropy do); a stale CHECKSUM would make verify
         # fail. Edits that set those cards themselves are left as requested.
         refresh = edit.stamp or (
@@ -435,7 +437,7 @@ def _apply(path: str, plans: Sequence[HduPlan]) -> None:
         # Consecutive card writes go through one open of the file.
         _io._write_header_cards_if_supported(path, plan.hdu, cards)
         if plan.refresh_sums and plan.ops:
-            _io.write_checksums(path, plan.hdu)
+            _native.write_checksums(path, plan.hdu, only_header=True)
             _io._invalidate_path_caches(path)
 
 

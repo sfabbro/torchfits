@@ -826,9 +826,8 @@ the compression cards (`ZIMAGE`, `ZBITPIX`, `ZNAXISn`, `ZTILEn`, `ZCMPTYPE`,
 `ZNAMEn`, `ZVALn`, `ZQUANTIZ`, …). Such an edit is a usage error (exit `2`)
 and leaves the file untouched.
 
-An edited HDU that already carries `CHECKSUM`/`DATASUM` has both recomputed
-after the edit, so `torchfits verify` keeps passing; HDUs without them do not
-gain them. Setting `CHECKSUM` or `DATASUM` itself is applied as written;
+An edited HDU that already carries `CHECKSUM`/`DATASUM` has `CHECKSUM` brought up
+to date, so `torchfits verify` keeps passing; HDUs without them do not gain them. Setting `CHECKSUM` or `DATASUM` itself is applied as written;
 deleting or renaming them is a usage error (exit `2`).
 
 A keyword of up to 8 characters uses `A-Z`, `0-9`, `-` and `_`; a longer one,

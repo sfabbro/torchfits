@@ -447,18 +447,6 @@ def replace_column(
 # -- public row mutation API -----------------------------------------------------
 
 
-def _restamp_checksums(path: str, hdu: int, header_map: dict[str, Any]) -> None:
-    """Re-stamp CHECKSUM/DATASUM after an in-place edit of a stamped HDU.
-
-    The row and column edits change the HDU's bytes in place; a checksum left
-    from before the edit makes verify_checksums report corruption.
-    """
-    if "CHECKSUM" in header_map or "DATASUM" in header_map:
-        from .._io_engine.checksum_api import write_checksums
-
-        write_checksums(path, hdu=hdu)
-
-
 def _commit_rows(path: str, write: Callable[[str, bool], bool]) -> None:
     """Run a native row mutator (``write(target, widen_in_place)``) on ``path``.
 
@@ -537,7 +525,6 @@ def append_rows(
         ),
     )
     _mutation_cache_barrier(path)
-    _restamp_checksums(path, target_hdu, header_map)
 
 
 @one_change_at_a_time
@@ -594,7 +581,6 @@ def insert_rows(
         ),
     )
     _mutation_cache_barrier(path)
-    _restamp_checksums(path, target_hdu, header_map)
 
 
 @one_change_at_a_time
@@ -638,7 +624,6 @@ def delete_rows(
     _mutation_cache_barrier(path)
     _native.delete_rows(path, target_hdu, start_row - 1, num_rows)
     _mutation_cache_barrier(path)
-    _restamp_checksums(path, target_hdu, header_map)
 
 
 @one_change_at_a_time
@@ -720,7 +705,6 @@ def update_rows(
         ),
     )
     _mutation_cache_barrier(path)
-    _restamp_checksums(path, target_hdu, header_map)
 
 
 @one_change_at_a_time
@@ -767,7 +751,6 @@ def rename_columns(
     _mutation_cache_barrier(path)
     _native.rename_columns(path, target_hdu, normalized)
     _mutation_cache_barrier(path)
-    _restamp_checksums(path, target_hdu, header_map)
 
 
 @one_change_at_a_time
@@ -804,4 +787,3 @@ def drop_columns(
     _mutation_cache_barrier(path)
     _native.drop_columns(path, target_hdu, normalized)
     _mutation_cache_barrier(path)
-    _restamp_checksums(path, target_hdu, header_map)
