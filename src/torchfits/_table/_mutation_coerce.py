@@ -25,6 +25,7 @@ from .._int_codes import (
     exact_integer_dtype,
 )
 from .._native_arrays import dtype_name
+from .._io_engine._ragged import VLA_DTYPES, Ragged, expand, joined_arrow, ragged
 from .._io_engine.caches import invalidate_path_caches
 from .._table.utils import _arrow_column_to_python
 from ..fits_schema import parse_tform
@@ -907,8 +908,21 @@ def _normalize_mutation_rows(
                 expected_rows = len(arr)
                 normalized[col_name] = arr
                 continue
+        convention = (
+            (unsigned_dtypes or {}).get(col_name),
+            (scaling or {}).get(col_name),
+        )
+        joined = _coerce_joined_rows(
+            col_name, value, vla_codes.get(col_name), tform_map, *convention
+        )
+        if joined is not None and expected_rows in (None, len(joined[0])):
+            normalized[col_name], as_stored = joined
+            expected_rows = len(joined[0])
+            if as_stored:
+                stored.append(col_name)
+            continue
         # A string column as read_torch returns it, bytes, is text.
-        value = text_bytes_for_format(value, tform_map.get(col_name))
+        value = text_bytes_for_format(expand(value), tform_map.get(col_name))
         check_column_kind(
             col_name, value, tform_map.get(col_name), ascii_table=not binary_table
         )
@@ -917,8 +931,7 @@ def _normalize_mutation_rows(
                 col_name,
                 value,
                 tform_map[col_name],
-                (unsigned_dtypes or {}).get(col_name),
-                (scaling or {}).get(col_name),
+                *convention,
                 expected_rows=expected_rows,
             )
             if expected_rows is None:
@@ -1076,7 +1089,17 @@ def _normalize_update_rows(
     stored: list[str] = []
     for name, value in rows.items():
         col_name = str(name)
-        value = text_bytes_for_format(value, tform_map.get(col_name))
+        convention = (unsigned_names.get(col_name), scaling.get(col_name))
+        joined = _coerce_joined_rows(
+            col_name, value, codes.vla.get(col_name), tform_map, *convention
+        )
+        if joined is not None and expected_rows in (None, len(joined[0])):
+            normalized[col_name], as_stored = joined
+            expected_rows = len(joined[0])
+            if as_stored:
+                stored.append(col_name)
+            continue
+        value = text_bytes_for_format(expand(value), tform_map.get(col_name))
         check_column_kind(
             col_name, value, tform_map.get(col_name), ascii_table=ascii_table
         )
@@ -1085,8 +1108,7 @@ def _normalize_update_rows(
                 col_name,
                 value,
                 tform_map[col_name],
-                unsigned_names.get(col_name),
-                scaling.get(col_name),
+                *convention,
                 expected_rows=expected_rows,
             )
             if expected_rows is None:
@@ -1238,17 +1260,7 @@ def _read_table_for_rewrite(path: str, hdu: int, columns: list[str]) -> dict[str
         out: dict[str, Any] = {}
         for name in columns:
             if name in vla_cols:
-                values = table_hdu.get_vla_column(name)  # type: ignore[union-attr]
-                converted = []
-                for item in values:
-                    if isinstance(item, torch.Tensor):
-                        t = item.detach()
-                        if t.device.type != "cpu":
-                            t = t.cpu()
-                        converted.append(np.ascontiguousarray(tensor_array(t)))
-                    else:
-                        converted.append(np.ascontiguousarray(np.asarray(item)))
-                out[name] = converted
+                out[name] = table_hdu.get_vla_column(name)  # type: ignore[union-attr]
             elif name in string_cols:
                 out[name] = table_hdu.get_string_column(name)  # type: ignore[union-attr]
             else:
@@ -1301,7 +1313,11 @@ def _coerce_rows_from_arrow(rows: Any) -> Any:
         out: dict[str, Any] = {}
         for field in rows.schema:
             name = field.name
-            out[name] = _arrow_column_to_python(pa, rows[name], name)
+            joined = None if rows[name].null_count else joined_arrow(rows[name])
+            if joined is None:
+                out[name] = _arrow_column_to_python(pa, rows[name], name)
+            else:
+                out[name] = joined
         return out
     return rows
 
@@ -1642,6 +1658,34 @@ def _coerce_vla_rows(
         assert converted is not None  # a cell of the convention's dtype
         out.append(converted[0])
     return out, True
+
+
+def _coerce_joined_rows(
+    name: str,
+    value: Any,
+    code: Optional[str],
+    tform_map: dict[str, Any],
+    unsigned_dtype: Optional[str],
+    scaling: Any,
+) -> Optional[tuple[Ragged, bool]]:
+    """:func:`_coerce_vla_rows` for a payload whose rows can be joined, or None
+    for any other one. The values of all rows pass as one cell through the
+    checks and changes that each row alone would."""
+    from .._io_engine._write_helpers import check_column_kind
+
+    column = ragged(value) if code in VLA_DTYPES else None
+    if column is None:
+        return None
+    check_column_kind(name, [column.values], tform_map[name])
+    (values,), as_stored = _coerce_vla_rows(
+        name,
+        [column.values],
+        tform_map[name],
+        unsigned_dtype,
+        scaling,
+        expected_rows=1,
+    )
+    return column.with_values(values), as_stored
 
 
 def _scaled_vla_codes(

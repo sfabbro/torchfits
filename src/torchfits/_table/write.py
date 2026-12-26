@@ -147,6 +147,7 @@ def _write_single_table(
     """:func:`write` of one in-memory table (not a stream, not compressed).
     *checked*: the caller (a column write) has checked the values of its
     integer columns, and warned about them (``_check_integer_payload``)."""
+    from .._io_engine._ragged import join_rows
     from .._io_engine._write_helpers import _normalize_table_input
 
     if str(path).rstrip().lower().endswith(".bz2"):
@@ -161,7 +162,7 @@ def _write_single_table(
     # column keeps its fixed TFORM instead of turning variable-length.
     data, schema = fill_table_cell_nulls(data, schema)
     table_kind = str(table_type).lower().strip()
-    data = _normalize_table_input(data)
+    data = _normalize_table_input(data, ragged=True)
     if not isinstance(data, dict) or not data:
         raise ValueError(
             "data must be a non-empty dictionary or table/dataframe object"
@@ -171,12 +172,14 @@ def _write_single_table(
     warn_unknown_schema_columns(schema, data)
     from .._io_engine._write_helpers import encode_logical_nulls
 
-    # Booleans with nulls (any cell shape) before cells are shaped for TDIM.
-    data = encode_logical_nulls(data)
     if table_kind not in {"binary", "ascii"}:
         raise ValueError("table_type must be 'binary' or 'ascii'")
     if schema is not None and not isinstance(schema, dict):
         raise TypeError("schema must be a dictionary when provided")
+    can = table_kind == "binary" and (quantize is None or quantize is False)
+    data = join_rows(data, schema, can=can)
+    # Booleans with nulls (any cell shape) before cells are shaped for TDIM.
+    data = encode_logical_nulls(data)
     from ._cell_shape import shape_cells_for_write
 
     # (nrows, *cell) columns are stored flat with TDIM.
@@ -311,6 +314,7 @@ def _encode_text_vla_cells(
     """
     if not schema:
         return data
+    from .._io_engine._ragged import is_ragged
     from ..fits_schema import parse_tform
 
     out: dict[str, Any] | None = None
@@ -320,7 +324,7 @@ def _encode_text_vla_cells(
             continue
         info = parse_tform(fmt)
         cells = data[name]
-        if not info.vla or isinstance(cells, (str, bytes)):
+        if not info.vla or isinstance(cells, (str, bytes)) or is_ragged(cells):
             continue
         if info.code == "X" and _has_bool_cells(cells):
             raise ValueError(

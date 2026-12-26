@@ -166,6 +166,13 @@ def _check_vla_integers(name: str, cells: list[Any], dtype: Any) -> None:
             low, high = int(cell.min()), int(cell.max())
             fits = info.min <= low and high <= info.max
         if not fits:
+            # The cell can hold the values of all rows: name only the wrong ones.
+            if cell.dtype.kind == "f":
+                cell = cell.astype(np.float64)
+                wrong = cell[(cell <= info.min - 1) | (cell >= info.max + 1)]
+            else:
+                wrong = cell[(cell < info.min) | (cell > info.max)]
+            low, high = wrong.min().item(), wrong.max().item()
             raise ValueError(
                 f"column {name!r}: variable-length values [{low}, {high}] do "
                 f"not fit its {dtype} cells [{info.min}, {info.max}]; nothing "

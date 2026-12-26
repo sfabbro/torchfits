@@ -10,6 +10,7 @@ from .._compression import sniff
 from .._errors import ColumnExistsError, UnknownColumnError
 from ._cell_shape import flatten_cells
 from .._io_engine._file_ops import one_change_at_a_time
+from .._io_engine._ragged import ragged
 from .._io_engine._write_helpers import (
     _validate_schema_numerics,
     check_column_kind,
@@ -167,6 +168,7 @@ def insert_column(
     )
     ascii_table = table_type == "ascii"
     values, format, tzero = _empty_list_layout(values, format, tscal, tzero)
+    joined, values, num_rows = _two_cells(values, num_rows, ascii_table=ascii_table)
     # Nulls only, which have no type of their own, are the nulls of format=,
     # else blank strings, as table.write writes them (nulls_for_format; a
     # list went in as float64 NaN, and Arrow nulls were refused).
@@ -221,6 +223,8 @@ def insert_column(
         normalized_values = _apply_column_nulls(
             name, normalized_values, nulls, fmt, tnull, ascii_table=ascii_table
         )
+    if joined is not None:
+        normalized_values = joined.with_values(normalized_values[1])
 
     existing_schema = _extract_table_schema_from_header(header_map, columns)
     new_columns = list(columns)
@@ -250,6 +254,20 @@ def insert_column(
         _ordered_dict_for_columns(new_columns, schema_by_name),
         table_type,
     )
+
+
+def _two_cells(
+    values: Any, num_rows: int, *, ascii_table: bool
+) -> tuple[Any, Any, int]:
+    """A column of *num_rows* cells of different lengths as (joined, cells,
+    number of cells). The two cells, an empty one and one with the values of
+    all rows, take the way of all the others: they get the same format, and
+    their values the same checks. Any other column comes back as it is."""
+    has_nulls = getattr(values, "null_count", 0)  # of an Arrow array
+    joined = None if ascii_table or has_nulls else ragged(values)
+    if joined is None or len(joined) != num_rows or not joined.varies():
+        return None, values, num_rows
+    return joined, joined.two_cells(), 2
 
 
 def _empty_list_layout(
@@ -317,6 +335,7 @@ def replace_column(
         else "binary"
     )
     ascii_table = table_type == "ascii"
+    joined, values, num_rows = _two_cells(values, num_rows, ascii_table=ascii_table)
     # Nulls only take the column's format (a character, variable-length or
     # vector column refused them).
     values = nulls_of_format(name, values, fmt, ascii_table=ascii_table)
@@ -415,6 +434,8 @@ def replace_column(
             tnull if tnull is not None else existing_meta.get("tnull"),
             ascii_table=ascii_table,
         )
+    if joined is not None:
+        normalized_values = joined.with_values(normalized_values[1])
 
     merged_meta = dict(existing_meta)
     merged_meta["format"] = fmt

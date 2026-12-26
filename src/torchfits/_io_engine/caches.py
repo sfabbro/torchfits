@@ -246,6 +246,7 @@ def check_read_cache(
     mmap: bool | str = "auto",
     raw_scale: bool = False,
     mode: str = "auto",
+    version: Any = None,
 ) -> tuple[bool, Any, Any]:
     """Check the Python-side read cache under the cache lock."""
     with cache_lock:
@@ -263,6 +264,7 @@ def check_read_cache(
             mmap=mmap,
             raw_scale=raw_scale,
             mode=mode,
+            version=version,
         )
 
 
@@ -281,11 +283,13 @@ def _check_read_cache_locked(
     mmap: bool | str = "auto",
     raw_scale: bool = False,
     mode: str = "auto",
+    version: Any = None,
 ) -> tuple[bool, Any, Any]:
     """Check the Python-side read cache and update cache counters.
 
     ``mode`` is part of the key: an explicit ``mode='image'`` must never be
     answered with the table dict an auto-mode read of the same HDU stored.
+    ``version`` is that of the open file, for a read that has one.
     """
     import torch
 
@@ -327,7 +331,7 @@ def _check_read_cache_locked(
                 # as signature_cached_get (stored != current), and worse here:
                 # this cache hands back the *bytes* of a file that is no
                 # longer on disk.
-                cur_sig = path_version(path)
+                cur_sig = version or path_version(path)
                 stale_cache_entry = cached_sig != cur_sig
                 if stale_cache_entry:
                     invalidate_path_caches(path)

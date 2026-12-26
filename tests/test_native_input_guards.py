@@ -14,6 +14,7 @@ import torch
 
 import native_calls as C
 from bolide import _native
+from torchfits import table
 from torchfits._table.write import write as write_table
 
 
@@ -203,3 +204,50 @@ def test_image_writers_apply_the_filename_policy(options, tmp_path, monkeypatch)
     with pytest.raises(RuntimeError, match="Security Error"):
         _native.write_file("!| echo pwned", [], **options)
     assert list(tmp_path.iterdir()) == []
+
+
+class _Ragged:
+    """Rows of a column in one array, as the writers of torchfits hand them over."""
+
+    def __init__(self, values, starts):
+        self._fits_ragged = values, starts
+
+
+def test_rows_in_one_array(tmp_path):
+    path = str(tmp_path / "t.fits")
+    starts = np.array([1, 3, 3, 4])
+    for values in np.arange(5.0), torch.arange(5.0, dtype=torch.float64):
+        _native.write_table(path, {"A": _Ragged(values, starts)}, replace=True)
+        assert [row.tolist() for row in table.read_torch(path)["A"]] == [
+            [1, 2],
+            [],
+            [3],
+        ]
+
+
+@pytest.mark.parametrize(
+    ("values", "starts", "why"),
+    [
+        (np.arange(5), [0, 2, 6], "do not fit the arrays"),
+        (np.arange(5), [0, 4, 3], "do not fit the arrays"),
+        (np.arange(5), [-1, 4], "do not fit the arrays"),
+        (np.arange(5), [0, 2**62], "do not fit the arrays"),
+        (np.arange(5), [], "do not fit the arrays"),
+        (np.arange(5), [[0, 1]], "have to be int64"),
+        (np.arange(5), [0.0, 1.0], "have to be int64"),
+        (np.arange(5), np.array([0, 1], ">i8"), "have to be int64"),
+        (np.arange(5)[::2], [0, 1], "one array without gaps"),
+        (np.ones((2, 2)), [0, 1], "one array without gaps"),
+        (np.arange(5, dtype=">i4"), [0, 1], "one array without gaps"),
+    ],
+)
+def test_rows_that_are_not_in_their_array(tmp_path, values, starts, why):
+    path = str(tmp_path / "t.fits")
+    starts = np.asarray(starts, dtype=None if len(starts) else np.int64)
+    with pytest.raises(ValueError, match=why):
+        _native.write_table(path, {"A": _Ragged(values, starts)}, replace=True)
+    write_table(path, {"A": [np.arange(2), np.arange(3)]}, overwrite=True)
+    before = open(path, "rb").read()
+    with pytest.raises(ValueError, match=why):
+        _native.append_rows(path, 1, {"A": _Ragged(values, starts)})
+    assert open(path, "rb").read() == before
