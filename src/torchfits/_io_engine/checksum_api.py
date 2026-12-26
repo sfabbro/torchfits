@@ -56,13 +56,14 @@ def write_checksums(path: str, hdu: Union[int, str] = 0) -> None:
         need = sum(key not in header for key in ("CHECKSUM", "DATASUM"))
     except (OSError, RuntimeError, ValueError, KeyError):
         need = 0  # the checksum call below reports the real error
-    edit_header_safely(
-        str(path),
-        {index: need},
-        lambda target: call_with_lookup(
-            path, index, _native.write_checksums, target, index
-        ),
-    )
+
+    def make_room(target: str) -> None:
+        _native.write_checksums(target, index, is_alone=True)
+
+    def write(target: str) -> None:
+        call_with_lookup(path, index, _native.write_checksums, target, index)
+
+    edit_header_safely(str(path), {index: need}, write, in_steps=(make_room, write))
     # The header just gained CHECKSUM/DATASUM; cached headers keyed on an
     # unchanged size/mtime (coarse filesystems) would keep serving the old one.
     invalidate_path_caches(str(path))

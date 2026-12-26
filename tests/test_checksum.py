@@ -45,6 +45,43 @@ def test_file_checksum_roundtrip_and_corruption(tmp_path):
     assert out["ok"] is False
 
 
+def test_checksums_that_need_another_header_block(tmp_path, monkeypatch):
+    """Two more cards can be too many for the header. Then the data move, but only once."""
+    from bolide import _native
+
+    path = tmp_path / "full.fits"
+    data = torch.arange(12, dtype=torch.float32).reshape(3, 4)
+    torchfits.write(str(path), data, header={"FOO": 1}, overwrite=True)
+    torchfits.insert_hdu(str(path), data + 1, index=1)
+    for hdu in (0, 1):
+        free = torchfits._io_engine._header_space.header_free_cards(str(path), hdu)
+        torchfits.update_header(
+            str(path), {f"KEY{i}": i for i in range(free - 1)}, hdu=hdu
+        )
+    before = path.read_bytes()
+    moved = []
+    assemble = _native.assemble_file
+
+    def watch(target, pieces, **more):
+        moved.append(pieces)
+        return assemble(target, pieces, **more)
+
+    monkeypatch.setattr(_native, "assemble_file", watch)
+    for hdu in (0, 1):
+        moved.clear()
+        torchfits.write_checksums(str(path), hdu=hdu)
+        # The bytes up to the end of the header, and those behind it.
+        ((_, first, split),), ((_, start, end),) = moved
+        assert (first, end) == (0, None) and split == start > 0
+    after = path.read_bytes()
+    assert len(after) == len(before) + 2 * 2880
+    for hdu in (0, 1):
+        assert torchfits.verify_checksums(str(path), hdu=hdu)["status"] == "ok"
+        assert torch.equal(torchfits.read(str(path), hdu=hdu), data + hdu)
+        assert torchfits.read_header(str(path), hdu=hdu)["KEY7"] == 7
+    assert [entry.name for entry in tmp_path.iterdir()] == ["full.fits"]
+
+
 def test_write_checksum_kwarg_covers_every_path(tmp_path):
     """write(..., checksum=True) stamps DATASUM/CHECKSUM on all HDUs."""
     import torchfits as tf
