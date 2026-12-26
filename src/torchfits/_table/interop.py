@@ -13,6 +13,7 @@ from typing import Any, Optional
 from .._io_engine.paths import has_url_scheme  # noqa: E402
 from .._table.utils import _require_pyarrow, _TABLE_IO_KEYS  # noqa: E402
 from .._table.read import read, scan, reader  # noqa: E402
+from .._numpy import np
 
 
 # -- internal helpers (only used by the functions below) -------------------------
@@ -643,8 +644,6 @@ def _fixed_size_list_to_astropy(
     degrading to NaN/object values.  Width-1 lists surface as scalars (FITS
     repeat==1 columns map to scalar).
     """
-    import numpy as np
-
     unit = meta.get("unit")
     arr_type = chunked_arr.type
     list_size = int(arr_type.list_size)
@@ -719,8 +718,6 @@ def _arrow_column_to_astropy(
 ) -> Any:
     """Convert one Arrow column to a numpy array or astropy MaskedColumn."""
     import importlib
-
-    import numpy as np
 
     astropy_table_mod = importlib.import_module("astropy.table")
     Column = astropy_table_mod.Column

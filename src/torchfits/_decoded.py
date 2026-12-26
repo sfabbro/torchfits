@@ -84,6 +84,7 @@ from torchfits._sources.base import (
     is_disk_full,
     redact_uri,
 )
+from ._numpy import np, tensor_array, tensor_memory
 
 if TYPE_CHECKING:
     import torch
@@ -444,8 +445,6 @@ def is_compressed_image(cards: list[str]) -> bool:
 
 
 def _datasum(data: bytes) -> int:
-    import numpy as np
-
     total = int(np.frombuffer(data, dtype=">u4").sum(dtype=np.uint64))
     while total >> 32:
         total = (total & 0xFFFFFFFF) + (total >> 32)
@@ -492,7 +491,6 @@ def _image_header(cards: list[str], datasum: int) -> bytes:
 
 def _decompressed_hdu(src: Path, index: int, cards: list[str]) -> tuple[bytes, bytes]:
     """(header, padded big-endian data) of compressed image HDU *index*."""
-    import numpy as np
     import torch
 
     from torchfits import read
@@ -508,7 +506,7 @@ def _decompressed_hdu(src: Path, index: int, cards: list[str]) -> tuple[bytes, b
     tensor = read(str(src), hdu=index, mode="image", raw_scale=True, mmap=False)
     if not isinstance(tensor, torch.Tensor):
         raise ValueError(f"HDU {index}: expected an image tensor")
-    array = tensor.contiguous().numpy()
+    array = tensor_array(tensor.contiguous())
     if array.dtype.newbyteorder(">") != np.dtype(want) or tuple(array.shape) != shape:
         raise ValueError(
             f"HDU {index}: decoded {array.dtype}{tuple(array.shape)} does not "
@@ -608,12 +606,11 @@ def _image_hdus(src: Path) -> list[tuple[int, bool, dict[str, Any]]]:
 
 
 def _tensor_bytes(tensor: "torch.Tensor") -> memoryview:
-    import torch
 
     flat = tensor.contiguous().reshape(-1)
     if flat.numel() == 0:
         return memoryview(b"")
-    return memoryview(flat.view(torch.uint8).numpy())
+    return tensor_memory(flat)
 
 
 def _write_array(
@@ -1158,9 +1155,8 @@ def read_blocks_columns(
 
 
 def _pread_into(fd: int, out: "torch.Tensor", offset: int, nbytes: int) -> None:
-    import torch
 
-    buf = memoryview(out.reshape(-1).view(torch.uint8).numpy())
+    buf = tensor_memory(out)
     done = 0
     while done < nbytes:
         got = _posix.preadv(fd, [buf[done:]], offset + done)

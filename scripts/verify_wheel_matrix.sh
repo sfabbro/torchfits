@@ -57,7 +57,7 @@ verify_steps() {
   local python="$1" torch="$2" venv="$WORK/venv-py$1-torch$2"
   uv venv --python "$python" --no-project "$venv" --quiet
   uv pip install --python "$venv/bin/python" --quiet \
-    "$WHEEL" "torch==$torch.*" pytest \
+    "$WHEEL" "torch==$torch.*" numpy pytest \
     --extra-index-url https://download.pytorch.org/whl/cpu
   "$venv/bin/python" -c 'import torchfits, torch; print("import ok:", torchfits.__version__, "torch", torch.__version__)'
   "$venv/bin/torchfits" --help >/dev/null

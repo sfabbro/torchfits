@@ -119,6 +119,9 @@ command-line tools still read lists of paths from standard input
 - torchfits is written in Python alone, and has one wheel for every platform.
   `pip` installs [bolide](https://github.com/astroai/bolide) with it, which has
   wheels for the platforms of 1.4.
+- NumPy is not installed with torchfits any more, and is not needed. Install it
+  yourself, or `torchfits[numpy]`, to give or take NumPy arrays. See
+  [Without NumPy](install.md#without-numpy).
 - Building from source needs no compiler, unless `pip` finds no wheel of bolide. Then
   it needs Rust 1.88 or later and a C compiler, and no zlib, bzip2 or libcurl. See
   [Building from source](install.md#building-from-source).

@@ -22,6 +22,7 @@ from typing import Any, Final, Sequence
 import torch
 
 from .helpers import _finite, _quantile, estimate_background
+from .._numpy import np
 
 # Astropy's LuptonAsinhStretch softens extreme Q to keep asinh(frac*Q) tame:
 # near-zero Q (below float32 machine epsilon, 2**-23) is treated as zero and
@@ -51,8 +52,6 @@ def _native_band(band: Any) -> Any:
     """
     if isinstance(band, torch.Tensor):
         return band
-    import numpy as np
-
     if isinstance(band, np.ndarray) and (
         not band.dtype.isnative or any(step < 0 for step in band.strides)
     ):
@@ -68,8 +67,6 @@ def _is_float32_band(band: Any) -> bool:
     float64 data, which ``torch.as_tensor`` would take as float32."""
     if isinstance(band, torch.Tensor):
         return band.dtype == torch.float32
-    import numpy as np
-
     return bool(np.asarray(band).dtype == np.float32)
 
 

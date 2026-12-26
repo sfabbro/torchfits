@@ -14,6 +14,7 @@ from .._int_codes import CODE_RANGE, CONVENTION_OFFSET, ascii_iw_bounds
 from ..fits_schema import parse_tform
 from ._scaled_int import count_outside_int64, exact_stored_codes
 from .._warn import warn_caller
+from .._numpy import np
 
 _ASCII_INTEGER_TFORM = re.compile(r"\s*I\s*(\d+)\s*", re.IGNORECASE)
 
@@ -59,8 +60,6 @@ def _check_numeric_coercion(
         return None
     if arr.dtype.kind not in {"f", "i", "u"}:
         return None
-    import numpy as _np
-
     # The range the column holds: stored codes (an ASCII field's width, or
     # the binary code's range) for a scaled column, else the values: the
     # codes shifted by an unsigned convention's TZERO.
@@ -83,9 +82,9 @@ def _check_numeric_coercion(
     exact = None
     if arr.dtype.kind != "f" and scaling is None:
         if arr.dtype.kind == "u":
-            out_of_range = int(_np.count_nonzero(arr > high))
+            out_of_range = int(np.count_nonzero(arr > high))
         else:
-            out_of_range = int(_np.count_nonzero((arr > high) | (arr < low)))
+            out_of_range = int(np.count_nonzero((arr > high) | (arr < low)))
     elif code == "K" and (exact := exact_stored_codes(arr, scale, zero)) is not None:
         # Integers past 2**53: judged on the exact codes, which the writers
         # then store as given.
@@ -94,28 +93,28 @@ def _check_numeric_coercion(
         # CFITSIO's window: the stored value (scaled or not) is rounded or
         # truncated, so up to 0.49 past either end still fits. A bound that
         # float64 rounds outward (2**63 - 1 -> 2**63) is exclusive.
-        values = _np.asarray(arr, dtype=_np.float64)
-        finite = values[_np.isfinite(values)]
-        n_infinite = int(_np.count_nonzero(_np.isinf(values)))
+        values = np.asarray(arr, dtype=np.float64)
+        finite = values[np.isfinite(values)]
+        n_infinite = int(np.count_nonzero(np.isinf(values)))
         if scaling is None:
             stored = finite
         elif scale == 0.0:
             # Every stored code reads back as TZERO, and CFITSIO divides by
             # the zero scale: no value can be written.
-            stored = _np.full(finite.shape, _np.inf)
+            stored = np.full(finite.shape, np.inf)
         else:
             stored = (finite - zero) / scale
         lo, hi = float(low) - 0.49, float(high) + 0.49
         too_low = stored <= lo if float(low) < low else stored < lo
         too_high = stored >= hi if float(high) > high else stored > hi
-        out_of_range = int(_np.count_nonzero(too_low | too_high))
+        out_of_range = int(np.count_nonzero(too_low | too_high))
     if out_of_range:
         raise ValueError(
             f"Column '{col_name}' has integer FITS format '{tform}': "
             f"{out_of_range} value(s) fall outside {label}; nothing was written"
         )
     if exact is not None:
-        return _np.array(exact, dtype=_np.int64).reshape(arr.shape)
+        return np.array(exact, dtype=np.int64).reshape(arr.shape)
     if arr.dtype.kind != "f":
         return None
 
@@ -128,7 +127,7 @@ def _check_numeric_coercion(
         )
     parts = []
     if scaling is None:
-        non_integral = int(_np.count_nonzero(finite != _np.trunc(finite)))
+        non_integral = int(np.count_nonzero(finite != np.trunc(finite)))
         if non_integral:
             # Truncated toward zero (uint64 too: CFITSIO truncates and flips
             # the sign bit); the other unsigned conventions' TZERO rounds
@@ -150,8 +149,6 @@ def _check_vla_integers(name: str, cells: list[Any], dtype: Any) -> None:
     """Refuse a cell value that *dtype*, an integer cell dtype, cannot hold,
     and warn when a fraction is dropped (truncated toward zero), as for a
     scalar integer column (:func:`_check_numeric_coercion`)."""
-    import numpy as np
-
     info = np.iinfo(dtype)
     fractions = 0
     for cell in cells:

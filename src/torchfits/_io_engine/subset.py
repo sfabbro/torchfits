@@ -25,6 +25,7 @@ from ._hdu_lookup import (
     resolve_hdu_name,
 )
 from .paths import fetch_whole, is_remote_read_url
+from .._numpy import array_tensor, np
 
 
 _T = TypeVar("_T")
@@ -394,14 +395,13 @@ def _read_cutouts(
 
 def _as_corners(corners: Any) -> Tensor:
     """``corners`` as n pairs of ``int64`` on the CPU."""
-    import numpy as np
     import torch
 
     if not isinstance(corners, torch.Tensor):
         array = np.asarray(corners)
         # torch takes neither the other byte order nor negative strides.
         array = array.astype(array.dtype.newbyteorder("="), order="C")
-        corners = torch.from_numpy(array)
+        corners = array_tensor(array)
     if corners.is_floating_point() and not bool(corners.isfinite().all()):
         raise ValueError("corners must be finite numbers")
     corners = corners.to("cpu", torch.int64)

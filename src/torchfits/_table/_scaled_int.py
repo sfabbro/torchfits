@@ -12,12 +12,11 @@ from __future__ import annotations
 
 import math
 from fractions import Fraction
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 from .._int_codes import INT64_MAX, INT64_MIN
+from .._numpy import np
 
-if TYPE_CHECKING:
-    import numpy as np
 
 # float64 represents every integer up to this magnitude.
 _FLOAT_EXACT = 2**53
@@ -32,8 +31,6 @@ def exact_stored_codes(
     payload is not integer, or when float64 already gives every code (no
     value or code past 2**53), so the usual float path still applies.
     """
-    import numpy as np
-
     if arr.dtype.kind not in "iu" or arr.size == 0 or scale == 0.0:
         return None
     as_float = arr.astype(np.float64)

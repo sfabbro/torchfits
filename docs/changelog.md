@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - torchfits does not contain CFITSIO any more: bolide, written in Rust, reads
   and writes all files. [Upgrading to 2.0](migrate-2.0.md) lists the file names
   and URLs that are refused now.
+- NumPy is not required any more: `pip install torchfits` does not install it, and
+  every call works without it. `torchfits[numpy]` installs it.
 - torchfits is written in Python alone and has one wheel for every platform. bolide is
   a package of its own, with wheels for the platforms of 1.4.
 - `torchfits cutout` takes the first image of a file unless `-e` names an HDU. It

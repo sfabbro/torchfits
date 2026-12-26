@@ -30,6 +30,7 @@ from typing import Any, Callable, NoReturn, Optional, Self
 
 from .._native_arrays import dtype_name, is_tensor
 from .._warn import warn_caller
+from .._numpy import array_tensor, arrow_array, arrow_dtype, np, tensor_array, to_arrow
 
 __all__ = ["TableWriter", "is_batch_stream", "write_batches"]
 
@@ -83,13 +84,11 @@ def _canonical_column(value: Any, name: str = "") -> Any:
     caller has imported torch (``torchfits compress -T`` writes its warm-up
     table through here without it).
     """
-    import numpy as np
-
     if is_tensor(value):
         value = value.detach()
         if value.device.type != "cpu":
             value = value.cpu()
-        return value.numpy()
+        return tensor_array(value)
     if isinstance(value, np.ndarray):
         return value
     if isinstance(value, (list, tuple)):
@@ -114,8 +113,6 @@ def _vla_batch_cells(name: str, value: Any) -> Any:
     ``pandas.NA``, an Arrow null, a masked value) an empty cell. None for
     cells, which the stream takes as they are, and for values of no kind
     here (``value_kind``)."""
-    import numpy as np
-
     from .._io_engine._write_helpers import (
         _frame_column,
         _typed_cells,
@@ -177,8 +174,6 @@ def _masked_arrow(marked: Any) -> Any:
     array with nulls, vector and N-D cells as nested fixed-size lists; None
     for any other column, and for a complex one, which Arrow has no type
     for (``_raw_batch_columns`` fills its nulls)."""
-    import numpy as np
-
     from .._io_engine._write_helpers import is_logical_nulls
 
     if not isinstance(marked, np.ma.MaskedArray) or is_logical_nulls(marked):
@@ -195,7 +190,7 @@ def _masked_arrow(marked: Any) -> Any:
         # Arrow takes native byte order only: a column read from a FITS file
         # (astropy's are big-endian) failed with ArrowNotImplementedError.
         data = data.astype(data.dtype.newbyteorder("="))
-    arr = pa.array(data.reshape(-1), mask=mask.reshape(-1))
+    arr = to_arrow(data.reshape(-1), mask=mask.reshape(-1))
     for size in reversed(data.shape[1:]):
         arr = pa.FixedSizeListArray.from_arrays(arr, int(size))
     return arr
@@ -212,8 +207,6 @@ def _is_text_type(pa: Any, typ: Any) -> bool:
 
 def _column_kind(value: Any) -> tuple[Any, ...]:
     """``("num", dtype, cell_shape)``, ``("str",)`` or ``("vla", dtype)``."""
-    import numpy as np
-
     if isinstance(value, np.ndarray):
         if value.dtype.kind in "US":
             return ("str",)
@@ -229,8 +222,6 @@ def _vla_dtype(cells: Any) -> Any:
     """The numpy dtype of a VLA column's cells: that of its first non-empty
     cell (the native writer types the column from it), else of its first
     cell; None for a column of None cells."""
-    import numpy as np
-
     first = None
     for cell in cells:
         if cell is None:
@@ -252,7 +243,7 @@ def _tensor_numpy_dtype(cell: Any) -> Any:
     is a tensor)."""
     import torch
 
-    return torch.empty(0, dtype=cell.dtype).numpy().dtype
+    return tensor_array(torch.empty(0, dtype=cell.dtype)).dtype
 
 
 # The cell dtype of each variable-length TFORM element code.
@@ -273,8 +264,6 @@ def _laid_out_vla_dtype(header: Any, name: str, tforms: dict[str, str]) -> Any:
     """The numpy dtype of variable-length column *name*'s cells as the
     written header lays it out: its offset convention's (int8, uint16, ...),
     else its TFORM code's; None for a character or bit column."""
-    import numpy as np
-
     from ..fits_schema import parse_tform, unsigned_column_dtype_names_from_header
 
     convention = unsigned_column_dtype_names_from_header(header).get(name)
@@ -287,8 +276,6 @@ def _laid_out_vla_dtype(header: Any, name: str, tforms: dict[str, str]) -> Any:
 def _vla_element_dtypes(cells: Any) -> set[Any]:
     """The numpy dtypes of a VLA column's non-empty cells (a cell with no
     element has nothing to lose, whatever its dtype)."""
-    import numpy as np
-
     found = set()
     for cell in cells:
         if cell is None:
@@ -305,12 +292,10 @@ def _vla_element_dtypes(cells: Any) -> set[Any]:
 
 def _cast_vla_cells(cells: Any, dtype: Any) -> list[Any]:
     """Every cell of a VLA column as a numpy array of *dtype* (None kept)."""
-    import numpy as np
-
     out: list[Any] = []
     for cell in cells:
         if is_tensor(cell):
-            cell = cell.detach().cpu().numpy()
+            cell = tensor_array(cell)
         out.append(None if cell is None else np.asarray(cell).astype(dtype))
     return out
 
@@ -318,8 +303,6 @@ def _cast_vla_cells(cells: Any, dtype: Any) -> list[Any]:
 def _all_null_logical(name: str, value: Any, cell: tuple[int, ...]) -> Any:
     """*value* as logical nulls of cell shape *cell* when it is a list or
     object array of nulls only, else unchanged."""
-    import numpy as np
-
     from .._io_engine._write_helpers import _is_null, logical_nulls
 
     if isinstance(value, np.ndarray) and value.dtype != np.object_:
@@ -333,8 +316,6 @@ def _all_null_logical(name: str, value: Any, cell: tuple[int, ...]) -> Any:
 
 
 def _column_len(value: Any) -> int:
-    import numpy as np
-
     if isinstance(value, np.ndarray):
         return 1 if value.ndim == 0 else int(value.shape[0])
     return len(value)
@@ -661,15 +642,13 @@ class _StreamTableWriter(TableWriter):
         the batch holds it, else the one ``table.write`` would pick
         (:func:`pick_integer_tnull`; in an ASCII table, one its field holds).
         """
-        import numpy as np
-
         from .._io_engine._write_helpers import _ascii_field_width, pick_integer_tnull
 
         tnull = self._known_tnull(name)
         if tnull is not None:
             return tnull
-        dtype = self._stored_null_dtype(name, np.dtype(col.type.to_pandas_dtype()))
-        values = np.asarray(col.drop_null().to_numpy(zero_copy_only=False))
+        dtype = self._stored_null_dtype(name, arrow_dtype(col.type))
+        values = np.asarray(arrow_array(col.drop_null()))
         info = np.iinfo(dtype)
         picked: Optional[int] = None
         if (
@@ -696,8 +675,6 @@ class _StreamTableWriter(TableWriter):
         it. A null picked as an int64 value, such as ``-2**63``, did not fit
         a ``schema={"N": {"format": "I"}}`` column, and the batch failed
         with CFITSIO's "datatype conversion overflow"."""
-        import numpy as np
-
         from .._int_codes import CODE_DTYPE
         from ..fits_schema import parse_tform
 
@@ -752,8 +729,6 @@ class _StreamTableWriter(TableWriter):
         format cannot be read. A later batch of nulls was refused (``batch
         holds vla values``) by a string or numeric column, and failed with
         ``std::bad_cast`` in a variable-length one."""
-        import numpy as np
-
         from .._io_engine._write_helpers import (
             logical_nulls,
             null_float,
@@ -854,8 +829,6 @@ class _StreamTableWriter(TableWriter):
 
     def _check_auto_tnull(self, name: str, values: Any) -> None:
         """A value equal to an automatic TNULL would read back as null."""
-        import numpy as np
-
         tnull = self._auto_tnull.get(name)
         if tnull is None:
             return
@@ -875,7 +848,9 @@ class _StreamTableWriter(TableWriter):
                 return  # the column's type cannot hold the sentinel at all
             hit = bool(pc.any(pc.equal(values, probe)).as_py())
         else:
-            arr = values.numpy() if hasattr(values, "numpy") else np.asarray(values)
+            arr = (
+                tensor_array(values) if hasattr(values, "numpy") else np.asarray(values)
+            )
             if arr.dtype.kind == "f":
                 # Stored in an integer TFORM: truncated, as CFITSIO does.
                 hit = bool((np.trunc(arr[~np.isnan(arr)]) == tnull).any())
@@ -926,8 +901,6 @@ class _StreamTableWriter(TableWriter):
             cols = {str(k): v for k, v in given.items()}
         names = list(cols)
         out: dict[str, Any] = {}
-        import numpy as np
-
         from .._io_engine._write_helpers import (
             _frame_column,
             filled_float_nulls,
@@ -989,7 +962,6 @@ class _StreamTableWriter(TableWriter):
         sentinel: the one ``schema=`` gives, or one chosen from the first
         batch (``_null_sentinel``); boolean nulls have no stored form at all.
         """
-        import numpy as np
         import pyarrow as pa
         import pyarrow.compute as pc
 
@@ -1151,7 +1123,6 @@ class _StreamTableWriter(TableWriter):
         first batch's range clipped to it. Non-finite values are stored as
         TNULL = -32767, which every quantized column of a stream declares.
         """
-        import numpy as np
         import torch
 
         from .._io_engine._write_helpers import QuantizeError, _unsigned_table_tform
@@ -1182,7 +1153,7 @@ class _StreamTableWriter(TableWriter):
             params: dict[str, tuple[float, float, float, float, bool]] = {}
             schema = {str(k): dict(v or {}) for k, v in (self._schema or {}).items()}
             for name, opts in per_col.items():
-                values = torch.as_tensor(np.require(cols[name], requirements="W"))
+                values = array_tensor(np.require(cols[name], requirements="W"))
                 if values.numel() and not bool(torch.isfinite(values).any()):
                     raise QuantizeError(
                         f"quantize=: column {name!r} has no finite value in the "
@@ -1210,7 +1181,7 @@ class _StreamTableWriter(TableWriter):
                     packed.hi,
                     opts.keep_zero,
                 )
-                codes = packed.codes.numpy()
+                codes = tensor_array(packed.codes)
                 out[name] = codes
                 meta = schema.setdefault(name, {})
                 meta["format"] = _unsigned_table_tform(packed.codes, "I")
@@ -1232,16 +1203,13 @@ class _StreamTableWriter(TableWriter):
                     f"quantize column {name!r} must be floating-point, got "
                     f"dtype={arr.dtype}"
                 )
-            values = torch.as_tensor(np.require(arr, requirements="W")).to(
-                torch.float64
-            )
+            values = array_tensor(np.require(arr, requirements="W")).to(torch.float64)
             finite = torch.isfinite(values)
             clipped = values.clamp(0.0 if keep_zero else lo, hi)
             clipped = torch.where(finite, clipped, torch.full_like(clipped, lo))
             packed_codes = _pack_codes(clipped, scale, zero)
-            out[name] = torch.where(
-                finite, packed_codes, torch.full_like(packed_codes, BLANK_CODE)
-            ).numpy()
+            blank = torch.full_like(packed_codes, BLANK_CODE)
+            out[name] = tensor_array(torch.where(finite, packed_codes, blank))
         return out
 
     def _begin(self, cols: dict[str, Any], *, replay_header: Any = None) -> None:
@@ -1362,8 +1330,6 @@ class _StreamTableWriter(TableWriter):
         self._native = _native.TableStream(self._temp, 1)
 
     def _append(self, cols: dict[str, Any]) -> None:
-        import numpy as np
-
         from .._io_engine._write_helpers import (
             _normalize_cpp_table_data,
             _prepare_unsigned_table_data_for_write,

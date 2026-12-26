@@ -41,9 +41,6 @@ dependencies = [
     "torch>=2.15; sys_platform == 'darwin' and python_version >= '3.15'",
     # Floors name the oldest release that still has wheels for the minimum
     # supported Python (3.11) and is within one minor of the newest release.
-    # numpy 2.5 dropped cp311, so 2.4.6 is the newest floor 3.11 can install;
-    # 3.12+ resolves 2.5.x from the same specifier.
-    "numpy>=2.4.6",  # Core numerical operations
     "pyarrow>=26.0.0",  # Table I/O (Arrow interchange)
 ]
 
@@ -56,7 +53,14 @@ Documentation = "https://astroai.github.io/torchfits/"
 Repository = "https://github.com/astroai/torchfits"
 
 [project.optional-dependencies]
+# torchfits works without NumPy, and takes and gives arrays where it is installed.
+# numpy 2.5 dropped cp311, so 2.4.6 is the newest floor 3.11 can install;
+# 3.12+ resolves 2.5.x from the same specifier.
+numpy = [
+    "numpy>=2.4.6",
+]
 dev = [
+    "numpy>=2.4.6",
     "pytest>=9.0",
     "pytest-cov>=7.0",
     "ruff>=0.17.6",
@@ -65,6 +69,7 @@ dev = [
     "matplotlib>=3.11",
 ]
 test = [
+    "numpy>=2.4.6",
     "pytest>=9.0",
     "pytest-cov>=7.0",
     "psutil",

@@ -13,6 +13,7 @@ import torchfits
 import torchfits.io
 
 from .common import EXIT_DIFF, EXIT_OK, IoError, UsageError, hdu_type_name
+from .._numpy import np
 
 
 _SKIP_HEADER_KEYS = frozenset({"CHECKSUM", "DATASUM"})
@@ -143,15 +144,11 @@ def _header_cards(
 
 def _read_image(path: str, index: int) -> Any:
     """Pixels of one image HDU as a numpy array (no torch import)."""
-    import numpy as np
-
     from torchfits._native_arrays import numpy_export
 
     with numpy_export():
         pixels = torchfits.io.read_tensor(path, hdu=index)
-    if not isinstance(pixels, np.ndarray):
-        raise IoError(f"{path}:{index} read_tensor did not return an array")
-    return pixels
+    return np.asarray(pixels)
 
 
 def _image_diffs(
@@ -166,8 +163,6 @@ def _image_diffs(
     Summary statistics are not enough: a permuted image, or integers that
     differ beyond float32 precision, share min/max/mean with the original.
     """
-    import numpy as np
-
     index_b = index if index_b is None else index_b
     label = f"HDU {index}" if index == index_b else f"HDU {index}/{index_b}"
     tensor_a = _read_image(path_a, index)

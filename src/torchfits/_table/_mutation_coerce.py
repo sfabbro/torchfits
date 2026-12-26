@@ -6,13 +6,11 @@ import math
 import os
 import re
 
-from typing import TYPE_CHECKING, Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
 
 import torch
 from .._warn import warn_caller
 
-if TYPE_CHECKING:
-    import numpy as np
 
 from .._errors import UnknownColumnError
 from .._int_codes import (
@@ -37,6 +35,7 @@ from ._int_checks import (
     _check_vla_integers,
     _warn_vla_fractions,
 )
+from .._numpy import arrow_array, np, tensor_array
 
 # -- module-level dtype maps (populated once on first use) -----------------------
 
@@ -58,8 +57,6 @@ def _writable_contiguous(value: Any, dtype: Any = None) -> "np.ndarray":
     ``to_numpy`` view or a ``np.frombuffer`` array failed with
     ``RuntimeError: std::bad_cast``. Copied only when it is read-only.
     """
-    import numpy as np
-
     out = np.ascontiguousarray(value, dtype=dtype)
     return out if out.flags.writeable else out.copy()
 
@@ -69,8 +66,6 @@ def _ensure_dtype_maps() -> None:
     global _VLA_DTYPE_MAP, _COMPLEX_DTYPE_MAP
     if _COMPLEX_DTYPE_MAP:
         return
-    import numpy as np
-
     _VLA_DTYPE_MAP = {
         "L": np.bool_,
         "B": np.uint8,
@@ -132,8 +127,6 @@ def _infer_fits_scalar_code(arr: "np.ndarray") -> str:
 
 
 def _infer_fits_format(arr: "np.ndarray") -> str:
-    import numpy as np
-
     if arr.ndim == 0:
         arr = arr.reshape(1)
 
@@ -158,8 +151,6 @@ def _infer_fits_format(arr: "np.ndarray") -> str:
 
 
 def _prepare_array_for_column(arr: "np.ndarray", fmt: str) -> "np.ndarray":
-    import numpy as np
-
     if arr.ndim == 0:
         return arr.reshape(1)
 
@@ -187,8 +178,6 @@ def _default_table_column_values(
     tnull: Any = None,
     unsigned_dtype: str | None = None,
 ) -> Any:
-    import numpy as np
-
     _ensure_dtype_maps()
 
     info = parse_tform(tform)
@@ -277,8 +266,6 @@ def _stored_as_given(value: Any, tform: str | None) -> Any:
     """A tensor or array with one value for each row, of the dtype that a
     column of TFORM *tform* without a scale stores, as the array to write:
     nothing about it is left to check. None for any other value."""
-    import numpy as np
-
     info = parse_tform(tform or "")
     if info.vla or info.repeat != 1 or value.ndim != 1:
         return None
@@ -286,7 +273,7 @@ def _stored_as_given(value: Any, tform: str | None) -> Any:
         return None
     if type(value) is np.ndarray:
         return value if value.dtype.isnative else None
-    return value.detach().cpu().numpy()
+    return tensor_array(value)
 
 
 # An ASCII-table integer field, ``Iw``. Only the table type tells it apart:
@@ -300,8 +287,6 @@ def nulls_of_format(name: str, value: Any, tform: Any, *, ascii_table: bool) -> 
     ``8X`` column was a payload of one element (an opaque repeat mismatch),
     and ``[None, None]`` replacing a character or variable-length column
     a float64 one (``TypeError``)."""
-    import numpy as np
-
     from .._io_engine._write_helpers import null_only_rows, nulls_for_format
 
     value = column_write_cells(name, value)
@@ -383,8 +368,6 @@ def _split_null_cells(
     string is blank. For a logical column (*logical*, its repeat; or, with
     *booleans*, a column of booleans) the nulls are logical nulls in the
     values instead."""
-    import numpy as np
-
     from .._io_engine._write_helpers import (
         _is_null,
         is_logical_nulls,
@@ -470,8 +453,6 @@ def _numeric_null_cells(arr: Any, nulls: Any, tform: Any, binary_table: bool) ->
     """The null cells of payload *arr*: *nulls* (marked by the input), and
     its NaN elements when the column stores no NaN (an integer column, or
     any ASCII field). None when there is none."""
-    import numpy as np
-
     if arr.dtype.kind == "f" and (
         not binary_table or _integer_target_code(tform, binary_table)
     ):
@@ -484,8 +465,6 @@ def _numeric_null_cells(arr: Any, nulls: Any, tform: Any, binary_table: bool) ->
 def _without_null_cells(arr: Any, nulls: Any) -> Any:
     """*arr* with each null cell holding one of its other values, for the
     checks of the values written; None when every cell is null."""
-    import numpy as np
-
     if nulls is None:
         return arr
     valid = arr[~nulls]
@@ -507,8 +486,6 @@ def _stored_integer_codes(
     already) of an integer column: ``(value - TZERO) / TSCAL`` rounded half
     away from zero for a scaled column or an unsigned convention (uint64
     truncates), the values truncated toward zero for a plain column."""
-    import numpy as np
-
     if exact is not None:
         return np.asarray(exact, dtype=np.int64).reshape(arr.shape)
     if scaling is not None:
@@ -550,8 +527,6 @@ def _with_null_cells(
     column without TNULL has no null and refuses them, before anything is
     written.
     """
-    import numpy as np
-
     from .._io_engine._write_helpers import null_float
 
     code = _integer_target_code(tform, binary_table)
@@ -595,8 +570,6 @@ def _numeric_column_payload(
     input marked (``_split_null_cells``), and a NaN of a column that stores
     none -- written as the column's null (``_with_null_cells``). ``stored``:
     the payload is the column's stored codes, written without TSCAL/TZERO."""
-    import numpy as np
-
     if nulls is not None:
         nulls = np.asarray(nulls, dtype=bool).reshape(arr.shape)
     nulls = _numeric_null_cells(arr, nulls, tform, binary_table)
@@ -640,11 +613,9 @@ def _column_null_cells(
     column of TFORM *fmt* (binary ``B``/``I``/``J``/``K``, ASCII ``Iw``) the
     NaN elements of a floating-point payload. An infinity has no integer
     form: ValueError. None when there is none."""
-    import numpy as np
-
     arr: Any = None
     if isinstance(values, torch.Tensor):
-        arr = values.detach().cpu().numpy()
+        arr = tensor_array(values)
     elif isinstance(values, np.ndarray):
         arr = values
     elif isinstance(values, (list, tuple)):
@@ -681,11 +652,9 @@ def _widened_for_nulls(values: Any, nulls: Any) -> tuple[Any, Any]:
     ``table.write`` stores one: float64 with NaN at the nulls, when float64
     holds every value of the column (one value per row). Any other comes
     back as given (:func:`_picked_tnull` picks its ``tnull``)."""
-    import numpy as np
-
     from .._io_engine._write_helpers import _float64_holds
 
-    arr = values.detach().cpu().numpy() if isinstance(values, torch.Tensor) else values
+    arr = tensor_array(values) if isinstance(values, torch.Tensor) else values
     if not isinstance(arr, np.ndarray) or arr.dtype.kind not in "iu" or arr.ndim != 1:
         return values, nulls
     mask = np.asarray(nulls, dtype=bool).reshape(arr.shape)
@@ -710,9 +679,7 @@ def _check_column_codes(
     code (``uint16`` for ``I``) is judged as values of that dtype, unless
     the column is scaled (*scaled*, :func:`_scales`): its values are then
     stored integers."""
-    import numpy as np
-
-    arr = values.detach().cpu().numpy() if isinstance(values, torch.Tensor) else values
+    arr = tensor_array(values) if isinstance(values, torch.Tensor) else values
     if not isinstance(arr, np.ndarray) or arr.dtype.kind not in "iuf" or not arr.size:
         return
     unsigned = None
@@ -730,11 +697,9 @@ def _picked_tnull(values: Any, nulls: Any, fmt: str, *, ascii_table: bool) -> An
     payload with nulls *nulls* that has none and keeps its integers (float64
     does not hold them, :func:`_widened_for_nulls`, or the table is ASCII);
     None for any other payload."""
-    import numpy as np
-
     from .._io_engine._write_helpers import _ascii_field_width, pick_integer_tnull
 
-    arr = values.detach().cpu().numpy() if isinstance(values, torch.Tensor) else values
+    arr = tensor_array(values) if isinstance(values, torch.Tensor) else values
     if not isinstance(arr, np.ndarray) or arr.dtype.kind not in "iu":
         return None
     mask = np.asarray(nulls, dtype=bool).reshape(arr.shape)
@@ -747,10 +712,8 @@ def _with_null_placeholders(values: Any, nulls: Any, fill: float) -> Any:
     *fill* when every cell is null -- so the checks and conversions of the
     values written see values only (``_apply_column_nulls`` then writes the
     nulls)."""
-    import numpy as np
-
     if isinstance(values, torch.Tensor):
-        values = values.detach().cpu().numpy()
+        values = tensor_array(values)
     arr = np.array(_exact_int_list(values), copy=True)
     valid = arr[~nulls.reshape(arr.shape)]
     arr[nulls.reshape(arr.shape)] = valid.reshape(-1)[0] if valid.size else fill
@@ -775,8 +738,6 @@ def _apply_column_nulls(
     integer column given as integers. A mutation does not make a null up:
     an integer column (or any ASCII field) without one is refused, nothing
     written."""
-    import numpy as np
-
     from .._io_engine._write_helpers import _past_ascii_int_exact, null_float
 
     arr = np.asarray(payload)
@@ -887,8 +848,6 @@ def _normalize_mutation_rows(
     columns replaced by exact stored codes, which the writer must store
     without TSCAL/TZERO.
     """
-    import numpy as np
-
     from .._io_engine._write_helpers import check_column_kind, text_bytes_for_format
 
     rows_by_name = {str(k): v for k, v in rows.items()}
@@ -1051,8 +1010,6 @@ def _normalize_mutation_rows(
 
 def _is_object_payload(value: Any) -> bool:
     """A list / tuple / object array (cells a numpy array cannot type)."""
-    import numpy as np
-
     if isinstance(value, np.ndarray):
         return bool(value.dtype == np.object_)
     return isinstance(value, (list, tuple))
@@ -1145,13 +1102,11 @@ def _normalize_update_rows(
             )
             if expected_rows is None:
                 expected_rows = len(texts)
-            import numpy as _np
-
-            arr = _np.full((expected_rows, width), 0x20, dtype=_np.uint8)
+            arr = np.full((expected_rows, width), 0x20, dtype=np.uint8)
             for i, text in enumerate(texts):
                 if text:
-                    arr[i, : len(text)] = _np.frombuffer(
-                        text.encode("ascii"), dtype=_np.uint8
+                    arr[i, : len(text)] = np.frombuffer(
+                        text.encode("ascii"), dtype=np.uint8
                     )
             normalized[col_name] = arr
         elif col_name in codes.complex:
@@ -1218,8 +1173,6 @@ def _logical_null_masks(path: str, hdu: int, names: list[str]) -> dict[str, Any]
     0) of the fixed-width logical columns *names* of BINTABLE *hdu*, read
     from the data unit: the decoded columns read them as False, and a table
     rewritten from those reads would store them as 'F'."""
-    import numpy as np
-
     from .._fits_structure import iter_fits_hdus
     from ..fits_schema import iter_table_columns
     import torchfits
@@ -1244,6 +1197,7 @@ def _logical_null_masks(path: str, hdu: int, names: list[str]) -> dict[str, Any]
     nrows, row_bytes = int(header.get("NAXIS2", 0)), int(header.get("NAXIS1", 0))
     if not nrows or at != row_bytes:
         return {}  # a layout this walk does not account for: keep the reads
+    parts: dict[str, list[Any]] = {name: [] for name in offsets}
     with open(path, "rb") as handle:
         size = os.fstat(handle.fileno()).st_size
         extent = next(
@@ -1254,22 +1208,22 @@ def _logical_null_masks(path: str, hdu: int, names: list[str]) -> dict[str, Any]
             ),
             None,
         )
-    if extent is None:
-        return {}
-    rows = np.memmap(
-        path, np.uint8, "r", offset=extent.data_start, shape=(nrows, row_bytes)
-    )
-    masks = {}
-    for name, (start, repeat) in offsets.items():
-        mask = np.asarray(rows[:, start : start + repeat] == 0)
-        if mask.any():
-            masks[name] = mask
-    del rows
-    return masks
+        if extent is None:
+            return {}
+        handle.seek(extent.data_start)
+        while piece := handle.read(max(1, (4 << 20) // row_bytes) * row_bytes):
+            piece = piece[: nrows * row_bytes]
+            rows = np.frombuffer(piece, np.uint8).reshape(-1, row_bytes)
+            nrows -= len(rows)
+            for name, (start, repeat) in offsets.items():
+                parts[name].append(rows[:, start : start + repeat] == 0)
+            if not nrows:
+                break
+    masks = {name: np.concatenate(found) for name, found in parts.items()}
+    return {name: mask for name, mask in masks.items() if mask.any()}
 
 
 def _read_table_for_rewrite(path: str, hdu: int, columns: list[str]) -> dict[str, Any]:
-    import numpy as np
     import torchfits
 
     with torchfits.open(path) as hdul:
@@ -1288,7 +1242,7 @@ def _read_table_for_rewrite(path: str, hdu: int, columns: list[str]) -> dict[str
                         t = item.detach()
                         if t.device.type != "cpu":
                             t = t.cpu()
-                        converted.append(np.ascontiguousarray(t.numpy()))
+                        converted.append(np.ascontiguousarray(tensor_array(t)))
                     else:
                         converted.append(np.ascontiguousarray(np.asarray(item)))
                 out[name] = converted
@@ -1302,7 +1256,7 @@ def _read_table_for_rewrite(path: str, hdu: int, columns: list[str]) -> dict[str
                         t = t.cpu()
                     if not t.is_contiguous():
                         t = t.contiguous()
-                    out[name] = np.ascontiguousarray(t.numpy())
+                    out[name] = np.ascontiguousarray(tensor_array(t))
                 else:
                     out[name] = np.ascontiguousarray(np.asarray(value))
     # Logical nulls read as False: keep them nulls in the rewritten table.
@@ -1368,8 +1322,6 @@ def _coerce_table_column_array(
     cell, or nulls only -- are then FITS logical nulls, as ``table.write``
     stores them; other columns have no undefined boolean.
     """
-    import numpy as np
-
     _ensure_dtype_maps()
     from .._io_engine._write_helpers import is_logical_nulls
 
@@ -1411,7 +1363,7 @@ def _coerce_table_column_array(
             tensor = _flat_cells(tensor)
         if not tensor.is_contiguous():
             tensor = tensor.contiguous()
-        arr = tensor.numpy()
+        arr = tensor_array(tensor)
     else:
         # Python ints past int64 stay exact uint64, not float64.
         arr = np.asarray(_exact_int_list(value))
@@ -1459,8 +1411,6 @@ def _coerce_table_string_values(
     *,
     expected_rows: Optional[int] = None,
 ) -> list[str]:
-    import numpy as np
-
     from .._io_engine._write_helpers import _is_null
 
     module = type(value).__module__
@@ -1531,8 +1481,6 @@ def _cell_list(value: Any) -> Optional[list[Any]]:
     """The cells of *value* when it is a list, tuple or 1-D object array, or
     an Arrow / pandas / polars column whose ``to_numpy`` is one (a list
     column); None for anything else."""
-    import numpy as np
-
     if isinstance(value, (list, tuple)):
         return list(value)
     if (
@@ -1541,7 +1489,7 @@ def _cell_list(value: Any) -> Optional[list[Any]]:
         and hasattr(value, "__len__")
     ):
         try:
-            value = value.to_numpy(zero_copy_only=False)
+            value = arrow_array(value)
         except TypeError:
             value = value.to_numpy()
     if isinstance(value, np.ndarray) and value.dtype == np.object_ and value.ndim == 1:
@@ -1579,8 +1527,6 @@ def _coerce_table_vla_values(
     cast wrapped them (int8 -1 into a ``PB`` column was stored as 255). The
     NaN of a real cell in a complex column is the complex null, NaN in both
     parts (``nan+0j`` before), as ``table.write`` writes it."""
-    import numpy as np
-
     _ensure_dtype_maps()
     code = base_code.upper()
     if code not in _VLA_DTYPE_MAP:
@@ -1609,7 +1555,7 @@ def _coerce_table_vla_values(
                 t = t.cpu()
             if t.dim() == 0:
                 t = t.reshape(1)
-            arr = t.numpy()
+            arr = tensor_array(t)
         else:
             if code == "L" and not isinstance(item, np.ndarray):
                 from .._io_engine._write_helpers import _is_null
@@ -1664,8 +1610,6 @@ def _coerce_vla_rows(
     (int8 -1 failed with "datatype conversion overflow"). So are the
     physical values of any other scaled integer column (``_scaled_vla_codes``).
     """
-    import numpy as np
-
     from .._io_engine._write_helpers import _convention_storage
 
     code = (parse_tform(tform).code or "").upper()
@@ -1713,8 +1657,6 @@ def _scaled_vla_codes(
     ``TZERO = 10`` read back 10.0. A value whose code the column cannot
     hold raises ValueError; nothing is written.
     """
-    import numpy as np
-
     code = (parse_tform(tform).code or "").upper()
     scale, zero = scaling
     stored_dtype = np.dtype(CODE_DTYPE[code])
@@ -1728,7 +1670,7 @@ def _scaled_vla_codes(
     out: list[Any] = []
     for item in items:
         if isinstance(item, torch.Tensor):
-            item = item.detach().cpu().numpy()
+            item = tensor_array(item)
         arr = np.asarray([] if item is None else item)
         if arr.dtype == np.object_:
             arr = np.asarray(item, dtype=np.float64)
@@ -1775,12 +1717,10 @@ def _scaled_vla_codes(
 def _round_half_away(item: Any) -> Any:
     """A float cell rounded half away from zero, as CFITSIO rounds a value
     into a column with a TZERO; any other cell as given."""
-    import numpy as np
-
     if isinstance(item, torch.Tensor):
         if not item.is_floating_point():
             return item
-        item = item.detach().cpu().numpy()
+        item = tensor_array(item)
     if item is None:
         return item
     arr = np.asarray(item)
@@ -1797,8 +1737,6 @@ def _complex_rows(
     the NaN of real values) NaN in both parts. A masked element was written
     as its underlying value, ``pandas.NA`` raised ``TypeError``, and a NaN
     of real values was ``nan+0j``."""
-    import numpy as np
-
     from .._io_engine._write_helpers import null_float
 
     value, nulls = _split_null_cells(name, value, 0)
@@ -1807,7 +1745,7 @@ def _complex_rows(
     )
     real = value
     if isinstance(real, torch.Tensor):
-        real = real.detach().cpu().numpy() if real.is_floating_point() else None
+        real = tensor_array(real) if real.is_floating_point() else None
     if isinstance(real, np.ndarray) and real.dtype.kind == "f":
         # A real column's NaN is its null: the complex null here, as
         # table.write writes it under a complex format.
@@ -1829,8 +1767,6 @@ def _coerce_table_complex_values(
     expected_rows: Optional[int] = None,
     allow_2d: bool = True,
 ) -> "np.ndarray":
-    import numpy as np
-
     _ensure_dtype_maps()
     base = code.upper()
     if base not in _COMPLEX_TFORM_CODES:
@@ -1852,7 +1788,7 @@ def _coerce_table_complex_values(
         if tensor.dim() > 2 and allow_2d:
             # N-D cells (a TDIM column) are stored flat, row by row.
             tensor = _flat_cells(tensor)
-        arr = tensor.numpy().astype(dtype, copy=False)
+        arr = tensor_array(tensor).astype(dtype, copy=False)
     else:
         arr = np.asarray(value, dtype=dtype)
         if arr.ndim == 0:
@@ -1946,7 +1882,7 @@ def _offset_convention_dtype(values: Any) -> Any:
     (uint16/32/64, int8), else None."""
     dtype = getattr(values, "dtype", None)
     if isinstance(dtype, torch.dtype):
-        dtype = torch.empty(0, dtype=dtype).numpy().dtype
+        dtype = tensor_array(torch.empty(0, dtype=dtype)).dtype
     if dtype is not None and getattr(dtype, "name", None) in OFFSET_CONVENTION:
         return dtype
     return None
@@ -1966,8 +1902,6 @@ def _replacement_column_layout(
     describe the previous storage and would turn the new cells into floats
     (a 1K column replaced by uint16 kept 1K and gained TZERO=32768).
     """
-    import numpy as np
-
     dtype = _offset_convention_dtype(values)
     if dtype is None:
         return None, values, False
@@ -2001,7 +1935,7 @@ def _replacement_column_layout(
             f"Column '{name}' has dtype {dtype}, which format '{format}' cannot "
             "hold; use a numeric TFORM (B, I, J, K, E or D)"
         )
-    arr = values.detach().cpu().numpy() if isinstance(values, torch.Tensor) else values
+    arr = tensor_array(values) if isinstance(values, torch.Tensor) else values
     arr = np.asarray(arr)
     target = np.dtype(plain)
     if target.kind in "iu" and arr.size:
@@ -2028,8 +1962,6 @@ def _exact_int_list(values: Any) -> Any:
     the column's own checks decide (a float column stores them rounded, an
     integer one refuses them).
     """
-    import numpy as np
-
     if not isinstance(values, (list, tuple)) or not values:
         return values
     try:
@@ -2059,8 +1991,6 @@ def _physical_to_stored_column(
     half away from zero for integer TFORMs, as CFITSIO does). A value the
     column cannot hold raises ``ValueError`` naming it; nothing is written.
     """
-    import numpy as np
-
     bscale_raw = meta.get("bscale")
     bscale = float(bscale_raw) if bscale_raw is not None else 1.0
     bzero_raw = meta.get("bzero")
@@ -2092,7 +2022,7 @@ def _physical_to_stored_column(
                     "values cannot be stored; nothing was written"
                 )
         if arr.size:
-            lo, hi = arr.min().item(), arr.max().item()
+            lo, hi = arr.min(), arr.max()
             if lo < info.min or hi > info.max:
                 raise ValueError(
                     f"{where} holds {target} values in [{info.min}, {info.max}]; "
@@ -2138,15 +2068,13 @@ def _physical_to_stored_column(
 
 
 def _infer_binary_column_format(name: str, values: Any) -> str:
-    import numpy as np
-
     if isinstance(values, torch.Tensor):
         tensor = values.detach()
         if tensor.device.type != "cpu":
             tensor = tensor.cpu()
         if tensor.dim() == 0:
             tensor = tensor.reshape(1)
-        arr = tensor.numpy()
+        arr = tensor_array(tensor)
         return _infer_fits_format(arr)
 
     if isinstance(values, np.ndarray) and not (
@@ -2197,7 +2125,7 @@ def _infer_binary_column_format(name: str, values: Any) -> str:
                         t = t.cpu()
                     if t.numel() == 0:
                         continue
-                    sample = t.numpy()
+                    sample = tensor_array(t)
                     break
                 arr_item = np.asarray(item)
                 if arr_item.size == 0:
@@ -2236,13 +2164,11 @@ def _vla_column_dtype(name: str, values: Any, code: str, vla_dtype: Any) -> Any:
     column were stored as their raw bytes with no TZERO (-1 read 255)."""
     if vla_dtype is not None or code.upper() not in CODE_RANGE:
         return vla_dtype
-    import numpy as np
-
     for item in _vla_items(name, values):
         if item is None:
             continue
         if isinstance(item, torch.Tensor):
-            dtype = torch.empty(0, dtype=item.dtype).numpy().dtype
+            dtype = tensor_array(torch.empty(0, dtype=item.dtype)).dtype
             size = item.numel()
         else:
             arr = np.asarray(item)
@@ -2266,8 +2192,6 @@ def _normalize_column_values_for_format(
     """*values* laid out for a new column of TFORM *fmt*; *vla_dtype* is the
     offset-convention dtype a variable-length column keeps (see
     ``_vla_column_dtype``)."""
-    import numpy as np
-
     info = parse_tform(fmt)
     code, repeat = info.code or "", max(info.repeat, 1)
 

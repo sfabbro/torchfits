@@ -181,8 +181,7 @@ def test_metadata_works_with_neither_torch_nor_numpy(tmp_path) -> None:
     """Metadata must not need numpy either.
 
     The clean-install case is the one that matters: a machine that only wants to
-    look at a header has no reason to have torch, and torchfits declares numpy
-    as a hard dependency for the tensor/Arrow paths, not for metadata. Reading
+    look at a header has no reason to have torch, and numpy is optional. Reading
     a header, a shape and a column list in a process where importing either
     raises is the strongest available statement that the split is real.
 

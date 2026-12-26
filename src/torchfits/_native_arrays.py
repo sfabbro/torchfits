@@ -16,6 +16,8 @@ import sys
 from collections.abc import Iterator
 from typing import Any
 
+from ._numpy import has_numpy
+
 
 @contextlib.contextmanager
 def numpy_export() -> Iterator[None]:
@@ -23,8 +25,13 @@ def numpy_export() -> Iterator[None]:
 
     Same decoded buffer, same dtype and shape, no copy: only the Python
     wrapper differs. Scoped to the calling thread and restored on exit.
+    Without NumPy they stay tensors, which every caller takes as well.
     """
     from bolide import _native
+
+    if not has_numpy():
+        yield
+        return
 
     previous = _native.set_library("numpy")
     try:

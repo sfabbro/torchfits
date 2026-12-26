@@ -22,6 +22,7 @@ from .._hdu.card import written_key_name, written_values
 from .._hdu.groups import GroupsHDU, RandomGroups
 from .._int_codes import CODE_BITPIX
 from ..hdu import Header, HDUList, TensorHDU
+from .._numpy import np, tensor_array
 
 _DTYPE_BITPIX = {
     "uint8": 8,
@@ -84,10 +85,8 @@ def _card(key: str, value: Any, comment: str = "") -> str:
 
 
 def _numpy(value: Any) -> Any:
-    import numpy as np
-
     if hasattr(value, "detach"):
-        value = value.detach().cpu().numpy()
+        value = tensor_array(value)
     return np.asarray(value)
 
 
@@ -112,8 +111,6 @@ def write_random_groups(
     path: str, data: Any, header: Any, *, checksum: bool, compress: Any
 ) -> None:
     """Write *data* (``RandomGroups`` or a groups ``HDUList``) to *path*."""
-    import numpy as np
-
     from ._write_helpers import (
         _convention_storage,
         _fold_key_comments,
@@ -264,7 +261,7 @@ def write_random_groups(
     head = text.encode("ascii")
     head += b" " * (-len(head) % _BLOCK)
     # An explicit group size: reshape(0, -1) cannot infer it for zero groups.
-    group_size = int(np.prod(axes, dtype=np.int64))
+    group_size = math.prod(int(n) for n in axes)
     rows = np.concatenate(
         [stored, values.reshape(gcount, group_size).astype(storage)], axis=1
     )

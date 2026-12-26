@@ -113,8 +113,9 @@ Astropy and fitsio are not installed here; comparisons against them run in [torc
 
 | Extra | Included packages | Purpose |
 |---|---|---|
-| `torchfits[dev]` | pytest, pytest-cov, ruff, mypy, pandas, matplotlib | Library development toolchain |
-| `torchfits[test]` | pytest, pytest-cov, psutil | Unit testing extras (`pip install torchfits[test]`); PyArrow comes from the base package |
+| `torchfits[numpy]` | numpy | NumPy arrays in and out ([what needs it](#without-numpy)) |
+| `torchfits[dev]` | numpy, pytest, pytest-cov, ruff, mypy, pandas, matplotlib | Library development toolchain |
+| `torchfits[test]` | numpy, pytest, pytest-cov, psutil | Unit testing extras (`pip install torchfits[test]`); PyArrow comes from the base package |
 | `torchfits[docs]` | zensical | Building the documentation site |
 | `torchfits[examples]` | matplotlib | Running tutorial scripts |
 | `torchfits[cloud]` | obstore | `s3://`, `gs://` and `az://` sources (remote reads, cache, `torchfits.stage`) |
@@ -128,14 +129,24 @@ them separately:
 pip install pandas polars duckdb
 ```
 
+### Without NumPy
+
+torchfits does not need NumPy, and does not install it. Every call reads and writes
+the same files without it. The difference is in what goes in and comes out:
+
+- Data are tensors, lists, Arrow tables, or polars tables. pandas, astropy and
+  matplotlib need NumPy themselves.
+- A few results are arrays where NumPy is installed, and tensors where it is not,
+  such as the row mask of [`where.evaluate_where()`](api-tables.md#predicate-helpers).
+- PyTorch warns at its first import that it cannot initialize NumPy, which does no harm.
+
 ---
 
 ## Licences
 
 torchfits is [MIT](https://github.com/astroai/torchfits/blob/main/LICENSE), and its
-wheel contains nothing else. bolide, PyTorch, NumPy and PyArrow are installed as
-separate packages under their own licences (MIT, BSD-3-Clause, BSD-3-Clause,
-Apache-2.0). The wheels of bolide contain the crates that it uses, and their licences.
+wheel contains nothing else. bolide, PyTorch and PyArrow are installed as separate
+packages under their own licences (MIT, BSD-3-Clause, Apache-2.0). The wheels of bolide contain the crates that it uses, and their licences.
 
 ---
 

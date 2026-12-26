@@ -51,6 +51,7 @@ from .common import (
     run_file_jobs,
     selected_hdu_indices,
 )
+from .._numpy import np
 
 _CODECS = ("GZIP_1", "GZIP_2", "RICE_1", "HCOMPRESS_1", "PLIO_1", "BZIP2_1")
 _TABLE_XTENSIONS = BINARY_TABLE_XTENSIONS | {"TABLE"}
@@ -699,7 +700,9 @@ def _options_for_image(options: dict[str, Any], tensor: Any) -> dict[str, Any]:
     per-file check already made sure the quantize options reach a
     floating-point image.
     """
-    if tensor.dtype.kind == "f" or options.get("int_to_float"):
+    from torchfits._native_arrays import is_floating
+
+    if is_floating(tensor) or options.get("int_to_float"):
         return options
     return {k: v for k, v in options.items() if k not in _QUANTIZE_OPTIONS}
 
@@ -995,8 +998,6 @@ def _warm_up(source: str, scratch: str, codec: str, tables: dict[str, Any]) -> N
     """One untimed compression of a tiny file shaped like *source* (an image,
     and a table when *source* has one), so the first timed codec does not
     also pay the one-time imports a real run pays once."""
-    import numpy as np
-
     with torchfits.open(source) as hdul:
         with_table = bool(_table_hdus(hdul))
     tiny = os.path.join(scratch, "warm.fits")

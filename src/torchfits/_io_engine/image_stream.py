@@ -23,6 +23,7 @@ whole-image write, so memory stays at one band of tiles.
 
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import threading
@@ -31,6 +32,7 @@ from typing import Any, Optional
 
 from torchfits import _posix
 from torchfits._int_codes import OFFSET_CONVENTION
+from .._numpy import array_memory, array_tensor, np, tensor_array
 
 __all__ = ["ImageWriter", "box_runs", "writer"]
 
@@ -61,7 +63,6 @@ _STORAGE: dict[str, tuple[str, str, Optional[int]]] = {
 
 def _torch_dtype(dtype: Any) -> Any:
     """``dtype`` (torch dtype, numpy dtype or name) as a torch dtype."""
-    import numpy as np
     import torch
 
     if isinstance(dtype, torch.dtype):
@@ -74,7 +75,7 @@ def _torch_dtype(dtype: Any) -> Any:
                 f"dtype must be a torch or numpy dtype (or its name), got {dtype!r}"
             ) from None
         try:
-            out = torch.from_numpy(np.empty(0, dtype=np_dtype)).dtype
+            out = array_tensor(np.empty(0, dtype=np_dtype)).dtype
         except TypeError:
             out = None
     name = str(out).removeprefix("torch.") if out is not None else str(dtype)
@@ -153,14 +154,13 @@ def _block_array(block: Any, np_dtype: Any) -> Any:
     anything that could wrap or truncate (``float`` into an integer image,
     ``int64`` into ``int16``) raises ``TypeError``.
     """
-    import numpy as np
     import torch
 
     if isinstance(block, torch.Tensor):
         block = block.detach()
         if block.device.type != "cpu":
             block = block.cpu()
-        arr = block.numpy() if not block.is_conj() else block.resolve_conj().numpy()
+        arr = tensor_array(block.resolve_conj())
     else:
         arr = np.asarray(block)
     if arr.dtype == np_dtype:
@@ -177,8 +177,6 @@ def _block_array(block: Any, np_dtype: Any) -> Any:
 
 def _stored_be(arr: Any, stored: str, flip: Optional[int]) -> Any:
     """C-contiguous big-endian FITS storage values of ``arr``."""
-    import numpy as np
-
     if flip is not None:
         size = arr.dtype.itemsize
         if size == 1:
@@ -200,8 +198,6 @@ def box_runs(
     ``k`` spans it, so the box is one run per index of the axes before ``k``
     (``block[index]`` is the run, of ``prod(shape[k:])`` elements).
     """
-    import numpy as np
-
     ndim = len(full)
     k = ndim - 1
     while k > 0 and shape[k] == full[k]:
@@ -210,7 +206,7 @@ def box_runs(
     for axis in range(ndim - 2, -1, -1):
         strides[axis] = strides[axis + 1] * full[axis + 1]
     base = sum(start[a] * strides[a] for a in range(ndim))
-    for index in np.ndindex(*shape[:k]):
+    for index in itertools.product(*map(range, shape[:k])):
         yield index, base + sum(i * st for i, st in zip(index, strides))
 
 
@@ -239,8 +235,6 @@ class ImageWriter:
         checksum: bool = False,
         overwrite: bool = False,
     ) -> None:
-        import numpy as np
-
         from ._file_ops import _resolve_compression_algorithm, atomic_write_target
         from ._tile_compression import canonical_algorithm, compression_options
         from .paths import guard_write_path
@@ -569,13 +563,12 @@ class ImageWriter:
 
     def _band_as_float(self, arr: Any) -> Any:
         """One integer band as float32 physical values (``int_to_float``)."""
-        import torch
 
         from ._tile_compression import integer_values_as_float
         from ._write_helpers import _unsigned_image_storage_for_fits_write
 
-        storage, _cards = _unsigned_image_storage_for_fits_write(torch.from_numpy(arr))
-        return integer_values_as_float(storage, self._i2f_cards).numpy()
+        storage, _cards = _unsigned_image_storage_for_fits_write(array_tensor(arr))
+        return tensor_array(integer_values_as_float(storage, self._i2f_cards))
 
     def _placement(
         self, shape: tuple[int, ...], at: Optional[Sequence[int]]
@@ -640,12 +633,12 @@ class ImageWriter:
         assert self._fd is not None
         for index, offset in box_runs(self._shape, data.shape, start):
             _posix.pwrite_all(
-                self._fd, data[index], self._data_offset + offset * data.itemsize
+                self._fd,
+                array_memory(data[index]),
+                self._data_offset + offset * data.itemsize,
             )
 
     def _write_band(self, arr: Any, start: tuple[int, ...]) -> None:
-        import numpy as np
-
         first = start[0]
         if any(start[1:]) or tuple(arr.shape[1:]) != self._shape[1:]:
             raise ValueError(

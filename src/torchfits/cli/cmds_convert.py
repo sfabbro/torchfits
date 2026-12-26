@@ -19,6 +19,7 @@ from .common import (
     reject_same_path,
     staged_output,
 )
+from .._numpy import np
 
 if TYPE_CHECKING:
     from torchfits._table.rows import OpenTable
@@ -282,8 +283,6 @@ def _ab_zeropoint_from_header(path: str, hdu: int) -> float:
 
 def _select_rows(values: Any, rows: Any) -> Any:
     """Rows ``rows`` (an int index array) of one rewrite column."""
-    import numpy as np
-
     if isinstance(values, list):
         return [values[int(i)] for i in rows]
     return np.ascontiguousarray(np.asarray(values)[rows])
@@ -463,8 +462,6 @@ def _stored_column_schema(
 
 def _empty_stored_column(fmt: str) -> Any:
     """A zero-row column the native writer types by ``fmt`` alone."""
-    import numpy as np
-
     from torchfits import fits_schema
 
     code = fits_schema.parse_tform(fmt).code
@@ -541,8 +538,6 @@ def _append_stored_rows(
     row_range: tuple[int, int | None] | None,
 ) -> None:
     """Copy one source table's selected rows/columns into ``writer``."""
-    import numpy as np
-
     from torchfits._io_engine._hdu_splice import hdu_byte_spans, open_fits_bytes
     from torchfits._table.rows import open_table
 
@@ -596,8 +591,6 @@ def _convert_table_to_fits_materialized(
 ) -> None:
     """Whole-table rewrite for selections the byte copy cannot stream."""
     from torchfits._table.rows import open_table
-    import numpy as np
-
     from torchfits.io import _write_header_cards_if_supported
     from torchfits._table._mutation_coerce import _read_table_for_rewrite
     from torchfits._table.write import (

@@ -26,6 +26,7 @@ from .common import (
     run_file_jobs,
     selected_hdu_indices,
 )
+from .._numpy import np
 
 
 def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -71,8 +72,6 @@ def _pixel_stats(tensor: Any) -> dict[str, Any]:
     peak is about twice the image (it was ~9x for a uint8 image: a float64
     copy, a mask, and a float64 copy for the median).
     """
-    import numpy as np
-
     pixels = np.asarray(tensor).reshape(-1)
     is_float = pixels.dtype.kind in "fc"
     total = int(pixels.size)
@@ -133,8 +132,6 @@ def _pixel_stats(tensor: Any) -> dict[str, Any]:
 
 
 def _stats_one(path: str, hdu: str | None) -> list[dict[str, Any]]:
-    import numpy as np
-
     from torchfits._native_arrays import numpy_export
 
     try:
@@ -160,8 +157,6 @@ def _stats_one(path: str, hdu: str | None) -> list[dict[str, Any]]:
             raise
         except Exception as exc:
             raise IoError(f"{path}:{index} {exc}") from exc
-        if not isinstance(tensor, np.ndarray):
-            raise IoError(f"{path}:{index} read_tensor did not return an array")
         header = headers[index]
         records.append(
             {

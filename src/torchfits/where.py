@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Mapping, cast
+from typing import Any, Mapping, cast
 
-if TYPE_CHECKING:
-    import numpy as np
 
 from ._where import (
     _normalize_where_syntax as normalize_where_syntax,
@@ -14,6 +12,7 @@ from ._where import (
     _tokenize_where_expression as tokenize_where_expression,
     _where_columns_from_ast as where_columns_from_ast,
 )
+from ._numpy import array_tensor, has_numpy, np
 
 
 def _not_null_like(values: "np.ndarray") -> "np.ndarray":
@@ -22,8 +21,6 @@ def _not_null_like(values: "np.ndarray") -> "np.ndarray":
     Null-like is NaN for float arrays and ``None`` for object arrays, matching
     :func:`evaluate_where`'s ``isnull`` convention.
     """
-    import numpy as np
-
     if np.issubdtype(values.dtype, np.floating):
         return ~np.isnan(values)
     if values.dtype == object:
@@ -34,8 +31,7 @@ def _not_null_like(values: "np.ndarray") -> "np.ndarray":
 def evaluate_where(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
     """Evaluate a parsed predicate against mapping values as NumPy arrays.
 
-    The ``numpy`` import is lazy to avoid a mandatory dependency at
-    the package level (torchfits itself only requires PyTorch).
+    The mask is a tensor where NumPy is not installed.
 
     Null checks: use ``isnull`` / ``notnull`` in the where grammar (or
     ``table.read(..., where=)``, which uses Arrow ``pc.is_null``). Comparing
@@ -48,19 +44,18 @@ def evaluate_where(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
     exactly the rows of ``X != v``. Bare ``NULL``/``NONE`` words are null
     literals; quoted ``'null'``/``'none'`` are ordinary strings.
     """
-    import numpy as np
+    mask = _evaluated(ast, data)
+    return mask if has_numpy() else array_tensor(mask)
 
+
+def _evaluated(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
     kind = ast[0]
     if kind == "and":
-        return cast(
-            np.ndarray, evaluate_where(ast[1], data) & evaluate_where(ast[2], data)
-        )
+        return cast(np.ndarray, _evaluated(ast[1], data) & _evaluated(ast[2], data))
     if kind == "or":
-        return cast(
-            np.ndarray, evaluate_where(ast[1], data) | evaluate_where(ast[2], data)
-        )
+        return cast(np.ndarray, _evaluated(ast[1], data) | _evaluated(ast[2], data))
     if kind == "not":
-        inverted = ~evaluate_where(ast[1], data)
+        inverted = ~_evaluated(ast[1], data)
         # Exclude null-like positions from negated results so
         # NOT (X == 5) stays equivalent to X != 5 (NaN rows excluded).
         keep = None
