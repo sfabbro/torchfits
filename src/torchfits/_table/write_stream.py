@@ -476,6 +476,9 @@ class _StreamTableWriter(TableWriter):
         # (text_byte_formats): fixed by the first batch.
         self._text_formats: Optional[dict[str, str]] = None
         self._pending_empty: Optional[dict[str, Any]] = None
+        # The layout of the first batch, if later ones like it go to the file
+        # as they are.
+        self._plain: Optional[tuple[Any, ...]] = None
         self._append_hdu = append
         self._hdu = 1
         self._rows_published = 0
@@ -1074,6 +1077,13 @@ class _StreamTableWriter(TableWriter):
         return out
 
     def _write(self, batch: Any) -> None:
+        from .._io_engine._write_helpers import _normalize_cpp_table_data, plain_layout
+
+        if self._plain is not None and plain_layout(batch) == self._plain:
+            # The columns of the first batch, with nothing to prepare.
+            if len({len(value) for value in batch.values()}) == 1:
+                self._native.write(_normalize_cpp_table_data(batch))
+                return
         cols = self._batch_columns(batch)
         names = list(cols)
         if not names:
@@ -1118,7 +1128,10 @@ class _StreamTableWriter(TableWriter):
                 # the layout; they only define it if no row ever arrives.
                 self._pending_empty = cols
                 return
+            # The caller can say more about the columns than their values do.
+            told = self._ascii or self._schema or self._caller_header or self._quantize
             self._begin(cols)
+            self._plain = None if told else plain_layout(batch)
             return
         if nrows:
             self._append(cols)

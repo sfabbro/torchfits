@@ -399,7 +399,11 @@ def read_torch(
         from ._cell_shape import shape_torch_columns
 
         data = shape_torch_columns(data, _cell_shapes(table, columns))
-    return (data, table.header()) if return_header else data
+    if not return_header:
+        return data
+    from .._io_engine.hdu_api import header_with_comments
+
+    return data, header_with_comments(table.native.header_text())
 
 
 def _window_of(start_row: int, num_rows: int) -> tuple[int, Optional[int]]:

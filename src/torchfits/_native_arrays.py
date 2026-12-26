@@ -87,4 +87,6 @@ class LazyModule:
         self._name = name
 
     def __getattr__(self, attr: str) -> Any:
-        return getattr(importlib.import_module(self._name), attr)
+        # import_module looks for the module as well, but takes 5 times as long.
+        module = sys.modules.get(self._name) or importlib.import_module(self._name)
+        return getattr(module, attr)

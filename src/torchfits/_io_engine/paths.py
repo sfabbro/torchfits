@@ -6,6 +6,8 @@ import os
 import re
 from typing import Any
 
+from bolide import _native
+
 from torchfits._errors import UnsupportedURLSchemeError
 
 __all__ = [
@@ -210,6 +212,8 @@ def guard_fits_path(path: str) -> str:
     and the section of an image (``file.fits[SCI,1][1:100,1:200]``): the
     message names the option to use instead.
     """
+    if _native.is_plain(path):
+        return path
     if isinstance(path, os.PathLike):
         path = os.fspath(path)
     if not isinstance(path, str):
@@ -325,6 +329,10 @@ def local_read_path(path: str) -> str:
     (:func:`cfitsio_open_name`) and a trailing ``[...]`` section dropped
     (:func:`cfitsio_base_path`). Existence checks and Python-side opens use
     it, so they look at the file CFITSIO reads."""
+    if _native.is_plain(path):
+        return path
+    if _native.is_plain(path):
+        return path
     return cfitsio_base_path(cfitsio_open_name(path))
 
 

@@ -116,6 +116,8 @@ def _stat_target(path: str) -> str | None:
     file that can be stat'ed; treating them as unstattable kept their cache
     entries alive across rewrites. URLs have no local identity at all.
     """
+    if _native.is_plain(path):
+        return path
     try:
         # The name the readers hand CFITSIO (guard_fits_path): a file: URL's
         # local path, so file://localhost/x, file:/x and %20 name it too.
@@ -544,6 +546,8 @@ def invalidate_path_caches(path: str) -> None:
 
 def _invalidate_path_caches_locked(path: str) -> None:
     """Remove all Python cache entries for *path*; caller holds cache_lock."""
+    if not file_cache:
+        return
 
     # Entries keyed by an extended-syntax or file:// spelling of the same
     # file (mef.fits[1]) describe it too.

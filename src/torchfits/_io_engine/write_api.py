@@ -44,6 +44,8 @@ from ._write_helpers import (
     split_logical_nulls,
     _header_mapping,
     _normalize_cpp_table_data,
+    plain_layout,
+    with_typed_lists,
     _normalize_table_input,
     _prepare_quantized_table_data_for_write,
     _prepare_unsigned_table_data_for_write,
@@ -248,7 +250,18 @@ def _write_dict_table(
     """Write a dict table through the native table writer."""
     from bolide import _native
 
-    data = join_rows(data, can=quantize is None or quantize is False)
+    data = with_typed_lists(data)
+    not_packed = quantize is None or quantize is False
+    if not_packed and not header and plain_layout(data) is not None:
+        _native.write_table(
+            path,
+            _normalize_cpp_table_data(data, fixed_strings=True),
+            checksum=checksum,
+            replace=replace,
+            lasts=durable(),
+        )
+        return
+    data = join_rows(data, can=not_packed)
     # A header that names its columns annotates the columns of those names.
     header = _aligned_table_header(header, list(data))
     # The caller's TZEROn decides an unsigned column's storage, as in

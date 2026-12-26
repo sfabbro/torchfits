@@ -147,8 +147,14 @@ def _write_single_table(
     """:func:`write` of one in-memory table (not a stream, not compressed).
     *checked*: the caller (a column write) has checked the values of its
     integer columns, and warned about them (``_check_integer_payload``)."""
+    import torchfits
+
     from .._io_engine._ragged import join_rows
-    from .._io_engine._write_helpers import _normalize_table_input
+    from .._io_engine._write_helpers import (
+        _normalize_table_input,
+        plain_layout,
+        with_typed_lists,
+    )
 
     if str(path).rstrip().lower().endswith(".bz2"):
         # CFITSIO would create a plain, uncompressed FITS under this name.
@@ -158,10 +164,23 @@ def _write_single_table(
         )
     from ._cell_shape import fill_table_cell_nulls
 
+    data = with_typed_lists(data)
+    not_packed = quantize is None or quantize is False
+    table_kind = str(table_type).lower().strip()
+    if (
+        table_kind == "binary"
+        and not_packed
+        and schema is None
+        and not header
+        and extname is None
+        and plain_layout(data) is not None
+    ):
+        torchfits.write(path, data, overwrite=overwrite, checksum=checksum)
+        return
+
     # Nulls in vector / N-D Arrow cells: NaN or a TNULL sentinel, so the
     # column keeps its fixed TFORM instead of turning variable-length.
     data, schema = fill_table_cell_nulls(data, schema)
-    table_kind = str(table_type).lower().strip()
     data = _normalize_table_input(data, ragged=True)
     if not isinstance(data, dict) or not data:
         raise ValueError(
@@ -176,8 +195,7 @@ def _write_single_table(
         raise ValueError("table_type must be 'binary' or 'ascii'")
     if schema is not None and not isinstance(schema, dict):
         raise TypeError("schema must be a dictionary when provided")
-    can = table_kind == "binary" and (quantize is None or quantize is False)
-    data = join_rows(data, schema, can=can)
+    data = join_rows(data, schema, can=table_kind == "binary" and not_packed)
     # Booleans with nulls (any cell shape) before cells are shaped for TDIM.
     data = encode_logical_nulls(data)
     from ._cell_shape import shape_cells_for_write
@@ -201,7 +219,6 @@ def _write_single_table(
         from .._io_engine._write_helpers import _ascii_table_header
 
         hdr = _ascii_table_header(hdr)
-    import torchfits
     from .._io_engine._write_helpers import QuantizeError
     from .._io_engine._write_helpers import (
         _prepare_quantized_table_data_for_write,

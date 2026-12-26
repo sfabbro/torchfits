@@ -17,6 +17,7 @@ __all__ = [
     "arrow_array",
     "arrow_dtype",
     "has_numpy",
+    "list_array",
     "np",
     "tensor_array",
     "tensor_memory",
@@ -68,6 +69,20 @@ def array_tensor(array: Any) -> Any:
 
         return torch.as_tensor(array)
     return array.tensor()
+
+
+def list_array(values: Any) -> Any:
+    """The numbers of a list as an array: float64, int64 or bool. None if it has
+    anything but Python's own floats, integers of 64 bits or truth values, or more
+    than one kind of them. NumPy takes three times as long, and says less."""
+    from bolide import _native
+
+    if type(values) is not list:
+        return None
+    if has_numpy():
+        return _native.numbers_of_list(values, "numpy")
+    tensor = _native.numbers_of_list(values, "torch")
+    return None if tensor is None else np.asarray(tensor)
 
 
 def arrow_array(column: Any) -> Any:

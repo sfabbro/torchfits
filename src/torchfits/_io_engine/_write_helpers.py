@@ -83,7 +83,15 @@ from .quantize import (
     parse_table_quantize_spec,
     quantize_int16_robust,
 )
-from .._numpy import array_tensor, arrow_array, arrow_dtype, has_numpy, np, tensor_array
+from .._numpy import (
+    array_tensor,
+    arrow_array,
+    arrow_dtype,
+    has_numpy,
+    list_array,
+    np,
+    tensor_array,
+)
 
 
 _log = logging.getLogger(__name__)
@@ -2854,6 +2862,9 @@ def typed_list_column(name: str, value: Any) -> Any:
         and _has_array_cells(value)
     ):
         return _typed_cells(name, value)  # a pandas, polars or Arrow list column
+    numbers = list_array(value)
+    if numbers is not None:
+        return numbers
     if not isinstance(value, (list, tuple)) or not value:
         return value
     probe = next((x for x in value if x is not None), None)
@@ -5165,6 +5176,59 @@ def _caller_zeros(header: Any, columns: List[Any]) -> Dict[str, Any]:
     """
     header = _as_card_header(header)
     return _header_zeros(header, columns) if header else {}
+
+
+# Numbers of these types go to a binary table as they are, bit by bit.
+_PLAIN_DTYPES = frozenset(
+    {"bool", "uint8", "int16", "int32", "int64", "float32", "float64"}
+)
+
+
+def with_typed_lists(data: Any) -> Any:
+    """*data* with arrays in place of the lists of a dict which have nothing but
+    numbers (:func:`typed_list_column` makes the same of them later), so that
+    nothing has to look at each number again."""
+    if type(data) is not dict:
+        return data
+    typed = {name: list_array(value) for name, value in data.items()}
+    if all(array is None for array in typed.values()):
+        return data
+    return {
+        name: value if typed[name] is None else typed[name]
+        for name, value in data.items()
+    }
+
+
+def plain_layout(data: Any) -> Optional[tuple[Any, ...]]:
+    """Name, type and cell shape of each column, if *data* is a dict of tensors
+    and arrays which go to a binary table as they are: one or more numbers in
+    each row, of a type that needs no offset. None for anything else.
+
+    Without a schema and a header there is nothing to check or to prepare for
+    such columns, which takes longer than to write a small table.
+    """
+    if type(data) is not dict or not data or "data" in data:
+        return None
+    torch, numpy = sys.modules.get("torch"), sys.modules.get("numpy")
+    out = []
+    for name, value in data.items():
+        if torch is not None and type(value) is torch.Tensor:
+            dtype, size = str(value.dtype).removeprefix("torch."), value.numel()
+        elif numpy is not None and type(value) is numpy.ndarray:
+            dtype, size = value.dtype.name, value.size
+            if not value.dtype.isnative:
+                return None
+        else:
+            return None
+        if (
+            type(name) is not str
+            or dtype not in _PLAIN_DTYPES
+            or value.ndim not in (1, 2)
+            or size == 0
+        ):
+            return None
+        out.append((name, dtype, tuple(value.shape[1:])))
+    return tuple(out)
 
 
 def _prepare_unsigned_table_data_for_write(

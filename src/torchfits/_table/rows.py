@@ -70,15 +70,17 @@ class OpenTable:
         self.native = native
         self.path = path
         self.hdu: int = native.hdu
+        # The header, a schema, and the same schema with the notes of this header.
+        self._noted: tuple[Any, Any, Any] = (None, None, None)
 
     @property
     def num_rows(self) -> int:
         return int(self.native.num_rows)
 
     def header(self) -> Header:
-        from .._io_engine.hdu_api import header_with_comments
+        from ..hdu import Header
 
-        return header_with_comments(self.native.header_text())
+        return Header._from_text(self.native.header_text())
 
     def tensors(
         self,
@@ -147,7 +149,14 @@ class OpenTable:
         batch = pa.record_batch(native)
         if text.decodes:
             batch = _decoded(pa, batch, text)
-        return batch if header is None else _with_notes(pa, batch, header, self.hdu)
+        if header is None:
+            return batch
+        # All batches of a scan have the same columns.
+        known, plain, noted = self._noted
+        if known is not header or not batch.schema.equals(plain):
+            noted = _noted(pa, batch.schema, header, self.hdu)
+            self._noted = (header, batch.schema, noted)
+        return pa.RecordBatch.from_arrays(batch.columns, schema=noted)
 
     def find(
         self, where: str, start: int = 0, stop: int | None = None, *, rows: Any = None
@@ -369,13 +378,14 @@ def decode(pa: Any, cells: Any, text: Text, name: str) -> Any:
 _NOTES = ("tform", "tunit", "tdim", "tnull", "tscal", "tzero")
 
 
-def _with_notes(pa: Any, batch: Any, header: Header, hdu: int) -> Any:
+def _noted(pa: Any, schema: Any, header: Header, hdu: int) -> Any:
+    """The schema of a batch, with what the header says about its columns."""
     from ..fits_schema import iter_table_columns
 
     # A blank field is a missing value in a table of text whose TNULLn is empty.
     is_text = str(header.get("XTENSION", "")).strip().upper() == "TABLE"
     notes: dict[str, dict[str, str]] = {}
-    for column in iter_table_columns(header, selected=set(batch.schema.names)):
+    for column in iter_table_columns(header, selected=set(schema.names)):
         found = notes[column.name] = {}
         for key in _NOTES:
             if key == "tunit":
@@ -385,6 +395,5 @@ def _with_notes(pa: Any, batch: Any, header: Header, hdu: int) -> Any:
             if value is None or value == "" and not (key == "tnull" and is_text):
                 continue
             found[f"fits_{key}"] = str(value)
-    fields = [field.with_metadata(notes.get(field.name)) for field in batch.schema]
-    schema = pa.schema(fields, metadata={"fits_hdu": str(hdu)})
-    return pa.RecordBatch.from_arrays(batch.columns, schema=schema)
+    fields = [field.with_metadata(notes.get(field.name)) for field in schema]
+    return pa.schema(fields, metadata={"fits_hdu": str(hdu)})
