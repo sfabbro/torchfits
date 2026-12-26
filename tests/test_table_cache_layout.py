@@ -290,7 +290,7 @@ def test_the_fits_layout_expands_compressed_tables(table, monkeypatch):
     def boom(*args, **kwargs):
         raise AssertionError("decoded the ZTABLE despite the fits entry")
 
-    monkeypatch.setattr(ztable, "_write_decoded", boom)
+    monkeypatch.setattr(ztable, "append_plain", boom)
     ds = FitsTableDataset(table, return_label=False, cache_layout="fits")
     assert [int(ds[i]["ID"]) for i in range(5)] == plain.column("ID").to_pylist()[:5]
 

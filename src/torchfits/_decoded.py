@@ -550,15 +550,11 @@ def write_fits_layout(src: Path, dest: Path) -> None:
             elif (
                 index > 0
                 and plain_src
-                and ztable.is_ztable_cards(raw_cards := ztable._cards(raw))
+                and ztable.is_ztable_cards(ztable._cards(raw))
             ):
                 # A tile-compressed table: the table it stores, as funpack
                 # restores it (a copy left compressed is decoded on every use).
-                out.flush()
-                ztable._write_decoded(
-                    str(src), index, raw_cards, str(dest), placeholders=False
-                )
-                out.seek(0, os.SEEK_END)
+                ztable.append_plain(str(src), index, out)
             else:
                 _copy_range(fh, out, start, end)
         _maybe_fsync(out)
