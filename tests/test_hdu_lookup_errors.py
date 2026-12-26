@@ -214,7 +214,7 @@ def test_import_does_not_load_torch():
 
     code = (
         "import sys, torchfits; torchfits.HDUNotFoundError; "
-        "assert 'torch' not in sys.modules; assert 'torchfits._C' not in sys.modules"
+        "assert 'torch' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
 

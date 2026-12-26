@@ -102,7 +102,7 @@ def test_empty_list_writes_no_cards(tmp_path):
 
 def test_low_level_writer_reports_type_instead_of_bad_cast(tmp_path):
     """The raw binding must name the problem; std::bad_cast told the caller nothing."""
-    import torchfits._C as cpp
+    import native_calls as cpp
 
     path = str(tmp_path / "guard.fits")
     torchfits.table.write(path, {"A": [1]})

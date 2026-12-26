@@ -9,7 +9,7 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as C
+import native_calls as C
 import torchfits.table as table
 
 VALUES = [-5, 0, 127, -128]

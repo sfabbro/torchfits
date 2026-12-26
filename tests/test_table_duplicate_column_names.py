@@ -97,7 +97,7 @@ def taken_fallback(tmp_path):
 
 
 def test_a_missing_ttype_does_not_reuse_a_taken_name(taken_fallback):
-    import torchfits._C as C
+    import native_calls as C
 
     p = taken_fallback
     # Both columns were named COL2: read() returned only [1, 2, 3].

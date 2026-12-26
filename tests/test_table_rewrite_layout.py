@@ -10,7 +10,7 @@ import numpy as np
 import torch
 
 import torchfits
-import torchfits._C as C
+import native_calls as C
 from torchfits import HDUList, TableHDU
 
 

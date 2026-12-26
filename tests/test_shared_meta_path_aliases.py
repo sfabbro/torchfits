@@ -98,53 +98,23 @@ def test_relative_name_follows_chdir(tmp_path, monkeypatch) -> None:
     assert torchfits.read_nrows("./x.fits") == 3
 
 
-_RESOLUTION_WINDOW_SCRIPT = r"""
-import os, sys
-import numpy as np
-import torchfits
-
-root = sys.argv[1]
-os.chdir(root)
-torchfits.write("a.fits", {"a": np.arange(3, dtype=np.int32)}, overwrite=True)
-torchfits.write("b.fits", {"a": np.arange(5, dtype=np.int32)}, overwrite=True)
-os.symlink("a.fits", "link.fits")
-assert torchfits.read_nrows("link.fits") == 3
-
-# Retarget the link behind torchfits' back. Like a rewrite of the file itself,
-# that is noticed when the validation window ends, not on every call: the
-# probe must not pay a realpath() (a readlink per path component) each time.
-os.symlink("b.fits", "link.tmp")
-os.replace("link.tmp", "link.fits")
-assert torchfits.read_nrows("link.fits") == 3, "resolution was not remembered"
-# The remembered resolution must not leak b.fits' identity into a.fits' entry.
-assert torchfits.read_nrows("a.fits") == 3
-assert torchfits.read_nrows("b.fits") == 5
-
-# An in-process write invalidates, which drops every remembered resolution.
-torchfits.table.append_rows("b.fits", {"a": np.array([9], dtype=np.int32)})
-assert torchfits.read_nrows("link.fits") == 6
-assert torchfits.read_nrows("a.fits") == 3
-print("OK")
-"""
-
-
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")
-def test_name_resolution_is_remembered_for_the_validation_window(tmp_path) -> None:
-    import subprocess
-    import sys
-
-    probe = tmp_path / "probe"
+def test_a_link_to_another_file_is_seen_at_once(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    torchfits.write("a.fits", {"a": np.arange(3, dtype=np.int32)})
+    torchfits.write("b.fits", {"a": np.arange(5, dtype=np.int32)})
     try:
-        os.symlink("nowhere", probe)
+        os.symlink("a.fits", "link.fits")
     except OSError:
         pytest.skip("symlinks not permitted here")
-    env = dict(os.environ, TORCHFITS_SHARED_META_VALIDATE_INTERVAL_MS="600000")
-    proc = subprocess.run(
-        [sys.executable, "-c", _RESOLUTION_WINDOW_SCRIPT, str(tmp_path)],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "OK" in proc.stdout
+    assert torchfits.read_nrows("link.fits") == 3
+
+    # Nobody tells torchfits about it.
+    os.symlink("b.fits", "link.tmp")
+    os.replace("link.tmp", "link.fits")
+    assert torchfits.read_nrows("link.fits") == 5
+    assert torchfits.read_nrows("a.fits") == 3
+
+    torchfits.table.append_rows("b.fits", {"a": np.array([9], dtype=np.int32)})
+    assert torchfits.read_nrows("link.fits") == 6
+    assert torchfits.read_nrows("a.fits") == 3

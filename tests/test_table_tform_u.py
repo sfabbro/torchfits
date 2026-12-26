@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
-import subprocess
-import sys
 
 import numpy as np
 import pyarrow as pa
@@ -13,7 +10,7 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as cpp
+import native_calls as cpp
 from test_table_tform_v import _BLOCK, _card, _header
 
 U_VALUES = [1, 40000, 7, 65535, 32768]
@@ -107,27 +104,6 @@ def test_u_cells_read_beside_a_cfitsio_column(tmp_path):
         assert got.tolist() == U_VALUES
     batches = list(torchfits.table.scan(path, hdu=1, batch_size=2))
     assert [v for b in batches for v in b["U"].to_pylist()] == U_VALUES
-
-
-_BUFFERED_OFF = """
-import sys, torchfits._C as cpp
-got = cpp.read_fits_table_rows(sys.argv[1], 1, ["U"], 2, 3, False)["U"]
-print(got.dtype, got.tolist())
-"""
-
-
-def test_u_cells_read_with_buffered_reads_off(tmp_path):
-    path = _u_table(tmp_path / "u.fits")
-    env = dict(os.environ, TORCHFITS_TABLE_BUFFERED="0")
-    out = subprocess.run(
-        [sys.executable, "-c", _BUFFERED_OFF, path],
-        env=env,
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    ).stdout
-    assert out.strip() == f"torch.uint16 {U_VALUES[1:4]}"
 
 
 def test_u_column_under_the_tzero_convention_keeps_its_values(tmp_path):

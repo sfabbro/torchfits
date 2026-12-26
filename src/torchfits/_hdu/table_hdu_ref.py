@@ -414,18 +414,12 @@ class TableHDURef:
 
     def _refresh_file_view(self, columns: Optional[List[str]] = None) -> "TableHDURef":
         import torchfits
-        import torchfits._C as cpp
         from .._io_engine.caches import invalidate_path_caches
         from .._io_engine.paths import guard_fits_path
 
         path, hdu = self._require_source()
         guard_fits_path(path)
-        # Fresh open after mutation/os.replace: drop Python LRUs and SharedReadMeta
-        # (C++ handle-pool invalidate is a no-op after Option A).
         invalidate_path_caches(path)
-        cpp.clear_shared_read_meta_cache()
-        # Typed cards with LONGSTRN chains reassembled; cpp.read_header gives
-        # raw value strings (TFIELDS = '4').
         header = torchfits.read_header(path, hdu)
         return TableHDURef(
             header=header, source_path=path, source_hdu=hdu, columns=columns

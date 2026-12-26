@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 import torchfits
-import torchfits._C as C
+import native_calls as C
 from torchfits._table.mutation import rename_columns
 from torchfits._table.write import write as write_table
 

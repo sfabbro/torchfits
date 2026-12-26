@@ -7,7 +7,7 @@ row's sub-strings and left the other rows empty, on write, update and append.
 
 import numpy as np
 
-import torchfits._C as C
+import native_calls as C
 from torchfits._table.mutation import append_rows, update_rows
 from torchfits._table.write import write as write_table
 

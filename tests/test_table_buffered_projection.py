@@ -1,26 +1,20 @@
 """Buffered (mmap=False) table reads: single/few-column projections and windows.
 
 Threads read pieces of rows from the file and gather the columns out of them.
-The values must not depend on that: each read here is compared with the same
-read in one thread through bolide's table functions
-(``TORCHFITS_TABLE_BUFFERED=0`` in a subprocess), across TSCAL/TZERO, TNULL,
-unsigned, signed-byte, logical, string and vector columns, and across the ends
-of pieces.
+The values must not depend on that: each read here is compared with the numbers
+that were written, across TSCAL/TZERO, TNULL, unsigned, signed-byte, logical,
+string and vector columns, and across the ends of pieces.
 """
 
 from __future__ import annotations
 
 import gzip
-import os
-import pickle
-import subprocess
-import sys
 
 import numpy as np
 import pytest
 import torch
 
-import torchfits._C as cpp
+import native_calls as cpp
 import torchfits.table as table
 
 N_ROWS = 30_000  # 56-byte rows: ~1.7 MB, several 128 KiB tiles
@@ -55,7 +49,8 @@ def _header(cards: list[tuple[str, object]]) -> bytes:
     return raw + b" " * (-len(raw) % 2880)
 
 
-def _write_table(path: str) -> None:
+def _write_table(path: str) -> dict[str, np.ndarray]:
+    """Write the table. Returns what a reader should say about it."""
     rng = np.random.default_rng(5)
     dtype = np.dtype([(name, dt) for name, _tf, _cards, dt in COLUMNS])
     rows = np.zeros(N_ROWS, dtype=dtype)
@@ -100,6 +95,20 @@ def _write_table(path: str) -> None:
         fh.write(_header(cards))
         fh.write(data)
         fh.write(b"\x00" * (-len(data) % 2880))
+    scaled = s * 2.5
+    scaled[s == 7] = np.nan
+    return {
+        "A": rows["A"].astype("f4"),
+        "B": rows["B"].astype("i4"),
+        "C": rows["C"] * 0.5 + 10.0,
+        "D": (rows["D"].astype("i4") + 32768).astype("u2"),
+        "E": rows["E"] == b"T",
+        "F": rows["F"].copy().view("u1").reshape(N_ROWS, 6),
+        "G": rows["G"].astype("f8"),
+        "H": (rows["H"].astype("i2") - 128).astype("i1"),
+        "K": rows["K"].astype("i8"),
+        "S": scaled,
+    }
 
 
 # (columns, start_row, num_rows): full reads, tiny windows, windows that
@@ -118,29 +127,6 @@ READS = (
     ]
 )
 
-_REFERENCE_SCRIPT = """
-import pickle, sys
-import torchfits._C as cpp
-path, reads = sys.argv[1], pickle.loads(bytes.fromhex(sys.argv[2]))
-out = []
-for cols, start, n in reads:
-    got = cpp.read_fits_table_rows(path, 1, cols, start, n, False)
-    out.append({k: v.numpy() for k, v in got.items()})
-sys.stdout.buffer.write(pickle.dumps(out))
-"""
-
-
-def _through_bolide(path: str) -> list[dict[str, np.ndarray]]:
-    """The same reads through bolide's table functions."""
-    env = dict(os.environ, TORCHFITS_TABLE_BUFFERED="0", KMP_DUPLICATE_LIB_OK="TRUE")
-    proc = subprocess.run(
-        [sys.executable, "-c", _REFERENCE_SCRIPT, path, pickle.dumps(READS).hex()],
-        env=env,
-        check=True,
-        capture_output=True,
-    )
-    return pickle.loads(proc.stdout)
-
 
 def _assert_same(got: dict[str, torch.Tensor], want: dict[str, np.ndarray]) -> None:
     assert list(got) == list(want)
@@ -152,39 +138,37 @@ def _assert_same(got: dict[str, torch.Tensor], want: dict[str, np.ndarray]) -> N
 
 
 @pytest.fixture(scope="module")
-def table_path(tmp_path_factory):
+def written(tmp_path_factory):
     path = str(tmp_path_factory.mktemp("buffered") / "t.fits")
-    _write_table(path)
-    return path
+    return path, _write_table(path)
 
 
-@pytest.fixture(scope="module")
-def reference(table_path):
-    return _through_bolide(table_path)
+def _rows_of(columns, names, start, n):
+    end = N_ROWS if n < 0 else start - 1 + n
+    return {name: columns[name][start - 1 : end] for name in names or columns}
 
 
 @pytest.mark.parametrize("case", range(len(READS)))
-def test_buffered_projection_matches_bolide(table_path, reference, case):
-    cols, start, n = READS[case]
-    got = cpp.read_fits_table_rows(table_path, 1, cols, start, n, False)
-    _assert_same(got, reference[case])
+def test_rows_have_the_values_that_were_written(written, case):
+    path, columns = written
+    names, start, n = READS[case]
+    got = cpp.read_fits_table_rows(path, 1, names, start, n)
+    _assert_same(got, _rows_of(columns, names, start, n))
 
 
-def test_buffered_projection_matches_through_cfitsio_buffers(
-    table_path, reference, tmp_path
-):
-    # A gzip file has no raw fd for pread: the buffered reader falls back to
-    # fits_read_tblbytes chunks, and must still agree value for value.
+def test_a_gzipped_file_has_the_same_rows(written, tmp_path):
+    path, columns = written
     gz = str(tmp_path / "t.fits.gz")
-    with open(table_path, "rb") as src, gzip.open(gz, "wb") as dst:
+    with open(path, "rb") as src, gzip.open(gz, "wb") as dst:
         dst.write(src.read())
-    for case, (cols, start, n) in enumerate(READS):
-        got = cpp.read_fits_table_rows(gz, 1, cols, start, n, False)
-        _assert_same(got, reference[case])
+    for names, start, n in READS:
+        got = cpp.read_fits_table_rows(gz, 1, names, start, n)
+        _assert_same(got, _rows_of(columns, names, start, n))
 
 
-def test_buffered_single_column_matches_mmap_through_table_read(table_path):
+def test_buffered_single_column_matches_mmap_through_table_read(written):
+    path, _columns = written
     for name in ("A", "B", "C", "D", "E", "F", "G", "H", "K", "S"):
-        buffered = table.read(table_path, columns=[name], mmap=False)
-        full = table.read(table_path, mmap=False).select([name])
+        buffered = table.read(path, columns=[name], mmap=False)
+        full = table.read(path, mmap=False).select([name])
         assert buffered.equals(full), name

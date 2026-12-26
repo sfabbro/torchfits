@@ -1,14 +1,12 @@
-"""The native -> torch/numpy boundary (DLPack capsules and buffer views).
+"""What the native library gives to torch and numpy.
 
-Every decoded buffer leaves C++ without a copy: torch results are DLPack
-capsules adopted by ``torch.utils.dlpack.from_dlpack``, numpy results are
-nanobind arrays owning the native storage, and raw table transport exposes a
-read-only memoryview over it. These tests pin that contract directly:
-storage identity, lifetime after the native result and capsule are gone, the
-unconsumed-capsule destructor, concurrent first use (which is what imports
-torch), empty results, and the unsigned / complex / bool dtypes.
+Every decoded buffer leaves Rust without a copy: torch and numpy both take it
+over from a DLPack capsule. These tests pin that contract directly: storage
+identity, lifetime after the native result and capsule are gone, capsules that
+nobody takes, concurrent first use (which is what imports torch), empty
+results, and the unsigned / complex / bool dtypes.
 
-Only the public ``torchfits`` API and ``torchfits._C`` are used, and every
+Only the public ``torchfits`` API and ``bolide._native`` are used, and every
 input file is built byte-by-byte here, so the file runs against an installed
 wheel as well as a source checkout.
 """
@@ -26,8 +24,10 @@ import numpy as np
 import pytest
 import torch
 
+import native_calls as cpp
 import torchfits
-import torchfits._C as cpp
+from bolide import _native
+from torchfits._native_arrays import numpy_export
 
 # ---------------------------------------------------------------------------
 # Byte-level FITS builders (no writer under test is involved)
@@ -234,6 +234,15 @@ def _torch_to_numpy(t: torch.Tensor) -> np.ndarray:
     ).reshape(tuple(t.shape))
 
 
+def _for_nobody(path: str, hdu: int, columns=()) -> dict[str, _native.Array]:
+    """The columns as they are before torch or numpy takes them."""
+    before = _native.set_library(None)
+    try:
+        return cpp.read_fits_table(path, hdu, list(columns))
+    finally:
+        _native.set_library(before)
+
+
 def _assert_tensor(t, expected: np.ndarray) -> None:
     assert isinstance(t, torch.Tensor), type(t)
     assert t.dtype == TORCH_DTYPE[expected.dtype], (t.dtype, expected.dtype)
@@ -258,41 +267,36 @@ def test_table_dtypes_cross_the_boundary(files, hdu) -> None:
     n = len(COL_U8) if hdu == 1 else 0
     expect = {k: v[:n] for k, v in FIXED_COLUMNS.items()}
 
-    as_torch = cpp.read_fits_table(files["tables"], hdu, [], False)
+    as_torch = cpp.read_fits_table(files["tables"], hdu)
     assert list(as_torch) == list(expect)
     for name, values in expect.items():
         _assert_tensor(as_torch[name], values)
 
-    as_numpy = cpp.read_fits_table_rows_numpy(files["tables"], hdu, [], 1, -1, False)
+    with numpy_export():
+        as_numpy = cpp.read_fits_table(files["tables"], hdu)
     for name, values in expect.items():
         arr = as_numpy[name]
         assert isinstance(arr, np.ndarray)
         assert arr.dtype == values.dtype
         np.testing.assert_array_equal(arr, values)
 
-    raw = cpp.read_fits_table_rows_raw(files["tables"], hdu, [], 1, -1, False)
+    raw = _for_nobody(files["tables"], hdu)
     for name, values in expect.items():
-        col = raw[name]
-        assert col["kind"] == "fixed"
-        assert np.dtype(col["dtype"]) == values.dtype
-        assert list(col["shape"]) == [n]
-        view = col["data"]
-        assert isinstance(view, memoryview) and view.readonly
-        assert view.nbytes == values.nbytes
-        np.testing.assert_array_equal(np.frombuffer(view, dtype=values.dtype), values)
+        assert isinstance(raw[name], _native.Array)
+        assert raw[name].dtype == values.dtype.name
+        assert raw[name].shape == (n,)
+        assert raw[name].nbytes == values.nbytes
+        _assert_tensor(torch.from_dlpack(raw[name]), values)
 
 
 def test_vla_rows_including_empty_row(files) -> None:
-    rows = cpp.read_fits_table(files["tables"], 3, [], False)["V"]
-    assert [r.tolist() for r in rows] == VLA_ROWS
-    assert all(r.dtype == torch.int32 for r in rows)
-    assert rows[1].numel() == 0
-
-    values, offsets = cpp.read_fits_table_rows_numpy(
-        files["tables"], 3, [], 1, -1, False
-    )["V"]
+    values, offsets = _native.Table(files["tables"], 3).read(None)["V"]
     assert offsets.tolist() == [0, 3, 3, 4, 6]
     assert values.tolist() == [1, 2, 3, 4, 5, 6]
+    assert values.dtype == torch.int32
+
+    rows = torchfits.table.read_torch(files["tables"], hdu=3)["V"]
+    assert [r.tolist() for r in rows] == VLA_ROWS
 
 
 # ---------------------------------------------------------------------------
@@ -314,32 +318,18 @@ def test_torch_result_adopts_the_native_buffer(files) -> None:
     assert float(t[0, 0]) == -1.0
 
 
-def test_vla_rows_are_views_of_one_buffer(files) -> None:
-    # Each row is exported as its own capsule, but every one points into the
-    # single decoded values buffer: no per-row copy.
-    rows = cpp.read_fits_table(files["tables"], 3, [], False)["V"]
-    base = rows[0].data_ptr()
-    offsets = [0, 3, 3, 4]
-    for row, offset in zip(rows, offsets):
-        if row.numel():
-            assert row.data_ptr() == base + 4 * offset
-
-
 def test_numpy_result_does_not_own_a_copy(files) -> None:
-    result = cpp.read_fits_table_rows_numpy(files["tables"], 1, [], 1, -1, False)
+    with numpy_export():
+        result = cpp.read_fits_table(files["tables"], 1)
     for arr in result.values():
         assert not arr.flags.owndata
         assert arr.base is not None
 
 
-def test_raw_view_is_stable_and_read_only(files) -> None:
-    raw = cpp.read_fits_table_rows_raw(files["tables"], 1, ["M"], 1, -1, False)
-    view = raw["M"]["data"]
-    a = np.frombuffer(view, dtype=np.complex128)
-    b = np.frombuffer(view, dtype=np.complex128)
-    assert a.ctypes.data == b.ctypes.data
-    with pytest.raises((TypeError, BufferError, ValueError)):
-        a[0] = 0
+def test_the_same_numbers_go_to_every_library(files) -> None:
+    array = _for_nobody(files["tables"], 1, ["M"])["M"]
+    a, b = torch.from_dlpack(array), np.from_dlpack(array)
+    assert a.data_ptr() == b.ctypes.data == array.address
 
 
 # ---------------------------------------------------------------------------
@@ -351,34 +341,30 @@ def _churn(files) -> None:
     """Free and reallocate native buffers so a dangling pointer gets reused."""
     for _ in range(5):
         cpp.read_full(files["images"], 5)
-        cpp.read_fits_table(files["tables"], 1, [], False)
+        cpp.read_fits_table(files["tables"], 1)
         bytearray(1 << 16)
     gc.collect()
 
 
 def test_results_outlive_their_containers(files) -> None:
-    table = cpp.read_fits_table(files["tables"], 1, [], False)
+    table = cpp.read_fits_table(files["tables"], 1)
     kept_m = table["M"]
-    rows = cpp.read_fits_table(files["tables"], 3, [], False)["V"]
-    kept_row = rows[3]
-    numpy_cols = cpp.read_fits_table_rows_numpy(files["tables"], 1, [], 1, -1, False)
+    with numpy_export():
+        numpy_cols = cpp.read_fits_table(files["tables"], 1)
+        values, _offsets = _native.Table(files["tables"], 3).read(None)["V"]
     kept_u64 = numpy_cols["U64"]
-    values, _offsets = cpp.read_fits_table_rows_numpy(
-        files["tables"], 3, [], 1, -1, False
-    )["V"]
-    raw = cpp.read_fits_table_rows_raw(files["tables"], 1, ["U32"], 1, -1, False)
-    kept_view = raw["U32"]["data"]
+    raw = _for_nobody(files["tables"], 1, ["U32"])
+    kept_raw = raw["U32"]
     image = cpp.read_full(files["images"], 5)
     image_slice = image[10:20, 5]
 
-    del table, rows, numpy_cols, _offsets, raw, image
+    del table, numpy_cols, _offsets, raw, image
     _churn(files)
 
     _assert_tensor(kept_m, COL_M)
-    assert kept_row.tolist() == [5, 6]
     np.testing.assert_array_equal(kept_u64, COL_U64)
     assert values.tolist() == [1, 2, 3, 4, 5, 6]
-    np.testing.assert_array_equal(np.frombuffer(kept_view, dtype=np.uint32), COL_U32)
+    _assert_tensor(torch.from_dlpack(kept_raw), COL_U32)
     np.testing.assert_array_equal(image_slice.numpy(), F32_IMG[10:20, 5])
 
 
@@ -401,7 +387,7 @@ def test_tensor_freed_on_another_thread(files) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Subprocess checks: first use, unconsumed capsules
+# Subprocess checks: first use, capsules that nobody takes
 # ---------------------------------------------------------------------------
 
 
@@ -419,8 +405,8 @@ def _run(script: str, *args: str, timeout: int = 120) -> str:
 
 FIRST_USE = """
 import sys, threading
-import torchfits._C as cpp
-assert "torch" not in sys.modules, "importing torchfits._C must not import torch"
+from bolide import _native
+assert "torch" not in sys.modules, "importing bolide._native must not import torch"
 
 images, tables = sys.argv[1], sys.argv[2]
 n = 16
@@ -433,13 +419,14 @@ def work(i):
         barrier.wait()
         kind = i % 4
         if kind == 0:
-            results[i] = ("image", cpp.read_full(images, 3))
+            results[i] = ("image", _native.read_image(images, 3))
         elif kind == 1:
-            results[i] = ("table", cpp.read_fits_table(tables, 1, ["U64", "C"], False))
+            results[i] = ("table", _native.Table(tables, 1).read(["U64", "C"]))
         elif kind == 2:
-            results[i] = ("vla", cpp.read_fits_table(tables, 3, [], False))
+            results[i] = ("vla", _native.Table(tables, 3).read(None))
         else:
-            results[i] = ("numpy", cpp.read_fits_table_rows_numpy(tables, 1, [], 1, -1, False))
+            _native.set_library("numpy")
+            results[i] = ("numpy", _native.Table(tables, 1).read(None))
     except BaseException as exc:
         errors.append(repr(exc))
 
@@ -460,7 +447,7 @@ for kind, r in results:
         assert r["U64"].dtype == torch.uint64 and r["C"].dtype == torch.complex64
         assert r["U64"].tolist() == [0, 1, 2**64 - 1, 2**63]
     elif kind == "vla":
-        assert [x.tolist() for x in r["V"]] == [[1, 2, 3], [], [4], [5, 6]]
+        assert [x.tolist() for x in r["V"]] == [[1, 2, 3, 4, 5, 6], [0, 3, 3, 4, 6]]
     else:
         assert str(r["U16"].dtype) == "uint16" and r["U16"].tolist() == [0, 1, 65535, 32768]
 print("OK")
@@ -474,92 +461,51 @@ def test_concurrent_first_use_imports_torch_once(files) -> None:
 
 CAPSULES = """
 import gc, os, sys
-import torchfits._C as cpp
-import torch.utils.dlpack as tud
+import torch
+from bolide import _native
 
 images, big = sys.argv[1], sys.argv[2]
-real = tud.from_dlpack
-held = []
-mode = ["hold"]
-
-def seam(capsule):
-    held.append(capsule)
-    if mode[0] == "raise":
-        raise RuntimeError("consumer refused")
-    return "sentinel"
-
-tud.from_dlpack = seam
-first = cpp.read_full(images, 3)
-if not held:
-    print("SEAM_UNUSED")
-    sys.exit(0)
-assert first == "sentinel", first
-cap = held.pop()
+_native.set_library(None)
+cap = _native.read_image(images, 3).__dlpack__()
 assert type(cap).__name__ == "PyCapsule" and '"dltensor"' in repr(cap), repr(cap)
 
-# A capsule consumed after the native call returned (and gc ran) still owns
-# valid storage.
+# A capsule that is taken after its array is gone (and gc ran) still owns valid storage.
 gc.collect()
-t = real(cap)
+t = torch.from_dlpack(cap)
 assert t.tolist() == [0, 1, 2**32 - 1, 2**31], t.tolist()
 assert '"used_dltensor"' in repr(cap)
-del cap  # renamed by the consumer: its destructor must not free the data
+del cap  # renamed by torch: its destructor must not free the data
 gc.collect()
 assert t.tolist() == [0, 1, 2**32 - 1, 2**31]
 del t
 
 
 def rss_mb():
-    try:
-        with open("/proc/self/statm") as fh:
-            return int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2**20
-    except OSError:
-        return None
+    with open("/proc/self/statm") as fh:
+        return int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2**20
 
-# Unconsumed capsules: dropping them must free the native buffer (16 MiB each).
+# Capsules that nobody takes: dropping them must free the native buffer (16 MiB each).
 for _ in range(3):
-    cpp.read_full(big, 1)
-    held.clear()
+    _native.read_image(big, 1).__dlpack__()
 base = rss_mb()
 for _ in range(60):
-    cpp.read_full(big, 1)
-    held.clear()
+    _native.read_image(big, 1).__dlpack__()
 gc.collect()
 after = rss_mb()
-if base is not None:
-    assert after - base < 256, f"unconsumed capsules leaked: {base:.0f} -> {after:.0f} MiB"
-
-# A consumer that raises: the error propagates and the capsule is still freed.
-mode[0] = "raise"
-for _ in range(60):
-    try:
-        cpp.read_full(big, 1)
-    except RuntimeError as exc:
-        assert "consumer refused" in str(exc)
-    else:
-        raise AssertionError("consumer error was swallowed")
-    held.clear()
-gc.collect()
-final = rss_mb()
-if base is not None:
-    assert final - base < 256, f"refused capsules leaked: {base:.0f} -> {final:.0f} MiB"
-
+assert after - base < 256, f"capsules leaked: {base:.0f} -> {after:.0f} MiB"
 print("OK")
 """
 
 
-def test_unconsumed_capsule_destructor(files, tmp_path) -> None:
+def test_capsules_that_nobody_takes_are_freed(files, tmp_path) -> None:
+    if not os.path.exists("/proc/self/statm"):
+        pytest.skip("RSS probe needs /proc")
     big = str(tmp_path / "big.fits")
     side = 2048
     with open(big, "wb") as fh:
         fh.write(PRIMARY)
         fh.write(_image(-32, (side, side), bytes(4 * side * side)))
-    out = _run(CAPSULES, files["images"], big)
-    if "SEAM_UNUSED" in out:
-        pytest.skip(
-            "torchfits no longer resolves torch.utils.dlpack.from_dlpack lazily"
-        )
-    assert "OK" in out
+    assert "OK" in _run(CAPSULES, files["images"], big)
 
 
 def test_adopted_buffers_are_released(tmp_path) -> None:

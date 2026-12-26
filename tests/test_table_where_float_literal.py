@@ -41,7 +41,7 @@ def test_integer_column_float_literal(tmp_path, dtype, op, literal):
 
 
 def test_native_filtered_read_float_literal(tmp_path):
-    import torchfits._C as C
+    import native_calls as C
 
     path = tmp_path / "ints.fits"
     write_table(

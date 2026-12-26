@@ -547,11 +547,7 @@ def write_fits_layout(src: Path, dest: Path) -> None:
                 header, data = _decompressed_hdu(src, index, cards)
                 out.write(header)
                 out.write(data)
-            elif (
-                index > 0
-                and plain_src
-                and ztable.is_ztable_cards(ztable._cards(raw))
-            ):
+            elif index > 0 and plain_src and ztable.is_ztable_cards(ztable._cards(raw)):
                 # A tile-compressed table: the table it stores, as funpack
                 # restores it (a copy left compressed is decoded on every use).
                 ztable.append_plain(str(src), index, out)

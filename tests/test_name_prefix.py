@@ -56,30 +56,6 @@ def test_header_edit_of_a_name_cfitsio_opens_literally(tmp_path, monkeypatch, na
     assert torchfits.read_header(name)["PROBE"] == 7
 
 
-@pytest.mark.parametrize(
-    "spelling, overwrite, written",
-    [
-        ("!!f.fits", True, "!f.fits"),
-        ("\tf.fits", True, "\tf.fits"),
-        ("\t!f.fits", False, "\t!f.fits"),
-    ],
-)
-def test_native_writer_writes_the_file_cfitsio_names(
-    tmp_path, monkeypatch, spelling, overwrite, written
-):
-    # "!!f.fits" and "\tf.fits" with overwrite replaced f.fits, and
-    # "\t!f.fits" was refused as a clobber; CFITSIO names the file after one
-    # '!' and leading spaces, and nothing else.
-    import torchfits._C as cpp
-
-    monkeypatch.chdir(tmp_path)
-    _plant(tmp_path, "f.fits", 2)
-    _plant(tmp_path, "!f.fits", 3)
-    cpp.write_fits_file(spelling, [{"data": torch.ones(5)}], overwrite, False)
-    assert torchfits.read("f.fits").shape == (2,)
-    assert torchfits.read(written).shape == (5,)
-
-
 def test_an_edit_of_a_bang_file_reaches_its_readers(tmp_path, monkeypatch):
     # "!x.fits.gz" opens a file of that name (only a create reads the '!'),
     # but its native metadata was keyed and validated as x.fits.gz, so after
@@ -137,7 +113,7 @@ def test_a_bang_name_is_revalidated_against_the_file_it_reads(tmp_path):
 
 _INVALIDATE_BANG_SCRIPT = """
 import os, shutil, sys, torch, torchfits
-import torchfits._C as cpp
+from torchfits._io_engine import caches as cpp
 os.chdir(sys.argv[1])
 torchfits.write("one.fits.gz", torch.ones(3))
 shutil.copyfile("one.fits.gz", "!")

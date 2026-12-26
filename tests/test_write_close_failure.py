@@ -82,7 +82,7 @@ def test_new_image_write_raises_and_creates_nothing(tmp_path):
         "torchfits.write(path, np.ones((30, 30), np.float32))", path, 4000
     )
     _assert_raised(out)
-    assert "Failed to finish writing" in out
+    assert "the file is incomplete" in out
     assert not os.path.exists(path)
     _no_temp_files_left(tmp_path)
 
@@ -181,19 +181,3 @@ def test_cli_compress_failure_keeps_output_absent(tmp_path):
     )
     _assert_raised(out)
     assert not os.path.exists(dest)
-
-
-def test_explicit_close_of_a_write_handle_raises(tmp_path):
-    path = str(tmp_path / "handle.fits")
-    out = _run_limited(
-        """
-        import torchfits._C as c
-        f = c.open_fits_file(path, 'w')
-        f.write_image(np.ones((30, 30), np.float32))
-        f.close()
-        """,
-        path,
-        4000,
-    )
-    _assert_raised(out)
-    assert "Failed to finish writing" in out

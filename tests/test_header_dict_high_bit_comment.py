@@ -6,8 +6,7 @@ nanobind's UTF-8 conversion raised UnicodeDecodeError on byte 0xe9.
 
 from __future__ import annotations
 
-import torchfits._C as C
-import torchfits._core as core
+from bolide import _native as core
 
 
 def _card(text: str) -> bytes:
@@ -33,11 +32,7 @@ def test_accented_comment_reads_as_text(tmp_path):
     path = tmp_path / "comment_e9.fits"
     path.write_bytes(raw + b" " * (-len(raw) % 2880))
 
-    for cards in (
-        core.read_header_dict(str(path), 0),
-        C.read_header_dict(str(path), 0),
-        C.FITSFile(str(path), 0).read_header(0),
-    ):
+    for cards in (core.read_header_dict(str(path), 0),):
         by_key = {k: (v, c) for k, v, c in cards}
         assert by_key["OBJECT"] == ("M31", "Jos")
         assert by_key["EXPTIME"][0] == "12.5"

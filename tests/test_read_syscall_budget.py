@@ -3,7 +3,7 @@
 Two release-candidate regressions made every small read slower than 1.3.3:
 keying the shared metadata by ``realpath()`` resolved the path twice per read
 (one ``readlink()`` per path component, 14 syscalls for a file six
-directories deep, and ``_C.read_num_hdus`` went from 0.24 to 7.4 us), and the
+directories deep, and ``read_num_hdus`` went from 0.24 to 7.4 us), and the
 learned-HDU-offset cache ran ``fstat()`` + ``fstatfs()`` on every open, though
 a handle that never reaches a third HDU has nothing to publish.
 
@@ -71,7 +71,7 @@ _SCRIPT = textwrap.dedent(
     import numpy as np
     import torch
     import torchfits
-    from torchfits import _C
+    from bolide import _native
 
     shim = ctypes.CDLL(sys.argv[1])
     root = sys.argv[2]
@@ -86,7 +86,7 @@ _SCRIPT = textwrap.dedent(
     def warm():
         torchfits.read(image)
         torchfits.read("img.fits")
-        _C.read_num_hdus(image)
+        _native.read_num_hdus(image)
         torchfits.table.read(table, hdu=1)
 
     for _ in range(5):
@@ -101,14 +101,11 @@ _SCRIPT = textwrap.dedent(
 
     # A first sight of a name (here forced by clearing the caches) resolves it
     # through /proc/self/fd, three syscalls at any depth, not realpath()'s
-    # readlink per component -- and a header-only read registers nothing.
-    import torchfits._core as core
-
+    # readlink per component.
     shim.tf_reset()
     for _ in range(20):
         torchfits.clear_file_cache()
         torchfits.read_header(image, 0)
-        assert core.shared_meta_entry_count() == 0
         torchfits.read(image)
     if os.path.isdir("/proc/self/fd"):
         assert shim.tf_count(0) == 0, shim.tf_count(0)

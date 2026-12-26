@@ -78,7 +78,7 @@ def test_invalid_keyword_is_refused_not_rewritten(tmp_path, key, char):
 def test_native_writer_refuses_instead_of_dropping(tmp_path):
     # The native key sanitizer is the backstop for any path that skips the
     # Python check: it raises instead of dropping the character.
-    import torchfits._C as cpp
+    import native_calls as cpp
 
     with pytest.raises(ValueError, match="invalid FITS keyword 'BAD=K'"):
         cpp.write_fits_file(

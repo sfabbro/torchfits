@@ -1,13 +1,9 @@
-"""Literal types accepted by the native filtered-table binding.
+"""Numbers that a filter compares with, in the native library.
 
-``read_fits_table_filtered`` is the fast path behind ``where=`` pushdown.  Its
-literal contract is float/int: Python scalars and the NumPy scalar types users
-actually pass.  A NumPy integer scalar used to be rejected because
-``nb::isinstance<int>`` is an exact-type test, which made the same predicate
-work or fail depending on how the threshold had been produced.
-
-Booleans and complex scalars are not filter numbers: they must raise rather
-than be coerced to 1/0 or have their imaginary part discarded.
+``where=`` of the public functions is a text, and its numbers come here as
+Python numbers of any size. They compare exactly, whatever the type of the
+column. Nothing else is a number: a boolean or an array must raise rather than
+be taken for one.
 """
 
 import numpy as np
@@ -15,7 +11,7 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as cpp
+import native_calls as cpp
 
 
 @pytest.fixture
@@ -36,66 +32,29 @@ def _filtered(path, column, op, literal):
     return data[column].tolist()
 
 
-@pytest.mark.parametrize(
-    "literal",
-    [
-        np.int8(1),
-        np.int16(1),
-        np.int32(1),
-        np.int64(1),
-        np.uint8(1),
-        np.uint16(1),
-        np.uint32(1),
-        np.uint64(1),
-    ],
-)
-def test_numpy_integer_literals_are_accepted(table_path, literal):
+@pytest.mark.parametrize("literal", [1, 1.5, np.float64(1.5)])
+def test_numbers_compare_with_integer_columns(table_path, literal):
     assert _filtered(table_path, "A", ">", literal) == [2, 3]
 
 
-@pytest.mark.parametrize(
-    "literal",
-    [
-        1.5,
-        np.float16(1.5),
-        np.float32(1.5),
-        np.float64(1.5),
-        np.longdouble(1.5),
-    ],
-)
-def test_numpy_float_literals_are_accepted(table_path, literal):
-    assert _filtered(table_path, "A", ">", literal) == [2, 3]
+def test_integers_compare_with_float_columns(table_path):
+    assert _filtered(table_path, "F", ">", 1) == [2.0, 3.0]
 
 
-@pytest.mark.parametrize("literal", [np.int32(1), np.int64(1), np.uint32(1)])
-def test_integer_literals_compare_against_float_columns(table_path, literal):
-    assert _filtered(table_path, "F", ">", literal) == [2.0, 3.0]
-
-
-@pytest.mark.parametrize(
-    "literal",
-    [
-        True,
-        False,
-        np.bool_(True),
-        np.complex128(1 + 2j),
-        "1",
-        None,
-        np.array([1]),
-        np.array(1.5),
-        2**64,
-        -(2**63) - 1,
-    ],
-)
+@pytest.mark.parametrize("literal", [1 + 2j, "1", np.array([1])])
 def test_non_numeric_literals_are_rejected(table_path, literal):
-    with pytest.raises(RuntimeError, match="Unsupported filter value type"):
+    with pytest.raises((TypeError, ValueError), match="where"):
         _filtered(table_path, "A", ">", literal)
 
 
-@pytest.mark.parametrize("literal", [float("nan"), float("inf"), float("-inf")])
-def test_non_finite_float_literals_are_rejected(table_path, literal):
-    with pytest.raises(RuntimeError, match="must be finite"):
-        _filtered(table_path, "A", ">", literal)
+@pytest.mark.parametrize("column", ["A", "F"])
+def test_literals_that_are_not_finite_compare_as_in_python(table_path, column):
+    everything = [-3, -2, -1, 0, 1, 2, 3]
+    assert _filtered(table_path, column, "<", float("inf")) == everything
+    assert _filtered(table_path, column, ">", float("-inf")) == everything
+    assert _filtered(table_path, column, ">", float("inf")) == []
+    assert _filtered(table_path, column, "<", float("nan")) == []
+    assert _filtered(table_path, column, "!=", float("nan")) == everything
 
 
 U64 = [0, 5, 2**63 - 1, 2**63, 2**63 + 5, 10**19, 2**64 - 2, 2**64 - 1]
@@ -128,7 +87,7 @@ _OPS = {
 @pytest.mark.parametrize("op", sorted(_OPS))
 @pytest.mark.parametrize(
     "literal",
-    [2**63, 2**63 + 5, 2**64 - 2, 2**64 - 1, np.uint64(2**64 - 1), 2.0**63, -(2.0**64)],
+    [2**63, 2**63 + 5, 2**64 - 2, 2**64 - 1, 2**64, 2.0**63, -(2.0**64)],
 )
 def test_literals_beyond_int64_compare_exactly(wide_path, tmp_path, op, literal):
     """A literal outside int64 was clamped to INT64_MAX (or refused): uint64

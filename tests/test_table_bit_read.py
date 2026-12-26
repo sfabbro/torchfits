@@ -34,10 +34,6 @@ def test_bit_column_roundtrip(tmp_path, tform, values):
     got = torchfits.read(str(path), hdu=1)["F"]
     assert got.numpy().reshape(expected.shape).tolist() == expected.tolist()
 
-    # The mmap path decodes raw bytes and must agree.
-    via_mmap = torchfits._C.read_fits_table_rows(str(path), 1, ["F"], 1, -1, True)["F"]
-    assert via_mmap.numpy().reshape(expected.shape).tolist() == expected.tolist()
-
 
 @pytest.mark.parametrize("cards", [{"TNULL1": 0}, {"TSCAL1": 1.0, "TNULL1": 0}])
 def test_bit_column_ignores_tnull(tmp_path, cards):

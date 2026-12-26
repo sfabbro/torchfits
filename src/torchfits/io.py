@@ -10,7 +10,6 @@ from __future__ import annotations
 import atexit
 import logging as _stdlib_logging
 import os
-import sys
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, overload
 
@@ -60,27 +59,6 @@ _READ_EXC_TYPES = (
     OSError,
     ValueError,
 )
-
-
-class _LazyNativeModule:
-    """Stand-in for ``torchfits._C`` that imports it on first attribute use.
-
-    ``import torchfits.io`` must not load the extension at module scope, and
-    keeping the ``cpp`` *name* means callers -- and
-    ``mock.patch("torchfits.io.cpp")`` -- resolve it the same way.
-    """
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(_import_native_module(), name)
-
-
-def _import_native_module() -> Any:
-    import torchfits._C as module
-
-    return module
-
-
-cpp = _LazyNativeModule()
 
 
 def _invalidate_path_caches(path: str) -> None:
@@ -756,7 +734,6 @@ def clear_file_cache(
     hdu_types: bool = True,
     stats: bool = True,
     cpp: bool = True,
-    cpp_module: Any = None,
 ) -> None:
     """Clear in-process FITS I/O caches, counters, and native shared metadata."""
     return _clear_file_cache_impl(
@@ -765,7 +742,6 @@ def clear_file_cache(
         hdu_types=hdu_types,
         stats=stats,
         cpp=cpp,
-        cpp_module=cpp_module,
     )
 
 
@@ -779,22 +755,8 @@ def clear_cache_subsystem(name: str) -> None:
     _clear_cache_subsystem_impl(name)
 
 
-def _shutdown_fits_io_caches() -> None:
-    """Best-effort cache cleanup at interpreter exit.
-
-    The native cache is cleared only when the extension was actually imported.
-    Importing it *here* would initialize native state at shutdown, which is
-    unnecessary in a process that never loaded the extension — and there is
-    nothing native to clear in that case anyway.
-    """
-    cpp_module = sys.modules.get("torchfits._C")
-    if cpp_module is None:
-        _clear_file_cache_impl(cpp=False)
-    else:
-        _clear_cache_subsystem_impl("all", cpp_module=cpp_module)
-
-
-atexit.register(_shutdown_fits_io_caches)
+# At interpreter exit, while what frees the arrays is still there.
+atexit.register(_clear_file_cache_impl)
 
 
 def write_checksums(path: str, hdu: int | str = 0) -> None:

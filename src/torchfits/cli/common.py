@@ -616,9 +616,9 @@ def resolve_file_jobs(jobs: int, n_paths: int) -> int:
     if n_paths <= 1:
         return 1
     if jobs == 0:
-        from torchfits import _core
+        from bolide import _native
 
-        return _core.usable_cpus()
+        return _native.processors()
     return min(jobs, n_paths)
 
 

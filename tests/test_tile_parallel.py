@@ -20,9 +20,9 @@ import pytest
 import torch
 
 import torchfits
-from torchfits import _core
+from bolide import _native
 
-POOL_THREADS = _core.thread_count()
+POOL_THREADS = _native.threads()
 needs_pool = pytest.mark.skipif(
     POOL_THREADS < 2, reason="needs a native pool of >= 2 threads"
 )
@@ -30,10 +30,9 @@ needs_pool = pytest.mark.skipif(
 
 @pytest.fixture(autouse=True)
 def thread_limit():
-    """The tests set their own limit; restore that of the process after."""
-    limit = _core.thread_limit()
+    """The tests set their own limit, and none stays after them."""
     yield
-    _core.set_thread_limit(limit)
+    _native.set_thread_limit(0)
 
 
 def _bits(t: torch.Tensor) -> torch.Tensor:
@@ -107,10 +106,10 @@ def _write_kwargs(codec: str, kind: str, tile) -> dict:
 
 
 def _serial_file(tmp_path, codec, kind, tile, name="src.fits"):
-    _core.set_thread_limit(1)
+    _native.set_thread_limit(1)
     path = tmp_path / name
     torchfits.write(str(path), _image(kind), **_write_kwargs(codec, kind, tile))
-    _core.set_thread_limit(0)
+    _native.set_thread_limit(0)
     return path
 
 
@@ -137,10 +136,10 @@ def _reads(path):
 @pytest.mark.parametrize("codec,kind", CASES)
 def test_parallel_read_matches_serial(tmp_path, codec, kind, tile):
     path = _serial_file(tmp_path, codec, kind, tile)
-    _core.set_thread_limit(1)
+    _native.set_thread_limit(1)
     serial = _reads(path)
     for threads in (2, 4):
-        _core.set_thread_limit(threads)
+        _native.set_thread_limit(threads)
         parallel = _reads(path)
         for name, got in parallel.items():
             assert _same(got, serial[name]), (name, threads)
@@ -156,7 +155,7 @@ def test_parallel_write_is_byte_identical(tmp_path, codec, kind, tile):
     kw = _write_kwargs(codec, kind, tile)
     digests = {}
     for threads in (1, 2, 4):
-        _core.set_thread_limit(threads)
+        _native.set_thread_limit(threads)
         path = tmp_path / f"t{threads}.fits"
         torchfits.write(str(path), img, **kw)
         digests[threads] = _sha(path)
@@ -185,7 +184,7 @@ def test_parallel_write_quantization_controls(tmp_path, kwargs):
     img = _image("f32special")
     digests = []
     for threads in (1, 4):
-        _core.set_thread_limit(threads)
+        _native.set_thread_limit(threads)
         path = tmp_path / f"q{threads}.fits"
         torchfits.write(str(path), img, overwrite=True, **kwargs)
         digests.append(_sha(path))
@@ -199,7 +198,7 @@ def test_parallel_write_int_to_float_and_scaled_header(tmp_path, codec):
     header = {"BSCALE": 2.0, "BZERO": 10.0, "OBJECT": "M31"}
     digests = []
     for threads in (1, 4):
-        _core.set_thread_limit(threads)
+        _native.set_thread_limit(threads)
         a = tmp_path / f"i2f{threads}.fits"
         torchfits.write(
             str(a),
@@ -214,9 +213,9 @@ def test_parallel_write_int_to_float_and_scaled_header(tmp_path, codec):
         digests.append((_sha(a), _sha(b)))
     assert digests[0] == digests[1]
     # The scaled integer image reads back as the same floats either way.
-    _core.set_thread_limit(1)
+    _native.set_thread_limit(1)
     serial = torchfits.read(str(tmp_path / "scaled4.fits"), hdu=1, use_cache=False)
-    _core.set_thread_limit(4)
+    _native.set_thread_limit(4)
     parallel = torchfits.read(str(tmp_path / "scaled4.fits"), hdu=1, use_cache=False)
     assert serial.dtype == torch.float32 and _same(serial, parallel)
     assert torch.equal(parallel, img.to(torch.float32) * 2 + 10)
@@ -233,7 +232,7 @@ def test_parallel_one_and_three_dimensional_images(tmp_path, codec, shape, tile)
     img = torch.randint(0, 5000, shape, generator=g, dtype=torch.int32)
     digests, reads = [], []
     for threads in (1, 4):
-        _core.set_thread_limit(threads)
+        _native.set_thread_limit(threads)
         path = tmp_path / f"nd{threads}.fits"
         torchfits.write(str(path), img, compress=codec, tile_shape=tile, overwrite=True)
         digests.append(_sha(path))
@@ -243,7 +242,7 @@ def test_parallel_one_and_three_dimensional_images(tmp_path, codec, shape, tile)
     if len(shape) == 3:
         # Plane-crossing cutouts through the HDU object (all planes, a box).
         for threads in (1, 4):
-            _core.set_thread_limit(threads)
+            _native.set_thread_limit(threads)
             got = torchfits.read_subset(str(tmp_path / "nd1.fits"), 1, 3, 4, 61, 47)
             assert torch.equal(got, img[:, 4:47, 3:61])
 
@@ -251,7 +250,7 @@ def test_parallel_one_and_three_dimensional_images(tmp_path, codec, shape, tile)
 @needs_pool
 def test_parallel_write_is_deterministic(tmp_path):
     img = _image("f32special", shape=(300, 257))
-    _core.set_thread_limit(4)
+    _native.set_thread_limit(4)
     digests = set()
     for i in range(4):
         path = tmp_path / f"d{i}.fits"
@@ -271,7 +270,7 @@ def test_read_after_replace_keeps_reading_the_opened_file(tmp_path):
     torchfits.write(str(path), old, compress="RICE_1")
     replacement = tmp_path / "next.fits"
     torchfits.write(str(replacement), new, compress="RICE_1")
-    _core.set_thread_limit(4)
+    _native.set_thread_limit(4)
     with torchfits.open_subset_reader(str(path), hdu=1) as reader:
         os.replace(replacement, path)
         got = reader.read_subset(0, 0, 260, 150)
@@ -289,16 +288,16 @@ def test_concurrent_compressed_reads_and_writes(tmp_path):
         ("PLIO_1", "u16"),
     ]:
         path = _serial_file(tmp_path, codec, kind, (8, 64), name=f"{codec}.fits")
-        _core.set_thread_limit(1)
+        _native.set_thread_limit(1)
         sources[path] = (codec, kind, torchfits.read(str(path), hdu=1, use_cache=False))
-    _core.set_thread_limit(0)
+    _native.set_thread_limit(0)
     reference_bytes = {}
     for path, (codec, kind, _) in sources.items():
         out = tmp_path / f"ref-{codec}.fits"
-        _core.set_thread_limit(1)
+        _native.set_thread_limit(1)
         torchfits.write(str(out), _image(kind), **_write_kwargs(codec, kind, (8, 64)))
         reference_bytes[codec] = _sha(out)
-    _core.set_thread_limit(0)
+    _native.set_thread_limit(0)
 
     errors: list[BaseException] = []
 
@@ -326,15 +325,12 @@ def test_concurrent_compressed_reads_and_writes(tmp_path):
     assert not errors, errors[0]
 
 
-def test_thread_limit_round_trip():
-    limit = _core.thread_limit()
-    try:
-        _core.set_thread_limit(3)
-        assert _core.thread_limit() == 3
-        _core.set_thread_limit(-5)
-        assert _core.thread_limit() == 0
-    finally:
-        _core.set_thread_limit(limit)
+@needs_pool
+def test_a_thread_limit_holds_until_it_is_lifted():
+    _native.set_thread_limit(1)
+    assert _native.threads() == 1
+    _native.set_thread_limit(0)
+    assert _native.threads() == POOL_THREADS
 
 
 @needs_pool
@@ -349,7 +345,7 @@ def test_cli_compress_jobs_sets_tile_threads_and_keeps_bytes(tmp_path):
         argv = ["compress", str(src), str(out), "-j", str(jobs)]
         argv += ["--algorithm", "RICE_1", "--dither-seed", "42", "-t", "260,4"]
         assert main(argv) == 0
-        assert _core.thread_limit() == jobs
+        assert _native.threads() == min(jobs, POOL_THREADS)
         digests[jobs] = _sha(out)
     assert digests[1] == digests[2] == digests[4]
 
@@ -366,7 +362,7 @@ def test_in_place_rewrite_keeps_band_handles_on_the_opened_version(tmp_path):
     torchfits.write(
         str(path), _image("f32", shape=(1200, 260)), compress="RICE_1", dither_seed=4321
     )
-    _core.set_thread_limit(4)
+    _native.set_thread_limit(4)
     with torchfits.open_subset_reader(str(path), hdu=1) as reader:
         data = path.read_bytes()
         at = data.index(b"ZDITHER0=")
@@ -375,7 +371,7 @@ def test_in_place_rewrite_keeps_band_handles_on_the_opened_version(tmp_path):
             fh.seek(at)
             fh.write(card.replace(b"4321", b"4999"))
         parallel = [reader.read_subset(0, 0, 260, 1200) for _ in range(5)]
-        _core.set_thread_limit(1)
+        _native.set_thread_limit(1)
         serial = reader.read_subset(0, 0, 260, 1200)
     for got in parallel:
         assert _same(got, serial)
@@ -389,14 +385,14 @@ def test_parallel_write_holds_few_encoded_tiles(tmp_path):
     code = """
 import resource, sys
 import torch, torchfits
-from torchfits import _core
+from bolide import _native
 
 def peak():
     size = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return size >> 20 if sys.platform == "darwin" else size >> 10
 
 image = torch.randint(-(1 << 15), 1 << 15, (8192, 4096), dtype=torch.int16)
-_core.set_thread_limit(2)
+_native.set_thread_limit(2)
 torchfits.write(sys.argv[1], image[:64], compress="RICE_1")
 before = peak()
 torchfits.write(sys.argv[1], image, compress="RICE_1", overwrite=True)

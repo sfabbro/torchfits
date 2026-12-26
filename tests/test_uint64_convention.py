@@ -9,7 +9,7 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as C
+import native_calls as C
 import torchfits.table as table
 
 EDGES = [0, 1, 5, 2**53 + 1, 2**63 - 1, 2**63, 2**63 + 7, 2**64 - 1]
@@ -36,7 +36,7 @@ def test_image_roundtrip(tmp_path, use_mmap):
     with torchfits.open(path) as hdul:
         assert hdul[0].data.dtype == torch.uint64
 
-    cut = C.SubsetReader(path, 0).read(1, 0, 3, 2)
+    cut = torchfits.read_subset(path, 0, 1, 0, 3, 2)
     assert cut.dtype == torch.uint64
     assert torch.equal(cut, data[:, 1:3])
 

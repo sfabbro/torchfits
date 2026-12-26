@@ -1,8 +1,7 @@
 """``torchfits.open`` is a header-only path and must not import PyTorch.
 
-The HDU list and every header come from ``torchfits._core``, which does not
-link libtorch.  The tensor-backed extension (and therefore the Python ``torch``
-runtime) is imported only when an HDU touches its data.  The check runs in a
+The native library does not need it either, and imports it only when it gives
+a tensor to somebody, which is when an HDU touches its data.  The check runs in a
 subprocess because ``torch`` is already imported in the test process.
 """
 

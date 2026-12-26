@@ -101,7 +101,7 @@ def test_int64_tnull_above_int64_is_still_rejected(tmp_path, op):
 @pytest.mark.parametrize("bad", [1.9, float("nan"), 1e30])
 def test_native_writer_rejects_fractional_tnull(tmp_path, key, bad):
     # The native writer truncated the float: null=1.9 became TNULL1 = 1.
-    from torchfits import _C
+    import native_calls as _C
 
     p = str(tmp_path / "n.fits")
     with pytest.raises(ValueError, match="whole number"):
@@ -111,7 +111,7 @@ def test_native_writer_rejects_fractional_tnull(tmp_path, key, bad):
 
 
 def test_native_writer_accepts_whole_float_tnull(tmp_path):
-    from torchfits import _C
+    import native_calls as _C
 
     p = str(tmp_path / "w.fits")
     _C.write_fits_table(

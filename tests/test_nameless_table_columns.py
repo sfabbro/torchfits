@@ -140,7 +140,7 @@ def test_nameless_fallback_does_not_shadow_a_named_column(tmp_path):
 
 def test_native_fallback_only_for_nameless_columns(tmp_path):
     """The native COL<i> fallback must not resolve a column that has a name."""
-    import torchfits._C as cpp
+    import native_calls as cpp
 
     path = str(tmp_path / "named.fits")
     torchfits.table.write(path, {"x": [0, 1], "y": [10, 20]})

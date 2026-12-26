@@ -428,7 +428,7 @@ def test_python_carries_logical_nulls_as_valid_bools_and_a_mask():
 
 
 def test_the_native_writers_take_the_null_mask_as_an_argument(tmp_path):
-    import torchfits._C as cpp
+    import native_calls as cpp
 
     path = str(tmp_path / "native.fits")
     values = np.array([[True, False], [True, True]])

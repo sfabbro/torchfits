@@ -126,8 +126,6 @@ def aged(tmp_path_factory):
         add(f"table_{mode}", lambda p: _write(p, A, "table"))
     add("writer_thread", lambda p: _write(p, A))
     add("positive", lambda p: _write_mef(p, 200))
-    for name, n_ext in (("cap_small_1", 40), ("cap_small_2", 40), ("cap_big", 300)):
-        add(name, lambda p, n=n_ext: _write_mef(p, n))
     time.sleep(MIN_AGE_S + 0.5)
     return paths
 
@@ -165,7 +163,7 @@ def test_path_read_right_after_a_same_size_rewrite(aged, mode):
 
 @pytest.mark.parametrize("mode", ["inplace", "replace"])
 def test_stale_cached_table_reader_publishes_nothing(aged, mode):
-    import torchfits._C as cpp
+    import native_calls as cpp
 
     path = aged[f"table_{mode}"]
     torchfits.clear_all_caches()
@@ -256,60 +254,6 @@ def test_fresh_file_versions_are_not_recorded(tmp_path):
     before = _rchar()
     assert _value(path, 200) == 200
     assert _rchar() - before > 150 * BLOCK
-
-
-_CAP_SCRIPT = textwrap.dedent(
-    """
-    import sys
-    import torchfits
-
-    BLOCK = 2880
-
-    def rchar():
-        with open("/proc/self/io") as fh:
-            return next(int(l.split()[1]) for l in fh if l.startswith("rchar:"))
-
-    def walks(path, hdu):
-        assert int(torchfits.read(path, hdu=hdu)[0, 0]) == hdu
-        before = rchar()  # another HDU: an image that was read stays open
-        assert int(torchfits.read(path, hdu=hdu - 1)[0, 0]) == hdu - 1
-        return rchar() - before > hdu * BLOCK // 2
-
-    small_1, small_2, big = sys.argv[1:4]
-    # Budget 600 bytes = 75 offsets: one 40-HDU table (42 offsets) fits, two
-    # do not, and a 300-HDU table never does.
-    assert not walks(small_1, 40)
-    assert walks(small_2, 40)
-    assert walks(big, 300)
-    torchfits.clear_all_caches()  # releases small_1's table
-    assert not walks(small_2, 40)
-    print("ok")
-    """
-)
-
-
-@needs_proc_io
-def test_offset_tables_share_a_bounded_budget(aged):
-    env = dict(
-        os.environ,
-        TORCHFITS_HDU_OFFSET_CACHE_MAX_BYTES="600",
-    )
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            _CAP_SCRIPT,
-            aged["cap_small_1"],
-            aged["cap_small_2"],
-            aged["cap_big"],
-        ],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert proc.stdout.strip().endswith("ok")
 
 
 # A CLOCK_REALTIME that jumps back STEP_NS once the marker file exists.

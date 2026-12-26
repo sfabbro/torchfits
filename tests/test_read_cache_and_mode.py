@@ -15,7 +15,7 @@ import pytest
 import torch
 
 import torchfits
-import torchfits._C as C
+import native_calls as C
 
 
 class _Table:

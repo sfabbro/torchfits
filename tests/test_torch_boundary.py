@@ -21,10 +21,9 @@ not optional probes. They run in fresh interpreters with an import blocker so
 an eager import, lazy import, or tensor-returning native call cannot pass by
 merely inspecting ``sys.modules``.
 
-The native metadata half (``libtorchfits_core``, exposed as ``torchfits._core``)
-gets its own cases for a second reason: a *link-level* libtorch dependency is
-invisible to ``sys.modules``. No native artifact links libtorch -- ``_C`` hands
-results to PyTorch as DLPack capsules -- and that is checked against the
+The native library gets its own case for a second reason: a *link-level*
+libtorch dependency is invisible to ``sys.modules``. It hands results to
+PyTorch as DLPack capsules, so it needs none, and that is checked against the
 platform's own dependency listing below.
 """
 
@@ -49,34 +48,20 @@ PHASE_IMPORT_HYGIENE = (
     "import torchfits.io",
 )
 
-# The torch-free native core. `libtorchfits_core` links CFITSIO and nothing
-# else, so these must survive torch being unimportable -- including the read
-# paths, not just the import. If any of them ever needs a tensor, the core has
-# grown a libtorch dependency and the split is no longer a split.
-PHASE_CORE_LIBRARY = (
-    "import torchfits._core; torchfits._core.thread_count()",
-    "import torchfits._core; torchfits._core.read_num_hdus(__FITS__)",
-    "import torchfits._core; torchfits._core.read_hdu_type(__FITS__, 1)",
-    "import torchfits._core; torchfits._core.read_nrows(__FITS__, 1)",
-    "import torchfits._core; torchfits._core.read_colnames(__FITS__, 1)",
-    "import torchfits._core; torchfits._core.read_table_info(__FITS__, 1)",
-    "import torchfits._core; torchfits._core.read_keys(__FITS__, 1, ['NAXIS2'])",
-    "import torchfits._core; torchfits._core.read_shape(__IMG__, 0)",
-    "import torchfits._core; len(torchfits._core.read_header_dict(__FITS__, 1))",
-    "import torchfits._core; len(torchfits._core.read_header_string(__FITS__, 1))",
-    (
-        "import torchfits._core\n"
-        "with torchfits._core.Metadata(__FITS__) as md:\n"
-        "    assert md.num_hdus() == 2 and md.hdu_type(1) == 'BINARY_TABLE'\n"
-        "    assert md.nrows(1) == 3 and md.colnames(1)[0] == 'RA'\n"
-        "    assert md.header(1) and md.image_info(0)[0] == 16\n"
-        "with torchfits._core.Metadata(__IMG__) as md:\n"
-        "    assert md.shape(0) == [4, 4] and md.bitpix(0) == -32\n"
-        "    assert md.header_text(0) and md.keywords(0, ['NAXIS1'])['NAXIS1'] == 4\n"
-    ),
+PHASE_NATIVE = (
+    "from bolide import _native; _native.threads()",
+    "from bolide import _native; _native.read_num_hdus(__FITS__)",
+    "from bolide import _native; _native.read_hdu_type(__FITS__, 1)",
+    "from bolide import _native; _native.read_nrows(__FITS__, 1)",
+    "from bolide import _native; _native.read_colnames(__FITS__, 1)",
+    "from bolide import _native; _native.read_table_info(__FITS__, 1)",
+    "from bolide import _native; _native.read_keys(__FITS__, 1, ['NAXIS2'])",
+    "from bolide import _native; _native.read_shape(__IMG__, 0)",
+    "from bolide import _native; len(_native.read_header_dict(__FITS__, 1))",
+    "from bolide import _native; len(_native.read_header_string(__FITS__, 1))",
 )
 
-PHASE_CORE_MODULE = (
+PHASE_METADATA = (
     "import torchfits; torchfits.read_header(__FITS__, 1)",
     "import torchfits; torchfits.read_keys(__FITS__, ['NAXIS2'], 1)",
     "import torchfits; torchfits.read_colnames(__FITS__, 1)",
@@ -302,38 +287,26 @@ def test_import_hygiene_is_torch_free(statement: str) -> None:
     _assert_torch_free(statement)
 
 
-def test_native_extension_import_is_torch_free() -> None:
-    """The native metadata extension must not initialize Python torch."""
-    _assert_torch_free("import torchfits._C")
-
-
-@pytest.mark.parametrize("statement", PHASE_CORE_LIBRARY, ids=_label)
-def test_torch_free_core_library_is_usable(
+@pytest.mark.parametrize("statement", PHASE_NATIVE, ids=_label)
+def test_native_library_is_torch_free(
     statement: str, fits_files: dict[str, Path]
 ) -> None:
-    """The metadata core must do real work with torch unimportable.
+    """The native library must do real work with torch unimportable.
 
-    Not just "imports cleanly": each case performs the query it is named after,
-    so a core that quietly fell back to the torch-linked extension (or grew a
-    libtorch dependency of its own) fails here rather than in production.
+    Not just "imports cleanly": each case performs the query it is named after.
     """
     _assert_torch_free(_substitute(statement, fits_files))
 
 
-@pytest.mark.parametrize("artifact", ["libtorchfits_core", "_core", "_C"])
-def test_native_artifacts_do_not_link_libtorch(artifact: str) -> None:
-    """No native artifact may have libtorch in its dependency list.
+def test_native_library_does_not_link_libtorch() -> None:
+    """The native library must not have libtorch in its dependency list.
 
     ``sys.modules`` proves the *Python* ``torch`` module was not imported, which
     is what the other cases check. It cannot see a libtorch that the dynamic
     loader mapped into the process: linking libtorch costs ~1 s of relocation
-    and a few hundred MB of RSS even when nothing calls it. Read the platform's
-    own dependency listing, which is the only thing that can see it.
-
-    macOS and Linux are the two platforms torchfits ships wheels for, so this
-    is a hard requirement there rather than a best-effort probe. For ``_C`` it
-    is also what keeps one wheel valid across PyTorch minors: a libtorch link
-    would tie it to one minor's C++ ABI.
+    and a few hundred MB of RSS even when nothing calls it, and ties a wheel to
+    one PyTorch minor's C++ ABI. Read the platform's own dependency listing,
+    which is the only thing that can see it.
     """
     if sys.platform == "darwin":
         tool = ["otool", "-L"]
@@ -342,69 +315,15 @@ def test_native_artifacts_do_not_link_libtorch(artifact: str) -> None:
     else:
         pytest.skip(f"no dependency lister for {sys.platform!r}")
 
-    import torchfits._C as native
-    import torchfits._core as core
-
-    if artifact == "_C":
-        core_lib = Path(native.__file__).resolve()
-    elif artifact == "_core":
-        core_lib = Path(core.__file__).resolve()
-    else:
-        core_lib = Path(core.__file__).resolve().parent / _core_library_name()
-    assert core_lib.is_file(), f"{artifact} not found next to {core.__file__}"
+    from bolide import _native
 
     proc = subprocess.run(
-        [*tool, str(core_lib)], capture_output=True, text=True, check=True
+        [*tool, _native.__file__], capture_output=True, text=True, check=True
     )
-    # `otool -L` prints the inspected path first and the dylib's own install
-    # name second; `ldd` prints only dependencies. Drop anything that names the
-    # core itself -- its path contains "torchfits", which is not a libtorch
-    # dependency -- and match library *names* on what is left.
-    lines = [
-        ln.strip()
-        for ln in proc.stdout.splitlines()[1:]
-        if ln.strip() and "libtorchfits_core" not in ln
-    ]
-    offenders = [
-        line for line in lines if re.search(r"lib(torch|c10|c10_cuda|caffe2|omp)", line)
-    ]
-    assert not offenders, (
-        f"{core_lib.name} links libtorch: {offenders}. No native artifact may: "
-        "importing it would pull libtorch into the process and tie the wheel "
-        "to one PyTorch minor's C++ ABI."
-    )
+    assert not re.search(r"lib(torch|c10|caffe2|omp)", proc.stdout), proc.stdout
 
 
-def _core_library_name() -> str:
-    """Platform-specific file name of ``libtorchfits_core``."""
-    if sys.platform == "darwin":
-        return "libtorchfits_core.dylib"
-    if sys.platform.startswith("linux"):
-        return "libtorchfits_core.so"
-    if os.name == "nt":  # pragma: no cover - torchfits ships no Windows wheels
-        return "torchfits_core.dll"
-    raise AssertionError(f"unknown core library name for {sys.platform!r}")
-
-
-def test_core_build_ids_agree() -> None:
-    """The module, the library it loaded, and _C must be one build.
-
-    A half-rebuilt checkout can leave a fresh ``_C``/``_core`` beside a stale
-    ``libtorchfits_core``. Every compile-time check accepts that; only the
-    runtime comparison catches it, and the consequence of not catching it is a
-    struct-layout mismatch inside a C library.
-    """
-    import torchfits._core as core
-
-    library_id = core.core_library_build_id()
-    assert core.__build_id__ == library_id, (
-        "torchfits._core and the libtorchfits_core it loaded disagree: "
-        f"{core.__build_id__!r} vs {library_id!r}"
-    )
-    assert core.TORCH_FREE is True
-
-
-@pytest.mark.parametrize("statement", PHASE_CORE_MODULE, ids=_label)
+@pytest.mark.parametrize("statement", PHASE_METADATA, ids=_label)
 def test_metadata_calls_are_torch_free(
     statement: str, fits_files: dict[str, Path]
 ) -> None:

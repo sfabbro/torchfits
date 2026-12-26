@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 import torchfits
-import torchfits._C as cpp
+import native_calls as cpp
 
 SIDE = 4096
 
@@ -133,50 +133,10 @@ def test_compressed_image_write_lets_other_threads_run(tmp_path) -> None:
     image = (np.arange(SIDE * SIDE, dtype=np.int32) % 1000).reshape(SIDE, SIDE)
     path = _assert_other_thread_ran(
         tmp_path,
-        lambda p: cpp.write_fits_file_compressed_images(
-            p, [{"data": image, "header": {}}], False, "GZIP_1"
-        ),
+        lambda p: cpp.write_compressed_images(p, [{"data": image}], "GZIP_1"),
         "compressed image write",
     )
     np.testing.assert_array_equal(torchfits.read(path, hdu=1).numpy(), image)
-
-
-def test_fitsfile_write_image_lets_other_threads_run(tmp_path) -> None:
-    image = _image()
-
-    def write(path: str) -> None:
-        handle = cpp.FITSFile(path, 1)
-        handle.write_image(image)
-        handle.close()
-
-    path = _assert_other_thread_ran(tmp_path, write, "FITSFile.write_image")
-    np.testing.assert_array_equal(torchfits.read(path).numpy(), image)
-
-
-def test_shared_write_handle_is_serialized_across_threads(tmp_path) -> None:
-    """Two threads writing through one FITSFile take turns, never deadlock."""
-    path = str(tmp_path / "shared.fits")
-    handle = cpp.FITSFile(path, 1)
-    images = [np.full((512, 512), i, dtype=np.int16) for i in range(8)]
-    errors: list[BaseException] = []
-
-    def worker(chunk: list[np.ndarray]) -> None:
-        try:
-            for image in chunk:
-                handle.write_image(image)
-        except BaseException as exc:  # pragma: no cover - reported below
-            errors.append(exc)
-
-    threads = [threading.Thread(target=worker, args=(images[i::2],)) for i in range(2)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=60)
-        assert not t.is_alive(), "shared write handle deadlocked"
-    handle.close()
-    assert not errors
-    values = sorted(int(torchfits.read(path, hdu=i).numpy()[0, 0]) for i in range(8))
-    assert values == list(range(8))
 
 
 @pytest.mark.parametrize("compress", [False, "GZIP_1"])

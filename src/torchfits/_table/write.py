@@ -1278,7 +1278,8 @@ def _resolve_table_hdu_index_and_columns(
 
         header_map = _header_cards_to_mapping(handle.header(target_idx))
         tform_map = {
-            name: tform for _idx, name, tform, _tdim in _iter_tfields_indexed(header_map)
+            name: tform
+            for _idx, name, tform, _tdim in _iter_tfields_indexed(header_map)
         }
         return target_idx, header_map, list(tform_map), tform_map
     finally:

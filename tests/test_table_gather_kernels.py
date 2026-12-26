@@ -15,7 +15,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-import torchfits._C as cpp
+import native_calls as cpp
 
 N_ROWS = 150_000  # several 128 KiB pread tiles and mmap row blocks
 
