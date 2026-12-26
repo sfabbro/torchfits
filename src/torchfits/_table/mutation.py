@@ -77,9 +77,12 @@ def _resolve_mutable_table(
     it again."""
     from .ztable import reject_mutation
 
-    if in_place:
-        _refuse_wrapped_file(path)
-    found = _resolve_table_hdu_index_and_columns(path, hdu)
+    try:
+        found = _resolve_table_hdu_index_and_columns(path, hdu, in_place=in_place)
+    except Exception:
+        if in_place:
+            _refuse_wrapped_file(path)  # which says how it is compressed
+        raise
     reject_mutation(found[1], path, hdu, "table edit")
     return found
 

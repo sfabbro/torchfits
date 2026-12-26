@@ -55,7 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `HCOMPRESS_1` instead of 207 ms. `BZIP2_1` takes 7 to 14 % longer on one thread,
   but is encoded on several now.
 - Tables with many columns are read faster: a million rows of 50 columns take a
-  sixth of the time.
+  sixth of the time, 20,000 of 400,000 rows that `rows=` names a fortieth, and the
+  rows that `where=` finds about half.
 - Columns whose rows are arrays of different lengths are written 10 to 100 times as
   fast from tensors, NumPy arrays, lists and Arrow, also in batches, and rows are
   appended to them 4 to 14 times as fast. Tensors that require grad are taken too.

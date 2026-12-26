@@ -133,7 +133,8 @@ def test_serially_coded_images_report_their_tiles(tmp_path, capfd, monkeypatch, 
     write is then stored in bands of tile rows, each band's tiles counted."""
     monkeypatch.setattr(common, "NATIVE_PROGRESS_INTERVAL", 0.001)
     src = tmp_path / "serial.fits"
-    torchfits.write(str(src), torch.randint(0, 3000, (3000, 512), dtype=torch.int16))
+    # Large enough that nobody compresses it between two looks at the progress.
+    torchfits.write(str(src), torch.randint(0, 3000, (3000, 4096), dtype=torch.int16))
     out = tmp_path / "serial.fits.fz"
     assert main(["compress", "--progress", *args, str(src), str(out)]) == 0
     series = _series(capfd.readouterr().err, "tiles")

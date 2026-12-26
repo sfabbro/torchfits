@@ -611,21 +611,6 @@ class _CompressingTableWriter(TableWriter):
             pass
 
 
-def _header_cards_to_mapping(header_cards: Any) -> dict[str, Any]:
-    if isinstance(header_cards, dict):
-        return {str(k): v for k, v in header_cards.items()}
-    out: dict[str, Any] = {}
-    if isinstance(header_cards, (list, tuple)):
-        for card in header_cards:
-            if hasattr(card, "key") and hasattr(card, "value"):
-                out[str(card.key)] = card.value
-                continue
-            if not isinstance(card, (list, tuple)) or len(card) < 2:
-                continue
-            out[str(card[0])] = card[1]
-    return out
-
-
 def _column_name_index_map(header_map: dict[str, Any]) -> dict[int, str]:
     """Column index -> name, as every reader names the columns.
 
@@ -1213,9 +1198,10 @@ def _rewrite_table_hdu_with_schema(
 
 
 def _resolve_table_hdu_index_and_columns(
-    path: str, hdu: int | str
+    path: str, hdu: int | str, *, in_place: bool = False
 ) -> tuple[int, dict[str, Any], list[str], dict[str, str]]:
     """Resolve table HDU index + column metadata for write/mutation/read helpers.
+    With *in_place*, a file that is compressed as a whole is an error.
 
     Lives in ``_table.write`` (not ``_table.read``) so ``read`` / ``mutation``
     can import it without a write↔read cycle. Keep it here; do not move to
@@ -1224,11 +1210,12 @@ def _resolve_table_hdu_index_and_columns(
     from bolide import _native
 
     from .._io_engine.paths import guard_fits_path
-    from ..fits_schema import _iter_tfields_indexed
 
     guard_fits_path(path)
     handle = call_with_lookup(path, None, _native.FitsFile, path)
     try:
+        if in_place and handle.is_packed():
+            raise ValueError(f"a table in {path} cannot be edited in place")
         num_hdus = handle.num_hdus()
         if num_hdus <= 0:
             raise RuntimeError(f"No HDUs found in '{path}'")
@@ -1244,7 +1231,7 @@ def _resolve_table_hdu_index_and_columns(
                 hdu_type = handle.hdu_type(i)
                 if hdu_type not in {"BINARY_TABLE", "ASCII_TABLE"}:
                     continue
-                header_map = _header_cards_to_mapping(handle.header(i))
+                header_map = handle.header_values(i)
                 extname = str(header_map.get("EXTNAME", "")).strip().upper()
                 if extname == wanted:
                     target_idx = i
@@ -1266,12 +1253,10 @@ def _resolve_table_hdu_index_and_columns(
         if hdu_type not in {"BINARY_TABLE", "ASCII_TABLE"}:
             raise ValueError(f"HDU {target_idx} is not a table (type={hdu_type})")
 
-        header_map = _header_cards_to_mapping(handle.header(target_idx))
-        tform_map = {
-            name: tform
-            for _idx, name, tform, _tdim in _iter_tfields_indexed(header_map)
-        }
-        return target_idx, header_map, list(tform_map), tform_map
+        header_map = handle.header_values(target_idx)
+        info = handle.table_info(target_idx)
+        columns = info["colnames"]
+        return target_idx, header_map, columns, dict(zip(columns, info["tforms"]))
     finally:
         try:
             handle.close()
