@@ -15,9 +15,9 @@ Reads
 
 Writes
     :func:`compress_file` rewrites a FITS file with selected binary-table
-    HDUs tile-compressed (``ztable_encode``, parallel per tile and column);
-    :func:`decompress_file` restores them. Both copy every other HDU byte for
-    byte. Codec defaults are fpack's (``fits_compress_table``): ``RICE_1``
+    HDUs tile-compressed (``pack_table`` of the native library, on several
+    threads); :func:`decompress_file` restores them. Both copy every other HDU
+    byte for byte. Codec defaults are fpack's (``fits_compress_table``): ``RICE_1``
     for 32-bit integers, ``GZIP_2`` (byte-shuffled) for 16/64-bit integers
     and floats, ``GZIP_1`` for bytes, logicals, bits and strings -- except
     complex columns, which get ``GZIP_1``: CFITSIO labels them ``GZIP_2``
@@ -436,167 +436,6 @@ _PLACEHOLDER = header_block(
 )
 
 
-@dataclass(frozen=True)
-class _TableGeometry:
-    naxis1: int
-    naxis2: int
-    pcount: int
-    theap: int
-    ncols: int
-    tile_rows: int
-
-    @property
-    def data_size(self) -> int:
-        return self.naxis1 * self.naxis2 + self.pcount
-
-    @property
-    def heap_size(self) -> int:
-        return self.pcount - (self.theap - self.naxis1 * self.naxis2)
-
-    @property
-    def ntiles(self) -> int:
-        if self.naxis2 == 0:
-            return 0
-        return (self.naxis2 - 1) // self.tile_rows + 1
-
-    def rows_in_tiles(self, tiles: Sequence[int]) -> int:
-        """Rows the tiles numbered ``tiles`` hold (the last one may be short)."""
-        return sum(min(self.tile_rows, self.naxis2 - t * self.tile_rows) for t in tiles)
-
-
-def _geometry(packed: Sequence[str], plain: Sequence[str]) -> _TableGeometry:
-    naxis1 = _int_value(plain, "NAXIS1")
-    naxis2 = _int_value(plain, "NAXIS2")
-    pcount = _int_value(plain, "PCOUNT", 0)
-    theap = _int_value(plain, "THEAP", naxis1 * naxis2)
-    tile = _int_value(packed, "ZTILELEN")
-    # The packed THEAP places the compressed heap: it is checked against the
-    # compressed rows (uncompressed_cards keeps it only when it also fits
-    # the restored rows, as fpack's THEAP gap does).
-    stored = _int_value(packed, "NAXIS1", 0) * _int_value(packed, "NAXIS2", 0)
-    if (
-        min(naxis1, naxis2, pcount) < 0
-        or theap < naxis1 * naxis2
-        or _int_value(packed, "THEAP", stored) < stored
-    ):
-        raise ValueError("corrupt tile-compressed table: invalid ZNAXISn/ZPCOUNT")
-    if theap - naxis1 * naxis2 > pcount:
-        raise ValueError("corrupt tile-compressed table: THEAP past ZPCOUNT")
-    if naxis2 > 0 and tile < 1:
-        raise ValueError("corrupt tile-compressed table: ZTILELEN must be positive")
-    tile = min(max(tile, 1), max(naxis2, 1))
-    return _TableGeometry(
-        naxis1, naxis2, pcount, theap, _int_value(plain, "TFIELDS", 0), tile
-    )
-
-
-def _stored_limit(src: str) -> Optional[int]:
-    """Upper bound of the bytes ``src`` can hold (None: unknown)."""
-    from .._compression import sniff
-
-    try:
-        size = os.path.getsize(src)
-        wrapper = sniff(src)
-    except (OSError, TypeError, ValueError):
-        return None
-    # CFITSIO expands a wrapped file in memory: its FITS bytes exceed the
-    # file size by up to the wrapper's ratio (deflate: 1032:1; compress and
-    # bzip2 have no useful bound).
-    if wrapper == "gzip":
-        return size * 1032
-    return size if wrapper is None else None
-
-
-def _check_plausible(
-    packed: Sequence[str],
-    geom: _TableGeometry,
-    src: Optional[str] = None,
-    tiles: Optional[Sequence[int]] = None,
-) -> None:
-    """Refuse a decoded size no compression ratio could explain.
-
-    zlib's ratio is at most about 1032:1 and RICE_1 about 200:1; a header
-    claiming more is corrupt (and would otherwise reserve a huge file).
-    The header's sizes must explain the whole table; what the file can hold
-    (a header may claim a heap the file does not have) must explain the
-    rows of the tiles read (``tiles``; None: every tile), since a file cut
-    after them still serves them.
-    """
-    stored = _int_value(packed, "NAXIS1", 0) * _int_value(packed, "NAXIS2", 0)
-    stored += _int_value(packed, "PCOUNT", 0)
-    _refuse_implausible("ZNAXIS1 x ZNAXIS2 + ZPCOUNT", geom.data_size, stored)
-    limit = _stored_limit(src) if src is not None else None
-    if limit is None or limit >= stored:
-        return
-    # The file holds less than the header claims: what it holds must explain
-    # what this read decodes. The rows of requested tiles leave out the VLA
-    # heap they point into, so for ``tiles`` this is a lower bound; a header
-    # that lies about its heap is bounded only by its own claim above.
-    if tiles is None:
-        _refuse_implausible("ZNAXIS1 x ZNAXIS2 + ZPCOUNT", geom.data_size, limit)
-    else:
-        rows = geom.naxis1 * geom.rows_in_tiles(tiles)
-        _refuse_implausible("the rows of the tiles read", rows, limit)
-
-
-def _refuse_implausible(what: str, decoded: int, stored: int) -> None:
-    if decoded > 4096 * stored + (1 << 20):
-        raise ValueError(
-            f"corrupt tile-compressed table: {what} = {decoded} bytes cannot "
-            f"come from {stored} compressed bytes"
-        )
-
-
-def _native() -> Any:
-    import torchfits._C as cpp
-
-    return cpp
-
-
-def _write_decoded(
-    src: str,
-    index: int,
-    packed: Sequence[str],
-    out_path: str,
-    *,
-    columns: Optional[Sequence[int]] = None,
-    tiles: Optional[Sequence[int]] = None,
-    placeholders: bool = True,
-) -> None:
-    """Write an uncompressed copy of HDU ``index`` of ``src`` to ``out_path``.
-
-    With ``placeholders`` the table lands at the same HDU index behind empty
-    HDUs; otherwise it is appended to ``out_path`` (which must exist) as is.
-    """
-    plain = uncompressed_cards(packed)
-    geom = _geometry(packed, plain)
-    _check_plausible(packed, geom, src, tiles)
-    mode = "wb" if placeholders else "r+b"
-    with open(out_path, mode) as f:
-        if placeholders:
-            f.write(_PRIMARY)
-            for _ in range(index - 1):
-                f.write(_PLACEHOLDER)
-        else:
-            f.seek(0, os.SEEK_END)
-        f.write(header_block(plain))
-        data_offset = f.tell()
-        end = data_offset + geom.data_size
-        f.truncate(end + (-end % FITS_BLOCK))
-    if (tiles is not None and not tiles) or (columns is not None and not columns):
-        return
-    _native().ztable_decode(
-        src,
-        index,
-        out_path,
-        data_offset,
-        data_offset + geom.theap,
-        geom.heap_size,
-        list(columns) if columns is not None else [],
-        list(tiles) if tiles is not None else [],
-    )
-
-
 def tile_spans(
     nrows: int, tile_rows: int, row_ranges: Sequence[tuple[int, int]]
 ) -> list[tuple[int, int]]:
@@ -699,6 +538,8 @@ def compress_file(
     ``hdus``: the HDU indices to compress (default: every binary table with
     rows); others are copied byte for byte. Returns the compressed indices.
     """
+    from bolide import _native
+
     if tile_rows is not None and (isinstance(tile_rows, bool) or int(tile_rows) < 1):
         raise ValueError("tile_rows must be a positive integer")
     wanted = None if hdus is None else {int(h) for h in hdus}
@@ -739,25 +580,23 @@ def compress_file(
             fout.write(header_block(head))
             fout.flush()
             data_offset = fout.tell()
-            result = _native().ztable_encode(src, index, dst, data_offset, codecs, rows)
+            ntiles, rows, heap_size, max_len, codecs = _native.pack_table(
+                src, index, dst, data_offset, codecs, rows
+            )
             final = compressed_cards(
                 cards,
-                codecs=list(result["codecs"]),
-                tile_rows=int(result["tile_rows"]),
-                ntiles=int(result["ntiles"]),
-                heap_size=int(result["heap_size"]),
-                max_len=list(result["max_len"]),
+                codecs=codecs,
+                tile_rows=rows,
+                ntiles=ntiles,
+                heap_size=heap_size,
+                max_len=max_len,
             )
             block = header_block(final)
             if len(block) != data_offset - hpos:
                 raise RuntimeError("compressed table header changed size")
             fout.seek(hpos)
             fout.write(block)
-            end_data = (
-                data_offset
-                + int(result["ntiles"]) * len(names) * 16
-                + int(result["heap_size"])
-            )
+            end_data = data_offset + ntiles * len(names) * 16 + heap_size
             fout.seek(0, os.SEEK_END)
             if fout.tell() < end_data:
                 fout.truncate(end_data)
@@ -775,12 +614,22 @@ def compress_file(
     return done
 
 
+def append_plain(src: str, index: int, out: Any) -> None:
+    """Write the table in a compressed HDU as it was before at the end of the
+    open file ``out``, header and data byte for byte as ``funpack`` does."""
+    from bolide import _native
+
+    out.flush()
+    out.seek(_native.unpack_table(src, index, out.name, out.seek(0, os.SEEK_END)))
+
+
 def plain_copy(src: str, index: int, folder: str) -> str:
     """A file in ``folder`` with the uncompressed table at the same index, behind
     HDUs without data."""
     out = os.path.join(folder, f"{index}-{abs(hash(src))}.fits")
-    cards = _cards(_walk(src)[index][3])
-    _write_decoded(src, index, cards, out)
+    with open(out, "wb") as f:
+        f.write(_PRIMARY + _PLACEHOLDER * (index - 1))
+        append_plain(src, index, f)
     return out
 
 
@@ -795,17 +644,17 @@ def decompress_file(
     wanted = None if hdus is None else {int(h) for h in hdus}
     done: list[int] = []
     layout = _walk(src)
-    with open(dst, "wb"):
-        pass
-    for index, (hstart, _dstart, end, raw) in enumerate(layout):
-        cards = _cards(raw)
-        if index > 0 and is_ztable_cards(cards) and (wanted is None or index in wanted):
-            _write_decoded(src, index, cards, dst, placeholders=False)
-            done.append(index)
-            continue
-        with open(src, "rb") as fin, open(dst, "r+b") as fout:
-            fout.seek(0, os.SEEK_END)
-            _copy_range(fin, fout, hstart, end)
+    with open(src, "rb") as fin, open(dst, "wb") as fout:
+        for index, (hstart, _dstart, end, raw) in enumerate(layout):
+            if (
+                index > 0
+                and is_ztable_cards(_cards(raw))
+                and (wanted is None or index in wanted)
+            ):
+                append_plain(src, index, fout)
+                done.append(index)
+            else:
+                _copy_range(fin, fout, hstart, end)
     return done
 
 
