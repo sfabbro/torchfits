@@ -559,10 +559,8 @@ class _StreamTableWriter(TableWriter):
         """Finish the table (NAXIS2, checksums) and publish it at ``path``."""
         if self._closed:
             return
-        from .._io_engine._file_ops import (
-            _invalidate_path_caches,
-            _invalidate_written_target,
-        )
+        from .._io_engine._file_ops import _invalidate_written_target
+        from .._io_engine.caches import invalidate_path_caches
 
         try:
             if self._native is None:
@@ -581,7 +579,7 @@ class _StreamTableWriter(TableWriter):
                     from .._io_engine.write_api import _write_all_checksums
 
                     _write_all_checksums(self._temp)
-            _invalidate_path_caches(self._temp)
+            invalidate_path_caches(self._temp)
             if self._append_hdu:
                 self._publish_appended()
         except BaseException:
@@ -624,9 +622,9 @@ class _StreamTableWriter(TableWriter):
         self._closed = True
         self._native = None  # closes the handle; the file is discarded anyway
         try:
-            from .._io_engine._file_ops import _invalidate_path_caches
+            from .._io_engine.caches import invalidate_path_caches
 
-            _invalidate_path_caches(self._temp)
+            invalidate_path_caches(self._temp)
         finally:
             if self._append_hdu:
                 self._remove_scratch()

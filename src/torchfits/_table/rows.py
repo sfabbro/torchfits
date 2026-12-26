@@ -103,7 +103,7 @@ class OpenTable:
                 found[name] = list(values.split(offsets.diff().tolist()))
             elif is_moved:
                 found[name] = _moved(value, device, **moves)
-        return found  # type: ignore[no-any-return]
+        return dict(found)
 
     def arrow(
         self,
@@ -122,7 +122,11 @@ class OpenTable:
         import pyarrow as pa
 
         encoding = _NATIVE_ENCODINGS.get(text.codec) if text.decodes else None
-        options = {"nulls": nulls, "strip": text.strips, "encoding": encoding}
+        options: dict[str, Any] = {
+            "nulls": nulls,
+            "strip": text.strips,
+            "encoding": encoding,
+        }
         window = (start, stop, rows)
         try:
             if where is not None and text.decodes and encoding is None:
@@ -339,12 +343,12 @@ def decode(pa: Any, cells: Any, text: Text, name: str) -> Any:
     if codec in _NATIVE_ENCODINGS and len(cells) and width:
         start = cells.offset * width
         data = memoryview(cells.buffers()[1])[start : start + len(cells) * width]
-        found = _native.decode_text(
+        batch = _native.decode_text(
             data.cast("B", (len(cells), width)),
             _NATIVE_ENCODINGS[codec],
             strip=text.strips,
         )
-        strings = pa.record_batch(found).column(0)
+        strings = pa.record_batch(batch).column(0)
         if not pa.types.is_fixed_size_binary(strings.type):
             return strings
     # An encoding that it does not know, or bytes that are wrong in it.

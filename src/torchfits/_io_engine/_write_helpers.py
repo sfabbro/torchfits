@@ -58,9 +58,7 @@ from .._hdu.card import (
     written_keys,
     written_values,
 )
-from ._file_ops import (
-    _invalidate_path_caches,
-)
+from .caches import invalidate_path_caches
 from .._errors import QuantizeError as QuantizeError
 from ._caller_offset import (
     caller_offset_storage,
@@ -2271,9 +2269,9 @@ def _write_header_cards_if_supported(
         # Invalidate both before and after the native header-card write:
         #  - Before: ensure no stale handle/metadata races with writing new cards.
         #  - After:  ensure the next reader picks up the freshly-written header.
-        _invalidate_path_caches(path)
+        invalidate_path_caches(path)
         writer(path, int(hdu), cards)
-        _invalidate_path_caches(path)
+        invalidate_path_caches(path)
         return
     writer(path, int(hdu), cards)
 
@@ -2283,9 +2281,9 @@ def _delete_header_key_if_supported(path: str, hdu: int, key: str) -> None:
     from bolide import _native
 
     deleter = _native.delete_key
-    _invalidate_path_caches(path)
+    invalidate_path_caches(path)
     deleter(path, int(hdu), str(key))
-    _invalidate_path_caches(path)
+    invalidate_path_caches(path)
 
 
 def _vla_item_signature(item: Any) -> tuple[Any, ...] | None:

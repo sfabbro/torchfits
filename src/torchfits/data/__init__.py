@@ -606,12 +606,14 @@ class _TableBlockCache(_LazyLocalPath):
         if self.blocks is not None:
             mapped = _mapped_columns(self.blocks, self.hdu, pred_cols)
         if mapped is None:
-            return self._table().find(where, self.first, self.stop)
+            found: torch.Tensor = self._table().find(where, self.first, self.stop)
+            return found
         chunk = {k: v[self.first : self.stop] for k, v in mapped.items()}
         header = self._header
         if header is None:
             header = open_table(self.path, self.hdu).header()
-        return matching_rows(chunk, where, header) + self.first
+        rows: torch.Tensor = matching_rows(chunk, where, header)
+        return rows + self.first
 
     def _table(self) -> OpenTable:
         """The table, which stays open. A child process opens it again."""

@@ -55,10 +55,8 @@ from ._hdu_splice import (
     primary_as_image_extension,
     publish_spliced,
 )
-from ._file_ops import (
-    _invalidate_path_caches,
-    _resolve_compression_algorithm,
-)
+from ._file_ops import _resolve_compression_algorithm
+from .caches import invalidate_path_caches
 
 # Re-exported: torchfits-harness wraps _write_hdus_uncompressed in it from here.
 from ._file_ops import _atomic_replace_target as _atomic_replace_target
@@ -398,9 +396,9 @@ def _write_hdus_uncompressed(
             continue
         payload.append(_image_write_payload(hdu, native=True))
 
-    _invalidate_path_caches(path)
+    invalidate_path_caches(path)
     _native.write_file(path, payload, checksum=checksum)
-    _invalidate_path_caches(path)
+    invalidate_path_caches(path)
 
 
 # Reuse the write-boundary CompImage drop sets instead of restating them here.
@@ -621,7 +619,7 @@ def _write_hdus_with_optional_compression(
         payload.append(hdu_dict)
     require_quantizable_image(options, any_float)
 
-    _invalidate_path_caches(path)
+    invalidate_path_caches(path)
     _native.write_file(path, payload, algorithm=algorithm)
     # Structural cards (SIMPLE/NAXIS/...) are skipped by the card writer.
     _write_header_cards_if_supported(path, 0, primary_header, invalidate=False)
@@ -629,7 +627,7 @@ def _write_hdus_with_optional_compression(
         _write_header_cards_if_supported(
             path, j + 1, _payload_replay_header(item), invalidate=False
         )
-    _invalidate_path_caches(path)
+    invalidate_path_caches(path)
 
 
 def _new_hdu_from_args(data: Any, header: Optional[Dict[str, Any]]) -> Any:
@@ -721,7 +719,7 @@ def _scratch_hdu(
         start, _data, end = hdu_byte_spans(scratch)[0 if primary else 1]
         yield scratch, start, end
     finally:
-        _invalidate_path_caches(scratch)
+        invalidate_path_caches(scratch)
         with contextlib.suppress(FileNotFoundError):
             os.unlink(scratch)
 

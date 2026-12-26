@@ -145,9 +145,8 @@ class _Batches:
         self.where = where
         self.text = text
         self.nulls = nulls
-        self.header = None
-        if has_metadata or time_columns is not None:
-            self.header = table.header()
+        needs_header = has_metadata or time_columns is not None
+        self.header = table.header() if needs_header else None
         self.has_metadata = has_metadata
         self.time_columns = time_columns
         self.shapes = _cell_shapes(table, columns) if shape_cells else {}
@@ -173,7 +172,7 @@ class _Batches:
             from ._cell_shape import shape_batch
 
             batch = shape_batch(_require_pyarrow(), batch, self.shapes, self.text)
-        if self.time_columns is not None:
+        if self.time_columns is not None and self.header is not None:
             from .time_columns import convert_time_columns
 
             batch = convert_time_columns(batch, self.header, self.time_columns)
@@ -271,7 +270,7 @@ def _scan(
     if remote is None:
         return empty, batches.scan(start, stop, batch_size, empty)
 
-    def run(rows: Any) -> Iterator[Any]:
+    def run(rows: Any) -> Any:
         return batches.scan(*row_window(rows), batch_size, empty)
 
     return empty, remote.iterate(run, row_slice)

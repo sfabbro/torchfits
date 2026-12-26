@@ -279,7 +279,8 @@ def read_subset(
     if is_remote_read_url(path):
         with SubsetReader(path, hdu) as reader:
             return reader.read_subset(*box)
-    return _cut(path, hdu, _native.read_window, path, hdu, *box)
+    cutout: Tensor = _cut(path, hdu, _native.read_window, path, hdu, *box)
+    return cutout
 
 
 def read_cutouts(

@@ -370,7 +370,8 @@ class ImageWriter:
 
     def close(self) -> None:
         """Finish the image (header cards, checksums) and publish it at ``path``."""
-        from ._file_ops import _invalidate_path_caches, _invalidate_written_target
+        from ._file_ops import _invalidate_written_target
+        from .caches import invalidate_path_caches
 
         with self._lock:
             if self._closed:
@@ -397,7 +398,7 @@ class ImageWriter:
                     from .write_api import _write_all_checksums
 
                     _write_all_checksums(self._temp)
-                _invalidate_path_caches(self._temp)
+                invalidate_path_caches(self._temp)
             except BaseException:
                 self._abort_locked()
                 raise
@@ -454,9 +455,9 @@ class ImageWriter:
             if self._fd is not None:
                 fd, self._fd = self._fd, None
                 os.close(fd)
-            from ._file_ops import _invalidate_path_caches
+            from .caches import invalidate_path_caches
 
-            _invalidate_path_caches(self._temp)
+            invalidate_path_caches(self._temp)
         finally:
             self._target.__exit__(_Abandoned, _Abandoned(), None)
 

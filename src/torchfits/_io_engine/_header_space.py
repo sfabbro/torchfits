@@ -107,10 +107,10 @@ def edit_header_safely(
     """
     from ._file_ops import (
         _atomic_replace_target,
-        _invalidate_path_caches,
         _invalidate_written_target,
         _require_writable_parent,
     )
+    from .caches import invalidate_path_caches
 
     fits = all(
         (free := header_free_cards(path, hdu)) is None or need <= free
@@ -128,7 +128,7 @@ def edit_header_safely(
         try:
             edit(temp_path)
         finally:
-            _invalidate_path_caches(temp_path)
+            invalidate_path_caches(temp_path)
     _invalidate_written_target(path)
     return False
 

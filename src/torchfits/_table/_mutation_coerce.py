@@ -27,7 +27,7 @@ from .._int_codes import (
     exact_integer_dtype,
 )
 from .._native_arrays import dtype_name
-from .._io_engine.caches import invalidate_path_caches as _invalidate_path_caches
+from .._io_engine.caches import invalidate_path_caches
 from .._table.utils import _arrow_column_to_python
 from ..fits_schema import parse_tform
 from ._scaled_int import count_outside_int64, exact_stored_codes
@@ -92,7 +92,7 @@ def _mutation_cache_barrier(path: str) -> None:
     in each mutation function below, so callers never observe a stale
     handle or cached read for ``path``. Does not clear unrelated paths.
     """
-    _invalidate_path_caches(path)
+    invalidate_path_caches(path)
 
 
 # -- helpers moved from write section (used only by mutation) --------------------
@@ -1396,7 +1396,8 @@ def _coerce_table_column_array(
             raise ValueError(
                 f"Column '{name}' has {encoded.shape[0]} rows, expected {expected_rows}"
             )
-        return np.asanyarray(encoded)  # the masked array itself
+        checked: np.ndarray = np.asanyarray(encoded)  # the masked array itself
+        return checked
     if isinstance(value, torch.Tensor):
         tensor = value.detach()
         if tensor.device.type != "cpu":
