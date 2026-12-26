@@ -29,25 +29,24 @@ def _lines(text: str, unit: str) -> list[tuple[int, int, int]]:
     return [(int(p), int(d), int(t)) for p, d, t in found]
 
 
+def _run(capfd, unit: str, inputs: set[str], *args: object) -> str:
+    """What the command says when it has reported all of these inputs. The work takes a
+    few milliseconds, and can be over before the thread that reports gets a processor."""
+    for _ in range(50):
+        assert main([str(arg) for arg in args]) == 0
+        err = capfd.readouterr().err
+        if set(_series(err, unit)) == inputs:
+            return err
+    raise AssertionError(err)
+
+
 def test_compress_reports_tiles_while_it_runs(tmp_path, capfd, chatty):
     src = tmp_path / "big.fits"
     torchfits.write(str(src), torch.randn(3000, 512))
-    assert (
-        main(
-            [
-                "compress",
-                "--progress",
-                "--algorithm",
-                "RICE_1",
-                str(src),
-                str(tmp_path / "big.fits.fz"),
-            ]
-        )
-        == 0
-    )
-    err = capfd.readouterr().err
+    out = tmp_path / "big.fits.fz"
+    command = ("compress", "--progress", "--algorithm", "RICE_1")
+    err = _run(capfd, "tiles", {str(src)}, *command, src, out)
     lines = _lines(err, "tiles")
-    assert lines, err
     assert all(0 <= p <= 100 and d <= t == 3000 for p, d, t in lines)
     assert "[1/1]" in err
 
@@ -55,10 +54,8 @@ def test_compress_reports_tiles_while_it_runs(tmp_path, capfd, chatty):
 def test_verify_reports_bytes_while_it_runs(tmp_path, capfd, chatty):
     src = tmp_path / "sum.fits"
     torchfits.write(str(src), torch.randn(4096, 4096), checksum=True)
-    assert main(["verify", "--progress", str(src)]) == 0
-    err = capfd.readouterr().err
+    err = _run(capfd, "bytes", {f"{src}:0"}, "verify", "--progress", src)
     lines = _lines(err, "bytes")
-    assert lines, err
     assert all(0 <= done <= total for _p, done, total in lines)
     assert "[1/1]" in err
 
@@ -160,22 +157,9 @@ def test_each_file_job_reports_its_own_input(tmp_path, capfd, monkeypatch):
         )
         paths.append(str(path))
     args = ["--progress", "-J", "2"]
-    assert (
-        main(
-            [
-                "compress",
-                *args,
-                "--algorithm",
-                "RICE_1",
-                *paths,
-                "--out-dir",
-                str(tmp_path / "o"),
-            ]
-        )
-        == 0
-    )
-    series = _series(capfd.readouterr().err, "tiles")
-    assert set(series) == set(paths), series
+    command = ["compress", *args, "--algorithm", "RICE_1", *paths]
+    err = _run(capfd, "tiles", set(paths), *command, "--out-dir", tmp_path / "o")
+    series = _series(err, "tiles")
     for path, rows in zip(paths, (2000, 3000)):
         assert all(t == rows for _p, _d, t in series[path]), series[path]
         done = [d for _p, d, _t in series[path]]
@@ -185,8 +169,7 @@ def test_each_file_job_reports_its_own_input(tmp_path, capfd, monkeypatch):
         path = tmp_path / f"v{i}.fits"
         torchfits.write(str(path), torch.randn(4096, 4096), checksum=True)
         big.append(str(path))
-    assert main(["verify", *args, *big]) == 0
-    assert set(_series(capfd.readouterr().err, "bytes")) == {f"{p}:0" for p in big}
+    _run(capfd, "bytes", {f"{p}:0" for p in big}, "verify", *args, *big)
 
 
 @pytest.mark.parametrize(

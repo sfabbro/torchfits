@@ -239,6 +239,9 @@ def _column_maps(
     tnull: dict[str, Any] = {}
     unsigned: dict[str, str] = {}
     scaling: dict[str, tuple[float, float]] = {}
+    keys = "".join(header_map).upper()
+    if not ("TNULL" in keys or "TSCAL" in keys or "TZERO" in keys):
+        return tnull, unsigned, scaling
     binary = str(header_map.get("XTENSION", "")).strip().upper() != "TABLE"
     for col in iter_table_columns(header_map):
         if col.tnull is not None:
@@ -273,7 +276,7 @@ def _stored_as_given(value: Any, tform: str | None) -> Any:
         return None
     if type(value) is np.ndarray:
         return value if value.dtype.isnative else None
-    return tensor_array(value)
+    return value.detach().cpu()
 
 
 # An ASCII-table integer field, ``Iw``. Only the table type tells it apart:
