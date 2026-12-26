@@ -33,10 +33,13 @@ def test_bzip2_short_tile_is_rejected(tmp_path):
 
     raw = bytearray(open(path, "rb").read())
     row0 = data[0].numpy().astype(">i2").tobytes()
-    full = bz2.compress(row0, 9)
+    # The first tile is the first stream in the file.
+    at = raw.find(b"BZh9")
+    unpacker = bz2.BZ2Decompressor()
+    assert unpacker.decompress(bytes(raw[at:])) == row0
+    size = len(raw) - at - len(unpacker.unused_data)
     short = bz2.compress(row0[:8], 9)
-    at = raw.find(full)
-    assert at > 0 and len(short) <= len(full)
+    assert at > 0 and len(short) <= size
     raw[at : at + len(short)] = short
     open(path, "wb").write(bytes(raw))
 
