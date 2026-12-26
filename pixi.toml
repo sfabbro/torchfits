@@ -10,34 +10,17 @@ description = "FITS I/O for PyTorch with native tensor reads, datasets, and tran
 authors = ["Seb Fabbro <sebfabbro@gmail.com>"]
 
 [package.build]
-backend = { name = "pixi-build-cmake", version = "*"}
+backend = { name = "pixi-build-python", version = "*" }
 
-# bolide (extern/bolide, at the commit of extern/VERSIONS.txt) is written in
-# Rust, with kernels in C.
-[package.build.config]
-compilers = ["c", "cxx", "rust"]
-
-# Build dependencies - tools needed to build the package
-# Note: cmake, ninja, and the compilers above are automatically provided by pixi-build-cmake.
-# git fetches bolide (extern/vendor.sh).
-# The extension links no libtorch, so PyTorch is a run dependency only. The
-# ``pytorch`` floors below are rendered from scripts/torch_support.json by
-# scripts/release_lane.py (no upper bound).
-[package.build-dependencies]
-git = "*"
-nanobind = ">=3.0.1"
-scikit-build-core = ">=1.0.3"
-cmake = ">=3.21"
-ninja = ">=1.10"
-python = ">=3.11"
-
-# Host dependencies - libraries that will be linked into the package
 [package.host-dependencies]
 python = ">=3.11"
-nanobind = ">=3.0.1"
+hatchling = ">=1.27"
 
-# Run dependencies - packages needed at runtime
+# Run dependencies - packages needed at runtime. The ``pytorch`` floors below
+# are rendered from scripts/torch_support.json by scripts/release_lane.py (no
+# upper bound).
 [package.run-dependencies]
+bolide = ">=0.1.0,<0.2"
 pytorch = ">=2.12"
 numpy = ">=2.4.6"
 pyarrow = ">=26.0.0"
@@ -50,12 +33,7 @@ pytest-cov = ">=7.0"
 ruff = ">=0.17.6"
 mypy = ">=2.4.1"
 pip = ">=24.0"
-scikit-build-core = ">=1.0.3"
-cmake = ">=3.21"
-ninja = ">=1.10"
-# Builds bolide. The C and C++ compilers are those of the system.
-rust = ">=1.88"
-nanobind = ">=3.0.1"
+hatchling = ">=1.27"
 pytorch = ">=2.12"
 numpy = ">=2.4.6"
 pre-commit = ">=4.6"
@@ -86,10 +64,6 @@ test-fuzz = "pixi run dev && KMP_DUPLICATE_LIB_OK=TRUE TORCHFITS_FUZZ_SCALE=10 T
 release-gate = "pixi run dev && KMP_DUPLICATE_LIB_OK=TRUE pytest tests/test_package_isolation.py tests/test_docs_integrity.py tests/test_fits_schema.py tests/test_read_policy.py tests/test_examples_runner.py tests/test_transforms.py tests/test_release_smoke.py tests/test_public_boundary.py tests/test_http_probe_fixture.py -q && pixi run docs-contract && pixi run docs-links"
 lint = "ruff check . && ruff format ."
 preflight-push = "ruff check . && ruff format --check . && mypy src/torchfits && python -m compileall -q src/torchfits tests && pixi run check-lane && pixi run changelog-check"
-# Regenerate the native type stub from the built extension; --check is the
-# drift gate (also run as tests/test_native_stub.py).
-gen-stub = "python scripts/gen_native_stub.py"
-check-stub = "python scripts/gen_native_stub.py --check"
 # Build a wheel and assert its contents contract (what the CI wheel-smoke job does).
 # Fresh output dir: stale wheels left in dist/ (older versions) would be checked too.
 wheel-smoke = "rm -rf dist/wheel-smoke && python -m pip wheel . --no-build-isolation --no-deps -w dist/wheel-smoke && python scripts/check_wheel_contents.py dist/wheel-smoke/*.whl"
@@ -120,7 +94,7 @@ python = "3.13.*"
 # Keep the project env hermetic: user-site packages (e.g. an older pyarrow or
 # torch installed under ~/.local) would otherwise shadow the conda env.
 PYTHONNOUSERSITE = "1"
-# Harmless on Linux; required on macOS when both PyTorch and the extension
+# Harmless on Linux; required on macOS when PyTorch and another library both
 # link libomp (import torchfits, or pixi, before a second libomp loads).
 KMP_DUPLICATE_LIB_OK = "TRUE"
 
@@ -129,5 +103,6 @@ default = { features = ["prod"] }
 test = { features = ["prod", "test"] }
 
 [pypi-dependencies]
+bolide = ">=0.1.0,<0.2"
 zensical = ">=0.1.4"
 vos = ">=3.7, <4"

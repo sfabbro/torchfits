@@ -180,8 +180,7 @@ def test_megacam_frames_are_rice_compressed_image_mefs() -> None:
 def test_missing_keyword_still_raises_on_real_data() -> None:
     """A ``NAXIS=0`` real primary has no ``NAXIS1``; inventing one would be a lie.
 
-    ``read_keys`` is strict by design (``tests/test_core_library.py`` pins that
-    on a synthetic header). Real data is where strictness actually costs
+    ``read_keys`` is strict by design. Real data is where strictness actually costs
     something, because a caller that asks a compressed primary for ``NAXIS1``
     gets an exception on real frames and must handle it.
     """

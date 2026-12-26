@@ -25,8 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - torchfits does not contain CFITSIO any more: bolide, written in Rust, reads
   and writes all files. [Upgrading to 2.0](migrate-2.0.md) lists the file names
-  and URLs that are refused now. Building from source needs Rust and a C compiler,
-  and no zlib, bzip2 or libcurl.
+  and URLs that are refused now.
+- torchfits is written in Python alone and has one wheel for every platform. bolide is
+  a package of its own, with wheels for the platforms of 1.4.
 - `torchfits cutout` takes the first image of a file unless `-e` names an HDU. It
   took HDU 0, which is empty in a `.fits.fz` file.
 - An HDU without data raises `HDUTypeError` in `read_subset()`,

@@ -4,10 +4,7 @@ Each case below is a file that crashed or read out of bounds there (SIGFPE,
 SIGSEGV, stack smashing, or an AddressSanitizer report), and now fails with a
 Python exception, or reads correctly. The crafted reads run in a child
 interpreter so that a regression shows up as a failed test with the child's
-signal instead of killing the test session. Under the sanitizer workflow the
-child inherits LD_PRELOAD, so an out-of-bounds read in torchfits' own code
-that happens to return garbage still fails there.
-"""
+signal instead of killing the test session."""
 
 from __future__ import annotations
 
@@ -295,8 +292,7 @@ def test_table_with_a_non_integer_naxis_raises(
     """Ffgttb returned `*status == BAD_NAXES` (0) for a
     NAXIS1/NAXIS2 that is not an integer, so ffbinit/ffainit went on with
     TFIELDS, PCOUNT and NAXIS2 never read and calloc'd column descriptors
-    for an uninitialised TFIELDS -- petabyte requests (AddressSanitizer
-    aborts on them in the sanitizer workflow) or gigabytes it then
+    for an uninitialised TFIELDS -- petabyte requests or gigabytes it then
     initialised. Found by the fuzz lane under ASan."""
     cards = [
         _card("XTENSION", xtension),

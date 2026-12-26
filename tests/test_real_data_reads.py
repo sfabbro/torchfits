@@ -1,8 +1,7 @@
 """Real CFHT payloads through every path the public read API exposes.
 
-``tests/test_core_library_real_data.py`` holds the *metadata* answers of a
-torch-free core against the torch-linked extension on real observations. This
-file goes past the header and pins the *payload*: the pixels of a
+``tests/test_native_real_data.py`` holds the *metadata* answers on
+real observations. This file goes past the header and pins the *payload*: the pixels of a
 Rice-compressed MegaCam frame and the variable-length tile table that stores
 them.
 

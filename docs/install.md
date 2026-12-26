@@ -1,10 +1,10 @@
 # Installation
 
-`torchfits` is distributed as prebuilt binary wheels for **Linux (x86_64,
-aarch64, glibc 2.28+)** and **macOS 14+ (Apple Silicon arm64)** supporting
-**Python 3.11–3.15** and **PyTorch 2.12 or newer**. The wheels contain
-everything that reads and writes FITS files, so no compiler, system libraries,
-or manual build steps are required.
+`torchfits` runs on **Linux (x86_64, aarch64, glibc 2.28+)** and **macOS 14+
+(Apple Silicon arm64)** with **Python 3.11–3.15** and **PyTorch 2.12 or newer**.
+It installs [bolide](https://github.com/astroai/bolide), which reads and writes the
+files and has wheels for these platforms, so no compiler, system libraries, or
+manual build steps are required.
 
 ## Quick install
 
@@ -47,15 +47,13 @@ The same torchfits wheel serves every PyTorch build flavour (CPU, any CUDA, MPS)
 ## PyTorch version compatibility
 
 torchfits supports **PyTorch 2.12 and newer** (`torch>=2.12`, no upper bound).
-The native extension does not link libtorch: decoded buffers are handed to
-PyTorch through DLPack, its public zero-copy exchange protocol, so a torchfits
-wheel keeps working when you upgrade PyTorch. CI tests the floor (2.12) and the
+Neither torchfits nor bolide links libtorch: decoded buffers are handed to
+PyTorch through DLPack, its public zero-copy exchange protocol, so both keep
+working when you upgrade PyTorch. CI tests the floor (2.12) and the
 newest tested minor (2.15), which `scripts/torch_support.json` records, and a
 nightly job runs the suite against the newest PyTorch release.
 
-The extension also targets the CPython stable ABI: one `cp312-abi3` wheel per
-platform serves Python 3.12 and every later CPython, and Python 3.11 has its
-own wheel. Platform notes (Windows, Python 3.15 on macOS) are under
+Platform notes (Windows, Python 3.15 on macOS) are under
 [Compatibility → Known limitations](compatibility.md#known-limitations).
 
 ---
@@ -80,57 +78,20 @@ Then continue with the [Quick Start](quickstart.md).
 
 ## Building from source
 
-Building from source is only needed when developing torchfits or using a
-platform without a published wheel. The build itself needs no PyTorch.
-
-### Prerequisites
-- Python 3.11+
-- C and C++20 compilers (GCC 10+, Clang 14+)
-- [Rust](https://www.rust-lang.org/tools/install) 1.88+, for
-  [bolide](https://github.com/astroai/bolide), which reads and writes the files
-- Git, which fetches the source of bolide
-- [CMake](https://cmake.org/) 3.21+ and [Ninja](https://ninja-build.org/)
-- At runtime: [PyTorch](https://pytorch.org/) ≥ 2.12, [NumPy](https://numpy.org/) ≥ 2.4.6, and [PyArrow](https://arrow.apache.org/docs/python/) ≥ 26
-
-=== "Linux"
-
-    ```bash
-    sudo apt install build-essential cmake ninja-build git
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-    ```
-
-    In a conda or pixi environment, prefer its own compiler (`cxx-compiler`).
-    With a compiler from outside it (a cluster's `gcc` module, the system
-    compiler), the build adds the environment's `lib` directory to the
-    extension's `RUNPATH`, so it loads the environment's `libstdc++` (the one
-    PyTorch loads) rather than an older system copy that lacks the compiler's
-    `GLIBCXX` symbols.
-
-=== "macOS"
-
-    ```bash
-    xcode-select --install
-    brew install cmake ninja rust
-    ```
-
-=== "Windows"
-
-    Windows is unsupported; use WSL2.
-
-### Build steps
+torchfits is written in Python, so there is nothing to compile:
 
 ```bash
 git clone https://github.com/astroai/torchfits.git
 cd torchfits
-
-# Runtime dependencies, then the build backend (the build needs no PyTorch)
-pip install torch numpy pyarrow scikit-build-core nanobind
-pip install --no-deps --no-build-isolation -e .
+pip install -e .
 ```
 
-The build fetches the commit of bolide that `extern/VERSIONS.txt` names, and the
-crates that it needs. A source archive of a release contains all of that and
-builds without a network.
+On a platform that bolide has no wheel for, `pip` builds bolide from source. That
+takes [Rust](https://www.rust-lang.org/tools/install) 1.88 or later and a C compiler,
+and no other library. To work on both at once, install your own copy of bolide first
+(`pip install ../bolide`).
+
+Windows is unsupported; use WSL2.
 
 ---
 
@@ -140,11 +101,11 @@ For local development and running the test suite, use [pixi](https://pixi.sh/):
 
 ```bash
 pixi install --locked
-pixi run test           # build the extension, then the full suite
+pixi run test           # the full suite
 pixi run lint           # ruff linter and formatter
 ```
 
-`pixi run test` rebuilds the extension in the default environment. Astropy and fitsio are not installed here; comparisons against them run in [torchfits-harness](https://github.com/astroai/torchfits-harness).
+Astropy and fitsio are not installed here; comparisons against them run in [torchfits-harness](https://github.com/astroai/torchfits-harness).
 
 ---
 
@@ -171,17 +132,10 @@ pip install pandas polars duckdb
 
 ## Licences
 
-torchfits is [MIT](https://github.com/astroai/torchfits/blob/main/LICENSE).
-Each wheel also contains code under other permissive licences, and their texts
-ship in the wheel's `dist-info/licenses/` folder:
-
-| Component | Where it ends up | Licence |
-|---|---|---|
-| [bolide](https://github.com/astroai/bolide), the crates it uses and Rust's standard library | compiled into `libbolide_compat` | MIT, Zlib, and the bzip2 licence (BSD-style) |
-| [nanobind](https://github.com/wjakob/nanobind) and its robin-map | compiled into `_C` and `_core` | BSD-3-Clause; MIT |
-
-PyTorch, NumPy and PyArrow are installed as separate packages under their own
-licences (BSD-3-Clause, BSD-3-Clause, Apache-2.0).
+torchfits is [MIT](https://github.com/astroai/torchfits/blob/main/LICENSE), and its
+wheel contains nothing else. bolide, PyTorch, NumPy and PyArrow are installed as
+separate packages under their own licences (MIT, BSD-3-Clause, BSD-3-Clause,
+Apache-2.0). The wheels of bolide contain the crates that it uses, and their licences.
 
 ---
 
@@ -195,21 +149,14 @@ Two OpenMP libraries are loaded in the same process — typical on macOS when Py
 export KMP_DUPLICATE_LIB_OK=TRUE
 ```
 
-**`No matching distribution found for torchfits`**
+**`pip` tries to build bolide, or finds no version of it**
 
-Prebuilt binary wheels are available for Linux (x86_64 and aarch64, glibc
-2.28+) and macOS 14+ (Apple Silicon arm64) on CPython 3.11–3.15. Windows, musl
-Linux, older glibc, older macOS, x86_64 macOS and free-threaded CPython builds
-are unsupported.
+bolide has wheels for Linux (x86_64 and aarch64, glibc 2.28+) and macOS 14+ (Apple
+Silicon arm64) on CPython 3.11 and later. Elsewhere, such as on musl Linux or on
+macOS with x86_64, `pip` builds it from source, which needs Rust 1.88 or later and a C
+compiler, and is not tested. Windows and free-threaded CPython builds are unsupported.
 
 **`ImportError: torchfits was built for PyTorch 2.x.x but found PyTorch ...`**
 
 An old torchfits wheel tied to one PyTorch minor. Upgrade torchfits: current
 wheels work with every PyTorch from 2.12 on.
-
-**`extern/vendor.sh` fails**
-
-The build runs it to fetch bolide with `git` and `cargo`. Make sure that both are
-installed and that GitHub and crates.io can be reached (behind a proxy, set
-`HTTPS_PROXY`). It also stops when the files are not the ones that
-`extern/VERSIONS.txt` names.

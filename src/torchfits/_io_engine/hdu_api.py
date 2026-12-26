@@ -118,7 +118,7 @@ def _resolve_hdu_index(
 
 
 def read_nrows(path: str, hdu: Union[int, str, None] = 1) -> int:
-    """Return table row count via CFITSIO ``fits_get_num_rows`` (no full header).
+    """Return table row count (no full header).
 
     Default ``hdu=1`` (first extension). Raises if the HDU is not a table.
     """
@@ -196,7 +196,7 @@ def _missing_keywords_error(
 def read_shape(
     path: str, hdu: Union[int, str, None] = 0
 ) -> tuple[int, tuple[int, ...]]:
-    """Return ``(bitpix, shape)`` via CFITSIO image params (no full header).
+    """Return ``(bitpix, shape)`` (no full header).
 
     ``shape`` is torch / row-major order (reversed NAXISn). Default ``hdu=0``.
     """

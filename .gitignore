@@ -33,10 +33,6 @@ zensical.pages.toml
 # Local run output
 *.log
 
-# From extern/vendor.sh
-extern/bolide
-extern/.bolide.*/
-
 # Test and example data
 *.fits
 # Inputs the fuzz lane once crashed on (tests/test_fuzz_regressions.py)

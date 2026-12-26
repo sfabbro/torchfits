@@ -10,7 +10,7 @@ directory.
 pip install torchfits
 ```
 
-The wheel contains everything that reads and writes FITS files, so nothing needs
+`pip` also installs bolide, which reads and writes the files, so nothing needs
 compiling. For CPU-only or specific CUDA builds of PyTorch, and the optional
 `cloud` extra for `s3://`, `gs://` and `az://` URLs, see
 [Installation](install.md).

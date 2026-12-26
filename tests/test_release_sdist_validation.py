@@ -19,8 +19,6 @@ def _entries(version: str = "1.3.1rc2") -> dict[str, bytes]:
     entries["PKG-INFO"] = (
         f"Metadata-Version: 2.4\nName: torchfits\nVersion: {version}\n"
     ).encode()
-    entries["extern/VERSIONS.txt"] = b"bolide_commit=1234\n"
-    entries["extern/bolide/.vendored"] = b"1234\n"
     return entries
 
 
@@ -44,13 +42,6 @@ def _sdist(
 
 def test_valid_sdist_passes(tmp_path: Path) -> None:
     assert sdist_validator.validate(_sdist(tmp_path), "1.3.1rc2") == []
-
-
-def test_sdist_rejects_another_commit_of_bolide(tmp_path: Path) -> None:
-    entries = _entries()
-    entries["extern/bolide/.vendored"] = b"5678\n"
-    problems = sdist_validator.validate(_sdist(tmp_path, entries=entries), "1.3.1rc2")
-    assert len(problems) == 1 and "not the commit" in problems[0]
 
 
 @pytest.mark.parametrize(
@@ -140,9 +131,9 @@ def test_sdist_rejects_duplicate_member(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "name",
     [
-        "extern/bolide/compat/Cargo.toml",
-        "extern/bolide/.vendored",
-        "extern/bolide/.cargo/config.toml",
+        "LICENSE",
+        "pyproject.toml",
+        "src/torchfits/__init__.py",
     ],
 )
 def test_sdist_rejects_missing_required_file(tmp_path: Path, name: str) -> None:
@@ -163,9 +154,9 @@ def test_sdist_rejects_missing_required_file(tmp_path: Path, name: str) -> None:
         ".github/workflows/publish.yml",
         "src/torchfits/_C.so",
         # A soname's last suffix is `.1`, not `.so`.
-        "extern/bolide/libz.so.1",
+        "src/torchfits/libz.so.1",
         # `.git` below the first directory is still repository metadata.
-        "extern/bolide/.git/HEAD",
+        "src/torchfits/.git/HEAD",
     ],
 )
 def test_sdist_rejects_forbidden_leakage(tmp_path: Path, name: str) -> None:
@@ -236,38 +227,22 @@ def test_sdist_rejects_oversized_member_before_metadata_read(
     )
 
 
-def test_successful_rc_run_requires_tag_and_sha_identity() -> None:
-    runs = [
-        {
-            "event": "push",
-            "conclusion": "success",
-            "headBranch": "v1.3.1",
-            "headSha": "same",
-        },
-        {
-            "event": "push",
-            "conclusion": "failure",
-            "headBranch": "v1.3.1rc2",
-            "headSha": "same",
-        },
-    ]
-    assert not release_run.has_successful_run(runs, "v1.3.1rc2", "same")
-    runs.append(
-        {
-            "event": "push",
-            "conclusion": "success",
-            "headBranch": "v1.3.1rc2",
-            "headSha": "same",
-        }
-    )
-    assert release_run.has_successful_run(runs, "v1.3.1rc2", "same")
-
-
-def test_sdist_accepts_vendored_upstream_github_directory(tmp_path: Path) -> None:
-    """The CFITSIO release tarball ships `.github/`; the 1.4.0 sdist carries it."""
-    entries = _entries()
-    entries["extern/bolide/.github/workflows/ci.yml"] = b"on: push\n"
-    assert sdist_validator.validate(_sdist(tmp_path, entries=entries), "1.3.1rc2") == []
+def test_a_successful_run_is_of_the_event_the_branch_and_the_commit() -> None:
+    good = {
+        "event": "push",
+        "conclusion": "success",
+        "headBranch": "v1.3.1rc2",
+        "headSha": "same",
+    }
+    want = ("push", "v1.3.1rc2", "same")
+    assert release_run.has_successful_run([good], *want)
+    for key, other in (
+        ("event", "workflow_dispatch"),
+        ("conclusion", "failure"),
+        ("headBranch", "v1.3.1"),
+        ("headSha", "other"),
+    ):
+        assert not release_run.has_successful_run([good | {key: other}], *want), key
 
 
 @pytest.mark.parametrize("linkname", ["../README.md", "torchfits/__init__.py"])

@@ -1,4 +1,4 @@
-"""Table write path: CFITSIO-backed table writes, header management, schema rewrite."""
+"""Table write path: table writes, header management, schema rewrite."""
 
 from __future__ import annotations
 
@@ -254,7 +254,7 @@ def _write_single_table(
         # This branch does not pass through write()'s temp-file-and-rename
         # wrapper, so it has its own: a refused overwrite leaves the old file.
         from .._io_engine._write_helpers import (
-            _cpp_header_mapping,
+            _header_mapping,
             _replay_cards,
             _without_unfit_column_cards,
             _write_boundary_header,
@@ -275,7 +275,7 @@ def _write_single_table(
             _native.write_table(
                 write_path,
                 data,
-                _cpp_header_mapping(header_obj),
+                _header_mapping(header_obj),
                 schema=schema or None,
                 ascii=table_kind == "ascii",
                 cards=_replay_cards(header_obj),
@@ -1162,9 +1162,7 @@ def _rewrite_table_hdu_with_schema(
     from .._io_engine._hdu_splice import Piece, hdu_byte_spans, publish_spliced
     from .._io_engine._write_helpers import _delete_header_key_if_supported
 
-    # Stage the single-HDU file in a temp path so building it never races with
-    # CFITSIO's internal file-locking on the real file when another handle
-    # (e.g. torchfits.open()) is open on the same path. The new HDU's bytes are
+    # Stage the single-HDU file in a temp path. The new HDU's bytes are
     # then spliced in place of the old ones: decoding the table back into a
     # TableHDU for replace_hdu stored scaled columns as float and dropped
     # their TSCAL/TZERO, and re-encoded every other HDU of the file.

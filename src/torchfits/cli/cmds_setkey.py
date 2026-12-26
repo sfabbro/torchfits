@@ -393,7 +393,7 @@ def run(args: argparse.Namespace) -> int:
     if args.out_dir and args.out:
         raise UsageError("use either --out or --out-dir, not both")
 
-    # In-place parallel edits on the same path race CFITSIO writers.
+    # In-place parallel edits on the same path race each other.
     if not args.out and not args.out_dir:
         seen: dict[str, str] = {}
         for path in paths:

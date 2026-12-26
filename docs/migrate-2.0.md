@@ -91,19 +91,31 @@ command-line tools still read lists of paths from standard input
   with a scale or with arrays of variable length, which now work.
 - Rows can be changed, added and inserted in tables with columns of the types
   `S`, `U` and `V`, which are not in the FITS standard.
+- Arrays of variable length can hold complex numbers (`PC`, `PM`), which raised an
+  error before.
+- `TORCHFITS_TABLE_BUFFERED` is gone. There is one way to read tables.
+
+## Files that stay open
+
+- Files stay open after a read, and not images only: up to 256 of them, or a quarter
+  of the descriptors that the process may have. `TORCHFITS_MAX_CACHED_FDS` sets
+  another number. It was 32 images, and tables besides.
+- A file that another program has changed is noticed at the next read.
+  `TORCHFITS_SHARED_META_VALIDATE_INTERVAL_MS`, which was the time that this could
+  take, is gone, and so is `TORCHFITS_HDU_OFFSET_CACHE_MAX_BYTES`.
 
 ## Internal names
 
-`torchfits._C` and `torchfits._core` are private. Of the functions that they had in 1.4,
-`HAS_BZIP2`, `HAS_CURL`, `read_full_cached`, `read_full_nocache`, `read_full_raw` and
-the readers of mapped tables are gone. `torchfits.read()` and `torchfits.table.read()`
-do their work.
+`torchfits._C`, `torchfits._core` and `torchfits._cpp` were private, and are gone.
+`torchfits.read()`, `torchfits.table` and `torchfits.open()` do their work.
 
-## Building from source
+## Installation
 
-- The build needs Rust 1.88 or later and a C compiler, and no zlib, bzip2 or
-  libcurl. `extern/vendor.sh` needs no arguments. See
+- torchfits is written in Python alone, and has one wheel for every platform.
+  `pip` installs [bolide](https://github.com/astroai/bolide) with it, which has
+  wheels for the platforms of 1.4.
+- Building from source needs no compiler, unless `pip` finds no wheel of bolide. Then
+  it needs Rust 1.88 or later and a C compiler, and no zlib, bzip2 or libcurl. See
   [Building from source](install.md#building-from-source).
-- `TORCHFITS_USE_VENDORED_CFITSIO` and the other options about CFITSIO are gone.
+- `TORCHFITS_USE_VENDORED_CFITSIO` and the other options of the build are gone.
   torchfits cannot be linked to a CFITSIO of the system.
-- The libraries in a wheel do not export CFITSIO for other programs to use.

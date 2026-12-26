@@ -41,7 +41,7 @@ from ._write_helpers import (
     unwritable_columns_error,
     encode_logical_nulls,
     split_logical_nulls,
-    _cpp_header_mapping,
+    _header_mapping,
     _normalize_cpp_table_data,
     _normalize_table_input,
     _prepare_quantized_table_data_for_write,
@@ -283,7 +283,7 @@ def _write_dict_table(
     _native.write_table(
         path,
         data,
-        _cpp_header_mapping(header_obj),
+        _header_mapping(header_obj),
         schema=table_schema,
         cards=_replay_cards(header_obj),
         checksum=checksum,

@@ -1,9 +1,6 @@
 [build-system]
-requires = [
-    "scikit-build-core>=1.0.3",
-    "nanobind>=3.0.1",
-]
-build-backend = "scikit_build_core.build"
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
 
 [project]
 name = "torchfits"
@@ -13,14 +10,7 @@ authors = [{ name = "Seb Fabbro", email = "sebfabbro@gmail.com" }]
 readme = "README.md"
 license = "MIT"
 keywords = ["fits", "astronomy", "pytorch", "tensor", "rust"]
-# Everything that is compiled into the wheels: bolide and its crates (scripts/rust_licences.py collects their
-# licences), and nanobind with its robin-map.
-license-files = [
-    "LICENSE",
-    "extern/licenses/BOLIDE-LICENSES.txt",
-    "extern/licenses/NANOBIND-LICENSE.txt",
-    "extern/licenses/ROBIN-MAP-LICENSE.txt",
-]
+license-files = ["LICENSE"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
@@ -30,7 +20,6 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
-    "Programming Language :: C++",
     "Topic :: Scientific/Engineering :: Astronomy",
 ]
 requires-python = ">=3.11"
@@ -39,11 +28,14 @@ requires-python = ">=3.11"
 # These are automatically managed by pixi for conda packages
 # but needed here for PyPI compatibility
 dependencies = [
-    # Supported floor, deliberately uncapped: the native extension links no
-    # libtorch (results cross into PyTorch as DLPack capsules), so a wheel works
-    # with every PyTorch from the floor up. The floor is the oldest minor CI
-    # tests; scripts/torch_support.json owns it and scripts/release_lane.py
-    # renders it here.
+    # Reads and writes the files. torchfits uses its private module, so the
+    # next minor version of bolide needs a torchfits that was tested with it.
+    "bolide>=0.1.0,<0.2",
+    # Supported floor, deliberately uncapped: bolide links no libtorch (results
+    # cross into PyTorch as DLPack capsules), so one build of it works with
+    # every PyTorch from the floor up. The floor is the oldest minor CI tests;
+    # scripts/torch_support.json owns it and scripts/release_lane.py renders it
+    # here.
     "torch>=2.12",
     # PyTorch 2.12–2.14 macOS cp315 wheels used pre-final CPython headers.
     "torch>=2.15; sys_platform == 'darwin' and python_version >= '3.15'",
@@ -88,75 +80,11 @@ examples = [
     "matplotlib>=3.11",
 ]
 
-[tool.scikit-build]
-cmake.source-dir = "src/torchfits/cpp_src"
-cmake.build-type = "Release"
-cmake.args = [
-    # No .cu kernels and no libtorch: the build needs neither CUDA nor
-    # PyTorch. Do not point CUDA_TOOLKIT_ROOT_DIR at conda here -- that made
-    # blank-machine pip source builds look for conda.
-    "-DUSE_CUDA=OFF",
-    "-DCMAKE_C_FLAGS=-O3",
-    "-DCMAKE_CXX_FLAGS=-O3",
-]
+[tool.hatch.build.targets.wheel]
+packages = ["src/torchfits"]
 
-# Compiled extension is installed inside the torchfits package; keep the
-# source tree out of the wheel.
-install.strip = false
-wheel.packages = ["src/torchfits"]
-wheel.exclude = ["torchfits/cpp_src/**"]
-
-# The extensions include and link no libtorch, so the wheel targets the CPython
-# stable ABI rather than one PyTorch minor: one cp312-abi3 wheel per platform
-# serves CPython >= 3.12 and every torch from the floor up. Building on 3.11
-# (below the stable-ABI floor nanobind supports) yields a regular cp311 wheel.
-wheel.py-api = "cp312"
-
-# Incremental builds via CMake/Ninja for fast iteration.
-build-dir = "build/{wheel_tag}"
-
-# GitHub Release may attach an sdist; PyPI does not (pip must not compile). It
-# holds the source of bolide and of its crates, as extern/vendor.sh leaves it.
-[tool.scikit-build.sdist]
-exclude = [".cursor/**", ".pixi/**", ".github/**", "paper/**"]
-force-include = { "extern/bolide" = "extern/bolide" }
-
-# Published wheels: Linux glibc x86_64 + aarch64, macOS arm64. CPython 3.12+
-# shares one cp312-abi3 wheel per platform (cibuildwheel builds it once and
-# tests it on every later CPython); 3.11 gets its own cp311 wheel. The
-# extension links no libtorch, so the same wheel serves CPU and CUDA builds of
-# every supported PyTorch. Free-threaded (cp315t) and musl are out of scope.
-[tool.cibuildwheel]
-build = "cp311-* cp312-* cp313-* cp314-* cp315-*"
-skip = "*-musllinux_* *-manylinux_i686 *-win32 cp31?t-*"
-test-requires = ["numpy", "pyarrow", "pytest"]
-build-frontend = { name = "pip", args = ["--no-build-isolation"] }
-before-build = "bash {project}/scripts/cibw_before_build.sh"
-test-command = "bash {project}/scripts/cibw_test.sh {project}"
-
-[tool.cibuildwheel.linux]
-# Native arch only by default (GHA sets CIBW_ARCHS per job: x86_64 or aarch64).
-archs = ["auto"]
-manylinux-x86_64-image = "manylinux_2_28"
-manylinux-aarch64-image = "manylinux_2_28"
-before-all = "bash scripts/install_rust.sh $HOME/rust && bash extern/vendor.sh"
-environment = { PATH = "$HOME/rust/bin:$PATH", PIP_EXTRA_INDEX_URL = "https://download.pytorch.org/whl/cpu" }
-repair-wheel-command = "auditwheel repair -w {dest_dir} {wheel}"
-
-[tool.cibuildwheel.macos]
-archs = ["arm64"]
-# cibuildwheel tests the cp312-abi3 wheel on CPython 3.15 here too. torch
-# 2.12-2.14's own cp315 macOS wheels were built against CPython 3.15.0b3
-# headers and segfault on the first tensor op outside the main thread
-# (pytorch/pytorch#200779), so scripts/cibw_test.sh installs torch >= 2.15 for
-# that cell. Repeat the free-threaded skip: a platform-specific `skip`
-# replaces the global one.
-skip = "cp31?t-*"
-before-all = "bash scripts/install_rust.sh $HOME/rust && bash extern/vendor.sh"
-environment = { PATH = "$HOME/rust/bin:$PATH", _PYTHON_HOST_PLATFORM = "macosx-14.0-arm64", MACOSX_DEPLOYMENT_TARGET = "14.0", CMAKE_OSX_DEPLOYMENT_TARGET = "14.0", PIP_EXTRA_INDEX_URL = "https://download.pytorch.org/whl/cpu" }
-# Nothing to delocate: libtorchfits_core and libbolide_compat ship beside the
-# extension (@loader_path), and everything else is a macOS system library.
-repair-wheel-command = ""
+[tool.hatch.build.targets.sdist]
+exclude = ["/.github", "/paper"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -189,15 +117,6 @@ select = ["E4", "E7", "E9", "F", "TID251"]
 "tests/**" = ["TID251"]
 "scripts/**" = ["TID251"]
 "benchmarks/**" = ["TID251"]
-
-[tool.ruff.format]
-# The native type stubs are generated by scripts/gen_native_stub.py (and
-# regenerated/checked by tests/test_native_stub.py and `pixi run check-stub`).
-# Excluding them keeps the generator stdlib-only, so the drift gate runs
-# wherever the extension and torch are importable rather than only where ruff is
-# installed -- and stops `ruff format` from rewriting a generated file out from
-# under the drift gate. `ruff check` still lints them.
-exclude = ["src/torchfits/_C.pyi", "src/torchfits/_core.pyi"]
 
 [[tool.mypy.overrides]]
 module = "pyarrow.*"

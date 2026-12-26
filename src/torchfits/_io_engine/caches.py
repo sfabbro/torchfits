@@ -486,7 +486,7 @@ def _close_hdulist_for_path(path: str) -> None:
     """Close and unregister any open HDUList file handle for *path*.
 
     Called by :func:`invalidate_path_caches` before file mutations so that
-    the C++ CFITSIO backend can open the file for writing.
+    the native code can open the file for writing.
     """
     if not _open_hdulist_registry:
         # Nothing is open (the common case for a write): skip the realpath,

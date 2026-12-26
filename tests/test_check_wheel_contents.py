@@ -1,314 +1,207 @@
-"""`scripts/check_wheel_contents.py` must accept a real wheel of every platform.
-
-It tells extension modules from the libraries under them by their names and not
-by their suffixes: a library ends in ``.so`` on Linux, like a module, and in
-``.dylib`` on macOS. The tests build small wheels for each platform, so that
-every platform is checked on every other one.
-"""
+"""``scripts/check_wheel_contents.py``: the wheel is Python alone, complete, and does not cap torch."""
 
 from __future__ import annotations
 
-import importlib.util
-import re
 import sys
 import zipfile
 from pathlib import Path
 
 import pytest
 
-
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "check_wheel_contents.py"
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from archive_safety import MAX_MEMBER_SIZE  # noqa: E402
+import check_wheel_contents as checker  # noqa: E402
+import release_lane  # noqa: E402
+from archive_safety import (  # noqa: E402
+    MAX_ARCHIVE_MEMBERS,
+    MAX_COMPRESSION_RATIO,
+    MAX_MEMBER_SIZE,
+    zip_safety_problems,
+)
 
-# What `nanobind_add_module` + `install(TARGETS ...)` produce per platform.
-# Linux is the one the contract got wrong.
-LAYOUTS = {
-    "linux-x86_64": (
-        "_C.cpython-313-x86_64-linux-gnu.so",
-        "_core.cpython-313-x86_64-linux-gnu.so",
-        "libtorchfits_core.so",
-        "libbolide_compat.so",
-    ),
-    "manylinux_2_28_aarch64": (
-        "_C.cpython-313-aarch64-linux-gnu.so",
-        "_core.cpython-313-aarch64-linux-gnu.so",
-        "libtorchfits_core.so",
-        "libbolide_compat.so",
-    ),
-    "macosx_14_0_arm64": (
-        "_C.cpython-313-darwin.so",
-        "_core.cpython-313-darwin.so",
-        "libtorchfits_core.dylib",
-        "libbolide_compat.dylib",
-    ),
-}
+COMMITTED_REQUIREMENT = checker.expected_torch_requirement
+VERSION = "2.0.0rc1"
+INFO = f"torchfits-{VERSION}.dist-info"
+METADATA = f"""\
+Metadata-Version: 2.4
+Name: torchfits
+Version: {VERSION}
+License-Expression: MIT
+Requires-Python: >=3.11
+Requires-Dist: bolide<0.2,>=0.1.0
+Requires-Dist: torch>=2.12
+"""
 
 
-def _load_checker():
-    spec = importlib.util.spec_from_file_location("check_wheel_contents", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+@pytest.fixture(autouse=True)
+def _floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Decouple the fixtures from the committed floor.
+    monkeypatch.setattr(checker, "expected_torch_requirement", lambda: ">=2.12")
 
 
-CHECKER = _load_checker()
-
-
-def _pyproject_version() -> str:
-    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    match = re.search(r'^version = "([^"]+)"$', text, re.MULTILINE)
-    assert match, "pyproject.toml must carry a literal project version"
-    return match.group(1)
-
-
-def _make_wheel(tmp_path: Path, tag: str, native: tuple[str, ...]) -> Path:
-    """A wheel with every entry the contract requires, on a chosen platform.
-
-    The payload is deliberately minimal: these tests are about which native
-    entries are classified as modules and which as the library, so the rest of
-    the contract is satisfied once and the platform is the only variable.
-    """
-    version = _pyproject_version()
-    dist_info = f"torchfits-{version}.dist-info"
-    entries: dict[str, str] = {
+def _problems(
+    tmp_path: Path,
+    change: dict[str, str | None] | None = None,
+    metadata: str = METADATA,
+    name: str = f"torchfits-{VERSION}-py3-none-any.whl",
+) -> str:
+    """What is wrong with a good wheel after these files are changed, or taken out (None)."""
+    files: dict[str, str | None] = {
         "torchfits/__init__.py": "# torchfits\n",
+        "torchfits/cli/main.py": "",
         "torchfits/py.typed": "",
-        # The three symbols STUB_REQUIRED_SYMBOLS names, so a stub that is
-        # present and complete does not add a second failure to the report.
-        "torchfits/_C.pyi": "class FITSFile: ...\nclass TableReader: ...\n"
-        "def read_full(*args, **kwargs): ...\n",
-        "torchfits/_core.pyi": "def read_header_dict(*args, **kwargs): ...\n",
-        f"{dist_info}/METADATA": (
-            "Metadata-Version: 2.4\n"
-            "Name: torchfits\n"
-            f"Version: {version}\n"
-            "License-Expression: MIT\n"
-        ),
-        f"{dist_info}/WHEEL": "Wheel-Version: 1.0\n",
-        f"{dist_info}/licenses/LICENSE": "MIT\n",
-        **{
-            f"{dist_info}/licenses/extern/licenses/{name}": f"{name}\n"
-            for name in (
-                "BOLIDE-LICENSES.txt",
-                "NANOBIND-LICENSE.txt",
-                "ROBIN-MAP-LICENSE.txt",
-            )
-        },
+        f"{INFO}/METADATA": metadata,
+        f"{INFO}/WHEEL": "Wheel-Version: 1.0\nTag: py3-none-any\n",
+        f"{INFO}/licenses/LICENSE": "MIT\n",
+        **(change or {}),
     }
-    for name in native:
-        # A name carrying a "/" is a full wheel path and is used verbatim, so a
-        # test can place an artifact somewhere other than `torchfits/` (or at a
-        # second path inside it) without reaching past this helper.
-        entries[name if "/" in name else f"torchfits/{name}"] = ""
-
-    wheel = tmp_path / f"torchfits-{version}-cp313-cp313-{tag}.whl"
-    with zipfile.ZipFile(wheel, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, payload in entries.items():
-            zf.writestr(name, payload)
-    return wheel
+    with zipfile.ZipFile(tmp_path / name, "w") as archive:
+        for member, text in files.items():
+            if text is not None:
+                archive.writestr(member, text)
+    return "\n".join(checker.problems_of(tmp_path / name, VERSION))
 
 
-def _run(wheel: Path) -> tuple[int, str]:
-    checker = CHECKER
-    problems: list[str] = []
-    original_fail = checker._fail
-
-    def capture(found: list[str]) -> int:
-        problems.extend(found)
-        return original_fail(found)
-
-    checker._fail = capture
-    try:
-        rc = checker.check(wheel)
-    finally:
-        checker._fail = original_fail
-    return rc, "\n".join(problems)
+def test_a_complete_wheel_passes(tmp_path: Path) -> None:
+    assert _problems(tmp_path) == ""
 
 
-@pytest.mark.parametrize("tag", sorted(LAYOUTS))
-def test_a_complete_wheel_passes_on_every_platform(tmp_path: Path, tag: str) -> None:
-    wheel = _make_wheel(tmp_path, tag, LAYOUTS[tag])
-
-    rc, report = _run(wheel)
-
-    assert rc == 0, f"{tag}: the contract rejected a complete wheel:\n{report}"
+def test_the_expected_requirement_is_the_committed_floor() -> None:
+    floor = release_lane.load_support()["torch_min"]
+    assert COMMITTED_REQUIREMENT() == f">={floor}"
 
 
-@pytest.mark.parametrize("tag", sorted(LAYOUTS))
-@pytest.mark.parametrize("missing", CHECKER.LIBRARY_STEMS)
-def test_a_wheel_without_one_of_the_libraries_is_rejected(
-    tmp_path: Path, tag: str, missing: str
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "torchfits/py.typed",
+        "torchfits/cli/main.py",
+        f"{INFO}/licenses/LICENSE",
+        f"{INFO}/METADATA",
+    ],
+)
+def test_a_missing_file_is_named(tmp_path: Path, missing: str) -> None:
+    assert missing in _problems(tmp_path, {missing: None})
+
+
+@pytest.mark.parametrize(
+    "foreign",
+    [
+        "torchfits/_C.abi3.so",
+        "torchfits/cpp_src/bindings.cpp",
+        "torchfits/__pycache__/io.cpython-313.pyc",
+        "tests/test_io.py",
+        "bolide/__init__.py",
+    ],
+)
+def test_a_foreign_file_is_named(tmp_path: Path, foreign: str) -> None:
+    assert foreign in _problems(tmp_path, {foreign: ""})
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (f"Version: {VERSION}", "Version: 1.0.0", "METADATA Version"),
+        ("Name: torchfits", "Name: other", "METADATA Name"),
+        (">=3.11", ">=3.12", "METADATA Requires-Python"),
+        ("License-Expression: MIT\n", "", "METADATA License-Expression"),
+        ("Requires-Dist: bolide<0.2,>=0.1.0\n", "", "does not require bolide"),
+    ],
+)
+def test_wrong_metadata_is_named(
+    tmp_path: Path, old: str, new: str, message: str
 ) -> None:
-    """The modules load both libraries, and are of no use without them."""
-    native = tuple(name for name in LAYOUTS[tag] if not name.startswith(missing))
-    assert len(native) == 3
-
-    rc, report = _run(_make_wheel(tmp_path, tag, native))
-
-    assert rc != 0, f"{tag}: a wheel without {missing} was accepted"
-    assert missing in report
+    assert old in METADATA
+    assert message in _problems(tmp_path, metadata=METADATA.replace(old, new))
 
 
-@pytest.mark.parametrize("tag", sorted(LAYOUTS))
-def test_a_native_artifact_outside_the_package_is_rejected(
-    tmp_path: Path, tag: str
-) -> None:
-    """Native artifacts must all land inside `torchfits/`.
+@pytest.mark.parametrize("torch", ["", "<2.15,>=2.12", ">=2.11", "==2.12.0"])
+def test_another_torch_floor_or_a_cap_is_rejected(tmp_path: Path, torch: str) -> None:
+    metadata = METADATA.replace("torch>=2.12", f"torch{torch}")
+    assert "torch requirement" in _problems(tmp_path, metadata=metadata)
 
-    `_C` resolves the core library through an rpath relative to the module
-    (`@loader_path` / `$ORIGIN`), so a copy that landed at the wheel root -- an
-    auditwheel-vendored library, a stray install rule -- would not be the one
-    that gets loaded, and the mismatch would only surface as an undefined
-    symbol in a user's environment.
-    """
-    c_module, core_module, *libraries = LAYOUTS[tag]
-    wheel = _make_wheel(
-        tmp_path,
-        tag,
-        (c_module, core_module, *libraries, f"lib/{libraries[0]}"),
+
+@pytest.mark.parametrize(
+    "second", ["torch<2.16", 'torch<2.16; python_version >= "3.11"']
+)
+def test_a_second_line_cannot_cap_torch(tmp_path: Path, second: str) -> None:
+    metadata = METADATA + f"Requires-Dist: {second}\n"
+    assert "torch requirement" in _problems(tmp_path, metadata=metadata)
+
+
+def test_a_marked_line_can_raise_the_floor(tmp_path: Path) -> None:
+    """pyproject.toml raises the floor on macOS 3.15 with a marked `>=` line."""
+    metadata = METADATA + (
+        'Requires-Dist: torch>=2.15; sys_platform == "darwin" and python_version >= "3.15"\n'
+        "Requires-Dist: torchvision<1\n"
     )
-
-    rc, report = _run(wheel)
-
-    assert rc != 0, f"{tag}: a native artifact outside torchfits/ was accepted"
-    assert "must all live under torchfits/" in report
+    assert _problems(tmp_path, metadata=metadata) == ""
 
 
-@pytest.mark.parametrize("tag", sorted(LAYOUTS))
-def test_a_foreign_native_artifact_is_rejected(tmp_path: Path, tag: str) -> None:
-    """A native artifact that is neither `_C`, `_core` nor the core library fails.
-
-    It is a stale build output that rode along, and the wheel's only consumer
-    of the native tree is `dlopen`, which picks by path -- so the contract has
-    to refuse the wheel rather than let a stale copy shadow a fresh module.
-    """
-    c_module, core_module, *libraries = LAYOUTS[tag]
-    stale = c_module.replace("_C.", "_stale.")
-    wheel = _make_wheel(tmp_path, tag, (c_module, core_module, *libraries, stale))
-
-    rc, report = _run(wheel)
-
-    assert rc != 0, f"{tag}: a wheel carrying a foreign native artifact was accepted"
-    assert "libtorchfits_core" in report, (
-        f"{tag}: the rejection must be about the library set:\n{report}"
-    )
+def test_a_wheel_of_one_platform_is_rejected(tmp_path: Path) -> None:
+    name = f"torchfits-{VERSION}-cp312-abi3-linux_x86_64.whl"
+    assert "the name is not" in _problems(tmp_path, name=name)
+    tag = {f"{INFO}/WHEEL": "Tag: cp312-abi3-linux_x86_64\n"}
+    assert "WHEEL tags" in _problems(tmp_path, tag)
 
 
-@pytest.mark.parametrize("tag", sorted(LAYOUTS))
-def test_a_module_installed_at_two_paths_is_rejected(tmp_path: Path, tag: str) -> None:
-    """`len(modules) == 2` is not implied by the stem set; pin it directly.
-
-    With the stem-based classifier, a second copy of `_core` under a different
-    directory still yields the stem set `{_C, _core}`, so the set comparison
-    alone passes. The count is what catches it, and it is the case a stray
-    `LIBRARY_OUTPUT_DIRECTORY` or a duplicated install rule would produce.
-    """
-    c_module, core_module, *libraries = LAYOUTS[tag]
-    wheel = _make_wheel(
-        tmp_path,
-        tag,
-        (c_module, core_module, *libraries, f"nested/{core_module}"),
-    )
-
-    rc, report = _run(wheel)
-
-    assert rc != 0, f"{tag}: a wheel with _core installed twice was accepted"
-    assert "exactly two extension modules" in report, (
-        f"{tag}: the rejection must be about the module count:\n{report}"
-    )
-
-
-@pytest.mark.parametrize("tag", sorted(LAYOUTS))
-def test_two_copies_of_one_module_do_not_satisfy_the_stem_set(
-    tmp_path: Path, tag: str
-) -> None:
-    """The stem-set comparison is not redundant with `len(modules) == 2`.
-
-    Two copies of `_core` and no `_C` is two extension modules, so the count
-    alone is satisfied; only the stem set says the wrong module is missing.
-    This is the check that stops a *renamed* module from passing, which is
-    what a classifier loosened to a substring or prefix match would produce.
-    """
-    _c_module, core_module, *libraries = LAYOUTS[tag]
-    wheel = _make_wheel(
-        tmp_path,
-        tag,
-        (core_module, *libraries, f"nested/{core_module}"),
-    )
-
-    rc, report = _run(wheel)
-
-    assert rc != 0, f"{tag}: a wheel with only _core installed was accepted"
-    assert "expected the _C and _core extension modules" in report, (
-        f"{tag}: the rejection must name the missing module, not the count:\n{report}"
-    )
-
-
-@pytest.mark.parametrize("tag", sorted(LAYOUTS))
-def test_a_wheel_missing_an_extension_module_is_rejected(
-    tmp_path: Path, tag: str
-) -> None:
-    """Dropping either extension module must still fail.
-
-    This is also what pins the stem set: a wheel without `_C` has exactly one
-    extension module, and both the count and the `module_stems` comparison have
-    to reject it.
-    """
-    c_module, core_module, *libraries = LAYOUTS[tag]
-    for kept, dropped in ((core_module, c_module), (c_module, core_module)):
-        wheel = _make_wheel(tmp_path, tag, (kept, *libraries))
-        rc, report = _run(wheel)
-        assert rc != 0, f"{tag}: a wheel missing {dropped.split('.')[0]} was accepted"
-        assert "extension modules" in report
-
-
-@pytest.mark.parametrize("tag", sorted(LAYOUTS))
-def test_a_wheel_with_a_stale_second_core_library_is_rejected(
-    tmp_path: Path, tag: str
-) -> None:
-    """A leftover library from an earlier build must not ride along.
-
-    The changelog records the shape of this failure: a GPU build left the
-    first build's `libtorchfits_core` in place, so the wheel carried two
-    copies and dlopen picked one of them.
-    """
-    c_module, core_module, *libraries = LAYOUTS[tag]
-    stale = libraries[0].replace("libtorchfits_core", "libtorchfits_core_stale")
-    wheel = _make_wheel(tmp_path, tag, (c_module, core_module, *libraries, stale))
-
-    rc, report = _run(wheel)
-
-    assert rc != 0, f"{tag}: a wheel carrying two core libraries was accepted"
-    assert "libtorchfits_core" in report
-
-
-def test_oversized_member_is_rejected_before_read(
+def test_an_oversized_member_is_rejected_before_it_is_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    wheel = tmp_path / "oversized.whl"
-    wheel.write_bytes(b"fixture")
-
     class Archive:
-        def __enter__(self):
+        def __enter__(self) -> Archive:
             return self
 
-        def __exit__(self, *args):
+        def __exit__(self, *args: object) -> None:
             return None
 
-        def infolist(self):
+        def infolist(self) -> list[zipfile.ZipInfo]:
             info = zipfile.ZipInfo("torchfits/payload")
             info.file_size = MAX_MEMBER_SIZE + 1
             info.compress_size = 1
             return [info]
 
-        def read(self, *args):
+        def read(self, *args: object) -> bytes:
             raise AssertionError("read must not be called")
 
-    monkeypatch.setattr(CHECKER.zipfile, "ZipFile", lambda *args: Archive())
-    rc, report = _run(wheel)
-    assert rc == 1
-    assert "uncompressed size" in report
+    wheel = tmp_path / f"torchfits-{VERSION}-py3-none-any.whl"
+    wheel.touch()
+    monkeypatch.setattr(checker.zipfile, "ZipFile", lambda *args: Archive())
+    assert "uncompressed size" in "\n".join(checker.problems_of(wheel, VERSION))
+
+
+def test_zip_limits_reject_member_count_and_compression_ratio() -> None:
+    infos = [zipfile.ZipInfo(str(index)) for index in range(MAX_ARCHIVE_MEMBERS + 1)]
+    assert any("members" in problem for problem in zip_safety_problems(infos))
+    compressed = zipfile.ZipInfo("payload")
+    compressed.file_size = MAX_COMPRESSION_RATIO + 1
+    compressed.compress_size = 1
+    assert any(
+        "compression ratio" in problem for problem in zip_safety_problems([compressed])
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["/absolute", "../parent", "pkg/../escape", "pkg\\alias"]
+)
+def test_zip_safety_rejects_unsafe_member_paths(name: str) -> None:
+    assert any(
+        "unsafe archive member path" in problem
+        for problem in zip_safety_problems([zipfile.ZipInfo(name)])
+    )
+
+
+def test_zip_safety_rejects_duplicates_and_non_regular_members() -> None:
+    duplicate = [zipfile.ZipInfo("pkg/data"), zipfile.ZipInfo("pkg/data")]
+    assert any(
+        "duplicate archive member" in problem
+        for problem in zip_safety_problems(duplicate)
+    )
+    link = zipfile.ZipInfo("pkg/link")
+    link.create_system = 3
+    link.external_attr = 0o120777 << 16  # a symbolic link
+    assert any(
+        "unsupported archive member type" in problem
+        for problem in zip_safety_problems([link])
+    )

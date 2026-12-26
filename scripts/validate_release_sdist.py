@@ -15,36 +15,19 @@ MAX_TOTAL_SIZE = 2 * 1024 * 1024 * 1024
 MAX_COMPRESSION_RATIO = 250
 MAX_METADATA_SIZE = 1024 * 1024
 REQUIRED = {
-    "CMakeLists.txt",
     "LICENSE",
     "PKG-INFO",
     "README.md",
-    "SDIST-README.txt",
-    "extern/VERSIONS.txt",
-    "extern/vendor.sh",
-    "extern/licenses/BOLIDE-LICENSES.txt",
-    # The source of bolide and its crates, so that the build needs no network.
-    "extern/bolide/.cargo/config.toml",
-    "extern/bolide/.vendored",
-    "extern/bolide/Cargo.lock",
-    "extern/bolide/compat/Cargo.toml",
-    "extern/bolide/vendor/flate2/Cargo.toml",
-    "extern/licenses/NANOBIND-LICENSE.txt",
-    "extern/licenses/ROBIN-MAP-LICENSE.txt",
     "pyproject.toml",
     "src/torchfits/__init__.py",
 }
-FORBIDDEN_ROOTS = {
+# Rejected at any depth.
+FORBIDDEN_PARTS = {
     ".agents",
     ".cursor",
     ".git",
     ".github",
     ".pixi",
-}
-# Rejected at any depth. `.github` is rejected only at the root: bolide and
-# its crates have their own.
-FORBIDDEN_ANYWHERE = FORBIDDEN_ROOTS - {".github"}
-FORBIDDEN_PARTS = {
     "__pycache__",
     "build",
     "dist",
@@ -84,19 +67,6 @@ def _link_target(member: tarfile.TarInfo, root: str) -> PurePosixPath | None:
     if not result.parts or result.parts[0] != root:
         return None
     return result
-
-
-def _vendored_problems(archive: tarfile.TarFile, root: str) -> list[str]:
-    """extern/bolide must be the commit that extern/VERSIONS.txt names."""
-    texts = []
-    for name in ("extern/VERSIONS.txt", "extern/bolide/.vendored"):
-        file = archive.extractfile(f"{root}/{name}")
-        assert file is not None  # both are among the regular files
-        texts.append(file.read(MAX_METADATA_SIZE).decode("utf-8"))
-    pinned = re.search(r"^bolide_commit=(.+)$", texts[0], re.MULTILINE)
-    if pinned is None or pinned.group(1).strip() != texts[1].strip():
-        return ["extern/bolide is not the commit of extern/VERSIONS.txt"]
-    return []
 
 
 def validate(sdist: Path, version: str) -> list[str]:
@@ -151,11 +121,7 @@ def validate(sdist: Path, version: str) -> list[str]:
                     resource_exceeded = True
                 total += max(member.size, 0)
                 relative = path.parts[1:]
-                if (
-                    (relative and relative[0] in FORBIDDEN_ROOTS)
-                    or any(part in FORBIDDEN_ANYWHERE for part in relative)
-                    or any(part in FORBIDDEN_PARTS for part in relative)
-                ):
+                if any(part in FORBIDDEN_PARTS for part in relative):
                     problems.append(f"{sdist.name}: forbidden member {normalized}")
                 # Every suffix, so a soname such as `libz.so.1` counts.
                 if any(s.lower() in FORBIDDEN_SUFFIXES for s in path.suffixes):
@@ -191,11 +157,6 @@ def validate(sdist: Path, version: str) -> list[str]:
             missing = sorted(REQUIRED - relative_names)
             if missing:
                 problems.append(f"{sdist.name}: missing required files {missing}")
-            else:
-                problems += [
-                    f"{sdist.name}: {problem}"
-                    for problem in _vendored_problems(archive, expected_root)
-                ]
             metadata_member = (
                 archive.getmember(f"{expected_root}/PKG-INFO")
                 if "PKG-INFO" not in missing

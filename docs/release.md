@@ -4,24 +4,20 @@ Maintainer runbook for cutting a release.
 
 **What each release may contain.** A minor release (`X.Y.0`) carries the new
 features, public API and behaviour changes. Patch releases (`X.Y.1` and
-later) carry only bug fixes, each with a regression test, and a newer commit of
-bolide (`extern/VERSIONS.txt`) that fixes something. No dependency floor is
+later) carry only bug fixes, each with a regression test. No dependency floor is
 raised unless a fix needs it.
 
 1.4.0 is the last feature release of 1.x: 1.4.x releases are patch releases,
 and new features wait for 2.0 (direct-to-GPU reads). There is no 1.5.
 
-**bolide.** `extern/VERSIONS.txt` names the commit that a release is built with,
-and the hash of its files. It has to be a published commit of
-`astroai/bolide`. After it has changed, `pixi run python
-scripts/rust_licences.py` collects the licences of the Rust crates again
-(a test fails if somebody forgot).
+**bolide.** torchfits needs the wheels of bolide, so release bolide first when
+torchfits needs something new from it. `pyproject.toml`, `pixi.toml` and
+`packaging/conda/recipe.yaml` ask for the same versions of it (a test compares them).
 
 ## 0. Supported PyTorch range
 
-The native extension links no libtorch (results reach PyTorch as DLPack
-capsules) and targets the CPython stable ABI, so one release serves every
-PyTorch from a floor up, with no upper bound. The range lives in
+bolide links no libtorch (results reach PyTorch as DLPack capsules), so one
+release serves every PyTorch from a floor up, with no upper bound. The range lives in
 `scripts/torch_support.json` (single source of truth):
 
 | Key | Meaning |
@@ -33,7 +29,7 @@ PyTorch from a floor up, with no upper bound. The range lives in
 `release_lane.py --print-pins` turns both into exact `==X.Y.*` pins, and CI
 installs those, not whatever PyTorch released last: `ci.yml` runs the suite at
 `torch_tested` on every Python and at `torch_min` on Python 3.13, and the
-release workflow tests the built wheels at both. The nightly
+release workflow tests the built wheel at both. The nightly
 `.github/workflows/torch-canary.yml` installs the newest PyTorch the uncapped
 floor resolves to and runs the suite against it, and posts a notice when that
 release is newer than `torch_tested`.
@@ -76,9 +72,13 @@ the stable tree differs from the last rc only in `docs/changelog.md`,
 `src/torchfits/__init__.py`, and in the last four only in their version
 strings (`scripts/check_release_rc.py`, which `build_wheels.yml` runs too).
 So every other change, including deleting the temporary files in
-`docs/work/`, lands before the final rc. The wheel, Comprehensive CI and
-sanitizer runs must pass for the rc commit on `main` before a stable build
-can proceed.
+`docs/work/`, lands before the final rc. The wheel build of the rc tag and a
+Comprehensive CI run on `main` must pass for the rc commit before a stable build
+can proceed. That CI run does not start on its own at a push to `main`:
+
+```bash
+gh workflow run ci.yml -R astroai/torchfits --ref main
+```
 
 `check-lane` fails unless all four files agree with
 `scripts/torch_support.json`, and when a workflow hard-codes a torch pin
@@ -120,8 +120,8 @@ pixi run current-source-gate
 ```
 
 It installs the locked environment, then runs `preflight-push` (lint, format,
-mypy, `check-lane`, `changelog-check`) and `ci-local` (rebuild, the full
-suite, then `release-gate`, which includes `docs-contract` and `docs-links`).
+mypy, `check-lane`, `changelog-check`) and `ci-local` (the full suite,
+then `release-gate`, which includes `docs-contract` and `docs-links`).
 CI tests `torch_tested` (`TORCH_TESTED_PIN`) on every Python and the floor
 (`TORCH_MIN_PIN`) on Python 3.13.
 
@@ -137,16 +137,15 @@ make new performance claims unless the run is archived there.
 
 ## 5. Local artifact check (optional)
 
-Wheels (one cp311 wheel and one cp312-abi3 wheel, each built in a throwaway
-copy of the tree so the working tree stays clean), then each verified against
-the torch floor and the newest tested minor:
+This builds the wheel and tests it in fresh environments with Python 3.11 and 3.13,
+against the torch floor and the newest tested minor. It needs
+[uv](https://docs.astral.sh/uv/):
 
 ```bash
-bash scripts/build_wheels_local.sh --pythons 3.11,3.13 dist-local
-bash scripts/verify_wheel_matrix.sh --jobs 4 dist-local
+bash scripts/verify_wheel_matrix.sh --jobs 4
 ```
 
-Conda package (bare-cmake build via pixi; verify in a fresh env):
+Conda package (verify in a fresh env):
 
 ```bash
 pixi run build
@@ -158,12 +157,6 @@ CANFAR CUDA tier (optional; it exits 0 on failures unless
 installs the wheel against CUDA PyTorch at the floor and the newest tested
 minor on CANFAR GPU sessions. It installs `torchfits==<version>` from PyPI
 unless `TORCHFITS_WHEEL_URL` names an unpublished wheel.
-
-One wheel built and smoke-imported in a fresh venv:
-
-```bash
-bash scripts/clean_install_smoke.sh
-```
 
 ## 6. Commit, merge and tag
 
@@ -211,26 +204,17 @@ The tag push runs `.github/workflows/build_wheels.yml`:
 
 1. The release gate checks the tag (`scripts/check_release_tag.py`), that it
    matches `pyproject.toml`, and for a stable tag that the last rc's wheel
-   build and its CI and sanitizer runs on `main` succeeded and that the tree
-   differs from it only in the five release files (section 1).
+   build and its CI run on `main` succeeded and that the tree differs from it only in the five release files (section 1).
 2. It runs the tests against the torch floor (pins from
    `release_lane.py --print-pins`).
-3. It builds wheels without PyTorch: per platform (Linux x86_64 + aarch64,
-   macOS arm64) one `cp311` wheel and one `cp312-abi3` wheel, which
-   cibuildwheel tests on every later CPython (on macOS cp315 against torch
-   2.15+, because the 2.12–2.14 cp315 macOS wheels are ABI-broken —
-   [pytorch#200779](https://github.com/pytorch/pytorch/issues/200779)).
-4. It builds the source archive, which contains bolide and its crates, and
-   builds a wheel from it without a network.
-5. It installs the built wheels of every platform on Python 3.11 (the
-   `cp311` wheel) and Python 3.13 (the `cp312-abi3` wheel), with PyTorch
-   pinned to the floor (`TORCH_MIN_PIN`) and to `torch_tested`
-   (`TORCH_TESTED_PIN`), and runs `scripts/cibw_test.sh` on them from outside
-   the checkout (job `test_wheels`, which asserts the installed wheel's tag).
-6. It validates the artifacts' contents, metadata, tags and Linux linkage and
-   writes a manifest.
+3. It builds the wheel and the source archive, checks their contents and metadata,
+   and writes a manifest.
+4. It installs that wheel on every platform that bolide has wheels for (Linux
+   x86_64 and aarch64, macOS arm64), on Python 3.11 and 3.13, with PyTorch pinned to
+   the floor (`TORCH_MIN_PIN`) and to `torch_tested` (`TORCH_TESTED_PIN`), and runs
+   `scripts/test_installed_wheel.sh` from outside the checkout (job `test_wheel`).
 
-An **rc tag** push then creates a GitHub prerelease with the wheels, the
+An **rc tag** push then creates a GitHub prerelease with the wheel, the
 sdist and the manifest. A **stable tag** push only builds and validates.
 To publish, run the workflow manually from `astroai/torchfits` with the
 exact stable tag and `publish=true`:
@@ -239,7 +223,7 @@ exact stable tag and `publish=true`:
 gh workflow run build_wheels.yml -R astroai/torchfits -f tag=vX.Y.Z -f publish=true
 ```
 
-That run uploads the wheels to [PyPI](https://pypi.org/project/torchfits/)
+That run uploads the wheel to [PyPI](https://pypi.org/project/torchfits/)
 through OIDC trusted publishing (the `pypi` Environment; there is no API
 token) and creates the GitHub release. The sdist goes to the GitHub release
 only, not to PyPI. Fork runs cannot publish.
@@ -249,26 +233,14 @@ by `scripts/release_notes.py` (an unstamped rc falls back to `## Unreleased`);
 GitHub appends its generated PR list. Curate the changelog section
 (section 2), not the release page.
 
-`Comprehensive CI` builds one wheel per PR (job `Wheel smoke`) and asserts the
-packaging contract before any tag exists: the native extension and
-`torchfits/py.typed` are present, the generated `torchfits/_C.pyi` stub is
-shipped and not truncated, every licence file (the project's, plus those of
-bolide and its crates, nanobind and robin-map) is under `dist-info/licenses/`, the
-metadata version matches
-`pyproject.toml`, and no C++ source or test tree leaked in. It then installs
-that wheel into a clean venv and runs the same release smoke tests
-cibuildwheel runs at tag time.
+`Comprehensive CI` builds the wheel per PR (job `Wheel smoke`) and checks it before
+any tag exists (`scripts/check_wheel_contents.py`): `torchfits/py.typed` and the
+licence are present, nothing but Python files leaked in, the version is that of
+`pyproject.toml`, and nothing caps PyTorch. It then installs that wheel into a clean
+venv and runs the same tests as the release workflow.
 
 ```bash
 pixi run wheel-smoke   # same build + contents check, locally
-```
-
-Local / out-of-band builds (same `[tool.cibuildwheel]` config):
-
-```bash
-bash scripts/cibuildwheel.sh                 # host arch (Linux Docker or macOS)
-CIBW_ARCHS=aarch64 bash scripts/cibuildwheel.sh
-bash scripts/verify_wheel_cuda_canfar.sh     # the wheel against CUDA PyTorch
 ```
 
 ## 8. Post-release verification

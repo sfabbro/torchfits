@@ -1,4 +1,4 @@
-"""CFITSIO-backed FITS I/O surface.
+"""FITS I/O surface, on top of bolide.
 
 This module owns FITS file reads, writes, HDU operations, header extraction,
 checksum helpers, subset reads, batch reads, and FITS cache controls.
@@ -597,7 +597,7 @@ def read_header(
 def read_nrows(path: str, hdu: Any = 1) -> int:
     """Return table ``NAXIS2`` / row count without materializing the full header.
 
-    Uses CFITSIO ``fits_get_num_rows``. Default ``hdu=1``. For bloated headers
+    Default ``hdu=1``. For bloated headers
     prefer this over ``read_header(...).get("NAXIS2")``.
     """
     return _read_nrows_impl(path, hdu)
@@ -654,7 +654,7 @@ def _write_header_cards_if_supported(
     *,
     invalidate: bool = True,
 ) -> None:
-    """Replay selected header cards through the torch-free CFITSIO boundary."""
+    """Replay selected header cards, without torch."""
     if not header:
         return
     from .hdu import Header as _Header
@@ -672,7 +672,7 @@ def _write_header_cards_if_supported(
 
 
 def _delete_header_key_if_supported(path: str, hdu: int, key: str) -> None:
-    """Delete one header key through the torch-free CFITSIO boundary."""
+    """Delete one header key, without torch."""
     _invalidate_path_caches(path)
     _native.delete_key(path, int(hdu), str(key))
     _invalidate_path_caches(path)

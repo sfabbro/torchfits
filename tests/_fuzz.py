@@ -58,8 +58,7 @@ SEED = _env_int("TORCHFITS_FUZZ_SEED", 0)
 SCALE = _env_float("TORCHFITS_FUZZ_SCALE", 1.0) or 1.0
 BUDGET = _env_float("TORCHFITS_FUZZ_BUDGET", None)
 ARTIFACTS = os.environ.get("TORCHFITS_FUZZ_ARTIFACTS", "").strip() or None
-# A child that prints nothing for this long is hung. Sanitizer builds are ~3x
-# slower, so the sanitizer workflow raises it.
+# A child that prints nothing for this long is hung.
 HANG_S = _env_float("TORCHFITS_FUZZ_HANG_S", 60.0) or 60.0
 
 _started: dict[str, float] = {}
@@ -718,7 +717,7 @@ def run_files(paths: list[str], workdir: str | os.PathLike[str]) -> Outcome:
                         kept = keep(p, f"exception-{rec['op']}")
                         outcome.problems.append(f"{p} [{note}] kept={kept}")
             # Interpreter start (torch import) is not an op: give it longer,
-            # sanitizer builds and a loaded runner can take tens of seconds.
+            # a loaded runner can take tens of seconds.
             limit = HANG_S if last is not None else max(HANG_S, 180.0)
             if time.monotonic() - last_time > limit:
                 proc.kill()

@@ -1,4 +1,4 @@
-"""Image/cube HDU with lazy data loading and C++ backend integration."""
+"""Image/cube HDU with lazy data loading and native integration."""
 
 from __future__ import annotations
 

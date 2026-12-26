@@ -132,9 +132,8 @@ class HDUList:
         hdul._lazy_handle = lazy
 
         try:
-            # Headers come from the torch-free core. Importing ``torchfits._C``
-            # here would preload PyTorch (~1 s) just to list HDUs; the handle
-            # is opened lazily by the first HDU that touches its data.
+            # The headers need neither torch nor an open file; the handle is
+            # opened lazily by the first HDU that touches its data.
             from torchfits import _core_api as core
             from torchfits._table.ztable import (
                 is_ztable_header,

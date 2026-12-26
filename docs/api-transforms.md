@@ -12,7 +12,7 @@ Header-aware preprocessing for FITS images and tables.
 
 - You need raw ADU / physical values as stored — use `read_tensor` / `table.read`
 - One-off arithmetic on a single tensor — plain PyTorch is enough
-- Catalog filtering — use `table.read(..., where=)` (C++ pushdown), not transforms
+- Catalog filtering — use `table.read(..., where=)` (native pushdown), not transforms
 
 Wire a pipeline into training with `FitsTensorDataset(..., transform=pipeline)`
 or call it on a tensor from `read_tensor`. See [Data module](api-data.md) for

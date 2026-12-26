@@ -3,7 +3,7 @@
 
 An edit is validated against each target HDU's current header before any
 byte is written, so a refused edit leaves the file untouched. It is then
-applied through CFITSIO card update/delete only -- never a full header
+applied through card update/delete only -- never a full header
 replay, which would duplicate HISTORY/COMMENT blocks -- inside
 :func:`._header_space.edit_header_safely`: in place when the new cards fit
 in the header's blank padding, else on a copy published atomically. An HDU

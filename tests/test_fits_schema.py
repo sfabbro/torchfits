@@ -37,8 +37,8 @@ def test_build_table_schema_dict():
 
 
 def test_unsigned_columns_from_header():
-    """The offset conventions as the native reader takes them
-    (table_reader_layout.cpp): TSCAL exactly 1 and TZERO within 1e-5 of the
+    """The offset conventions as the native reader takes them:
+    TSCAL exactly 1 and TZERO within 1e-5 of the
     offset. Under any other TSCAL the column is scaled and reads as float64."""
     header = {
         "TFIELDS": 4,
@@ -438,8 +438,8 @@ def test_iter_tfields_indexed_keeps_nameless_columns():
     assert cols2[0] == (1, "COL1", "1J", None)
     assert cols2[1] == (2, "B", "1I", "(2,2)")
 
-    # An empty TTYPE card is as nameless as a missing one (metadata_api.cpp
-    # falls back on name.empty(), so the schema must too).
+    # An empty TTYPE card is as nameless as a missing one for the
+    # native reader, so it must be for the schema too.
     header3 = {"TFIELDS": 2, "TTYPE1": "", "TFORM1": "1J", "TTYPE2": "B"}
     cols3 = list(fits_schema._iter_tfields_indexed(header3))
     assert [c[1] for c in cols3] == ["COL1", "B"]
