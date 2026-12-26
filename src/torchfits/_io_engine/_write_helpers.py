@@ -76,6 +76,7 @@ from ._caller_offset import (
     scaled_storage,
 )
 from ._blank_code import blank_as_stored_code
+from ._ragged import expand, is_ragged, joined_arrow
 from .._errors import TorchFitsError, _ColumnKindError
 from .quantize import (
     parse_image_quantize_spec,
@@ -1294,7 +1295,9 @@ def _element_nulls(pa: Any, column: Any) -> bool:
     return False
 
 
-def _arrow_column_values(column: Any, field: Any = None, name: Any = None) -> Any:
+def _arrow_column_values(
+    column: Any, field: Any = None, name: Any = None, *, ragged: bool = False
+) -> Any:
     """One Arrow column as the writer's column value.
 
     A fixed-size list of numbers or booleans with no nulls -- how every
@@ -1306,7 +1309,8 @@ def _arrow_column_values(column: Any, field: Any = None, name: Any = None) -> An
     those with ``TDIM``. Anything else goes through ``to_numpy`` (nullable
     integers widen to float with NaN, string nulls are blank) or, failing
     that, ``to_pylist``. *name* names the column in an error when there is
-    no *field*.
+    no *field*. With *ragged*, lists of different lengths become a
+    :class:`Ragged` column.
     """
     from .._table._cell_shape import (
         _has_nulls,
@@ -1353,6 +1357,8 @@ def _arrow_column_values(column: Any, field: Any = None, name: Any = None) -> An
             # Each writer decides how to store the nulls (null_marked_cells):
             # to_numpy would widen to float64, rounding values past 2**53.
             return _masked_arrow_integers(pa, column)
+        if ragged and (joined := joined_arrow(column)) is not None:
+            return joined
     except ImportError:
         pass
     return arrow_metadata_cells(_arrow_flat_column_values(column), field)
@@ -1578,13 +1584,17 @@ def _all_null_list_cells(pa: Any, column: Any) -> Optional[List[Any]]:
     return [np.empty(0, dtype=dtype) for _ in range(len(column))]
 
 
-def _normalize_table_input(data: Any) -> Any:
+def _normalize_table_input(data: Any, *, ragged: bool = False) -> Any:
     """Normalize Table/DataFrame inputs (Astropy, Arrow, Polars, Pandas) into a
     columnar dict. In a dict, a pandas or polars Series and an Arrow array
     become what a DataFrame's or an Arrow table's column does
-    (:func:`_dict_column`); a dict with neither comes back as given."""
+    (:func:`_dict_column`); a dict with neither comes back as given. With
+    *ragged*, Arrow lists of different lengths become :class:`Ragged` columns."""
     if isinstance(data, dict):
-        columns = {name: _dict_column(value, name) for name, value in data.items()}
+        columns = {
+            name: _dict_column(value, name, ragged=ragged)
+            for name, value in data.items()
+        }
         if all(columns[name] is value for name, value in data.items()):
             return data
         return columns
@@ -1597,7 +1607,9 @@ def _normalize_table_input(data: Any) -> Any:
         fields = getattr(data, "schema", None)
         return {
             name: _arrow_column_values(
-                data.column(i), fields.field(i) if fields is not None else None
+                data.column(i),
+                fields.field(i) if fields is not None else None,
+                ragged=ragged,
             )
             for i, name in enumerate(data.column_names)
         }
@@ -1628,7 +1640,7 @@ def _refuse_duplicate_names(names: list[Any]) -> None:
         raise ValueError(f"table has duplicate column names: {keys}")
 
 
-def _dict_column(value: Any, name: Any = None) -> Any:
+def _dict_column(value: Any, name: Any = None, *, ragged: bool = False) -> Any:
     """A column given in a dict as the table forms give theirs: an Arrow array
     or chunked array as an Arrow table's column (:func:`_arrow_column_values`),
     a pandas or polars Series as a DataFrame's (:func:`_frame_column`); any
@@ -1648,7 +1660,7 @@ def _dict_column(value: Any, name: Any = None) -> Any:
         if isinstance(value, pa.Array):
             value = pa.chunked_array([value], type=value.type)
         if isinstance(value, pa.ChunkedArray):
-            return _arrow_column_values(value, name=name)
+            return _arrow_column_values(value, name=name, ragged=ragged)
         return value
     if package in ("pandas", "polars") and type(value).__name__ == "Series":
         return _frame_column(value)
@@ -2732,7 +2744,7 @@ def _can_use_cpp_table_writer(table_dict: Dict[str, Any]) -> bool:
         return False
 
     for name, value in table_dict.items():
-        if logical_with_nulls(value, name) is not None:
+        if is_ragged(value) or logical_with_nulls(value, name) is not None:
             continue
         if is_tensor(value):
             if value.dim() > 2:
@@ -3146,11 +3158,17 @@ def _ascii_signed_integer_column(name: str, value: Any) -> Any | None:
     return value.astype(storage[0])
 
 
-def _convention_vla_storage(value: Any) -> tuple[list[Any], str, int] | None:
+def _convention_vla_storage(value: Any) -> tuple[Any, str, int] | None:
     """Variable-length int8 / uint16 / uint32 / uint64 cells (whatever form
     they come in, see ``convention_cells``) as the stored codes of their
     dtype's offset convention, as a fixed-width column of that dtype stores
     them, with the code and offset; None for any other column."""
+    if is_ragged(value):
+        joined = _convention_storage(value.values)
+        if joined is None:
+            return None
+        stored, code, offset = joined
+        return value.with_values(stored), code, offset
     found = convention_cells(value)
     if found is None:
         return None
@@ -4201,8 +4219,9 @@ def values_for_format(
     were two rows each); the values of a variable-length format its cells,
     a value per row a cell of one (:func:`vla_value_cells`, a list of
     numbers typed together: ``std::bad_cast`` before), and the real cells
-    of a ``PC`` / ``PM`` one complex (:func:`_complex_cells`)."""
-    if tform is None:
+    of a ``PC`` / ``PM`` one complex (:func:`_complex_cells`). A ragged
+    column has the type of its format already (:func:`join_rows`)."""
+    if tform is None or is_ragged(value):
         return value
     check_column_kind(name, value, tform, ascii_table=ascii_table)
     if ascii_table:
@@ -5244,6 +5263,8 @@ def _prepare_unsigned_table_data_for_write(
             # caller_offset_storage checks; the card of any other column is
             # dropped, and 1.4.0 wrote those tables.
             check_zero_is_exact(col_name, zero)
+        if zero is not None:
+            value = expand(value)
         storage = _column_storage(
             col_name,
             value,
@@ -5253,7 +5274,7 @@ def _prepare_unsigned_table_data_for_write(
             scaled=_schema_scaled(meta, zero),
         )
         payload = value if storage is None else storage.value
-        if check_payloads:
+        if check_payloads and not is_ragged(payload):
             shifted = None
             if storage is not None and storage.code is not None and storage.offset:
                 shifted = (_payload_dtype_label(value), int(storage.offset))

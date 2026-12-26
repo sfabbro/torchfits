@@ -55,7 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `HCOMPRESS_1` instead of 207 ms. `BZIP2_1` takes 7 to 14 % longer on one thread,
   but is encoded on several now.
 - Tables with many columns are read faster: a million rows of 50 columns take a
-  sixth of the time. Arrays of variable length are written seven times as fast.
+  sixth of the time.
+- Columns whose rows are arrays of different lengths are written 10 to 100 times as
+  fast from tensors, NumPy arrays, lists and Arrow, also in batches, and rows are
+  appended to them 4 to 14 times as fast. Tensors that require grad are taken too.
+- An error for integers that do not fit a column of such arrays names the range of the
+  values that do not fit, and not that of the array they are in.
 - A section with steps backwards through a compressed image, such as
   `img.fits.fz[1][13:4:2,*]`, begins with pixel 13, as in an image that is not
   compressed. 1.4 began with pixel 12 here.
@@ -65,7 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A read returns one version of a file when another program replaces the file at
   that moment. Before, a table could have the rows of one version and the length or
   types of the other, an image the header of the other, and an HDU that was asked
-  for by its name could be another one.
+  for by its name could be another one. The HDUs of one call, such as
+  `read(path, hdu=[1, 2])`, are of one version too.
   [Files that stay open](architecture.md#files-that-stay-open) lists the exceptions.
 - Threads that change one file wait for each other. Before, changes could get lost.
 - Children of a process that has read files can read after `os.fork()`, also when

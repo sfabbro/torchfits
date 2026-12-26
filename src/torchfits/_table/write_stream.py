@@ -28,6 +28,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Callable, NoReturn, Optional, Self
 
+from .._io_engine._ragged import VLA_DTYPES, is_ragged, ragged
 from .._native_arrays import dtype_name, is_tensor
 from .._warn import warn_caller
 from .._numpy import array_tensor, arrow_array, arrow_dtype, np, tensor_array, to_arrow
@@ -207,6 +208,8 @@ def _is_text_type(pa: Any, typ: Any) -> bool:
 
 def _column_kind(value: Any) -> tuple[Any, ...]:
     """``("num", dtype, cell_shape)``, ``("str",)`` or ``("vla", dtype)``."""
+    if is_ragged(value):
+        return ("vla", value.dtype)
     if isinstance(value, np.ndarray):
         if value.dtype.kind in "US":
             return ("str",)
@@ -246,20 +249,6 @@ def _tensor_numpy_dtype(cell: Any) -> Any:
     return tensor_array(torch.empty(0, dtype=cell.dtype)).dtype
 
 
-# The cell dtype of each variable-length TFORM element code.
-_VLA_CODE_DTYPE = {
-    "L": "bool",
-    "B": "uint8",
-    "I": "int16",
-    "J": "int32",
-    "K": "int64",
-    "E": "float32",
-    "D": "float64",
-    "C": "complex64",
-    "M": "complex128",
-}
-
-
 def _laid_out_vla_dtype(header: Any, name: str, tforms: dict[str, str]) -> Any:
     """The numpy dtype of variable-length column *name*'s cells as the
     written header lays it out: its offset convention's (int8, uint16, ...),
@@ -269,7 +258,7 @@ def _laid_out_vla_dtype(header: Any, name: str, tforms: dict[str, str]) -> Any:
     convention = unsigned_column_dtype_names_from_header(header).get(name)
     if convention is not None:
         return np.dtype(convention)
-    dtype = _VLA_CODE_DTYPE.get((parse_tform(tforms.get(name, "")).code or "").upper())
+    dtype = VLA_DTYPES.get((parse_tform(tforms.get(name, "")).code or "").upper())
     return None if dtype is None else np.dtype(dtype)
 
 
@@ -879,6 +868,18 @@ class _StreamTableWriter(TableWriter):
         info = parse_tform(fmt)
         return bool(info.vla) and (info.code or "").upper() not in ("A", "X")
 
+    def _ragged(self, name: str, value: Any) -> Any:
+        """Arrays of different lengths in one, if the column has them, and of this type."""
+        if self._ascii or self._quantize is not None:
+            return None
+        joined = ragged(value, (self._schema or {}).get(name))
+        if joined is None or self._kinds.get(name, _column_kind(joined)) != (
+            "vla",
+            joined.dtype,
+        ):
+            return None
+        return joined
+
     def _batch_columns(self, batch: Any) -> dict[str, Any]:
         from .._io_engine._write_helpers import encode_logical_nulls
 
@@ -909,6 +910,10 @@ class _StreamTableWriter(TableWriter):
         )
 
         for name, value in cols.items():
+            joined = self._ragged(name, value)
+            if joined is not None:
+                out[name] = joined
+                continue
             if self._is_vla_column(name):
                 cells = _vla_batch_cells(name, value)
                 if cells is not None:
@@ -982,6 +987,10 @@ class _StreamTableWriter(TableWriter):
         for i, name in enumerate(names):
             col = batch.column(i)
             typ = col.type
+            joined = self._ragged(name, col)
+            if joined is not None:
+                out[name] = joined
+                continue
             if (
                 self._is_vla_column(name)
                 and not pa.types.is_list(typ)
@@ -1343,6 +1352,8 @@ class _StreamTableWriter(TableWriter):
         cols = _encode_text_vla_cells(cols, self._schema)
 
         for name, value in cols.items():
+            if is_ragged(value):
+                continue  # (_ragged has compared the types)
             # Values of a kind the column's format stores, as the first
             # batch's are: booleans after numbers were written as 1 and 0.
             check_column_kind(

@@ -253,28 +253,27 @@ def test_a_read_of_an_image_returns_one_file(tmp_path, read, compress):
 
 
 def test_a_list_with_a_table_returns_one_file(tmp_path, monkeypatch):
-    """Such a list is read one HDU after the other. Here the file is replaced
-    after the first one."""
+    """Such a list is read one HDU after the other. Here another program replaces
+    the file after the first one."""
     from torchfits._io_engine import _read_pipeline
 
     path, new = str(tmp_path / "now.fits"), str(tmp_path / "new.fits")
     _write_table(path, 1)
     _write_table(new, 2)
-    read_unified, tables = _read_pipeline.read_unified, []
+    read_hdu = _read_pipeline._read_hdu
 
-    def read_and_replace(**options):
-        read = read_unified(**options)
-        if options["hdu"] == 1:
-            tables.append(read)
-            if len(tables) == 1:
-                os.replace(new, path)
+    def read_and_replace(*options):
+        read = read_hdu(*options)
+        if os.path.exists(new):
+            os.replace(new, path)
         return read
 
-    monkeypatch.setattr(_read_pipeline, "read_unified", read_and_replace)
+    monkeypatch.setattr(_read_pipeline, "_read_hdu", read_and_replace)
     first, again = torchfits.read(path, hdu=[1, 1])
     _check_table(first)
     _check_table(again)
-    assert int(first["a"][0]) == int(again["a"][0]) == 2
+    assert int(first["a"][0]) == int(again["a"][0]) == 1
+    assert int(torchfits.read(path, hdu=1)["a"][0]) == 2
 
 
 def test_an_open_file_counts_its_own_hdus(tmp_path):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import logging
 from typing import TYPE_CHECKING, Any
@@ -103,15 +104,20 @@ def read_unified(
     except Exception as exc:
         path = coerce_fits_path(path)
         if isinstance(path, str):
-            mode = str(options.mode or "auto").strip().lower()
-            expect = mode if mode in ("image", "table") else None
-            raise_lookup_failure(path, hdu, exc, expect=expect)
-            columns = options.columns
-            if columns and not isinstance(exc, UnknownColumnError):
-                unknown = unknown_columns_error(path, hdu, columns)
-                if unknown is not None:
-                    raise unknown from exc
+            _explain(path, hdu, options, exc)
         raise
+
+
+def _explain(path: str, hdu: Any, options: ReadOptions, exc: Exception) -> None:
+    """Raise what says more about a failed read, if there is such an error."""
+    mode = str(options.mode or "auto").strip().lower()
+    expect = mode if mode in ("image", "table") else None
+    raise_lookup_failure(path, hdu, exc, expect=expect)
+    columns = options.columns
+    if columns and not isinstance(exc, UnknownColumnError):
+        unknown = unknown_columns_error(path, hdu, columns)
+        if unknown is not None:
+            raise unknown from exc
 
 
 def _read(
@@ -249,23 +255,33 @@ def _read_hdus(
         except _READ_ERRORS as exc:
             # E.g. a table among them.
             _log.debug("reading the images of %r at once failed: %s", path, exc)
-    # Again when another program replaces the file meanwhile, but not for ever:
-    # one that writes to it all the time would hold this up.
-    for _ in range(3):
-        version = path_version(path)
-        result = [
-            read_unified(
-                path=path,
-                hdu=hdu,
-                device=device,
-                mmap=mmap,
-                options=options,
-                return_header=return_header,
-            )
-            for hdu in hdus
-        ]
-        if not isinstance(version, tuple) or version == path_version(path):
-            break
+    result = []
+    try:
+        file = _native.FitsFile(path)
+    except OSError:
+        raise
+    except Exception as exc:
+        raise _failed(path, exc) from exc
+    # Whatever the path leads to later, all of them come from the file that is open.
+    with file:
+        for item in hdus:
+            if isinstance(item, (list, tuple)):
+                more = return_header, force_table
+                result.append(_read_hdus(path, item, device, mmap, options, *more))
+                continue
+            _reject_negative_hdu(path, item)
+            try:
+                force = _validate(item, device, mmap, options)
+                if _is_auto(item):
+                    item = autodetect_hdu(path)
+                result.append(
+                    _read_hdu(
+                        path, item, device, mmap, options, return_header, *force, file
+                    )
+                )
+            except Exception as exc:
+                _explain(path, item, options, exc)
+                raise
     return result
 
 
@@ -302,8 +318,11 @@ def _read_hdu(
     return_header: bool,
     force_image: bool,
     force_table: bool,
+    file: Any = None,
 ) -> Any:
-    """One HDU, with its header if somebody wants it, or from the read cache."""
+    """One HDU, with its header if somebody wants it, or from the read cache.
+
+    ``file`` is the open file, for somebody who reads more than one HDU of it."""
     # The mode is part of the cache key: mode='image' must not be answered with
     # the table that a read in auto mode stored.
     hit, cached, key = check_read_cache(
@@ -320,6 +339,7 @@ def _read_hdu(
         mmap=mmap,
         raw_scale=options.raw_scale,
         mode="image" if force_image else "table" if force_table else "auto",
+        version=file.version() if file is not None else None,
     )
     if hit:
         return cached
@@ -329,7 +349,7 @@ def _read_hdu(
         raise ValueError("num_rows must be >= 0, or -1 for all rows")
 
     try:
-        with _native.FitsFile(path) as file:
+        with contextlib.nullcontext(file) if file else _native.FitsFile(path) as file:
             # The pixels, the header and what the cache keeps belong to the
             # version of the file that is open.
             version = file.version() or path_version(path)
@@ -352,10 +372,7 @@ def _read_hdu(
     except (OSError, HDUNotFoundError):
         raise
     except Exception as exc:
-        # The documented RuntimeError for a failed read.
-        raise RuntimeError(
-            f"Failed to read FITS file '{path_text(path)}': {exc}"
-        ) from exc
+        raise _failed(path, exc) from exc
 
     if options.cache_capacity > 0 and key is not None:
         store_cached_read(key, (data, header, version), options.cache_capacity)
@@ -364,6 +381,11 @@ def _read_hdu(
     elif device != "cpu":
         data = to_device(data, device)
     return (data, header) if return_header else data
+
+
+def _failed(path: str, exc: Exception) -> RuntimeError:
+    """The documented error of a failed read."""
+    return RuntimeError(f"Failed to read FITS file '{path_text(path)}': {exc}")
 
 
 def _number_in(file: Any, path: str, hdu: int | str) -> int:

@@ -27,6 +27,7 @@ from ._file_ops import (
 )
 from .caches import invalidate_path_caches
 from .groups_write import is_random_groups_payload
+from ._ragged import join_rows
 
 # Re-exported: _table/write.py imports the atomic publish helper from here.
 from ._file_ops import atomic_write_target as atomic_write_target
@@ -247,6 +248,7 @@ def _write_dict_table(
     """Write a dict table through the native table writer."""
     from bolide import _native
 
+    data = join_rows(data, can=quantize is None or quantize is False)
     # A header that names its columns annotates the columns of those names.
     header = _aligned_table_header(header, list(data))
     # The caller's TZEROn decides an unsigned column's storage, as in
@@ -364,7 +366,7 @@ def _write_new_file(
         write_random_groups(path, data, header, checksum=checksum, compress=compress)
         return
 
-    columns = _normalize_table_input(data)
+    columns = _normalize_table_input(data, ragged=not compress)
     # An Arrow / pandas / polars / astropy table is a table whatever its
     # column names: only a plain dict can be the image form {"data", "header"}.
     as_table = columns is not data
