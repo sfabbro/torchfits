@@ -124,11 +124,13 @@ def _joined(value: Any) -> Ragged | None:
         return Ragged(values, _starts(map(len, rows)), lambda: value, whole)
     if kind is np.ndarray and has_numpy():
         first = rows[0].dtype
-        if len(set(map(attrgetter("dtype"), rows))) != 1 or not first.isnative:
+        if rows[0].ndim != 1 or not first.isnative or first.name not in _TYPES:
             return None
-        if set(map(attrgetter("ndim"), rows)) != {1} or first.name not in _TYPES:
+        try:
+            values = np.concatenate(rows, dtype=first, casting="no")
+        except (TypeError, ValueError):  # they differ in their type or in their axes
             return None
-        return Ragged(np.concatenate(rows), _starts(map(len, rows)), lambda: value)
+        return Ragged(values, _starts(map(len, rows)), lambda: value)
     torch = sys.modules.get("torch")
     if torch is None or kind is not torch.Tensor:
         return None
@@ -148,12 +150,11 @@ def _joined(value: Any) -> Ragged | None:
 
 def _starts(sizes: Iterable[int]) -> Any:
     """Where rows of these lengths begin, and where the last one ends."""
-    starts = [0, *accumulate(sizes)]
     if has_numpy():
-        return np.asarray(starts, dtype=np.int64)
+        return np.cumsum(np.fromiter(chain((0,), sizes), np.int64))
     import torch
 
-    return torch.tensor(starts)
+    return torch.tensor([0, *accumulate(sizes)])
 
 
 def joined_arrow(column: Any) -> Ragged | None:

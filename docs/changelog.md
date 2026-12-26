@@ -45,9 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   surveys are read 3 to 8 times as fast, and 1,000 cutouts from one of them in one
   call 13 to 800 times. Cutouts from images that are not compressed take as long
   as before one by one, and 40 % of the time in one call.
-- The last 32 images that were read stay open (`TORCHFITS_MAX_CACHED_FDS`), so
-  `read_subset()` in a loop is as fast as a persistent reader.
-- `mmap=` makes no difference for images any more. It is still accepted.
+- Files stay open after a read (`TORCHFITS_MAX_CACHED_FDS`), so `read_subset()` in a
+  loop is as fast as a persistent reader.
+- `mmap=` makes no difference any more, neither for images nor for tables. It is
+  still accepted.
+- Whole images and tables that are not in memory are read up to twice as fast. The
+  first read goes past the page cache of the system, so the second one may come from
+  the disk again: see [Performance](performance.md).
 - Damaged compressed images raise where CFITSIO returned pixels that made no
   sense, for example when `ZTILEn` or `ZVALn` is not an integer.
 - Compressed images are written faster. On one thread, a `float32` image of
@@ -61,9 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first read, where the copy took longer than the read. The first read of a table
   takes a fifth of the time, and `get_cache_performance()` counts hits from the third
   read on.
-- `.fits.gz` files are written about 15 times as fast. They have about the same size.
+- `.fits.gz` files are written about 15 times as fast, and are up to 12 % larger.
 - `table.writer()` and `write_batches()` take Arrow batches with texts 4 times as fast.
-- Columns whose rows are arrays of different lengths are written 10 to 100 times as
+- Columns of texts are written twice as fast from NumPy arrays, 5 times as fast from
+  arrays of objects, and 20 times as fast from lists.
+- Columns whose rows are arrays of different lengths are written 10 to 300 times as
   fast from tensors, NumPy arrays, lists and Arrow, also in batches, and rows are
   appended to them 4 to 14 times as fast. Tensors that require grad are taken too.
 - An error for integers that do not fit a column of such arrays names the range of the

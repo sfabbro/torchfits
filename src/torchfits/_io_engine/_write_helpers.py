@@ -1654,13 +1654,10 @@ def _dict_column(value: Any, name: Any = None, *, ragged: bool = False) -> Any:
     a pandas or polars Series as a DataFrame's (:func:`_frame_column`); any
     other value as given. Only ``table.writer`` converted them: the other
     writers refused a dict of Series or Arrow arrays, or failed in the
-    native writer ("Unsupported table dtype"). A list of printable ASCII texts
-    becomes an array of bytes at once, without a look at each from here."""
-    if type(value) is list and value and type(value[0]) is str and has_numpy():
-        from bolide import _native
-
-        texts = _native.pad_texts(value)
-        return value if texts is None else _byte_strings(texts)
+    native writer ("Unsupported table dtype"). Texts become an array of bytes at
+    once (:func:`_joined_texts`)."""
+    if type(value) in (list, np.ndarray):
+        return _joined_texts(value)
     package = type(value).__module__.split(".")[0]
     if package == "pyarrow" and not hasattr(value, "column_names"):
         import pyarrow as pa
@@ -1680,6 +1677,20 @@ def _dict_column(value: Any, name: Any = None, *, ragged: bool = False) -> Any:
             # (every writer but table.writer refused one).
             return _frame_column(pd.Series(value, copy=False))
     return value
+
+
+def _joined_texts(value: Any) -> Any:
+    """A list or an array of objects which has nothing but printable ASCII
+    texts, as an array of bytes, without a look at each from here. Any other
+    value as given."""
+    from bolide import _native
+
+    if not has_numpy() or not len(value) or type(value[0]) is not str:
+        return value
+    if type(value) is np.ndarray and (value.dtype != np.object_ or value.ndim != 1):
+        return value
+    texts = _native.pad_texts(value if type(value) is list else value.tolist())
+    return value if texts is None else _byte_strings(texts)
 
 
 def _frame_column(series: Any) -> Any:
@@ -1720,7 +1731,7 @@ def _frame_column(series: Any) -> Any:
                 return texts
     values = series.to_numpy()
     if str(getattr(series, "dtype", "")).lower() != "boolean":
-        return values
+        return _joined_texts(values) if type(values) is np.ndarray else values
     if not (isinstance(values, np.ndarray) and values.dtype == np.object_):
         return values  # no nulls: a plain bool array
     nulls = [_is_null(v) for v in values]
@@ -3043,6 +3054,8 @@ def _normalize_list_sequence(items: list[Any]) -> Any:
     """Normalize a list or tuple sequence."""
     if not items:
         return np.asarray(items)
+    if set(map(type, items)) == {str}:
+        return list(items)
     has_str = any(isinstance(item, (str, bytes, np.str_, np.bytes_)) for item in items)
     has_array = any(
         isinstance(item, (list, tuple, np.ndarray)) or is_tensor(item) for item in items
@@ -3393,6 +3406,8 @@ def _warn_clipped_string_columns(
         if info.vla or info.code != "A":
             continue
         width = info.repeat
+        if fixed and value.width <= width:
+            continue
         if fixed:
             clipped = int((value.str_lengths() > width).sum())
         else:

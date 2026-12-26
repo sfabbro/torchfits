@@ -112,7 +112,9 @@ command-line tools still read lists of paths from standard input
 ## Internal names
 
 `torchfits._C`, `torchfits._core` and `torchfits._cpp` were private, and are gone.
-`torchfits.read()`, `torchfits.table` and `torchfits.open()` do their work.
+`torchfits.read()`, `torchfits.table` and `torchfits.open()` do their work. So is the
+argument `cpp_module=` of `clear_file_cache()`, and the helpers of
+`torchfits.http_util` that knew the names of CFITSIO.
 
 ## Installation
 

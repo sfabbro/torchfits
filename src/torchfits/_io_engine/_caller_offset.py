@@ -12,6 +12,7 @@ uint16 ``[0, 1, 32768, 65535]`` with ``TZERO = 0`` read back as
 from __future__ import annotations
 
 import numbers
+import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 from .._int_codes import (
@@ -175,7 +176,9 @@ def convention_cells(value: Any) -> Optional[Tuple[List[Any], Tuple[str, int]]]:
             return None
     elif isinstance(value, (list, tuple)):
         # A list of numpy scalars alone is a scalar column.
-        if not any(is_tensor(c) or isinstance(c, np.ndarray) for c in value):
+        torch = sys.modules.get("torch")
+        arrays = (np.ndarray,) if torch is None else (np.ndarray, torch.Tensor)
+        if not any(issubclass(kind, arrays) for kind in set(map(type, value))):
             return None
     else:
         return None
