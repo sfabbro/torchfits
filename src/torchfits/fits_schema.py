@@ -175,10 +175,8 @@ def _same_name(key: Any) -> str:
 def _default_column_name(index: int) -> str:
     """Name every reader uses for a column with no (or an empty) ``TTYPE`` card.
 
-    FITS permits a column without a ``TTYPE`` card.  The native readers
-    (``cpp_src/table_reader_layout.cpp``) and the metadata API
-    (``cpp_src/core/metadata_api.cpp``) synthesize ``COL<i>`` in that case, so
-    the Python schema has to agree: naming the column ``""`` here made
+    FITS permits a column without a ``TTYPE`` card.  bolide synthesizes
+    ``COL<i>`` in that case, so the Python schema has to agree: naming the column ``""`` here made
     ``schema`` disagree with ``read``/``read_torch`` and left no way to address
     the column by name.
     """
@@ -525,12 +523,11 @@ def remap_table_column_cards(
 
 
 # An ASCII table's TNULLn that is an integer: blanks, a sign and decimal
-# digits, as the native reader parses it (table_reader_ascii.cpp).
+# digits, as the native reader parses it.
 _ASCII_INTEGER_TNULL_RE = re.compile(r" *[+-]?[0-9]+ *", re.ASCII)
 
 # The range of the integer dtype an ASCII ``Iw`` field reads as: CFITSIO's
-# TSHORT up to ``I4``, TLONG up to ``I9``, and int64 from ``I10``
-# (table_reader_layout.cpp).
+# TSHORT up to ``I4``, TLONG up to ``I9``, and int64 from ``I10``.
 _ASCII_FIELD_RANGE = (
     (4, -(2**15), 2**15 - 1),
     (9, -(2**31), 2**31 - 1),
@@ -541,7 +538,7 @@ _ASCII_FIELD_RANGE = (
 def ascii_null_field_value(tform: Any, tnull: Any) -> Any:
     """What a null field of an ASCII-table column reads as, before scaling.
 
-    The native reader's rule (``table_reader_ascii.cpp``): in an integer
+    The native reader's rule: in an integer
     (``Iw``) field whose ``TNULLn`` is an integer of the field's dtype, the
     fields holding that integer are null and keep it. Under any other
     ``TNULLn`` ('NULL', '*', '', a number in an ``F``, ``E`` or ``D`` field, an

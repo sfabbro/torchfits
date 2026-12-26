@@ -1506,7 +1506,7 @@ result = torchfits.verify_checksums(path, hdu=0)
 | Disk downloads | `torchfits.cache.clear_cache(disk=True)` / `clear_all_caches()` | Everything under the configured cache root; in a `TORCHFITS_REMOTE_CACHE` directory set elsewhere, only the download files torchfits named there |
 | Aggregate statistics | `torchfits.cache.get_cache_stats()` | In-process I/O cache counters, plus remote-cache hits, fetches, bytes, retries and evictions ([Remote](api-remote.md#observability)) |
 | I/O metadata | `get_cache_performance()`, `clear_file_cache(...)` | In-process header / meta / data caches |
-| Native metadata | `clear_file_cache(..., cpp=True)` | Per-path metadata kept by the compiled reader |
+| Native metadata | `clear_file_cache(..., cpp=True)` | The files that stay open, and what is known about them |
 
 ```python
 torchfits.clear_file_cache(data=True, meta=True, hdu_types=True, stats=True, cpp=True)
@@ -1519,8 +1519,7 @@ torchfits.clear_all_caches()  # in-process + configured disk cache
 
 `clear_file_cache()` takes keyword-only flags, all `True` by default:
 `data`, `meta`, `hdu_types`, `stats`, `cpp`. It clears every file's entries;
-it takes no path. (Its live signature also has `cpp_module=None`, an internal
-hook; do not pass it.)
+it takes no path.
 
 `torchfits.cache.clear_cache()` clears in-process data and metadata caches.
 Pass `disk=True` (or call root `clear_all_caches()`) to also remove

@@ -1,5 +1,0 @@
-# The commit of bolide that torchfits is built with. To move it, take both hashes from a copy of its repository:
-#   git rev-parse HEAD HEAD^{tree}
-bolide_repo=astroai/bolide
-bolide_commit=15862dd19e173459098854ec84c795873d19a46c
-bolide_tree=ddf0e6798ce4ffc8eabe4ef81107e527e2ccfe32

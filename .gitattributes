@@ -1,5 +1,4 @@
 # SCM syntax highlighting & preventing 3-way merges
 pixi.lock merge=binary linguist-language=YAML linguist-generated=true
-# Shell scripts and what they read keep LF line endings on every checkout.
+# Shell scripts keep LF line endings on every checkout.
 *.sh text eol=lf
-extern/** text eol=lf

@@ -35,8 +35,6 @@ jobs:
           python-version: "3.13"
       - name: Install lint tools
         run: python -m pip install "ruff>=0.17.6" packaging
-      - name: Duplicate C++ check
-        run: python3 scripts/check_duplicate_cpp.py
       - name: Supported torch range check
         run: python scripts/release_lane.py --check
       - name: Changelog freshness check
@@ -69,9 +67,8 @@ jobs:
           - os: macos-15
             python-version: "3.13"
             torch: min
-          # Linux aarch64 is a published wheel platform; without this cell
-          # its native code (the NEON byte-swap branch on Linux, bolide's
-          # NEON kernels) was first exercised by build_wheels.yml at tag time.
+          # bolide has code of its own for ARM processors, and Linux on ARM is
+          # a platform of its wheels.
           - os: ubuntu-24.04-arm
             python-version: "3.13"
             torch: tested
@@ -89,15 +86,15 @@ jobs:
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install --upgrade pip
           if [ "${{ matrix.torch }}" = "min" ]; then
             pip install "torch$TORCH_MIN_PIN" --index-url https://download.pytorch.org/whl/cpu
           else
             pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
           fi
-          pip install numpy pytest nanobind scikit-build-core psutil pyarrow
-      - name: Build and install
-        run: pip install -e . --no-build-isolation
+          pip install pytest psutil
+      - name: Install torchfits
+        run: pip install -e .
       - name: Pytest
         run: pytest tests/ -q -m "not performance"
 
@@ -121,10 +118,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y fitsverify
-          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install --upgrade pip
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pytest nanobind scikit-build-core psutil pyarrow astropy fitsio
-          pip install -e . --no-build-isolation
+          pip install pytest psutil astropy fitsio
+          pip install -e .
       - name: Write validity
         env:
           KMP_DUPLICATE_LIB_OK: "TRUE"
@@ -133,12 +130,11 @@ jobs:
           fitsverify 2>&1 | head -3 || true
           pytest tests/test_write_validity.py -q -rs
 
-  # Line coverage: Python (pytest-cov) and native (the extension and the
-  # torch-free core, built with -DTORCHFITS_COVERAGE=ON, summarised by gcovr;
-  # bolide has tests of its own), published as the job
-  # summary and as an artifact. Informational: it reports, it does not gate.
+  # Line coverage of the Python code, published as the job summary and as an
+  # artifact. Informational: it reports, it does not gate. bolide has tests of
+  # its own.
   coverage:
-    name: Coverage (Python and native)
+    name: Coverage
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -148,61 +144,37 @@ jobs:
           python-version: "3.13"
       - name: Resolve supported torch range
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Install (instrumented build)
-        env:
-          CMAKE_ARGS: -DTORCHFITS_COVERAGE=ON
+      - name: Install
         run: |
-          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install --upgrade pip
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pytest pytest-cov nanobind scikit-build-core psutil pyarrow gcovr
-          pip install -e . --no-build-isolation
+          pip install pytest pytest-cov psutil
+          pip install -e .
       - name: Tests with coverage
         env:
           KMP_DUPLICATE_LIB_OK: "TRUE"
         run: >-
           pytest tests/ -q -m "not performance" --cov=torchfits
           --cov-report=term:skip-covered --cov-report=xml:coverage.xml
-      - name: Native self-checks (tests/cpp)
-        if: ${{ !cancelled() }}
-        env:
-          # The checks link the instrumented core library.
-          CXX: g++ --coverage
-          TORCHFITS_CPP_PYTHON: python
-        run: bash tests/cpp/run_all.sh
       - name: Coverage summary
         if: ${{ !cancelled() }}
         run: |
-          mkdir -p reports
-          # --gcov-ignore-parse-errors: counters that forked children also bumped
-          # can still read as negative or huge; line hit/miss is what counts.
-          gcovr --root . --gcov-ignore-parse-errors=all \
-            --filter src/torchfits/cpp_src/ \
-            --txt reports/cpp-coverage.txt --print-summary \
-            > reports/cpp-coverage-summary.txt
-          python -m coverage report --format=total > reports/python-total.txt
+          total="$(python -m coverage report --format=total)"
           {
             echo "## Coverage"
             echo
-            echo "Python (torchfits): $(cat reports/python-total.txt)% of lines"
-            echo
-            echo "Native (cpp_src):"
-            echo '```'
-            cat reports/cpp-coverage-summary.txt
-            echo '```'
+            echo "Python (torchfits): ${total}% of lines"
           } >> "$GITHUB_STEP_SUMMARY"
-          cat reports/cpp-coverage-summary.txt
-          cp coverage.xml reports/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
           name: coverage-reports
-          path: reports/
+          path: coverage.xml
           if-no-files-found: ignore
 
-  # Wheels are otherwise built only on a `v*` tag, so a packaging regression
-  # (dropped py.typed, missing native stub, absent third-party licence,
-  # stale metadata version) would first appear during a release. Build one
-  # wheel per PR and assert its contract instead.
+  # Wheels are otherwise built only on a `v*` tag, so a packaging mistake (a
+  # dropped py.typed, a missing licence, a stale version) would first appear
+  # during a release. Build the wheel per PR and check it instead.
   wheel-smoke:
     name: Wheel smoke (py3.13)
     runs-on: ubuntu-latest
@@ -214,13 +186,10 @@ jobs:
           python-version: "3.13"
       - name: Resolve supported torch range
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Install build dependencies
-        # The build needs no PyTorch: the extension links no libtorch.
-        run: |
-          python -m pip install --upgrade pip wheel
-          pip install nanobind scikit-build-core cmake ninja
       - name: Build wheel
-        run: pip wheel . --no-build-isolation --no-deps -w dist
+        run: |
+          python -m pip install --upgrade pip
+          pip wheel . --no-deps -w dist
       - name: Wheel contents contract
         run: python scripts/check_wheel_contents.py dist/*.whl
       - name: Install the wheel into a clean environment
@@ -228,15 +197,14 @@ jobs:
           python -m venv /tmp/smoke
           /tmp/smoke/bin/python -m pip install --upgrade pip
           /tmp/smoke/bin/python -m pip install "torch$TORCH_MIN_PIN" --index-url https://download.pytorch.org/whl/cpu
-          /tmp/smoke/bin/python -m pip install pytest numpy pyarrow dist/*.whl
+          /tmp/smoke/bin/python -m pip install pytest dist/*.whl
       - name: Release smoke against the installed wheel
-        # Same script cibuildwheel and the release wheel tests run, so a
-        # tag-time surprise is caught here first. Run from outside the
-        # checkout so the installed wheel is what imports.
+        # The same script that the release workflow runs. Run it from outside
+        # the checkout so the installed wheel is what imports.
         working-directory: ${{ runner.temp }}
         run: |
           export PATH="/tmp/smoke/bin:$PATH"
-          TORCHFITS_TEST_TORCH_SPEC="$TORCH_MIN_PIN" bash "$GITHUB_WORKSPACE/scripts/cibw_test.sh" "$GITHUB_WORKSPACE"
+          TORCHFITS_TEST_TORCH_SPEC="$TORCH_MIN_PIN" bash "$GITHUB_WORKSPACE/scripts/test_installed_wheel.sh" "$GITHUB_WORKSPACE"
 
   docs-contract:
     name: Docs contract
@@ -252,8 +220,8 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pytest nanobind scikit-build-core psutil pyarrow
-          pip install -e . --no-build-isolation
+          pip install pytest psutil
+          pip install -e .
       - name: Docs integrity
         run: pytest tests/test_docs_integrity.py tests/test_docs_snippets.py tests/test_docs_recipes.py tests/test_format_coverage.py tests/test_package_isolation.py -q
       - name: Zensical build
@@ -274,11 +242,11 @@ jobs:
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
       - name: Install
         run: |
-          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install --upgrade pip
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pytest nanobind scikit-build-core psutil pyarrow
-          pip install "pyarrow>=26" "polars>=1.43.2" "duckdb>=1.5.5" "mypy>=2.4.1"
-          pip install -e . --no-build-isolation
+          pip install pytest psutil
+          pip install "polars>=1.43.2" "duckdb>=1.5.5" "mypy>=2.4.1"
+          pip install -e .
       - name: Mypy type check
         run: mypy src/torchfits
       - name: Release gate tests

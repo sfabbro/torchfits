@@ -2,8 +2,8 @@
 # Runs inside astroai/base on CANFAR (headless GPU session): install the
 # published torchfits wheel and verify it against a CUDA-flavored PyTorch of
 # one minor ("lane" = torch minor, e.g. 2.12) on a real GPU. There is no
-# separate CUDA torchfits wheel: the extension links no libtorch, so one wheel
-# serves every CUDA build. Driver-vs-flavor fit is probed, not assumed: try
+# separate CUDA wheel: bolide links no libtorch, so one wheel serves every
+# CUDA build. Driver-vs-flavor fit is probed, not assumed: try
 # each CUDA flavor in TORCHFITS_CU_FLAVORS (default cu130 cu128 cu126); the
 # first one where torch.cuda.is_available() succeeds wins.
 #

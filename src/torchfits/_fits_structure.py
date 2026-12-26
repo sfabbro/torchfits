@@ -124,10 +124,10 @@ class HduExtent:
 
 # What follows the last complete HDU: two trailing-byte rules, on purpose.
 #
-# * By default -- this walker, and the C++ HDU count ``core::checked_num_hdus``
-#   (cpp_src/core/metadata_api.cpp) -- another HDU starts only at a whole
-#   ``XTENSION=`` (C++ also ``SIMPLE  =``). Anything shorter, such as one
-#   trailing ``X``, is junk after the last HDU, as CFITSIO reads it.
+# * By default -- this walker, and bolide's count of the HDUs -- another HDU
+#   starts only at a whole ``XTENSION=`` (for bolide also at ``SIMPLE  =``).
+#   Anything shorter, such as one trailing ``X``, is junk after the last HDU,
+#   as CFITSIO reads it.
 # * A downloaded body walked with ``cut_header_prefix=True``
 #   (``_cache_store._walk_fits_hdus``) may have stopped mid-transfer with no
 #   expected length to check it against, so a tail that is any prefix of

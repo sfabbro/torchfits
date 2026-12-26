@@ -20,7 +20,7 @@ def _normalize_header_value(value: Any) -> Any:
     """Coerce numpy scalars / 0-d arrays to plain Python scalars.
 
     ponytail: handles np.generic via .item() so header writes never silently skip;
-    ceiling is that exotic dtypes fall through to C++ which now raises.
+    ceiling is that exotic dtypes fall through to the native writer, which raises.
     """
     if type(value) in (str, bool, int, float, bytes):
         return value
@@ -42,8 +42,7 @@ def _commentary_lines(value: Any, key: str = "HISTORY/COMMENT") -> list[Any]:
     A list/tuple or a numpy array unfolds into consecutive cards (the FITS
     way to write a multi-line comment); anything else becomes a single line.
     Lines are ``str()``-coerced because the card is text: an int used to
-    reach the C++ writer as an unchecked ``nb::cast<std::string>`` and fail
-    with an opaque ``std::bad_cast``.  ``None`` is kept, since the writer
+    reach the native writer and fail with an opaque error.  ``None`` is kept, since the writer
     substitutes the card comment for it (``Header["HISTORY"] = (None,
     "comment")``).  Bytes are refused, as for any other key: ``str()`` wrote
     their repr (``"b'...'"``) as the text.
@@ -394,8 +393,8 @@ class Header(dict[str, Any]):
         if isinstance(card, Card):
             # As a (key, value, comment) tuple is read: a numpy scalar value
             # becomes a Python scalar, and a None or non-str comment or key
-            # text (the native writers cast each to a C++ string, so
-            # Card("OBJECT", "M31", None) failed with std::bad_cast).
+            # text (the native writers take each as text, so
+            # Card("OBJECT", "M31", None) failed with an opaque error).
             key, value, comment = card
             norm = _normalize_header_value(value)
             key_s = key if type(key) is str else str(key)

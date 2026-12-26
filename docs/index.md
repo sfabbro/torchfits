@@ -92,7 +92,7 @@ title: FITS I/O for PyTorch Tensors and Tables
 | Capability | Astropy (`io.fits`) / `fitsio` | `torchfits` |
 |---|---|---|
 | **GPU Tensor Placement** | Manual host read $\rightarrow$ `.to(device)` copy | Host decode, then `device="cuda"` / `"mps"` places the tensor |
-| **Catalog Query & Slicing** | astropy: load the table $\rightarrow$ boolean mask; fitsio: `where()` row indices $\rightarrow$ second read | One `where=` read returns an Arrow table; numeric comparisons are filtered in the C++ scan |
+| **Catalog Query & Slicing** | astropy: load the table $\rightarrow$ boolean mask; fitsio: `where()` row indices $\rightarrow$ second read | One `where=` read returns an Arrow table; numeric comparisons are filtered while the rows are read |
 | **Mosaic Cutouts** | Section indexing or full-frame slicing | `read_subset` reads only what a box covers, `read_cutouts` a batch of boxes in one call |
 | **Machine Learning Pipelines** | Custom boilerplate wrapper classes | Native `FitsImageDataset` + multi-worker `make_loader` |
 | **Command-Line Suite** | Disparate tools (`fitsinfo`, `fitsverify`, `fpack`) | One multi-core CLI: `torchfits info *.fits`, `torchfits verify --strict *.fits`, `torchfits compress *.fits --out-dir packed` |

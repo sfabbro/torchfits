@@ -183,7 +183,7 @@ def test_api_md_env_var_table_matches_source() -> None:
     # legitimately document example-harness-only vars alongside src/ ones.
     for base in (ROOT / "src", ROOT / "examples"):
         for path in base.rglob("*"):
-            if path.suffix not in {".py", ".cpp", ".h", ".hpp", ".cc", ".cu"}:
+            if path.suffix != ".py":
                 continue
             if not path.is_file():
                 continue
@@ -199,28 +199,15 @@ def test_api_md_env_var_table_matches_source() -> None:
 
 def test_architecture_md_env_tables_cover_every_source_getenv() -> None:
     """Every TORCHFITS_* var actually read via getenv/os.environ in
-    src/torchfits (Python + cpp_src) must appear in docs/architecture.md's
-    env tables. Complements test_api_md_env_var_table_matches_source, which
+    src/torchfits must appear in docs/architecture.md's env tables. Complements test_api_md_env_var_table_matches_source, which
     only checks the reverse (no phantom vars documented)."""
     src_root = ROOT / "src" / "torchfits"
     py_pattern = re.compile(
         r"os\.(?:environ\.get|getenv)\(\s*[\"'](TORCHFITS_[A-Z0-9_]+)[\"']"
     )
-    cpp_pattern = re.compile(
-        r"(?:std::getenv|env_flag_default_true|env_nonnegative_int)\(\s*\"(TORCHFITS_[A-Z0-9_]+)\""
-    )
     found: set[str] = set()
-    for path in src_root.rglob("*"):
-        if not path.is_file():
-            continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        if path.suffix == ".py":
-            found.update(py_pattern.findall(text))
-        elif path.suffix in {".h", ".hpp", ".cc", ".cpp", ".cu"}:
-            found.update(cpp_pattern.findall(text))
-
-    # TORCHFITS_TORCH_ABI is a compile-time CMake macro, not a getenv() read.
-    found.discard("TORCHFITS_TORCH_ABI")
+    for path in src_root.rglob("*.py"):
+        found.update(py_pattern.findall(path.read_text(encoding="utf-8")))
 
     arch_text = (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
     documented = set(re.findall(r"\|\s*`(TORCHFITS_[A-Z0-9_]+)`\s*\|", arch_text))
@@ -228,54 +215,6 @@ def test_architecture_md_env_tables_cover_every_source_getenv() -> None:
     missing = sorted(found - documented)
     assert not missing, (
         f"docs/architecture.md env tables are missing vars read by src/torchfits: {missing}"
-    )
-
-
-def test_cpp_env_flags_go_through_the_canonical_helpers() -> None:
-    """No hand-rolled ``getenv`` parsing of a TORCHFITS_* flag in cpp_src.
-
-    ``internal_utils.h`` provides the canonical readers --
-    ``env_flag_default_true`` / ``env_flag_default_false`` for booleans and
-    ``env_nonnegative_int`` for numbers. A local parser is easy to add and hard
-    to notice, and the vocabularies genuinely disagree. Measured on real
-    variables: ``table_types.h`` used to test only the first character of
-    ``TORCHFITS_TABLE_BUFFERED``, reading ``off`` as *enabled* while
-    ``env_flag_default_true`` reads it as disabled; ``table_reader.h`` did the
-    same for ``TORCHFITS_VLA_HEAP_PREAD``, reading ``on`` as *disabled* while
-    the opt-in helper reads it as enabled. Opposite answers, no error either
-    way.
-
-    A *numeric* knob is exempt -- it legitimately needs its own parse, and
-    ``core/parallel.cpp``'s ``TORCHFITS_NUM_THREADS`` (via ``std::stoi``) is the
-    one legitimate case. A boolean must go through a helper.
-    """
-    src_root = ROOT / "src" / "torchfits" / "cpp_src"
-    numeric_parse = re.compile(r"\b(?:stoll|stoi|atoll|atoi|strtoll|strtol)\b")
-    offenders: list[str] = []
-    for path in sorted(src_root.rglob("*")):
-        if not path.is_file() or path.suffix not in {
-            ".h",
-            ".hpp",
-            ".cc",
-            ".cpp",
-            ".cu",
-        }:
-            continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        lines = text.splitlines()
-        for i, line in enumerate(lines):
-            match = re.search(r"std::getenv\(\s*\"(TORCHFITS_[A-Z0-9_]+)\"", line)
-            if not match:
-                continue
-            # Look a few lines ahead: a numeric read parses immediately, a
-            # hand-rolled boolean keeps comparing the value against literals.
-            window = "\n".join(lines[i : i + 6])
-            if numeric_parse.search(window):
-                continue
-            offenders.append(f"{path.relative_to(ROOT)}:{i + 1}: {match.group(1)}")
-    assert not offenders, (
-        "these C++ flags parse getenv by hand instead of using "
-        "internal_utils.h:\n  " + "\n  ".join(offenders)
     )
 
 
@@ -1178,7 +1117,7 @@ def test_every_gallery_image_is_linked_from_a_docs_page() -> None:
 # match. The trailing class excludes a trailing slash (a directory reference)
 # and a colon (a `file.py:42` citation), both of which are not path claims.
 _DOC_PATH_IN_CODE = re.compile(
-    r"`((?:src|scripts|tests|docs|examples|benchmarks|extern|packaging|"
+    r"`((?:src|scripts|tests|docs|examples|benchmarks|packaging|"
     r"pixi|pyproject)[A-Za-z0-9_./+-]*/?[A-Za-z0-9_+.-]*)`"
 )
 
@@ -1197,13 +1136,10 @@ def test_every_documented_repository_path_is_tracked_or_ignored() -> None:
 
     ``test_docs_reference_existing_local_files`` checks a hand-kept list of
     paths against the *filesystem*, which is exactly the wrong question. On the
-    day this guard was written, ``docs/architecture.md`` and
-    ``scripts/check_wheel_contents.py`` both described
-    ``src/torchfits/cpp_src/core/`` and ``torchfits._core.pyi`` as shipped, and
-    the local clone had them on disk -- untracked, and not ignored either,
+    day this guard was written, ``docs/architecture.md`` described source files
+    as shipped, and the local clone had them on disk -- untracked, and not ignored either,
     because the branch had drifted 25 commits behind its own upstream. A fresh
-    clone of that commit could not build the core library the documentation
-    promised. Filesystem existence said yes; ``git ls-files`` said no; nothing
+    clone of that commit could not build what the documentation promised. Filesystem existence said yes; ``git ls-files`` said no; nothing
     in the repository noticed.
 
     So the rule is the stronger of the two states: a cited path that exists on
@@ -1628,19 +1564,13 @@ def test_every_torchfits_env_literal_is_documented() -> None:
     arch = (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
     documented = set(re.findall(r"\|\s*`(TORCHFITS_[A-Z0-9_]+)`\s*\|", arch))
     found: set[str] = set()
-    for path in (ROOT / "src" / "torchfits").rglob("*"):
-        if (
-            path.suffix not in {".py", ".h", ".hpp", ".cpp", ".cc"}
-            or not path.is_file()
-        ):
-            continue
+    for path in (ROOT / "src" / "torchfits").rglob("*.py"):
         found.update(
             re.findall(
                 r"[\"'](TORCHFITS_[A-Z0-9_]+)[\"']",
-                path.read_text(encoding="utf-8", errors="ignore"),
+                path.read_text(encoding="utf-8"),
             )
         )
-    found.discard("TORCHFITS_TORCH_ABI")  # compile-time CMake macro
     assert len(found) > 20, "env scan found almost nothing; the regex is broken"
     missing = sorted(found - documented)
     assert not missing, (

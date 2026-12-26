@@ -1258,7 +1258,7 @@ class _StreamTableWriter(TableWriter):
             _caller_zeros,
             _can_use_cpp_table_writer,
             unwritable_columns_error,
-            _cpp_header_mapping,
+            _header_mapping,
             _normalize_cpp_table_data,
             _prepare_unsigned_table_data_for_write,
             _warn_clipped_string_columns,
@@ -1337,7 +1337,7 @@ class _StreamTableWriter(TableWriter):
         _native.write_table(
             self._temp,
             data,
-            _cpp_header_mapping(header) if header else None,
+            _header_mapping(header) if header else None,
             schema=schema or None,
             ascii=self._ascii,
             logical_nulls=nulls,

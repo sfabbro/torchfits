@@ -34,12 +34,11 @@ def test_committed_tree_matches_the_support_map() -> None:
     assert lane.check() == 0
     floor = lane.load_support()["torch_min"]
     pyproject = lane.PYPROJECT.read_text(encoding="utf-8")
-    # A floor and no upper cap: the extension links no libtorch.
+    # A floor and no upper cap: bolide links no libtorch.
     assert f'"torch>={floor}",' in pyproject
     assert "torch<" not in pyproject.replace(" ", "")
     build_system = pyproject.split("[build-system]", 1)[1].split("\n[", 1)[0]
     assert "torch" not in build_system
-    assert 'wheel.py-api = "cp312"' in pyproject
     recipe = lane.RECIPE.read_text(encoding="utf-8")
     assert f'torch_pin: ">={floor}"' in recipe
     pixi = lane.PIXI.read_text(encoding="utf-8")
@@ -178,43 +177,40 @@ def _job(workflow: str, name: str) -> str:
     return match.group(1)
 
 
-def test_release_wheels_are_tested_at_the_floor_and_torch_tested() -> None:
-    """The published wheels must be the ones tested at both ends of the range.
+def test_the_release_wheel_is_tested_at_the_floor_and_torch_tested() -> None:
+    """The published wheel must be the one tested at both ends of the range.
 
     Before 1.3.4 the release workflow ran its floor tests on an editable
-    *source* build, and cibuildwheel tested each built wheel only against the
-    newest torch for its CPython, so no published wheel ever ran at the floor
-    or at the pinned torch_tested minor (TORCH_TESTED_PIN was unused).
+    *source* build, so no published wheel ever ran at the floor or at the
+    pinned torch_tested minor.
     """
-    job = _job("build_wheels.yml", "test_wheels")
-    assert "needs: build_wheels" in job
+    build, job = (
+        _job("build_wheels.yml", "build"),
+        _job("build_wheels.yml", "test_wheel"),
+    )
+    assert "needs: build\n" in job
     assert "torch: [min, tested]" in job
-    for artifact in (
-        "cibw-wheels-ubuntu-latest-x86_64",
-        "cibw-wheels-ubuntu-24.04-arm-aarch64",
-        "cibw-wheels-macos-15-arm64",
+    # Every platform that bolide has a wheel for.
+    assert "os: [ubuntu-latest, ubuntu-24.04-arm, macos-15]" in job
+    # The wheel that is tested is the one that is published.
+    artifact = "name: validated-release-artifacts"
+    for text in (
+        build,
+        job,
+        _job("build_wheels.yml", "upload_pypi"),
+        _job("build_wheels.yml", "github_release"),
     ):
-        assert f"artifact: {artifact}" in job
-    # Both wheel kinds: 3.11 installs the cp311 wheel, 3.13 the cp312-abi3 one,
-    # and the job asserts which one it got.
-    assert 'python-version: ["3.11", "3.13"]' in job
-    assert "python-version: ${{ matrix.python-version }}" in job
-    assert '"cp311-cp311-"' in job and '"cp312-abi3-"' in job
-    # Every wheel artifact build_wheels uploads is one test_wheels installs.
-    build = _job("build_wheels.yml", "build_wheels")
-    for os_name, arch in re.findall(r"- os: (\S+)\n\s+arch: (\S+)", build):
-        assert f"artifact: cibw-wheels-{os_name}-{arch}" in job, (os_name, arch)
-    assert "--no-index --no-deps --find-links wheels torchfits" in job
-    assert '"$TORCH_MIN_PIN"' in job and '"$TORCH_TESTED_PIN"' in job
+        assert artifact in text
+    assert "$TORCH_MIN_PIN" in job and "$TORCH_TESTED_PIN" in job
     assert "TORCHFITS_TEST_TORCH_SPEC" in job
     assert "working-directory: ${{ runner.temp }}" in job
-    assert 'bash "$GITHUB_WORKSPACE/scripts/cibw_test.sh"' in job
+    assert 'bash "$GITHUB_WORKSPACE/scripts/test_installed_wheel.sh"' in job
     # Publishing is gated on it.
     for publisher in ("upload_pypi", "github_release"):
         needs = re.search(r"needs: \[([^\]]*)\]", _job("build_wheels.yml", publisher))
-        assert needs is not None and "test_wheels" in needs.group(1), publisher
+        assert needs is not None and "test_wheel" in needs.group(1), publisher
 
-    script = (ROOT / "scripts" / "cibw_test.sh").read_text(encoding="utf-8")
+    script = (ROOT / "scripts" / "test_installed_wheel.sh").read_text(encoding="utf-8")
     assert "TORCHFITS_TEST_TORCH_SPEC" in script
     for test in ("test_release_smoke.py", "test_bz2.py", "test_dlpack_boundary.py"):
         assert f"/tests/{test}" in script, test
@@ -223,11 +219,10 @@ def test_release_wheels_are_tested_at_the_floor_and_torch_tested() -> None:
 def test_macos_py315_is_tested_with_torch_2_15_or_newer() -> None:
     """macOS + Python 3.15 is covered, but only with torch >= 2.15.
 
-    The macOS py3.15 CI cell and cibuildwheel's macOS cp315 test were removed
-    because torch 2.14's cp315 macOS wheels segfault (pytorch/pytorch#200779).
-    torch 2.15 fixed that, so the cells are back: CI runs the macOS py3.15 cell
-    on the tested lane only, which is safe while torch_tested >= 2.15, and
-    cibw_test.sh adds a >=2.15 bound for that cell.
+    The macOS py3.15 CI cell was removed because torch 2.14's cp315 macOS
+    wheels segfault (pytorch/pytorch#200779). torch 2.15 fixed that, so the
+    cell is back: CI runs it on the tested lane only, which is safe while
+    torch_tested >= 2.15, and test_installed_wheel.sh adds a >=2.15 bound there.
     """
     test_job = _job("ci.yml", "test")
     assert '"3.15"' in test_job and "macos-15" in test_job
@@ -242,10 +237,5 @@ def test_macos_py315_is_tested_with_torch_2_15_or_newer() -> None:
         "torch_tested < 2.15 would put a broken torch on the macOS py3.15 cell"
     )
 
-    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    macos = pyproject.split("[tool.cibuildwheel.macos]", 1)[1].split("\n[", 1)[0]
-    skip = re.search(r'^skip = "([^"]*)"', macos, re.MULTILINE)
-    assert skip is not None and "cp315" not in skip.group(1)
-    assert "cp31?t-*" in skip.group(1)
-    script = (ROOT / "scripts" / "cibw_test.sh").read_text(encoding="utf-8")
+    script = (ROOT / "scripts" / "test_installed_wheel.sh").read_text(encoding="utf-8")
     assert 'TORCH_SPEC="${TORCH_SPEC},>=2.15"' in script

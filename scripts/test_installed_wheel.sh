@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Installed-wheel test: CPU torch from the supported range + release smoke.
-# cibuildwheel runs it as test-command with {project} (the mounted source tree)
-# as $1; build_wheels.yml's wheel-test job runs it again on the built wheel with
-# TORCHFITS_TEST_TORCH_SPEC set to the floor and to the tested pin. Run it from
-# outside the source tree so the installed wheel, not src/, is imported.
+# Test the installed torchfits: a CPU torch from the supported range, then the
+# release smoke tests. $1 is the source tree, which holds the tests.
+# TORCHFITS_TEST_TORCH_SPEC names another torch than the newest one, such as
+# the floor. Run it from outside the source tree so that the installed wheel,
+# not src/, is imported.
 set -euo pipefail
 
-PROJECT="${1:?cibuildwheel test-command must pass project path}"
+PROJECT="${1:?name the source tree}"
 # Default: the supported floor, uncapped (scripts/torch_support.json), so pip
 # resolves the newest PyTorch that has a wheel for this CPython.
 FLOOR="$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["torch_min"])' \
@@ -38,14 +38,8 @@ if spec.startswith("==") and spec.endswith(".*"):
     )
 PY
 
-# The extension links no libtorch: importing it must neither need torch's
-# library directory on the loader path nor import the torch module.
-python -c 'import sys, torchfits._C as C; assert "torch" not in sys.modules, "importing _C loaded torch"'
-# The native artifacts ship together, and torchfits' own share one build id. If the wheel
-# lost libtorchfits_core, or shipped a _core from a different build than the
-# library it dlopens, the failure is a metadata ImportError (or a cross-version
-# call into C) that no functional test above would reach.
-python -c 'import torchfits._core as c; assert c.TORCH_FREE, "the metadata core must be torch-free"; assert c.core_library_build_id() == c.__build_id__, "build id mismatch"; import torchfits._C as C; assert C.__core_build_id__ == c.__build_id__, "extension and library are from different builds"'
+# The part that reads and writes the files must not import torch.
+python -c 'import sys, bolide._native; assert "torch" not in sys.modules, "importing bolide loaded torch"'
 python -m pytest -c /dev/null --noconftest -p no:cacheprovider \
   "${PROJECT}/tests/test_release_smoke.py" \
   "${PROJECT}/tests/test_bz2.py" \

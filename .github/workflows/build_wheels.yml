@@ -1,3 +1,4 @@
+# PyPI trusts this file by its name.
 name: Build Wheels
 
 on:
@@ -42,40 +43,27 @@ jobs:
           python-version: ${{ matrix.python-version }}
       # The supported PyTorch range is whatever the committed tree declares
       # (scripts/torch_support.json): a floor with no upper bound. The tests
-      # below run against the floor; cibuildwheel tests each wheel against the
-      # newest torch for its CPython, and test_wheels re-tests the built
-      # wheels at the floor and at torch_tested.
+      # below run against the floor, and test_wheel tests the built wheel at
+      # the floor and at torch_tested.
       - name: Resolve supported torch range
         run: |
           python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Install toolchain + test deps
+      - name: Install test dependencies
         run: |
-          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install --upgrade pip
           pip install "torch$TORCH_MIN_PIN" --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pytest nanobind scikit-build-core psutil pyarrow
+          pip install pytest psutil
       - name: Install torchfits
-        run: pip install -e . --no-build-isolation
+        run: pip install -e .
       - name: Run tests
         run: pytest tests/ -q --maxfail=1
 
-  build_wheels:
-    name: Wheels ${{ matrix.os }} ${{ matrix.arch }}
+  # One wheel serves every platform and every Python: torchfits is written in
+  # Python, and bolide, which reads and writes the files, has wheels of its own.
+  build:
+    name: Build the wheel and the source archive
     needs: tests
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            arch: x86_64
-          - os: ubuntu-24.04-arm
-            arch: aarch64
-          - os: macos-15
-            arch: arm64
-    env:
-      # Host-arch only in pyproject; each job builds one published arch.
-      CIBW_ARCHS: ${{ matrix.arch }}
-
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -83,27 +71,31 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.13"
-      - name: Build wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e
-      - name: Validate macOS wheel tag and native floor
-        if: runner.os == 'macOS'
-        run: python scripts/check_macos_wheel_floor.py wheelhouse/*.whl
+      - name: Build and check
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build --outdir dist
+          VERSION="${RELEASE_TAG#v}"
+          python scripts/check_wheel_contents.py dist/*.whl --version "$VERSION"
+          python scripts/validate_release_sdist.py dist/*.tar.gz --version "$VERSION"
+          twine check --strict dist/*.whl dist/*.tar.gz
+          python scripts/release_manifest.py write dist/RELEASE-MANIFEST.sha256 dist/*.whl dist/*.tar.gz
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: cibw-wheels-${{ matrix.os }}-${{ matrix.arch }}
-          path: ./wheelhouse/*.whl
+          name: validated-release-artifacts
+          path: dist/*
+          if-no-files-found: error
 
-  # cibuildwheel tests each wheel against the newest torch only. Install the
-  # wheels it built (not a source build) and run the installed-wheel tests at
-  # the supported floor (TORCH_MIN_PIN) and at the newest tested minor
-  # (TORCH_TESTED_PIN), from outside the checkout so the wheel is what imports.
-  # Every published platform (linux x86_64, linux aarch64 on native arm
-  # runners, macOS arm64) and both wheel kinds are covered: CPython 3.11
-  # installs the cp311 wheel, 3.13 the cp312-abi3 wheel.
+  # Install the wheel that will be published (not the source) and run the
+  # installed-wheel tests at the supported floor (TORCH_MIN_PIN) and at the
+  # newest tested minor (TORCH_TESTED_PIN) on every platform that bolide has a
+  # wheel for, from outside the checkout so the wheel is what imports.
   # Publishing needs this job.
-  test_wheels:
-    name: Wheel tests (${{ matrix.os }}, py${{ matrix.python-version }}, torch ${{ matrix.torch }})
-    needs: build_wheels
+  test_wheel:
+    name: Wheel test (${{ matrix.os }}, py${{ matrix.python-version }}, torch ${{ matrix.torch }})
+    needs: build
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -111,13 +103,6 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-15]
         python-version: ["3.11", "3.13"]
         torch: [min, tested]
-        include:
-          - os: ubuntu-latest
-            artifact: cibw-wheels-ubuntu-latest-x86_64
-          - os: ubuntu-24.04-arm
-            artifact: cibw-wheels-ubuntu-24.04-arm-aarch64
-          - os: macos-15
-            artifact: cibw-wheels-macos-15-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -129,56 +114,23 @@ jobs:
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ runner.temp }}/wheels
+          name: validated-release-artifacts
+          path: ${{ runner.temp }}/dist
       - name: Install the built wheel
-        working-directory: ${{ runner.temp }}
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install --no-index --no-deps --find-links wheels torchfits
-          python -m pip install numpy pyarrow pytest psutil
-      - name: Installed-wheel tests
         working-directory: ${{ runner.temp }}
         env:
           MATRIX_TORCH: ${{ matrix.torch }}
         run: |
-          if [ "$MATRIX_TORCH" = "min" ]; then
-            export TORCHFITS_TEST_TORCH_SPEC="$TORCH_MIN_PIN"
-          else
-            export TORCHFITS_TEST_TORCH_SPEC="$TORCH_TESTED_PIN"
-          fi
-          python -c 'import pathlib, torchfits; p = pathlib.Path(torchfits.__file__).resolve(); print(p); assert "site-packages" in p.parts, "not the installed wheel"'
-          # The wheel kind this cell exists for: cp311 on 3.11, abi3 otherwise.
-          python -c 'import sys; from importlib.metadata import distribution; tags = [line.split(":", 1)[1].strip() for line in distribution("torchfits").read_text("WHEEL").splitlines() if line.startswith("Tag:")]; want = "cp311-cp311-" if sys.version_info[:2] == (3, 11) else "cp312-abi3-"; print(tags); assert any(tag.startswith(want) for tag in tags), (want, tags)'
-          bash "$GITHUB_WORKSPACE/scripts/cibw_test.sh" "$GITHUB_WORKSPACE"
-
-  build_sdist:
-    name: Build source distribution
-    needs: tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.13"
-      # The archive must build with the bolide and the crates that it holds.
-      - name: Build sdist
+          if [ "$MATRIX_TORCH" = "min" ]; then SPEC="$TORCH_MIN_PIN"; else SPEC="$TORCH_TESTED_PIN"; fi
+          echo "TORCHFITS_TEST_TORCH_SPEC=$SPEC" >> "$GITHUB_ENV"
+          python -m pip install --upgrade pip
+          python -m pip install "torch$SPEC" --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --only-binary :all: dist/*.whl pytest psutil
+      - name: Installed-wheel tests
+        working-directory: ${{ runner.temp }}
         run: |
-          python -m pip install --upgrade pip build scikit-build-core nanobind
-          bash extern/vendor.sh
-          python -m build --sdist --no-isolation --skip-dependency-check
-          python scripts/validate_release_sdist.py dist/*.tar.gz --version "${RELEASE_TAG#v}"
-          CARGO_NET_OFFLINE=true python -m pip wheel \
-            --no-index --no-deps --no-build-isolation --wheel-dir "$RUNNER_TEMP/sdist-wheel" dist/*.tar.gz
-          python scripts/check_wheel_contents.py "$RUNNER_TEMP"/sdist-wheel/*.whl
-        env:
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: cibw-sdist
-          path: dist/*.tar.gz
+          python -c 'import pathlib, torchfits; p = pathlib.Path(torchfits.__file__).resolve(); print(p); assert "site-packages" in p.parts, "not the installed wheel"'
+          bash "$GITHUB_WORKSPACE/scripts/test_installed_wheel.sh" "$GITHUB_WORKSPACE"
 
   release_gate:
     name: Release candidate gate
@@ -214,55 +166,15 @@ jobs:
           if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             RC_TAG="$(python scripts/check_release_rc.py --version "$VERSION" --print-tag)"
             RC_SHA="$(git rev-list -n1 "$RC_TAG")"
-            gh run list --repo "$GITHUB_REPOSITORY" --workflow build_wheels.yml --branch "$RC_TAG" --event push --limit 100 --json conclusion,event,headBranch,headSha | python scripts/check_release_run.py --tag "$RC_TAG" --sha "$RC_SHA"
-            for workflow in ci.yml sanitizer.yml; do
-              echo "Checking $workflow for $RC_SHA on main"
-              gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --commit "$RC_SHA" --branch main --event push --limit 100 --json conclusion,event,headBranch,headSha | python scripts/check_release_run.py --tag main --sha "$RC_SHA"
-            done
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow build_wheels.yml --branch "$RC_TAG" --event push --limit 100 --json conclusion,event,headBranch,headSha | python scripts/check_release_run.py --event push --branch "$RC_TAG" --sha "$RC_SHA"
+            # The tests do not start at a push to main; somebody started them there by hand.
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$RC_SHA" --branch main --event workflow_dispatch --limit 100 --json conclusion,event,headBranch,headSha | python scripts/check_release_run.py --event workflow_dispatch --branch main --sha "$RC_SHA"
           else
             python scripts/check_release_rc.py --version "$VERSION"
           fi
 
-  validate_release:
-    name: Validate release artifacts
-    needs: [build_wheels, build_sdist]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.13"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: cibw-wheels-*
-          path: dist/wheels
-          merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: cibw-sdist
-          path: dist/sdist
-      - name: Validate contents, metadata, tags, matrix, and Linux linkage
-        env:
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-        run: |
-          python -m pip install --upgrade auditwheel twine
-          python scripts/check_wheel_contents.py dist/wheels/*.whl
-          python scripts/validate_release_sdist.py dist/sdist/*.tar.gz --version "${RELEASE_TAG#v}"
-          python scripts/validate_release_wheels.py dist/wheels --version "${RELEASE_TAG#v}" --sdist dist/sdist/*.tar.gz --manifest dist/RELEASE-MANIFEST.sha256
-          twine check dist/wheels/*.whl
-          for wheel in dist/wheels/*manylinux*.whl; do auditwheel show "$wheel"; done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: validated-release-artifacts
-          path: |
-            dist/wheels/*.whl
-            dist/sdist/*.tar.gz
-            dist/RELEASE-MANIFEST.sha256
-
   upload_pypi:
-    needs: [release_gate, validate_release, test_wheels]
+    needs: [release_gate, build, test_wheel]
     runs-on: ubuntu-latest
     environment: pypi
     # Trusted publishing is registered for astroai/torchfits only. The same
@@ -280,20 +192,18 @@ jobs:
           name: validated-release-artifacts
           path: dist
       - name: Verify validated artifact manifest
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          python scripts/validate_release_sdist.py dist/sdist/*.tar.gz --version "${RELEASE_TAG#v}"
-          python scripts/validate_release_wheels.py dist/wheels --version "${RELEASE_TAG#v}" --sdist dist/sdist/*.tar.gz --verify-manifest dist/RELEASE-MANIFEST.sha256
+        run: python scripts/release_manifest.py verify dist/RELEASE-MANIFEST.sha256 dist/*.whl dist/*.tar.gz
+      - name: Keep the wheel alone
+        run: mkdir pypi && mv dist/*.whl pypi/
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
         with:
-          packages-dir: dist/wheels
+          packages-dir: pypi
           verbose: true
 
   github_release:
     name: Create GitHub Release
-    needs: [release_gate, validate_release, test_wheels]
+    needs: [release_gate, build, test_wheel]
     runs-on: ubuntu-latest
     if: >-
       ${{ github.repository == 'astroai/torchfits' &&
@@ -317,17 +227,13 @@ jobs:
           name: validated-release-artifacts
           path: dist
       - name: Verify validated artifact manifest
-        env:
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-        run: |
-          python scripts/validate_release_sdist.py dist/sdist/*.tar.gz --version "${RELEASE_TAG#v}"
-          python scripts/validate_release_wheels.py dist/wheels --version "${RELEASE_TAG#v}" --sdist dist/sdist/*.tar.gz --verify-manifest dist/RELEASE-MANIFEST.sha256
+        run: python scripts/release_manifest.py verify dist/RELEASE-MANIFEST.sha256 dist/*.whl dist/*.tar.gz
       - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           files: |
-            dist/wheels/*.whl
-            dist/sdist/*.tar.gz
+            dist/*.whl
+            dist/*.tar.gz
             dist/RELEASE-MANIFEST.sha256
           body_path: ${{ runner.temp }}/release_notes.md
           generate_release_notes: true

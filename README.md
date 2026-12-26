@@ -10,12 +10,12 @@
 
 Read and write FITS files as PyTorch tensors and Arrow tables. Cutouts,
 `where=` filters, and a shell CLI are included. The files are read and written by
-[bolide](https://github.com/astroai/bolide), a library in Rust, which is in the
-wheel. torchfits needs no CFITSIO.
+[bolide](https://github.com/astroai/bolide), a library in Rust, which `pip`
+installs too. torchfits needs no CFITSIO.
 Arrow columns are zero-copy views over the decoded buffers, and header or
 Arrow reads do not import PyTorch.
 
-Prebuilt wheels for **Python 3.11–3.15** with **PyTorch 2.12 or newer**: Linux (x86_64, aarch64) and macOS Apple Silicon.
+**Python 3.11–3.15** with **PyTorch 2.12 or newer**, without a compiler: Linux (x86_64, aarch64) and macOS Apple Silicon.
 
 ## Install
 

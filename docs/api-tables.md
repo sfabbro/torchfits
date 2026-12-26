@@ -1201,8 +1201,8 @@ Root `torchfits.read()` has no `where=` parameter.
 **Native filtered scan.** A predicate that is a conjunction (`AND`,
 `BETWEEN`) of comparisons between a scalar numeric column (`B`/`I`/`J`/`K`/
 `E`/`D`, including the unsigned and signed-byte `TZERO` conventions) and a
-finite number is evaluated by the C++ mmap scan, which returns the selected
-rows as raw NumPy/Arrow-ready buffers without importing PyTorch. It applies
+finite number is evaluated while the rows are read, and the scan returns the
+selected rows as Arrow-ready buffers without importing PyTorch. It applies
 inside the requested window (`row_slice=`, and each `table.scan` /
 `scan_torch` batch window), so every window is read once and only its
 matching rows are gathered. It needs `mmap=True` (or `backend="cpp"`), an
@@ -1289,7 +1289,7 @@ The C-style forms `&&` / `&`, `||` / `|` and `~` stand for `AND`, `OR` and `NOT`
 | Value | Behavior |
 |---|---|
 | `"auto"` (default) | With `where=` and `mmap=True`, the native filtered scan when eligible (see Row filters), otherwise Arrow filter. With `mmap=False`, buffered read then filter. |
-| `"cpp"` | Prefer C++ column / pushdown paths when safe |
+| `"cpp"` | Prefer the native column / pushdown paths when safe |
 | `"torch"` | Chunked path via `table.scan_torch` |
 
 Disk cache roots use the `TORCHFITS_*` variables in

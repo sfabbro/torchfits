@@ -115,7 +115,7 @@ and [Transforms](api-transforms.md). Runnable scripts are indexed in
 | [Data](api-data.md) | `FitsTensorDataset`, `FitsTensorIterableDataset`, `FitsCubeDataset`, `FitsSpectrumDataset`, table/cutout datasets, `make_loader`, remote prefetch |
 | [Remote sources and caching](api-remote.md) | HTTP(S), VOSpace, S3/GCS/Azure and shared-filesystem sources, `stage()`, cache tiers, budget, offline mode, integrity, credentials |
 | [Transforms](api-transforms.md) | Transform classes (callable protocol, not `nn.Module`) with verified math, parameters, invertibility, and when-to-use guidance |
-| [Architecture](architecture.md) | C++/Python layering, I/O paths, caching, threading, environment variables |
+| [Architecture](architecture.md) | Layers, I/O paths, caching, threading, environment variables |
 
 ---
 

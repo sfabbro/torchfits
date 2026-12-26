@@ -1132,15 +1132,15 @@ def _is_not_updated_key(key: Any) -> bool:
     return written_key_name(key) in _NOT_UPDATED_KEYS
 
 
-def _cpp_header_mapping(header: Header) -> Dict[str, Any]:
-    """Mapping view of a write-boundary header for the C++ dict writers.
+def _header_mapping(header: Header) -> Dict[str, Any]:
+    """Mapping view of a write-boundary header for the native writers.
 
-    HISTORY/COMMENT are excluded: the C++ ``fits_update_key`` loop mangles
-    them into value cards (the replay step writes them properly), and so are
+    HISTORY/COMMENT are excluded, because the native writers take values only
+    (the replay step writes the commentary), and so are
     CONTINUE value cards (see ``_NOT_UPDATED_KEYS``).
 
     Two spellings of one keyword are one entry, the later value under the
-    first key (:func:`written_cards`). Given both, the C++ loop updated the
+    first key (:func:`written_cards`). Given both, the writer updated the
     keyword in place, and a long value overwritten by a short one left its
     LONGSTRN card behind.
     """
@@ -1271,11 +1271,10 @@ def _ndarray_for_write(arr: Any) -> Any:
 
 
 def _host_tensor_for_fits_write(tensor: Tensor) -> Tensor:
-    """Move image tensors to CPU and make them contiguous for CFITSIO writes.
+    """Move image tensors to CPU and make them contiguous for the native writers.
 
-    ``fits_write_img`` consumes ``nelements`` contiguous elements, so a sliced,
-    transposed, or negative-stride view must be materialized first (torch handles
-    any ndim, unlike the C++ 1D/2D copy helper). GPU tensors are unsupported.
+    They take one run of elements, so a sliced, transposed, or negative-stride
+    view must be materialized first. GPU tensors are unsupported.
     A numpy image (a file-backed HDU read without torch) is made C-contiguous.
     """
     if not is_tensor(tensor):
@@ -1811,7 +1810,7 @@ def _unsigned_image_storage_for_fits_write(
 
     FITS image HDUs do not have native uint16/uint32 BITPIX values. Astropy and
     fitsio represent those logical dtypes with signed storage plus BSCALE/BZERO.
-    Convert before delegating to the C++ writer so torchfits emits files those
+    Convert before delegating to the native writer so torchfits emits files those
     libraries read back as unsigned data.
     """
     tensor = _host_tensor_for_fits_write(tensor)
@@ -2026,10 +2025,10 @@ def _image_hdu_dict_for_fits_write(
     full = _merge_fits_write_header(_write_boundary_header(header), extra_header)
     hdu_dict: Dict[str, Any] = {"data": data}
     if full.cards:
-        # C++ dict writers see the mapping (no HISTORY/COMMENT); the full
+        # native writers see the mapping (no HISTORY/COMMENT); the full
         # card list goes after it, faithfully (``_cards`` in-handle, or the
         # caller's replay of ``_replay``).
-        hdu_dict["header"] = _cpp_header_mapping(full)
+        hdu_dict["header"] = _header_mapping(full)
         hdu_dict["_replay"] = full
         if native:
             hdu_dict["_cards"] = _replay_cards(full)
@@ -2078,7 +2077,7 @@ def _header_only_hdu_dict(header: Any, *, native: bool = False) -> Dict[str, Any
     full = _write_boundary_header(header or {})
     hdu_dict: Dict[str, Any] = {}
     if full.cards:
-        hdu_dict["header"] = _cpp_header_mapping(full)
+        hdu_dict["header"] = _header_mapping(full)
         hdu_dict["_replay"] = full
         if native:
             hdu_dict["_cards"] = _replay_cards(full)
@@ -2149,7 +2148,7 @@ def _prepare_quantized_table_data_for_write(
         meta["bscale"] = float(packed.scale)
         meta["bzero"] = float(packed.zero)
         if packed.blank_code is not None:
-            # C++ writer emits TNULLn from this key (B4).
+            # native writer emits TNULLn from this key (B4).
             meta["null"] = int(packed.blank_code)
         changed = True
 
@@ -2256,7 +2255,7 @@ def _write_header_cards_if_supported(
     *,
     invalidate: bool = True,
 ) -> None:
-    """Replay header cards for one HDU via CFITSIO.
+    """Replay header cards for one HDU.
 
     ``invalidate=False`` defers cache invalidation to the caller — multi-HDU
     writers batch the path invalidation once after their loop instead of
@@ -2269,7 +2268,7 @@ def _write_header_cards_if_supported(
 
     writer = _native.write_cards
     if invalidate:
-        # Invalidate both before and after the C++ header-card write:
+        # Invalidate both before and after the native header-card write:
         #  - Before: ensure no stale handle/metadata races with writing new cards.
         #  - After:  ensure the next reader picks up the freshly-written header.
         _invalidate_path_caches(path)
@@ -2280,7 +2279,7 @@ def _write_header_cards_if_supported(
 
 
 def _delete_header_key_if_supported(path: str, hdu: int, key: str) -> None:
-    """Delete one non-structural header keyword via CFITSIO ``fits_delete_key``."""
+    """Delete one non-structural header keyword."""
     from bolide import _native
 
     deleter = _native.delete_key
@@ -2293,9 +2292,8 @@ def _vla_item_signature(item: Any) -> tuple[Any, ...] | None:
     """Return a comparable dtype signature for a ragged/VLA column item.
 
     Signatures are ``(kind, itemsize)`` tuples (plus ``("str",)``/``("none",)``
-    markers) so callers can enforce a single dtype per VLA column — the C++
-    writer infers the CFITSIO column type from the first non-empty row and
-    reinterprets any mismatching row buffer byte-wise otherwise. ``None``
+    markers) so callers can enforce a single dtype per VLA column — the native
+    writer infers the type of the column from the first non-empty row. ``None``
     means the item type is unsupported.
     """
     import numpy as np
@@ -2357,7 +2355,7 @@ def _vla_column_items_ok(items: Any) -> bool:
 
     String items are only allowed when *every* non-None item is a string
     (CFITSIO has no string VLA); array items must all share one dtype so the
-    C++ writer never reinterprets a row buffer under a foreign type.
+    native writer never reinterprets a row buffer under a foreign type.
     """
     if _only_text_types(items):
         return True  # strings and nulls: one pass by type, not per item
@@ -2386,7 +2384,7 @@ def _vla_column_items_ok(items: Any) -> bool:
 
 
 def _decode_col_string(x: Any) -> str:
-    """Decode an object/string-column entry to a plain str for the C++ writer."""
+    """Decode an object/string-column entry to a plain str for the native writer."""
     import numpy as np
 
     if x is None:
@@ -2771,7 +2769,7 @@ def unwritable_columns_error(data: Dict[str, Any]) -> ValueError:
 
 
 def _can_use_cpp_table_writer(table_dict: Dict[str, Any]) -> bool:
-    """Return True when all table columns can use the fast C++ writer.
+    """Return True when all table columns can use the fast native writer.
 
     A boolean column with nulls is accepted (see :func:`logical_with_nulls`).
     """
@@ -5378,7 +5376,7 @@ def _prepare_unsigned_table_data_for_write(
     for colnum, (name, value) in enumerate(table_dict.items(), 1):
         col_name = str(name)
         value = _native_byte_order(value)  # a big-endian (astropy) column
-        # Every column is in the synthesized schema: the C++ writer requires
+        # Every column is in the synthesized schema: the native writer requires
         # schema size == data size when a schema is present.
         meta = prepared_schema.setdefault(col_name, {})
         tform = meta.get("format", meta.get("tform"))
@@ -5478,7 +5476,7 @@ def _table_schema_scale_header_cards(
 def _normalize_cpp_table_data(
     table_dict: Dict[str, Any], *, fixed_strings: bool = False
 ) -> Dict[str, Any]:
-    """Normalize table data for the C++ writer (strings/VLA/object arrays).
+    """Normalize table data for the native writer (strings/VLA/object arrays).
 
     ``fixed_strings=True`` is for payloads bound for ``write_table_hdu``
     (``write_fits_table``, ``write_fits_file*``), which take numpy string
@@ -5510,7 +5508,7 @@ def _normalize_cpp_table_data(
 class _TableHDUWriteProxy:
     """Small table-HDU proxy for internal writer paths.
 
-    ``header`` is the mapping view for the C++ dict writers; ``_replay``
+    ``header`` is the mapping view for the native writers; ``_replay``
     carries the full card list for the replay step.
     """
 
@@ -5554,7 +5552,7 @@ class _TableHDUWriteProxy:
             _table_schema_scale_header_cards(schema),
         )
         self._replay = full
-        self.header = _cpp_header_mapping(full)
+        self.header = _header_mapping(full)
 
     def _with_header(self, header: Any) -> "_TableHDUWriteProxy":
         """The proxy of the same columns under *header* (never mutates the

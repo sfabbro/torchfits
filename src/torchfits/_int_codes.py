@@ -182,7 +182,7 @@ def ascii_iw_bounds(width: int) -> tuple[int, int]:
 
 
 # The dtype an ASCII table writes each integer dtype's values as, and the
-# ``Iw`` the writers give it (cpp_src/fits_bindings.cpp ``ascii_tform``).
+# ``Iw`` the writers give it.
 _ASCII_WIDER = {
     "int8": "int16",
     "uint16": "int32",

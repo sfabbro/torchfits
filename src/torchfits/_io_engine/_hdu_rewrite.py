@@ -74,7 +74,7 @@ from ._write_helpers import (
     _NOT_UPDATED_KEYS,
     _aligned_table_header,
     _char_matrices_as_strings,
-    _cpp_header_mapping,
+    _header_mapping,
     _filter_header_cards,
     _is_indexed_header_key,
     _hdu_with_header,
@@ -218,10 +218,10 @@ class _TableWriteProxy:
         # own mapping (see split_logical_nulls).
         self._raw_data, found = split_logical_nulls(raw_data)
         self._logical_nulls = {**(logical_nulls or {}), **(found or {})} or None
-        # The C++ dict writers iterate ``header`` as a plain mapping; the
+        # The native writers iterate ``header`` as a plain mapping; the
         # full card list lives in ``_replay`` for the replay step.
         self._replay = header
-        self.header = _cpp_header_mapping(header)
+        self.header = _header_mapping(header)
         self._schema = schema
         # The uncompressed writer replays these in-handle (see
         # _image_hdu_dict_for_fits_write); the compressed one ignores them
@@ -282,7 +282,7 @@ def _image_write_payload(
 
 
 def _prepare_table_hdu_for_payload(hdu: Any) -> Optional[_TableWriteProxy]:
-    """Normalize a table HDU into a ``_TableWriteProxy`` for the C++ writer.
+    """Normalize a table HDU into a ``_TableWriteProxy`` for the native writer.
 
     Materializes ``TableHDURef`` to CPU; handles ``TableHDU`` and any
     object with ``_raw_data`` + ``header`` attributes. Returns ``None``
@@ -356,9 +356,9 @@ def _prepare_table_hdu_for_payload(hdu: Any) -> Optional[_TableWriteProxy]:
 def _write_hdus_uncompressed(
     path: str, hdus: List[Any], overwrite: bool, *, checksum: bool = False
 ) -> None:
-    """Write an HDU sequence through the uncompressed C++ writer.
+    """Write an HDU sequence through the uncompressed native writer.
 
-    The C++ dict writers receive commentary-free header mappings plus the
+    The native writers receive commentary-free header mappings plus the
     full card list (HISTORY/COMMENT included, ``_cards``), which they write
     in the same handle; ``checksum`` stamps DATASUM/CHECKSUM there too.
     """
@@ -366,7 +366,7 @@ def _write_hdus_uncompressed(
 
     guard_fits_path(path)
     if not hdus:
-        # A FITS file must contain at least a primary HDU. The C++ writer
+        # A FITS file must contain at least a primary HDU. The native writer
         # accepts an empty payload and writes a 2880-byte file whose only card
         # is END -- not a FITS file, which no reader can open. Measured: this
         # is what delete_hdu(path, 0) did to a single-HDU file (5760 valid

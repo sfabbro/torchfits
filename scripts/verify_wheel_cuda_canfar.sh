@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # OPTIONAL CUDA verification tier — never part of preflight/ci-local/
-# release-gate. torchfits ships one wheel per platform that links no libtorch;
-# this script installs it against CUDA-flavored PyTorch of each requested
+# release-gate. torchfits ships one wheel, and bolide links no libtorch;
+# this script installs them against CUDA-flavored PyTorch of each requested
 # minor ("lane"; default: the floor and the newest tested minor from
 # scripts/torch_support.json) on real GPUs via headless CANFAR sessions.
 #

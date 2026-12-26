@@ -46,7 +46,7 @@ FEATURES: tuple[Feature, ...] = (
         (
             "tests/test_dataview_dtype_parity.py::test_dataview_dtype_matches_read",
             "tests/test_image_writer.py::test_every_dtype_matches_write",
-            "tests/test_core_library.py::test_shape_and_image_info_state_their_axis_order",
+            "tests/test_image_metadata.py::test_the_shape_is_that_of_the_tensor_not_of_the_header",
         ),
     ),
     Feature(
@@ -54,7 +54,7 @@ FEATURES: tuple[Feature, ...] = (
         "Supported",
         "Physical values by default, stored integers with `raw_scale=True`; writes go through the inverse scaling",
         (
-            "tests/test_core_library.py::test_scaled_image_metadata_round_trips",
+            "tests/test_image_metadata.py::test_the_scaling_of_the_header_is_the_one_a_read_applies",
             "tests/test_write_subset.py::test_scaled_image_inverse_scaling_and_blank",
             "tests/test_write_header_conformance.py::test_blank_kept_on_integer_images",
         ),

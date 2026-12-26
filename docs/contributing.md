@@ -15,9 +15,9 @@ The project uses [pixi](https://pixi.sh/) for environment management,
 [ruff](https://github.com/astral-sh/ruff) for linting, and
 [pytest](https://docs.pytest.org/) for testing. `pixi.lock` pins the package
 artifacts. `current-source-gate` re-runs the locked install, then
-`preflight-push` and `ci-local` (rebuild, full suite, `release-gate`).
+`preflight-push` and `ci-local` (full suite, `release-gate`).
 
-Which check to run when (after a C++ edit, during edits, docs-only, before a
+Which check to run when (during edits, docs-only, before a
 PR) is the "Build and verify" table in
 [`AGENTS.md`](https://github.com/astroai/torchfits/blob/main/AGENTS.md),
 which also holds the coding guidelines.
@@ -52,9 +52,8 @@ below, stop and add a `[dependencies]` entry in `pixi.toml` (or a feature's
 - `pip install -e .` invocations inside any `[tasks]` or
   `[feature.<name>.tasks]` block of `pixi.toml`
   run inside an activated pixi env and are
-  intentional — they rebuild the C++ extension against the
-  pixi-managed dependencies already on `$PATH`. They are not bare-pip
-  installs.
+  intentional — they install this checkout beside the pixi-managed
+  dependencies. They are not bare-pip installs.
 - `pip install -r requirements.txt` style flows do not exist in this repo
   and must not be added; pixi is the single source of truth for the
   environment.
@@ -63,8 +62,6 @@ below, stop and add a `[dependencies]` entry in `pixi.toml` (or a feature's
 
 ```
 src/torchfits/          Python package
-src/torchfits/cpp_src/  C++ native extension (nanobind)
-extern/bolide/          Source of bolide, in Rust (via extern/vendor.sh)
 tests/                  Unit and integration tests
 docs/                   Documentation (zensical)
 overrides/              Docs theme templates (zensical custom_dir)
@@ -75,43 +72,26 @@ scripts/                CI, docs, and release helpers
 Benchmarks, parity checks, and migration notes live in
 [torchfits-harness](https://github.com/astroai/torchfits-harness).
 
-Local-only (gitignored): `build/`, `site/`, `site_pages/` and
-`docs/published-examples/` (the last three are docs build output).
+Local-only (gitignored): `site/`, `site_pages/` and
+`docs/published-examples/`, which are docs build output.
 
 Plans and task lists for work in progress go in `docs/work/`, one Markdown
 file each, and are deleted in the commit that finishes them, and before a
 release's final rc. The docs build excludes that directory.
 
-## Native extension
+## bolide
 
-The C++ extension is built by [scikit-build-core](https://scikit-build-core.readthedocs.io/) with [nanobind](https://nanobind.readthedocs.io/) bindings.
-It calls [bolide](https://github.com/astroai/bolide), which reads and writes the
-FITS files. CMake builds that with cargo.
-
-In a git checkout, CMake runs `extern/vendor.sh`, which fetches the commit of
-bolide in `extern/VERSIONS.txt` into `extern/bolide/`. To work on both at once,
-build your own copy of bolide instead:
+[bolide](https://github.com/astroai/bolide) reads and writes the FITS files. It is a
+package of its own, in Rust. To work on both at once, install your copy of it into
+the pixi environment, and again after each change:
 
 ```bash
-bash extern/vendor.sh --from ../bolide     # makes extern/bolide a link to it
+pixi run pip install ../bolide
 ```
 
-Delete the link to go back. To move torchfits to another commit of bolide, change
-the two hashes in `extern/VERSIONS.txt`, as its comment says, and run
-`pixi run python scripts/rust_licences.py`, which collects the licences of the crates.
-
-Rebuild after C++ changes:
-
-```bash
-pixi run dev
-```
-
-### C++ code conventions
-
-- **No inline RAII structs in `.cpp` files.** Use the shared guards from the headers below instead.
-- `FitsHandleGuard` (`fits_handle.h`) — RAII wrapper that always `fits_close_file`s a privately owned `fitsfile*`.
-- `MMapHandle` (`hardware.h`) — a read-only mapping of a file. Construct it with a descriptor and the size of the file; `data()` is null when the system cannot map it.
-- If a new resource requires RAII, add the guard to the appropriate shared header rather than defining an inline struct at the usage site.
+A change that torchfits needs is made and tested in bolide first. torchfits then asks
+for the version that has it, with the same words in `pyproject.toml`, `pixi.toml` and
+`packaging/conda/recipe.yaml` (a test compares them).
 
 ## Testing
 
@@ -164,14 +144,12 @@ CI does not fetch it either, so these suites only ever run locally:
 ```bash
 bash scripts/fetch_cfht_megacam_sample.sh    # ~2.5 GB
 bash scripts/fetch_cfht_megapipe_sample.sh  # ~5 GB
-pixi run pytest tests/test_core_library_real_data.py tests/test_real_data_reads.py -q -rs
+pixi run pytest tests/test_native_real_data.py tests/test_real_data_reads.py -q -rs
 ```
 
-`tests/test_core_library_real_data.py` is about the **metadata** path: it
-compares `torchfits._core` with the tensor extension `torchfits._C` answer
-for answer on all 409 (frame, HDU) records, and walks the whole 9 GB corpus in
-a fresh interpreter with `torch` and `numpy` both blocked, asserting `_C` is
-never imported.
+`tests/test_native_real_data.py` is about the **metadata** path: headers, shapes and
+keywords of all 409 (frame, HDU) records, and a walk over the whole 9 GB corpus in a
+fresh interpreter with `torch` and `numpy` both blocked.
 
 Pixel-level agreement with `astropy.io.fits` on those same files is
 `tests/test_reads_real_data.py` in
@@ -179,13 +157,12 @@ Pixel-level agreement with `astropy.io.fits` on those same files is
 comparison needs astropy, which this repository does not install.
 
 Run them before a PR that touches FITS parsing, header handling, the HDU
-resolution rules, image or table reads, or the core/extension split. Synthetic
+resolution rules, or image or table reads. Synthetic
 fixtures cannot reach the failure modes real data has: a 358-card header with
 70-character `HISTORY` values, a `NAXIS=0` primary where `NAXIS1` is genuinely
 absent, a compressed `IMAGE` whose HDU 1 still answers `read_table_info`, tile
 lengths that vary from 35 bytes to the `1PB(n)` bound, and a file too large to
-cache. See [Architecture](architecture.md#the-torch-boundary) for what the
-split guarantees.
+cache.
 
 ### Checking the torch boundary yourself
 

@@ -277,7 +277,7 @@ def test_scanner_actually_walks_the_suite() -> None:
     unreachable = _unreachable_patch_aliases(
         _parse_first_func(
             "def t():\n"
-            '    with mock.patch("torchfits._C") as cpp:\n'
+            '    with mock.patch("bolide._native") as cpp:\n'
             "        cpp.read_full.side_effect = f\n"
             "        try:\n"
             "            hdu.to_tensor()\n"
@@ -290,7 +290,7 @@ def test_scanner_actually_walks_the_suite() -> None:
     assert not _unreachable_patch_aliases(
         _parse_first_func(
             "def t():\n"
-            '    with mock.patch("torchfits._C") as cpp:\n'
+            '    with mock.patch("bolide._native") as cpp:\n'
             "        cpp.read_full.side_effect = f\n"
             "    assert cpp.read_full.call_count == 0\n"
         )
@@ -298,7 +298,7 @@ def test_scanner_actually_walks_the_suite() -> None:
     # An unaliased patch binds nothing and is never a finding.
     assert not _unreachable_patch_aliases(
         _parse_first_func(
-            'def t():\n    with mock.patch("torchfits._C"):\n        pass\n'
+            'def t():\n    with mock.patch("bolide._native"):\n        pass\n'
         )
     )
 

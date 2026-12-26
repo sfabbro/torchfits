@@ -27,7 +27,7 @@ _TORCH_DTYPE_ARROW: dict[torch.dtype, str] = {
     torch.int32: "int32",
     torch.int64: "int64",
     torch.uint8: "uint8",
-    # The C++ reader emits these for FITS uint16/uint32 columns; leaving them
+    # The native reader emits these for FITS uint16/uint32 columns; leaving them
     # out silently degraded the column to int64 through ``tolist()``.
     torch.uint16: "uint16",
     torch.uint32: "uint32",

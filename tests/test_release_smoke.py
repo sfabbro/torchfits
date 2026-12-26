@@ -9,8 +9,6 @@ import numpy as np
 import torch
 
 import torchfits
-import torchfits._C
-import torchfits._core as core
 
 
 def _declared_version() -> str:
@@ -80,35 +78,8 @@ def test_release_smoke_table_read() -> None:
         Path(path).unlink(missing_ok=True)
 
 
-def test_release_smoke_core_library_is_present_and_consistent() -> None:
-    """The split must survive packaging, not just the source tree.
-
-    A wheel can pass every functional test above and still be broken for
-    metadata: ``libtorchfits_core`` missing, ``_core`` unable to dlopen it, or
-    the extension and the library stamped from different builds. The first
-    fails at import, the second at the first metadata call, and the third is a
-    cross-version call into a C library whose symptom is a segfault -- so the
-    build-id agreement is checked here rather than trusted.
-    """
-    assert core.TORCH_FREE is True
-    assert core.core_library_build_id() == core.__build_id__
-    assert torchfits._C.__core_build_id__ == core.__build_id__
-
-    library = core.core_library_build_id()
-    assert library, "the build id must not be empty"
-    # _core must resolve against the library, not have it statically absorbed:
-    # the whole point is one CFITSIO in the process, shared with _C.
-    assert Path(core.__file__).name.startswith("_core")
-
-
-def test_release_smoke_metadata_answers_from_the_core() -> None:
-    """A real metadata round trip on an installed wheel, with torch unimported.
-
-    The child blocks ``torch`` and ``numpy`` outright, so this fails if any
-    part of the metadata path reaches for them -- and it also exercises the
-    dlopen of ``libtorchfits_core`` from an installed wheel layout, which is
-    where a missing sibling rpath shows up.
-    """
+def test_release_smoke_metadata_needs_neither_torch_nor_numpy() -> None:
+    """A real metadata round trip on an installed wheel, with both of them blocked."""
     import json
     import subprocess
 
@@ -137,14 +108,11 @@ class _Block(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, _Block())
 
 import torchfits
-import torchfits._core as core
 
 print(json.dumps({
     "object": torchfits.read_header(sys.argv[1], 0)["OBJECT"],
     "shape": list(torchfits.read_shape(sys.argv[1], 0)[1]),
-    "core_shape": list(core.read_shape(sys.argv[1], 0)[1]),
     "torch_imported": "torch" in sys.modules,
-    "build_ids_match": core.core_library_build_id() == core.__build_id__,
 }))
 """
         result = subprocess.run(
@@ -156,6 +124,5 @@ print(json.dumps({
         assert result.returncode == 0, result.stderr
         payload = json.loads(result.stdout.strip().splitlines()[-1])
         assert payload["torch_imported"] is False
-        assert payload["build_ids_match"] is True
-        assert payload["shape"] == payload["core_shape"] == [4, 4]
+        assert payload["shape"] == [4, 4]
         assert str(payload["object"]).strip() == "COREMETA"

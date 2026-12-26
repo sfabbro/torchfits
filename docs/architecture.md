@@ -11,41 +11,29 @@ tables, what it caches, how it uses threads, and every environment variable.
 flowchart TB
   py["Python API<br/>torchfits.io · hdu · table · data"]
   eng["_io_engine · _table<br/>dispatch · edits · remote files · caches"]
-  core_mod["torchfits._core<br/>headers and file structure"]
-  c_mod["torchfits._C<br/>pixels and rows as tensors"]
-  core["libtorchfits_core<br/>what is known about files · thread pool"]
-  raw["libbolide_compat<br/>bolide: FITS files, codecs"]
-  py --> eng
-  eng --> core_mod --> core
-  eng --> c_mod --> core
-  core --> raw
-  c_mod --> raw
+  native["bolide._native<br/>Rust, with bindings for Python"]
+  fits["bolide-fits<br/>headers · tables · writing · changes"]
+  engine["bolide<br/>images and their codecs"]
+  base["bolide-base<br/>files · memory · threads"]
+  py --> eng --> native --> fits
+  fits --> engine
+  fits --> base
 ```
 
 - **Python** decides what a call means. `torchfits.io` holds the public read,
   write and header functions, and imports its data modules inside the functions
   that need them. `_io_engine/` and `_table/` do the rest: images, tables,
   HDU edits, atomic writes, partial remote reads and the in-process caches.
-- **`torchfits._core` and `torchfits._C`** are nanobind extensions for the
-  CPython stable ABI: `_core` for metadata by path, `_C` for data.
-- **`libtorchfits_core`** is C++ that both share: what is known about each file,
-  the images that stay open, and the thread pool. It is one library because two
-  caches would both return correct answers and quietly disagree after a file is
-  rewritten.
-- **`libbolide_compat`** is [bolide](https://github.com/astroai/bolide),
-  written in Rust. It reads and writes the files: headers, HDUs, tables, tiles
-  and all codecs. It has two C interfaces. `bolide_core.h` reads images.
-  `fitsio.h` has those functions of CFITSIO that torchfits calls, under the same
-  names, with the same results and the same bytes in the files.
+- **[bolide](https://github.com/astroai/bolide)** does the work on the files. It
+  is a package of its own, written in Rust, and its module `bolide._native` has
+  the functions that torchfits calls. They take the name of a file, read or write
+  without the GIL, and return arrays that PyTorch, NumPy and Arrow take over
+  without a copy. The rules of the FITS format, and what CFITSIO does where the
+  format leaves a choice, are in bolide.
 
-torchfits contains no CFITSIO, and needs no zlib, bzip2 or libcurl from the
-system. `extern/VERSIONS.txt` names the commit of bolide, and wheels, conda
-packages and builds from source all compile that one, so files read and write the
-same however torchfits was installed. None of the libraries links libtorch
+torchfits has no compiled code. It contains no CFITSIO, and needs no zlib, bzip2
+or libcurl from the system. Neither package links libtorch
 (see [PyTorch version compatibility](#pytorch-version-compatibility)).
-
-`_core`, `_C` and `libtorchfits_core` carry the same build id. A pair that does
-not match is refused with an `ImportError` instead of misreading data.
 
 ---
 
@@ -74,12 +62,9 @@ boundary.
 | `delete_hdu`, header writes (`update_header`, CLI `setkey`) | no | file structure |
 | `table.read` → Arrow, `table.schema`, `table.scan` | no | Arrow destination, no Python tensor needed |
 
-The Arrow path crosses the extension without creating a Python tensor at all:
-the native reader exports each decoded column as a read-only buffer, and
-`pyarrow` wraps that memory with `Array.from_buffers`. Clean numeric and
-fixed-width byte columns therefore go buffer → Arrow with no copy and no NumPy
-hop; null masks, unsigned widening, string decoding and bit packing still go
-through NumPy.
+The Arrow path creates no Python tensor at all: bolide decodes the columns, with
+their null masks and texts, into the layout of Arrow, and `pyarrow` takes that
+memory over without a copy (`__arrow_c_array__`).
 
 ---
 
@@ -91,13 +76,12 @@ Every image is read in one way, whatever its codec, type, scaling or size:
 
 ```mermaid
 flowchart LR
-  file["a file, or its bytes in memory,<br/>and the place of the HDU"] --> open["bl_open_file<br/>bl_open_memory"]
-  open --> about["bl_describe<br/>type and shape"]
-  about --> tensor["a new tensor"]
-  tensor --> read["bl_read<br/>fills it on several threads"]
+  file["a file, or its bytes in memory"] --> open["the HDU<br/>type and shape"]
+  open --> tensor["a new array"]
+  tensor --> read["the engine<br/>fills it on several threads"]
 ```
 
-`bl_read` takes any box, or many boxes of one size, and writes values (scaled,
+The engine takes any box, or many boxes of one size, and writes values (scaled,
 with NaN for missing pixels) or the numbers that the file stores into memory
 that the caller owns. Whole images, cutouts (`read_subset`, `read_cutouts`,
 `open_subset_reader`) and batches are the same call with other boxes. Only the
@@ -107,20 +91,19 @@ decoded. Pixels equal those of CFITSIO bit for bit.
 - The tensor owns its memory, and changing it never touches the file.
 - The numbers of a plain image are copied from a mapping of the file when that is
   faster: from the second read on, and at once when a read takes 4 MB or more.
+  Compressed tiles are always read.
 - An open image may be used by all threads at once, without a lock.
 - An open image learns where decoding can start inside its tiles, so later
   cutouts from the same tile are much faster than the first ones. That is why
-  the images that were read last stay open (`core/image.cpp`), if their files did
-  not change for three seconds before, and until they change.
+  the files that were read last stay open, if they did not change for three seconds before, and until they change.
 - A file that is packed as a whole (`.fits.gz`, `.fits.bz2`) is unpacked into
   memory first, and read from there.
 - With `device=`, the finished tensor moves in one transfer.
 
 ### Writing
 
-`write`, `write_tensor`, HDU edits and `torchfits compress` create the header
-with `fits_create_img`, and store the pixels with `fits_write_pixels`: bolide
-swaps the bytes of plain images, and quantizes and compresses the tiles of
+`write`, `write_tensor`, HDU edits and `torchfits compress` hand the header and
+the pixels to bolide: it swaps the bytes of plain images, and quantizes and compresses the tiles of
 compressed ones, on several threads. The tiles are stored in their order, so a
 file has the same bytes for any number of threads.
 
@@ -135,34 +118,31 @@ complete (see [Atomic writes](api-core-io.md#atomic-writes)).
 
 | Path | Used for |
 |---|---|
-| Pieces of rows | All columns of fixed width. The row window is split into pieces of 128 KiB of whole rows, and each pool thread `pread`s a piece and gathers all requested columns out of it. The pieces of a file that is packed as a whole come through bolide, as they do with `TORCHFITS_TABLE_BUFFERED=0` |
+| Pieces of rows | Columns of fixed width. The row window is split into pieces of 256 KiB of whole rows, and each thread reads a piece and gathers all requested columns out of it. The pieces of a file that is packed as a whole come from memory |
 | Mapped rows | The same with `mmap=True`, when the requested columns take at most a quarter of each row: the pieces are parts of a mapping. The result is a copy, never a view |
 | Heap | Variable-length columns |
 
-`TSCALn` and `TZEROn` are applied after the read.
+`TSCALn` and `TZEROn` are applied while the numbers are converted.
 
 **Variable-length columns** come out as flat values and `int64` offsets.
-`read_vla_column_flat` checks every descriptor against the heap, and reads the
-heap in runs: cells within 64 KiB of each other are one read of up to 16 MiB.
-Arrow builds its `ListArray` from the result without copying, `read_torch`
+Every descriptor is checked against the heap, and arrays that lie near each other
+in the heap are read at once. Arrow builds its `ListArray` from the result without copying, `read_torch`
 splits it into views of one storage, and a device gets one transfer.
 
 ### ASCII tables
 
-`table_reader_ascii.cpp` reads the row window once and converts each field from
-its text. 64-bit integers are parsed exactly, where CFITSIO sums their digits in
+The row window is read once, and each field is converted from its text. 64-bit integers are parsed exactly, where CFITSIO sums their digits in
 a double. A field is null when its text, blanks aside, is the text of `TNULLn`
 (FITS 4.0, section 7.2.2). It reads as NaN in a column of floats, and as the
 smallest number of the type in one of integers, which `table.read` and `where=`
-turn into nulls. Writing takes the same rule back (`ascii_null_write.h`): a null
+turn into nulls. Writing takes the same rule back: a null
 cell gets the `TNULLn` text.
 
 ### Filtered reads (`where=`)
 
 `torchfits.where` parses the predicate. Comparisons of plain numeric columns
-with constants, joined by `AND`, run in C++ while the rows are read
-(`_native_where_filters`), and only the matching rows are gathered: the scan
-compares raw bytes where it can, and swaps them otherwise.
+with constants, joined by `AND`, run in bolide while the rows are read
+(`_native_where_filters`), and only the matching rows are gathered.
 
 - `table.read`, `table.scan` and `table.scan_torch` accept the full dialect.
   What the native scan cannot do is filtered with Arrow after a wider read.
@@ -180,8 +160,7 @@ would leave the table broken.
 
 ### Tile-compressed tables
 
-`cpp_src/ztable.cpp` compresses and expands tables (`ZTABLE`, as `fpack -table`
-writes them) with the codecs of bolide.
+bolide compresses and expands tables (`ZTABLE`, as `fpack -table` writes them).
 
 - **Reading** turns the compressed table into a *decoded copy*: an uncompressed
   file with the table at the same HDU index, under the header that `funpack`
@@ -203,7 +182,7 @@ writes them) with the codecs of bolide.
 |---|---|---|
 | Downloads | `torchfits.cache` | Remote files and samples on disk, see [Remote sources and caching](api-remote.md) |
 | Python | `_io_engine/caches.py` | Headers, metadata and results by path, and the registry of open `HDUList`s that a write closes first |
-| Native | `core/fits_core.cpp`, `core/image.cpp`, `table_bindings.cpp` | What is known about each file, and the images and tables that stay open |
+| Native | `files` in the crate `bolide-base` | The files that stay open, with what is known about each |
 
 `clear_file_cache()` clears what is in the process, `clear_all_caches()` also
 what is on disk, and `get_cache_performance()` counts hits. See
@@ -211,24 +190,30 @@ what is on disk, and `get_cache_performance()` counts hits. See
 
 ### Files that stay open
 
-A read opens the file by its name, and closes it afterwards. Two things stay open
-for the next read, because opening them takes longer than reading a few pixels or
-rows:
+It takes longer to open a file, and to find out where everything is in it, than to
+read a few pixels or rows. So the files that were read last stay open, up to
+`TORCHFITS_MAX_CACHED_FDS` of them, and any number of threads use one at the same
+time. What is known about a file belongs to the open file: where its HDUs are, their
+headers, the columns of its tables, and the places inside compressed tiles from which
+decoding can start.
 
-- **Images** (`TORCHFITS_MAX_CACHED_FDS`). Any number of threads use one at the
-  same time.
-- **Tables**, at most 32 in a process (`IdleReaders`). A read takes one out and
-  puts it back at the end. A second read of the same table meanwhile opens the
-  file for itself, so reads never wait for each other.
+Each read asks the file system first which version of the file the name leads to
+(device, inode, size, mtime and ctime), and an open file is used only if it has that
+version. So a change by another program is seen at the next read, and a write in this
+process closes the file besides.
 
-Both are used again only if the name still leads to the same version of the file,
-and a write in this process closes them.
+A file stays open only if it did not change for three seconds before, because a file
+system with coarse time stamps could give two versions the same ones. On FUSE and FAT,
+which have no true ctime, and after the clock went backwards, no file stays open. Not
+covered: a clock that went backwards before the process started, on a file system with
+coarse time stamps; a server whose clock is far behind; and a single `write()` that is
+still going on after three seconds.
 
 Each read returns one version of a file as a whole, also when another program
 replaces the file at that moment: an image with its header, a list of HDUs or
 many cutouts, by the number or the name of the HDU, and the rows of a table.
 `table.scan`, `table.scan_torch`, `read_torch(where=)` and what is built on them
-keep their table open from the header to the last batch (`_C.OpenTable`), and so go
+keep their table open from the header to the last batch, and so go
 on with the version that they began with. These look at a file twice, and can join
 two versions:
 
@@ -241,31 +226,9 @@ two versions:
 
 A program that changes a file in place, instead of replacing it, can be seen
 halfway. If it makes the file shorter while this process copies from a mapping of
-it, the system ends the process with SIGBUS, as with `numpy.memmap`. Plain images
-are mapped as described above, and tables with `mmap=True`.
-
-### What is known about a file
-
-`SharedReadMeta` is an entry per file, by its real path: shapes, types, scaling,
-the names of HDUs, and where their headers start, so that reaching HDU *n* does
-not take a walk over the *n*-1 headers before it. One lock protects all entries,
-and nobody opens or reads a file while holding it. An entry describes exactly one
-version of the file (device, inode, size, mtime and ctime):
-
-- A reader uses an entry only if the file that it has opened has that version,
-  and publishes only under that version. So it does not matter whether a writer
-  publishes a file before or after it drops the entry.
-- A probe that does not open the file trusts the last `stat()` for
-  `TORCHFITS_SHARED_META_VALIDATE_INTERVAL_MS`. Writes in this process are seen
-  at once.
-- The places of HDUs are kept only for files that are older than three seconds,
-  because a file system with coarse time stamps could give two versions the same
-  ones. They are never kept on FUSE and FAT, which have no true ctime, or after
-  the clock went backwards.
-
-Not covered: a clock that went backwards before the process started, on a file
-system with coarse time stamps; a server whose clock is far behind; and a single
-`write()` that is still going on after three seconds.
+it, the read raises an error. (A mapping of your own, such as `numpy.memmap`, ends the
+process with SIGBUS then.) Plain images are mapped as described above, and tables with
+`mmap=True`.
 
 ---
 
@@ -274,28 +237,26 @@ system with coarse time stamps; a server whose clock is far behind; and a single
 **The GIL is released** while native code reads, decodes, compresses or writes.
 Writers convert the Python payload first, and keep references to the arrays.
 
-**Reads** share nothing that they would have to wait for. A `FITSFile`, an open
-`HDUList` or a table reader that several threads use lets one of them read at a
-time.
+**Reads** share nothing that they would have to wait for, also when several threads
+use the same open file.
 
 **Changes.** Functions that change a file (`append_rows`, `update_header`,
 `write_subset`, `insert_hdu`, ...) wait for each other when they get the same
-file (`one_change_at_a_time` in `_io_engine/_file_ops.py`): handles that write to
-one file share its state in bolide, as in CFITSIO. Changes of other files go on
+file (`one_change_at_a_time` in `_io_engine/_file_ops.py`): two changes of one
+file at the same time would undo each other. Changes of other files go on
 at the same time. Nothing keeps two *processes* apart that change one file.
 
 **Forks.** A child has only the thread that forked, and a lock that another
 thread held at that moment would stay locked in it for ever. So every lock of the
-library is taken before a fork and released on both sides (`pthread_atfork` in
-C++ and in bolide, `_posix.hold_over_fork` in Python), and a child can read and
-write whatever the other threads did. It begins without open images and with a pool of its own.
+library can be opened by a child that finds it locked (`lock` in the crate
+`bolide-base`, `_posix.hold_over_fork` in Python), and a child can read and write
+whatever the other threads did. It begins without open images and with a pool of its own.
 Only an object that another thread was just using (a `SubsetReader`, an open
 `HDUList`) is of no use in the child: open the file again there.
 
-**One number of threads.** `libtorchfits_core` has a pool of threads
-(`core/parallel.cpp`) for tables, for batches of files, and for whatever else is
-split. For the tiles of one image bolide starts threads itself, as many as
-torchfits tells it to. PyTorch's pool is not used, and `torch.set_num_threads`
+**One number of threads.** bolide has one pool of threads (`pool` in the crate
+`bolide-base`) for images, for tables, for batches of files, and for whatever else is
+split. PyTorch's pool is not used, and `torch.set_num_threads`
 has no influence:
 
 - `TORCHFITS_NUM_THREADS` sets the size of the pool. The default is the CPUs that
@@ -305,8 +266,8 @@ has no influence:
 - In a `DataLoader` worker, a call may use the worker's share of the CPUs, at
   least one, unless one of the two above says otherwise.
 
-The calling thread works too, so a nested `parallel_for` cannot wait for workers
-that the outer call owns. Work that is too small runs on the calling thread
+The calling thread works too, so a call inside another one cannot wait for workers
+that the outer one owns. Work that is too small runs on the calling thread
 alone. Idle workers look for work for about 2 ms before they sleep, because
 waking a thread for every column of a table costs more than the column.
 
@@ -385,7 +346,7 @@ bytes) keep an integer dtype. Any other `BSCALE`/`BZERO`, or a `BLANK`, gives
 Files and URLs are untrusted input.
 
 - **Names.** Native code opens local files and memory, never a URL, a pipe or
-  standard input. `check_open_name` (`cpp_src/security.h`) refuses every name but
+  standard input. bolide (`names` in the crate `bolide-fits`) refuses every name but
   a plain file name, optionally followed by an extension and an image section.
   There are no expressions in names, and a file called `stdin.fits` or
   `mem:x.fits` is just a file. Names that start or end with `|` are refused.
@@ -396,8 +357,7 @@ Files and URLs are untrusted input.
   `append_rows`, ...) opens the name as a read does, where `!` has no meaning:
   `"!x.fits"` edits the file `!x.fits`.
 - **Contents.** bolide is written in Rust, and checks every offset, count and
-  size from a file before it uses it. The C++ of torchfits does the same for
-  table rows and heaps. A damaged file raises an exception, and never crashes,
+  size from a file before it uses it. A damaged file raises an exception, and never crashes,
   hangs, or takes memory that its size does not explain.
   `tests/test_damaged_files.py` holds crafted files,
   `tests/data/fuzz_regressions/` what fuzzing found, and
@@ -410,7 +370,7 @@ Files and URLs are untrusted input.
 
 This is the canonical list: other pages link here instead of repeating rows.
 `tests/test_docs_integrity.py` checks that every `TORCHFITS_*` variable read
-by `src/torchfits` (Python and `cpp_src`) is documented in one of the tables
+by `src/torchfits` is documented in one of the tables
 below.
 
 ### User-facing
@@ -446,20 +406,14 @@ Set them before starting workers, so every process inherits the same policy.
 ### Expert
 
 Controls for profiling, resource limits, and filesystems. Cache validation
-always runs. The shared-metadata interval can be set to `0` to revalidate
-on every lookup. HDU offsets use a fixed three-second minimum file age to
-protect readers on filesystems with coarse timestamps. Byte-swap thresholds
-are internal constants. Use `mmap=` on reads of tables to select an I/O path, and
+always runs. Use `mmap=` on reads of tables to select an I/O path, and
 Python logging to diagnose scaling.
 
 | Variable | Default | Description |
 |---|---|---|
-| `TORCHFITS_TABLE_BUFFERED` | `1` | `0`: read the rows of tables through bolide's table functions, in one thread, and not from the file itself |
-| `TORCHFITS_SHARED_META_VALIDATE_INTERVAL_MS` | `1000` | SharedReadMeta validation interval |
-| `TORCHFITS_MAX_CACHED_FDS` | `32` | Images that stay open after a read, with a descriptor each. The one that was not used for the longest time is closed first, and earlier if they take more than 128 MiB of memory together. Every process has its own. `0` removes the limit on their number |
-| `TORCHFITS_HDU_OFFSET_CACHE_MAX_BYTES` | `67108864` (64 MiB) | Process-wide budget for the HDU header offsets read-only handles learn (8 bytes per HDU, one table per path); a table that does not fit is not recorded. `0` disables the cache, so reaching HDU *n* always walks the *n*-1 headers before it |
-| `TORCHFITS_BLOCK_CACHE_BYTES` | `67108864` (64 MiB) | Bytes of freed tensor storage the extension keeps for reuse. Storage of 1 MiB and more is mapped directly; when its last tensor dies it is kept, oldest dropped first, and the next tensor of about its size (at most a quarter smaller) reuses it, already faulted in. `0` unmaps every block when its tensor dies. Per process: a forked worker starts with none |
-| `TORCHFITS_NUM_THREADS` | CPUs the process may use: affinity mask and cgroup CPU quota on Linux (capped at 64) | Worker threads for `libtorchfits_core`'s pool, which runs every native parallel decode (table columns, row filters, sign-bit XOR) and the tile decode/encode of compressed images. `torch.set_num_threads` does not size it; set this when the pool and PyTorch's intra-op threads would otherwise oversubscribe. Read once per process: in a worker forked after the parent read, use `torchfits.set_num_threads` |
+| `TORCHFITS_MAX_CACHED_FDS` | `256`, or a quarter of the descriptors that the process may have if that is less | Files that stay open after a read, with a descriptor each. The one that was not used for the longest time is closed first, and earlier if what is known about them takes more than 128 MiB of memory together. Every process has its own. `0` removes the limit on their number |
+| `TORCHFITS_BLOCK_CACHE_BYTES` | `268435456` (256 MiB) | Bytes of freed tensor storage that are kept for reuse. Storage of 256 KiB and more is kept when its last tensor dies, for at most ten seconds, and the next tensor of about its size reuses it, which saves the system the work of handing out empty pages. `0` gives all storage back at once. Per process: a forked worker starts with none |
+| `TORCHFITS_NUM_THREADS` | CPUs the process may use: affinity mask and cgroup CPU quota on Linux (capped at 64) | Threads of the pool that decodes and encodes images and tables. `torch.set_num_threads` does not size it; set this when the pool and PyTorch's intra-op threads would otherwise oversubscribe. Read once per process: in a worker forked after the parent read, use `torchfits.set_num_threads` |
 
 ### Debug / bench-only
 
@@ -473,13 +427,11 @@ during benchmarking.
 
 ### Build / docs / bench-only
 
-Not part of the runtime env-var surface; only relevant when building the C++
-extension, generating docs, or verifying wheels on CANFAR. Not enforced by
+Not part of the runtime env-var surface; only relevant when generating docs or
+verifying wheels on CANFAR. Not enforced by
 the docs-completeness test above. Benchmark variables belong to
 torchfits-harness, not this repository.
 
-- **CMake** (`-DTORCHFITS_...=` at build time): `TORCHFITS_PGO`,
-  `TORCHFITS_FINITE_MATH_ONLY`, `TORCHFITS_COVERAGE`.
 - **Docs build** (`scripts/build_docs_pages.sh`): `TORCHFITS_DOCS_OUT`,
   `TORCHFITS_DOCS_URL`.
 - **CANFAR CUDA wheel check** (`scripts/verify_wheel_cuda_canfar.sh`):
@@ -491,42 +443,20 @@ torchfits-harness, not this repository.
 
 ---
 
-## C++ extension surface (`torchfits._C` & `torchfits._cpp`)
+## The native module
 
-The native extension is internal. User-facing code should use `torchfits.read`,
-`torchfits.table`, and `torchfits.open`. Within the package, `torchfits._cpp` is
-the private stability boundary that wraps raw `torchfits._C` symbols with SSRF
-path guards: `torchfits._cpp.__all__` lists what the package may use, and a new
-native symbol stays out of it until it is needed.
-
-### Type stub (`torchfits/_C.pyi`)
-
-The wheel ships a type stub for the extension, so `mypy --strict` type-checks
-the C++/Python boundary instead of typing it as `Any`. It is generated —
-`nanobind.stubgen` derives the signatures from the live module, and
-`scripts/gen_native_stub.py` supplies what introspection cannot know:
-
-- return types of the tensor/array/dict-returning functions (the C++ side
-  returns an `nb::object` holding a tensor adopted from a DLPack capsule,
-  which stubgen can only render as `object`), and
-- the occasional signature nanobind emits that is not legal Python.
-
-```bash
-pixi run gen-stub      # regenerate after changing the C++ bindings
-pixi run check-stub    # fail if the committed stub is stale
-```
-
-`tests/test_native_stub.py` runs both halves of the contract in CI: the stub
-must equal a fresh generation, and every *declared* return type is verified
-against a real call, so a read that starts returning numpy where the stub
-promises `torch.Tensor` fails the build.
+`bolide._native` is internal. User-facing code should use `torchfits.read`,
+`torchfits.table`, and `torchfits.open`. Its functions can change in every minor
+version of bolide, so torchfits asks for the one that it was tested with. The type
+stub `bolide/_native.pyi` belongs to bolide, and `mypy --strict` checks the calls of
+torchfits against it.
 
 ## PyTorch version compatibility
 
-The extension includes and links no libtorch, so it has no PyTorch C++ ABI to
-match. It decodes into its own buffers (`native_tensor.h`) and hands each
-result to `torch.utils.dlpack.from_dlpack` as a DLPack capsule (`native_py.h`,
-zero copy), so importing it never loads torch. Device moves (`device="cuda"`,
+bolide links no libtorch, so it has no PyTorch C++ ABI to match. It decodes into
+its own buffers, and torchfits hands each result to
+`torch.utils.dlpack.from_dlpack` as a DLPack capsule (zero copy), so importing
+bolide never loads torch. Device moves (`device="cuda"`,
 `"mps"`) happen in Python with `Tensor.to`. One wheel therefore serves every
 PyTorch from the supported floor (`torch>=2.12`) up, with no upper bound. `scripts/torch_support.json` records
 the floor and the newest minor CI tests; `scripts/release_lane.py` renders the

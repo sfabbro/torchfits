@@ -1,212 +1,134 @@
 #!/usr/bin/env python3
-"""Fail unless a built wheel carries everything the package promises.
+"""Fail unless a built wheel is what the package promises.
 
-Wheels are otherwise only built when a release tag is pushed, which is the
-worst moment to discover a packaging regression: a missing ``py.typed``, a
-dropped stub, an absent third-party licence, or a metadata version that
-disagrees with ``pyproject.toml``. This script is the check that runs on a
-plain PR build instead. It is stdlib-only on purpose, so it works in a bare
-interpreter with no project dependencies installed.
+A tagged release is the worst moment to find a packaging mistake: a missing
+``py.typed``, an absent licence, a version that is not that of
+``pyproject.toml``, or a requirement that keeps a newer PyTorch out. CI runs
+this script on every pull request, and the release workflow on the wheel that
+it publishes. It needs nothing but the standard library.
 
 Usage::
 
-    python scripts/check_wheel_contents.py dist/torchfits-1.1.3-*.whl
+    python scripts/check_wheel_contents.py dist/torchfits-*.whl [--version 2.0.0]
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import zipfile
+from email.message import Message
+from email.parser import Parser
 from pathlib import Path
 
 from archive_safety import zip_safety_problems
 
 ROOT = Path(__file__).resolve().parent.parent
+SUPPORT_FILE = ROOT / "scripts" / "torch_support.json"
 
-# Licence text that must travel with the wheel: the project's own, that of
-# bolide and its crates, and nanobind + robin-map, which are compiled into the
-# extension.
-REQUIRED_LICENCE_SUFFIXES = (
-    "LICENSE",
-    "BOLIDE-LICENSES.txt",
-    "NANOBIND-LICENSE.txt",
-    "ROBIN-MAP-LICENSE.txt",
-)
-
-# Paths that must never ship: C++ sources, test suites, build scratch.
-FORBIDDEN_SUBSTRINGS = (
-    "cpp_src",
-    "/tests/",
-    "tests/",
-    "__pycache__",
-    ".pyc",
-    "/build/",
-)
-
-# Symbols the stub must declare, so a truncated or empty stub fails here.
-STUB_REQUIRED_SYMBOLS = ("class FITSFile", "class TableReader", "def read_full(")
-
-# Stems of the two importable extension modules. These are the two
-# `nanobind_add_module` targets in src/torchfits/cpp_src/CMakeLists.txt and are
-# the same on every platform, so they are what distinguishes a module from the
-# core library. The *suffix* does not: on Linux the core library is
-# `libtorchfits_core.so`, which ends in an extension module's own suffix, so
-# classifying by suffix filed all three artifacts as modules and rejected every
-# Linux wheel (see tests/test_check_wheel_contents.py).
-EXTENSION_MODULE_STEMS = ("_C", "_core")
-
-# Stems of the two libraries that the modules load: the core, and bolide,
-# which reads and writes the files. A second copy left over from an earlier
-# build could be the one that is loaded.
-LIBRARY_STEMS = ("libbolide_compat", "libtorchfits_core")
+REQUIRED = ("torchfits/__init__.py", "torchfits/cli/main.py", "torchfits/py.typed")
+# torchfits is written in Python alone. A native file is a leftover of a build
+# from before bolide had a wheel of its own.
+SUFFIXES = {".py", ".typed"}
 
 
-def _fail(problems: list[str]) -> int:
-    for problem in problems:
-        print(f"[FAIL] {problem}", flush=True)
-    return 1
+def expected_torch_requirement() -> str:
+    """``>=<floor>`` from scripts/torch_support.json (no upper bound)."""
+    support = json.loads(SUPPORT_FILE.read_text(encoding="utf-8"))
+    return f">={support['torch_min']}"
 
 
-def check(wheel: Path) -> int:
-    if not wheel.is_file():
-        return _fail([f"no such wheel: {wheel}"])
-
-    with zipfile.ZipFile(wheel) as zf:
-        infos = zf.infolist()
-        safety = zip_safety_problems(infos)
-        if safety:
-            return _fail([f"{wheel.name}: {problem}" for problem in safety])
-        names = [info.filename for info in infos]
-        metadata_name = next(
-            (n for n in names if n.endswith(".dist-info/METADATA")), None
-        )
-        if metadata_name is None:
-            return _fail([f"{wheel.name}: no .dist-info/METADATA"])
-        metadata = zf.read(metadata_name).decode("utf-8")
-        stub_name = next((n for n in names if n.endswith("torchfits/_C.pyi")), None)
-        stub = zf.read(stub_name).decode("utf-8") if stub_name else ""
-        core_stub_name = next(
-            (n for n in names if n.endswith("torchfits/_core.pyi")), None
-        )
-        core_stub = zf.read(core_stub_name).decode("utf-8") if core_stub_name else ""
-
-    problems: list[str] = []
-
-    def require(condition: bool, message: str) -> None:
-        if not condition:
-            problems.append(message)
-
-    # --- compiled extension -------------------------------------------------
-    # Four native artifacts ship: the tensor extension, the metadata module, and
-    # the two libraries under them. They are real only if the libraries travel
-    # too -- without them, every call breaks on a clean install.
-    native = [n for n in names if n.endswith((".so", ".pyd", ".dylib", ".dll"))]
-    require(
-        all(n.startswith("torchfits/") for n in native),
-        f"native artifacts must all live under torchfits/, got {native}",
-    )
-    # Classify by stem, not by substring and not by suffix: the core *library*
-    # is libtorchfits_core.{so,dylib}, which contains "_core" and, on Linux,
-    # ends in the extension-module suffix. Both former classifiers got macOS
-    # right by luck and Linux wrong.
-    modules = sorted(
-        n for n in native if Path(n).name.split(".")[0] in EXTENSION_MODULE_STEMS
-    )
-    libraries = sorted(n for n in native if n not in modules)
-    module_stems = {Path(n).name.split(".")[0] for n in modules}
-    require(
-        module_stems == set(EXTENSION_MODULE_STEMS),
-        f"expected the _C and _core extension modules, got {modules}",
-    )
-    require(
-        len(modules) == 2,
-        f"expected exactly two extension modules (_C, _core), got {modules}",
-    )
-    require(
-        sorted(Path(n).name.split(".")[0] for n in libraries) == list(LIBRARY_STEMS),
-        f"expected exactly one {' and one '.join(LIBRARY_STEMS)} beside the "
-        f"modules, got {libraries}",
-    )
-
-    # --- typing support (PEP 561 + the generated native stub) ---------------
-    require(
-        "torchfits/py.typed" in names,
-        "torchfits/py.typed is missing: the wheel would be untyped for users",
-    )
-    require(
-        stub_name is not None,
-        "torchfits/_C.pyi is missing: mypy would treat the native API as Any",
-    )
-    for symbol in STUB_REQUIRED_SYMBOLS:
-        require(symbol in stub, f"torchfits/_C.pyi does not declare {symbol!r}")
-    core_stub_name = next((n for n in names if n.endswith("torchfits/_core.pyi")), None)
-    require(
-        core_stub_name is not None,
-        "torchfits/_core.pyi is missing: mypy would treat the metadata core as Any",
-    )
-    require(
-        "def read_header_dict(" in core_stub,
-        "torchfits/_core.pyi does not declare read_header_dict(",
-    )
-
-    # --- licences -----------------------------------------------------------
-    licence_entries = [n for n in names if "/licenses/" in n]
-    for suffix in REQUIRED_LICENCE_SUFFIXES:
-        require(
-            any(n.endswith(suffix) for n in licence_entries),
-            f"no {suffix} under dist-info/licenses/ (found {licence_entries})",
-        )
-
-    # --- metadata -----------------------------------------------------------
-    version = _metadata_field(metadata, "Version")
-    require(version is not None, "METADATA has no Version field")
-    pyproject_version = _pyproject_version()
-    require(
-        version == pyproject_version,
-        f"METADATA Version {version!r} != pyproject.toml {pyproject_version!r} "
-        "(run scripts/release_lane.py --check)",
-    )
-    require(
-        "License-Expression: MIT" in metadata,
-        "METADATA lacks the PEP 639 License-Expression field",
-    )
-    require(
-        "License :: OSI Approved" not in metadata,
-        "METADATA still carries a deprecated license classifier (PEP 639 removed it)",
-    )
-
-    # --- nothing that should not ship --------------------------------------
-    for pattern in FORBIDDEN_SUBSTRINGS:
-        leaked = [n for n in names if pattern in n]
-        require(not leaked, f"wheel contains {pattern!r}: {leaked[:5]}")
-
-    if problems:
-        return _fail(problems)
-    print(
-        f"[ OK ] {wheel.name}: {len(names)} entries, extension + py.typed + stub + "
-        f"{len(REQUIRED_LICENCE_SUFFIXES)} licence files, metadata consistent",
-        flush=True,
-    )
-    return 0
-
-
-def _metadata_field(metadata: str, field: str) -> str | None:
-    match = re.search(rf"^{re.escape(field)}: (.+)$", metadata, re.MULTILINE)
-    return match.group(1).strip() if match else None
-
-
-def _pyproject_version() -> str | None:
+def committed_version() -> str:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     match = re.search(r'^version = "([^"]+)"$', text, re.MULTILINE)
-    return match.group(1) if match else None
+    if match is None:
+        raise SystemExit("pyproject.toml has no version field")
+    return match.group(1)
+
+
+def requirements(metadata: Message, name: str) -> list[tuple[str, str]]:
+    """Every ``Requires-Dist`` on a distribution as ``(specifier, marker)``."""
+    found = []
+    for requirement in metadata.get_all("Requires-Dist", []):
+        spec, _, marker = requirement.partition(";")
+        match = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(.*)$", spec.replace(" ", ""))
+        if match and re.sub(r"[-_.]+", "-", match.group(1)).lower() == name:
+            found.append((match.group(2), marker.strip()))
+    return found
+
+
+def _torch_problems(metadata: Message) -> list[str]:
+    want = expected_torch_requirement()
+    torch = requirements(metadata, "torch")
+    problems = []
+    unmarked = [spec for spec, marker in torch if not marker]
+    if unmarked != [want]:
+        problems.append(f"torch requirement is {unmarked}, not {want} alone")
+    # A marked line may only raise the floor (macOS 3.15 needs a newer torch);
+    # a pin or an upper bound there caps torch the same way.
+    for spec, marker in torch:
+        if marker and not all(part.startswith(">=") for part in spec.split(",")):
+            problems.append(f"torch requirement {spec} ({marker}) pins or caps torch")
+    return problems
+
+
+def problems_of(wheel: Path, version: str) -> list[str]:
+    if not wheel.is_file():
+        return ["no such file"]
+    if wheel.name != f"torchfits-{version}-py3-none-any.whl":
+        return [f"the name is not torchfits-{version}-py3-none-any.whl"]
+    info = f"torchfits-{version}.dist-info"
+    with zipfile.ZipFile(wheel) as archive:
+        members = archive.infolist()
+        unsafe = zip_safety_problems(members)
+        if unsafe:
+            return unsafe
+        names = {member.filename for member in members}
+        needed = {*REQUIRED, *(f"{info}/{x}" for x in ("METADATA", "WHEEL"))}
+        needed.add(f"{info}/licenses/LICENSE")
+        if not needed <= names:
+            return [f"missing files: {sorted(needed - names)}"]
+        metadata, tags = (
+            Parser().parsestr(archive.read(f"{info}/{name}").decode("utf-8"))
+            for name in ("METADATA", "WHEEL")
+        )
+
+    problems = []
+    foreign = sorted(
+        name
+        for name in names
+        if not name.startswith(f"{info}/")
+        and (not name.startswith("torchfits/") or Path(name).suffix not in SUFFIXES)
+    )
+    if foreign:
+        problems.append(f"files that do not belong here: {foreign[:5]}")
+    for field, want in (
+        ("Name", "torchfits"),
+        ("Version", version),
+        ("Requires-Python", ">=3.11"),
+        ("License-Expression", "MIT"),
+    ):
+        if metadata.get(field) != want:
+            problems.append(f"METADATA {field} is {metadata.get(field)!r}, not {want}")
+    if tags.get_all("Tag") != ["py3-none-any"]:
+        problems.append(f"WHEEL tags are {tags.get_all('Tag')}")
+    if len(requirements(metadata, "bolide")) != 1:
+        problems.append("the wheel does not require bolide")
+    return problems + _torch_problems(metadata)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("wheels", nargs="+", type=Path)
+    parser.add_argument("wheel", type=Path)
+    parser.add_argument("--version", default=committed_version())
     args = parser.parse_args()
-    return max(check(wheel) for wheel in args.wheels)
+    problems = problems_of(args.wheel, args.version)
+    for problem in problems:
+        print(f"[FAIL] {args.wheel.name}: {problem}")
+    if not problems:
+        print(f"[ OK ] {args.wheel.name}")
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

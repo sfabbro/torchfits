@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Render or check torchfits's supported-PyTorch range across the repo.
 
-torchfits's native extension includes and links no libtorch: decoded buffers
-reach PyTorch as DLPack capsules through its public Python API, and the
-extension targets the CPython stable ABI. One wheel per platform therefore
-serves every PyTorch from the tested floor up, with no upper cap.
+torchfits is written in Python, and bolide, which reads and writes the files,
+links no libtorch: decoded buffers reach PyTorch as DLPack capsules through its
+public Python API. One wheel therefore serves every PyTorch from the tested
+floor up, with no upper cap.
 ``scripts/torch_support.json`` holds:
 
 - ``torchfits_version``: the release being prepared (plain ``X.Y.Z``);

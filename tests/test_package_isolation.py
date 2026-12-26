@@ -43,12 +43,8 @@ def test_torch_support_range_is_consistent() -> None:
     pixi = tomllib.loads((REPO_ROOT / "pixi.toml").read_text(encoding="utf-8"))
     floor = _torch_floor()
 
-    # The build needs no torch at all: the extension links no libtorch.
-    assert not [
-        r
-        for r in pyproject["build-system"]["requires"]
-        if _requirement_name(r) in {"torch", "numpy"}
-    ]
+    # The build needs neither torch nor a compiler.
+    assert pyproject["build-system"]["requires"] == ["hatchling>=1.27"]
     # Runtime: the uncapped floor and the macOS cp315 ABI compatibility floor.
     torch_reqs = [
         r
@@ -63,12 +59,22 @@ def test_torch_support_range_is_consistent() -> None:
         f"torch>={floor}",
         "torch>=2.15; sys_platform == 'darwin' and python_version >= '3.15'",
     ]
-    assert pyproject["tool"]["scikit-build"]["wheel"]["py-api"] == "cp312"
     # Pixi: PyTorch is a run dependency only, with the same floor.
-    for section in ("build-dependencies", "host-dependencies"):
-        assert "pytorch" not in pixi["package"][section]
+    assert "pytorch" not in pixi["package"]["host-dependencies"]
     assert pixi["package"]["run-dependencies"]["pytorch"] == f">={floor}"
     assert pixi["dependencies"]["pytorch"] == f">={floor}"
+    # bolide is asked for in the same way everywhere.
+    bolide = [
+        r.removeprefix("bolide")
+        for r in pyproject["project"]["dependencies"]
+        if _requirement_name(r) == "bolide"
+    ]
+    assert bolide == [pixi["package"]["run-dependencies"]["bolide"]]
+    assert bolide == [pixi["pypi-dependencies"]["bolide"]]
+    recipe = (REPO_ROOT / "packaging" / "conda" / "recipe.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert f"- bolide {bolide[0]}\n" in recipe
 
     workflow_paths = (
         REPO_ROOT / ".github" / "workflows" / "ci.yml",
@@ -88,26 +94,11 @@ def test_torch_support_range_is_consistent() -> None:
     wheel_workflow = (
         REPO_ROOT / ".github" / "workflows" / "build_wheels.yml"
     ).read_text(encoding="utf-8")
-    cibw = pyproject.get("tool", {}).get("cibuildwheel", {})
-    frontend = cibw.get("build-frontend")
-    assert frontend == {"name": "pip", "args": ["--no-build-isolation"]} or (
-        isinstance(frontend, str) and "no-build-isolation" in frontend
-    )
-    assert "cp311-*" in str(cibw.get("build", ""))
-    assert "cp312-*" in str(cibw.get("build", ""))
-    assert "cp31?t-*" in str(cibw.get("skip", ""))
-    # Nothing to exclude any more: the wheel carries no libtorch reference.
-    assert "--exclude" not in cibw["linux"]["repair-wheel-command"]
-    assert "ubuntu-24.04-arm" in wheel_workflow
-    cibw_pin = re.search(r"pypa/cibuildwheel@([0-9a-f]{40})", wheel_workflow)
-    assert cibw_pin is not None, "cibuildwheel action pin not found"
     action_refs = re.findall(
         r"^\s*-?\s*uses:\s*[^@\s]+@([^\s]+)", wheel_workflow, re.MULTILINE
     )
     assert action_refs
     assert all(re.fullmatch(r"[0-9a-f]{40}", ref) for ref in action_refs)
-    # PyPI must not get an sdist — unmatched CPython/arch would compile.
-    assert "pattern: cibw-wheels-*" in wheel_workflow
     # The fork receives the same tag and has no PyPI trusted publisher.
     assert "github.repository == 'astroai/torchfits'" in wheel_workflow
     assert (
@@ -116,37 +107,12 @@ def test_torch_support_range_is_consistent() -> None:
     assert "needs.release_gate.outputs.release_kind == 'stable'" in wheel_workflow
     assert "needs.release_gate.outputs.release_kind == 'rc'" in wheel_workflow
     assert "name: validated-release-artifacts" in wheel_workflow
-    assert "python scripts/check_wheel_contents.py dist/wheels/*.whl" in wheel_workflow
-    assert "python scripts/validate_release_wheels.py" in wheel_workflow
-    assert wheel_workflow.count("--verify-manifest dist/RELEASE-MANIFEST.sha256") == 2
-    assert wheel_workflow.count("python scripts/validate_release_sdist.py") == 4
-    assert "--sdist dist/sdist/*.tar.gz" in wheel_workflow
-    assert (
-        "python scripts/check_macos_wheel_floor.py wheelhouse/*.whl" in wheel_workflow
-    )
-    assert "_PYTHON_HOST_PLATFORM" in str(cibw["macos"]["environment"])
-    assert cibw["macos"]["environment"]["_PYTHON_HOST_PLATFORM"] == (
-        "macosx-14.0-arm64"
-    )
-    cmake_args = " ".join(pyproject["tool"]["scikit-build"]["cmake"]["args"])
-    assert "CONDA_PREFIX" not in cmake_args
-    assert "-DUSE_CUDA=OFF" in cmake_args
-    assert not (REPO_ROOT / "constraints-wheel.txt").exists()
-
-    cmake = (PACKAGE_ROOT / "cpp_src" / "CMakeLists.txt").read_text(encoding="utf-8")
-    bindings = (PACKAGE_ROOT / "cpp_src" / "bindings.cpp").read_text(encoding="utf-8")
-    assert "find_package(Torch" not in cmake
-    assert "TORCHFITS_TORCH_ABI" not in cmake
-    assert "STABLE_ABI" in cmake
-    assert "SKBUILD_SABI_COMPONENT" in cmake
-    assert "matching_abi" not in bindings
-    assert (REPO_ROOT / "scripts" / "cibw_before_build.sh").is_file()
-    assert (REPO_ROOT / "scripts" / "cibw_test.sh").is_file()
-    assert (REPO_ROOT / "scripts" / "cibuildwheel.sh").is_file()
-    assert pyproject["tool"]["scikit-build"]["sdist"]["force-include"] == {
-        "extern/bolide": "extern/bolide"
-    }
-    assert "bash extern/vendor.sh" in wheel_workflow
+    assert "python scripts/check_wheel_contents.py dist/*.whl" in wheel_workflow
+    assert "python scripts/validate_release_sdist.py dist/*.tar.gz" in wheel_workflow
+    assert wheel_workflow.count("release_manifest.py verify") == 2
+    # PyPI gets the wheel alone.
+    assert "mv dist/*.whl pypi/" in wheel_workflow
+    assert "packages-dir: pypi\n" in wheel_workflow
 
     # [dev] is the library toolchain. Comparators live in torchfits-harness.
     dev = set(pyproject["project"]["optional-dependencies"]["dev"])
@@ -196,25 +162,6 @@ def test_every_tracked_file_is_re_addable() -> None:
     )
 
 
-def test_sdist_readme_names_the_runtime_requirement_not_a_torch_version() -> None:
-    """The packager-facing build note must not restate a torch version.
-
-    SDIST-README.txt ships inside the sdist tarball, which is exactly the
-    audience a wrong version claim reaches: downstream packagers reading it
-    have no other statement of the PyTorch requirement. It points at
-    `project.dependencies` as the authority instead of restating a version, so
-    it cannot drift when the floor moves, and says the build itself needs no
-    PyTorch (the extension links no libtorch).
-    """
-    readme = (REPO_ROOT / "SDIST-README.txt").read_text(encoding="utf-8")
-    assert "project.dependencies" in readme
-    assert "needs no PyTorch" in readme
-    # No torch version claim of any shape.
-    assert not re.search(r"[Pp]y[Tt]orch\s*[\(<>=]*\s*\d", readme), (
-        "SDIST-README.txt must not state a torch version; point at the pin instead"
-    )
-
-
 def test_any_reported_torch_version_is_accepted(tmp_path) -> None:
     """No import-time ABI gate: results reach torch through DLPack only."""
     path = tmp_path / "x.fits"
@@ -231,7 +178,7 @@ assert isinstance(y, torch.Tensor) and torch.equal(x, y), y
 
 
 def test_metadata_works_with_neither_torch_nor_numpy(tmp_path) -> None:
-    """The torch-free core must not need numpy either.
+    """Metadata must not need numpy either.
 
     The clean-install case is the one that matters: a machine that only wants to
     look at a header has no reason to have torch, and torchfits declares numpy
@@ -275,12 +222,9 @@ class _Block(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, _Block())
 
 import torchfits
-import torchfits._core as core
 
 image, table = sys.argv[1], sys.argv[2]
 print(json.dumps({
-    "core_library_build_id": core.core_library_build_id(),
-    "module_build_id": core.__build_id__,
     "num_hdus": torchfits.read_num_hdus(table),
     "hdu_type": torchfits.read_hdu_type(table, 1),
     "nrows": torchfits.read_nrows(table, 1),
@@ -299,7 +243,6 @@ print(json.dumps({
     )
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout.strip().splitlines()[-1])
-    assert payload["module_build_id"] == payload["core_library_build_id"]
     assert payload["num_hdus"] == 2
     assert payload["hdu_type"] == "BINARY_TABLE"
     assert payload["nrows"] == 3

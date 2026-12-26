@@ -420,7 +420,7 @@ def integer_image_as_float(hdu_dict: Dict[str, Any]) -> bool:
     """
     from .._native_arrays import is_tensor
     from ..hdu import Header
-    from ._write_helpers import _cpp_header_mapping, _filter_header_cards
+    from ._write_helpers import _header_mapping, _filter_header_cards
 
     data: Any = hdu_dict.get("data")
     if getattr(getattr(data, "dtype", None), "kind", None) in ("i", "u", "b"):
@@ -437,5 +437,5 @@ def integer_image_as_float(hdu_dict: Dict[str, Any]) -> bool:
     hdu_dict["data"] = values
     filtered = _filter_header_cards(cards, _INTEGER_SCALE_CARDS)
     hdu_dict["_replay"] = filtered
-    hdu_dict["header"] = _cpp_header_mapping(filtered)
+    hdu_dict["header"] = _header_mapping(filtered)
     return True

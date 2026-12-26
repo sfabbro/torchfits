@@ -4,12 +4,12 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
-      # docs/assets/ and extern/licenses/ are third-party files that should
-      # stay identical to upstream.
+      # docs/assets/ holds third-party files that should stay identical to
+      # upstream.
       - id: trailing-whitespace
-        exclude: ^(extern/licenses/|docs/assets/)
+        exclude: ^docs/assets/
       - id: end-of-file-fixer
-        exclude: ^(extern/licenses/|docs/assets/)
+        exclude: ^docs/assets/
       # No exclude: the only file that ever needed one was .dsh/cordis.patch.yml,
       # which used a JavaScript type tag (``!!js ...``) that only its own parser
       # accepts. .dsh/ has been removed, and every remaining YAML file in the
@@ -20,13 +20,6 @@ repos:
 
   - repo: local
     hooks:
-      - id: check-duplicate-cpp
-        name: Check for duplicate C++ file-scope functions
-        entry: pixi run python scripts/check_duplicate_cpp.py
-        language: system
-        files: ^src/torchfits/cpp_src/.*\.cpp$
-        pass_filenames: false
-        always_run: false
       - id: docs-integrity
         name: Docs claims match the code
         entry: pixi run pytest tests/test_docs_integrity.py -q

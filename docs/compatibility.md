@@ -8,23 +8,27 @@ Supported FITS structures and conventions are listed under [FITS format coverage
 
 ## Supported Environments
 
-| Component | Prebuilt Wheels | Source Builds |
-|---|---|---|
-| **Python** | **3.11** (`cp311` wheel), **3.12–3.15** (one `cp312-abi3` wheel) | **3.11+** |
-| **PyTorch** | **2.12 or newer** (`torch>=2.12`, no upper bound) | Same; the build needs no PyTorch |
-| **Hardware & CUDA** | **CPU**, **any CUDA build of a supported PyTorch**, **Apple Silicon MPS** | All PyTorch-supported compute devices |
-| **Operating Systems** | **Linux** (`x86_64` with SSSE3, `aarch64`, glibc 2.28+)<br>**macOS 14+** (`arm64` Apple Silicon) | Linux with glibc 2.28+, macOS 14+; `x86_64` builds require an SSSE3 CPU |
-| **Core Libraries** | **NumPy ≥ 2.4.6**, **PyArrow ≥ 26.0.0** | Same |
+| Component | Supported |
+|---|---|
+| **Python** | **3.11 or newer** (tested to 3.15) |
+| **PyTorch** | **2.12 or newer** (`torch>=2.12`, no upper bound) |
+| **Hardware & CUDA** | **CPU**, **any CUDA build of a supported PyTorch**, **Apple Silicon MPS** |
+| **Operating Systems** | **Linux** (`x86_64`, `aarch64`, glibc 2.28+)<br>**macOS 14+** (`arm64` Apple Silicon) |
+| **Core Libraries** | **bolide 0.1**, **NumPy ≥ 2.4.6**, **PyArrow ≥ 26.0.0** |
+
+torchfits is written in Python, and one wheel serves every platform. The
+operating systems above are those that [bolide](https://github.com/astroai/bolide)
+has wheels for, which reads and writes the files. Elsewhere `pip` builds it from
+source, with Rust 1.88 or later and a C compiler.
 
 ---
 
 ## PyTorch Version Support
 
-The native extension includes and links no libtorch. It decodes FITS data into
-its own buffers and hands them to PyTorch through DLPack (zero copy), using
-only PyTorch's public Python API. A wheel is therefore not tied to the PyTorch
-C++ ABI of any one minor release, and the same wheel works with every PyTorch
-from the floor up.
+bolide links no libtorch. It decodes FITS data into its own buffers, and
+torchfits hands them to PyTorch through DLPack (zero copy), using only PyTorch's
+public Python API. So neither package is tied to the PyTorch C++ ABI of any one
+minor release, and both work with every PyTorch from the floor up.
 
 | PyTorch Version | Status |
 |---|---|
@@ -39,7 +43,7 @@ The floor and the newest tested minor live in `scripts/torch_support.json`.
 ## CUDA & Accelerator Compatibility
 
 - **Universal CUDA / CPU Wheels:** A single `torchfits` wheel functions with every CUDA flavor of every supported PyTorch (`cu126`, `cu128`, `cu130`, ...) as well as CPU-only (`+cpu`) installations. Decoding runs on the CPU; `device=` moves the result with PyTorch.
-- **Apple Silicon (MPS):** Native `arm64` wheels for macOS leverage Metal Performance Shaders (`device="mps"`).
+- **Apple Silicon (MPS):** PyTorch's `arm64` wheels for macOS leverage Metal Performance Shaders (`device="mps"`).
 - **No GPU needed to read:** decoding runs on the CPU, so a CUDA build of PyTorch reads files on a machine without a GPU as long as `device=` stays `"cpu"` (the default). There is no automatic fallback: `device="cuda"` on such a machine raises PyTorch's error.
 - **MPS dtype handling:** `device="mps"` (and `mps:N`) downcasts `float64 → float32` and `complex128 → complex64` before the host-to-device transfer because MPS has no native 64-bit float/complex. Each downcast emits a `UserWarning` (Python's default filter shows it once per call site): `MPS does not support float64; downcasting to float32 (precision loss)` and `MPS does not support complex128; downcasting to complex64 (precision loss)`. The result keeps its shape and lands on the requested device; CPU and CUDA paths keep 64-bit.
 - **Scaled images:** A real `BSCALE`/`BZERO` on BITPIX=8 or 16 is read as float32. The same on BITPIX=32 or 64 is read as float64, so integers above 2^24 are not rounded. `BLANK` on a plain integer image uses that same float dtype so the blank pixel can be NaN. Signed-byte and unsigned integer conventions (`BZERO` of -128, 32768, 2^31 or 2^63 with `BSCALE=1`) stay integers unless the image has an integer `BLANK`; then they read as that same float dtype, with NaN at the blank pixels. A `BSCALE` or `BZERO` that is no number is read as CFITSIO reads it (see [Upgrading from 1.4.0](#upgrading-from-140)). Native `BITPIX=-32` images stay float32. Table `TSCAL`/`TZERO` on real columns is float64.
@@ -482,8 +486,7 @@ and `get_num_threads()`, and `transforms.ivar_from()` and `sigma_from()`.
   ...) keeps it bzip2-compressed; 1.4.0 wrote plain FITS under the `.bz2`
   name.
 - `torchfits.open` lists the HDUs of the file it opens. 1.4.0 took their
-  count from the per-path metadata, which trusts what it saw for
-  `TORCHFITS_SHARED_META_VALIDATE_INTERVAL_MS` (1 s): a file another program
+  count from what it had seen up to a second before: a file another program
   replaced within that time raised, or had its last HDUs left out.
 
 **Datasets**
@@ -744,8 +747,8 @@ show. Tests marked `performance` (`test_scale_large.py`) run with
 <!-- format-coverage:begin (generated by scripts/format_coverage.py; do not edit) -->
 | Feature | Status | Notes | Tests |
 |---|---|---|---|
-| Images, every `BITPIX` (8, 16, 32, 64, -32, -64), 1-D to N-D | Supported | Read and written as tensors in `(NAXISn, ..., NAXIS1)` order | `test_dataview_dtype_parity.py::test_dataview_dtype_matches_read`<br>`test_image_writer.py::test_every_dtype_matches_write`<br>`test_core_library.py::test_shape_and_image_info_state_their_axis_order` |
-| Scaled images (`BSCALE` / `BZERO`, `BLANK`) | Supported | Physical values by default, stored integers with `raw_scale=True`; writes go through the inverse scaling | `test_core_library.py::test_scaled_image_metadata_round_trips`<br>`test_write_subset.py::test_scaled_image_inverse_scaling_and_blank`<br>`test_write_header_conformance.py::test_blank_kept_on_integer_images` |
+| Images, every `BITPIX` (8, 16, 32, 64, -32, -64), 1-D to N-D | Supported | Read and written as tensors in `(NAXISn, ..., NAXIS1)` order | `test_dataview_dtype_parity.py::test_dataview_dtype_matches_read`<br>`test_image_writer.py::test_every_dtype_matches_write`<br>`test_image_metadata.py::test_the_shape_is_that_of_the_tensor_not_of_the_header` |
+| Scaled images (`BSCALE` / `BZERO`, `BLANK`) | Supported | Physical values by default, stored integers with `raw_scale=True`; writes go through the inverse scaling | `test_image_metadata.py::test_the_scaling_of_the_header_is_the_one_a_read_applies`<br>`test_write_subset.py::test_scaled_image_inverse_scaling_and_blank`<br>`test_write_header_conformance.py::test_blank_kept_on_integer_images` |
 | Unsigned and signed-byte conventions (`uint16`/`uint32`/`uint64`, `int8`) | Supported | Images and table columns, including the `BZERO`/`TZERO` = 2^63 `uint64` convention | `test_uint64_convention.py::test_image_roundtrip`<br>`test_uint64_convention.py::test_table_roundtrip`<br>`test_table_signed_byte.py::test_int8_column_roundtrip`<br>`test_write_header_conformance.py::test_int8_header_bzero_does_not_override_signed_byte_convention` |
 | Tile-compressed images (RICE, GZIP_1/2, HCOMPRESS, PLIO, BZIP2) | Supported | Read and written with fpack's controls (tile shape, quantization, dither, `-i2f`); tiles coded on all cores | `test_tile_parallel.py::test_parallel_read_matches_serial`<br>`test_tile_parallel.py::test_parallel_write_is_byte_identical`<br>`test_compress_fpack_controls.py::test_tile_shape_sets_ztile_and_round_trips`<br>`test_compress_fpack_controls.py::test_hcompress_tile_shape`<br>`test_write_plio_unsigned.py::test_uint16_plio_roundtrip` |
 | Quantized float compression (`ZQUANTIZ`, `ZDITHER0`) | Supported | `SUBTRACTIVE_DITHER_1/2`, `NO_DITHER`, fixed seeds give byte-identical files; NaN pixels kept | `test_tile_parallel.py::test_parallel_write_quantization_controls`<br>`test_compress_fpack_controls.py::test_default_gzip_float_stays_lossless`<br>`test_compress_float_nan.py::test_nan_survives_quantized_compression` |
@@ -826,9 +829,9 @@ materialized:
 - Mapped reads of tables count the pages of the file in RSS; the kernel
   reclaims them like page cache.
 
-Open descriptors are bounded by `TORCHFITS_MAX_CACHED_FDS` (default 32 open
-images, see [Environment variables](architecture.md#environment-variables))
-plus up to 8 cached table readers per thread (two descriptors each).
+Open descriptors are bounded by `TORCHFITS_MAX_CACHED_FDS` (at most 256 files, and
+at most a quarter of the descriptors that the process may have, see
+[Environment variables](architecture.md#environment-variables)).
 `clear_all_caches()` closes all of them.
 
 Threads: reads, cutouts, table reads, checksums, file opens and writes run
@@ -863,8 +866,7 @@ variables are listed with their effect under
 | `shape_cells=` | `False` (through 1.x) | A `TDIMn` column reads as `(N, prod(cell))`; `shape_cells=True` gives each cell its `TDIM` shape. |
 | `apply_fits_nulls=` | `True` | `TNULL` cells read as nulls (Arrow) or NaN (scaled columns), never as the sentinel value. `where=` follows SQL three-valued logic, `NOT (...)` included: a null row is never selected by a negated predicate, so `NOT (A == 1)` and `A != 1` agree (see [How null rows are filtered](api-tables.md#row-filters-where)). |
 | `cache_capacity=` (read cache) | `10` results | Repeated reads of the same small HDU are served from memory; entries are dropped when the file changes, and `0` turns the cache off. |
-| `TORCHFITS_MAX_CACHED_FDS` | `32` images | Images that stay open after a read, so that the next cutout does not start from the header again. Each one takes a descriptor, and other libraries in the process need some too. Up to 8 table readers per thread are cached on top. |
-| `TORCHFITS_HDU_OFFSET_CACHE_MAX_BYTES` | 64 MiB | Header offsets of visited HDUs (8 bytes each), so reaching HDU *n* of a 10,000-HDU file does not walk *n* - 1 headers again. |
+| `TORCHFITS_MAX_CACHED_FDS` | `256` files, or a quarter of the descriptors that the process may have | Files that stay open after a read, so that the next cutout, header or column does not start from the beginning again. Each one takes a descriptor, and other libraries in the process need some too. |
 | `where=` window (`read_torch`) | 64 MiB of rows, clamped to 65,536-4,194,304 rows | Bounds peak memory of a filtered read to the matching rows plus one window (4 MiB for a 1-byte column). |
 
 ### Threads
