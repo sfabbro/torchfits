@@ -50,10 +50,13 @@ from ._hdu_edit import (
 )
 from .paths import edit_path, guard_fits_path
 from ._hdu_splice import (
+    Piece,
+    edited_copy,
     hdu_byte_spans,
     header_has_card,
     primary_as_image_extension,
     publish_spliced,
+    restamp_hdus,
 )
 from ._file_ops import _resolve_compression_algorithm
 from .caches import invalidate_path_caches
@@ -362,6 +365,14 @@ def _write_hdus_uncompressed(
     from bolide import _native
 
     guard_fits_path(path)
+    payload = _uncompressed_payload(hdus)
+    invalidate_path_caches(path)
+    _native.write_file(path, payload, checksum=checksum)
+    invalidate_path_caches(path)
+
+
+def _uncompressed_payload(hdus: List[Any]) -> List[Any]:
+    """What the native writer takes for these HDUs."""
     if not hdus:
         # A FITS file must contain at least a primary HDU. The native writer
         # accepts an empty payload and writes a 2880-byte file whose only card
@@ -394,10 +405,7 @@ def _write_hdus_uncompressed(
             )
             continue
         payload.append(_image_write_payload(hdu, native=True))
-
-    invalidate_path_caches(path)
-    _native.write_file(path, payload, checksum=checksum)
-    invalidate_path_caches(path)
+    return payload
 
 
 # Reuse the write-boundary CompImage drop sets instead of restating them here.
@@ -686,34 +694,63 @@ def _require_primary_capable(new_hdu: Any, compress: Union[bool, str]) -> None:
 @contextlib.contextmanager
 def _scratch_hdu(
     new_hdu: Any,
-    *,
-    primary: bool,
     compress: Union[bool, str],
-    options: Optional[CompressionOptions] = None,
+    options: Optional[CompressionOptions],
 ) -> Iterator[Tuple[str, int, int]]:
     """Write ``new_hdu`` alone to a scratch file; yield ``(path, start, end)``
-    of its bytes (the primary HDU, or the extension behind an empty primary).
+    of its bytes, which come behind an empty primary.
     """
     # The writer creates it, and only if nothing has the name.
     name = f"torchfits-hdu-{os.urandom(8).hex()}.fits"
     scratch = os.path.join(tempfile.gettempdir(), name)
     try:
-        if primary:
-            hdus = [new_hdu]
-        else:
-            empty = TensorHDU(data=torch.empty(0), header=Header({"NAXIS": 0}))
-            hdus = [empty, new_hdu]
+        empty = TensorHDU(data=torch.empty(0), header=Header({"NAXIS": 0}))
         from . import write_api
 
         write_api._write_hdus_with_optional_compression(  # type: ignore[attr-defined]
-            scratch, hdus, compress=compress, overwrite=False, options=options
+            scratch,
+            [empty, new_hdu],
+            compress=compress,
+            overwrite=False,
+            options=options,
         )
-        start, _data, end = hdu_byte_spans(scratch)[0 if primary else 1]
+        start, _data, end = hdu_byte_spans(scratch)[1]
         yield scratch, start, end
     finally:
         invalidate_path_caches(scratch)
         with contextlib.suppress(FileNotFoundError):
             os.unlink(scratch)
+
+
+def _publish_with(
+    path: str,
+    new_hdu: Any,
+    before: List[Piece],
+    after: List[Piece],
+    *,
+    compress: Union[bool, str] = False,
+    options: Optional[CompressionOptions] = None,
+    restamp: Sequence[int] = (),
+) -> None:
+    """Atomically replace ``path`` with ``new_hdu`` between these pieces.
+
+    ``restamp`` is that of :func:`publish_spliced`.
+    """
+    if _resolve_compression_algorithm(compress) is not None:
+        with _scratch_hdu(new_hdu, compress, options) as piece:
+            pieces = _nonempty([*before, piece, *after])
+            publish_spliced(path, pieces, restamp=restamp)
+        return
+    from bolide import _native
+
+    payload = _uncompressed_payload([new_hdu])
+    with edited_copy(path) as temp_path:
+        if before:
+            _native.assemble_file(temp_path, before)
+        # Straight to its place, so that no second copy of it is ever made.
+        _native.write_file(temp_path, payload, at_end=bool(before))
+        _native.assemble_file(temp_path, _nonempty(after), at_end=True)
+        restamp_hdus(temp_path, restamp)
 
 
 @one_change_at_a_time
@@ -764,23 +801,20 @@ def insert_hdu(
         restamp = [0] if stamp else []
         if header_has_card(old_raw, *_CHECKSUM_KEYS):
             restamp.append(1)
-        with _scratch_hdu(new_hdu, primary=True, compress=False) as new_piece:
-            publish_spliced(
-                path,
-                _nonempty([new_piece, converted, (path, old_data, end)]),
-                restamp=restamp,
-            )
+        after: List[Piece] = [converted, (path, old_data, end)]
+        _publish_with(path, new_hdu, [], after, restamp=restamp)
         return
 
     cut = hdus[index - 1][2]
-    with _scratch_hdu(
-        new_hdu, primary=False, compress=compress, options=options
-    ) as new_piece:
-        publish_spliced(
-            path,
-            _nonempty([(path, 0, cut), new_piece, (path, cut, end)]),
-            restamp=[index] if stamp else [],
-        )
+    _publish_with(
+        path,
+        new_hdu,
+        [(path, 0, cut)],
+        [(path, cut, end)],
+        compress=compress,
+        options=options,
+        restamp=[index] if stamp else [],
+    )
 
 
 @one_change_at_a_time
@@ -832,15 +866,15 @@ def replace_hdu(
             new_hdu.header = preserved
 
     stamp = _has_checksums(hdus)
-    primary = target == 0
-    if primary:
+    if target == 0:
         _require_primary_capable(new_hdu, compress)
     start, _data, stop, _raw = hdus[target]
-    with _scratch_hdu(
-        new_hdu, primary=primary, compress=compress, options=options
-    ) as new_piece:
-        publish_spliced(
-            path,
-            _nonempty([(path, 0, start), new_piece, (path, stop, None)]),
-            restamp=[target] if stamp else [],
-        )
+    _publish_with(
+        path,
+        new_hdu,
+        [] if target == 0 else [(path, 0, start)],
+        [(path, stop, None)],
+        compress=compress,
+        options=options,
+        restamp=[target] if stamp else [],
+    )

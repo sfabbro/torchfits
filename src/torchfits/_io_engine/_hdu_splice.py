@@ -10,8 +10,9 @@ assemble the output from byte ranges, and publish it atomically.
 
 from __future__ import annotations
 
+import contextlib
 import os
-from typing import IO, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import IO, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
 from .._compression import open_wrapped, sniff
 from .._errors import FITSFileNotFoundError
@@ -109,6 +110,22 @@ def _copy_range(src: IO[bytes], dst: IO[bytes], start: int, end: Optional[int]) 
         remaining -= len(chunk)
 
 
+@contextlib.contextmanager
+def edited_copy(path: str) -> Iterator[str]:
+    """A path for the new version of ``path``, which it replaces atomically
+    when the block ends without an error.
+
+    This is an in-place edit, so a file the caller may not write is refused
+    with :class:`PermissionError` even though the rename itself would only
+    need a writable directory.
+    """
+    if not os.access(path, os.W_OK):
+        raise PermissionError(f"Cannot edit read-only FITS file in place: {path}")
+    with _atomic_replace_target(path) as temp_path:
+        yield temp_path
+    _invalidate_written_target(path)
+
+
 def publish_spliced(
     path: str, pieces: Iterable[Piece], *, restamp: Iterable[int] = ()
 ) -> None:
@@ -116,22 +133,19 @@ def publish_spliced(
 
     ``restamp`` lists the HDU indices (in the new file) whose CHECKSUM/DATASUM
     are recomputed before the file is published.
-
-    This is an in-place edit, so a file the caller may not write is refused
-    with :class:`PermissionError` even though the rename itself would only
-    need a writable directory.
     """
     from bolide import _native
 
-    if not os.access(path, os.W_OK):
-        raise PermissionError(f"Cannot edit read-only FITS file in place: {path}")
-    with _atomic_replace_target(path) as temp_path:
+    with edited_copy(path) as temp_path:
         _native.assemble_file(temp_path, pieces)
-        for idx in restamp:
-            from .checksum_api import write_checksums
+        restamp_hdus(temp_path, restamp)
 
-            write_checksums(temp_path, hdu=idx)
-    _invalidate_written_target(path)
+
+def restamp_hdus(path: str, hdus: Iterable[int]) -> None:
+    for index in hdus:
+        from .checksum_api import write_checksums
+
+        write_checksums(path, hdu=index)
 
 
 def _fixed_card(key: str, value: str, comment: str = "") -> str:

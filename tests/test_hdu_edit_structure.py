@@ -5,6 +5,9 @@ compressed HDU came back decompressed after delete_hdu of another HDU, and
 compress= recompressed every image of the file instead of only the new one.
 """
 
+import os
+import tempfile
+
 import pytest
 import torch
 
@@ -56,6 +59,28 @@ def _no_checksum(raw):
 def _checksums_ok(path):
     n = torchfits.read_num_hdus(path)
     return [torchfits.verify_checksums(path, hdu=i)["status"] for i in range(n)]
+
+
+def test_a_new_hdu_is_written_only_once(tmp_path, monkeypatch):
+    """It went to the folder for temporary files first, which can be too small."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+    path = str(tmp_path / "file.fits")
+    torchfits.write(path, [torch.zeros(3, 4), torch.ones(5, 6)])
+    before = _hdus(path)
+    table = {"A": torch.arange(5)}
+    torchfits.insert_hdu(path, table, index=1, header={"EXTNAME": "TABLE"})
+    torchfits.replace_hdu(path, 2, torch.full((70, 80), 7.0))
+    torchfits.insert_hdu(path, torch.full((2, 2), 3.0), index=3)
+    torchfits.insert_hdu(path, torch.full((2, 3), 4.0), index=0)
+    torchfits.replace_hdu(path, 0, torch.full((2, 5), 5.0))
+    after = _hdus(path)
+    assert len(after) == 5
+    assert after[1][1][-BLOCK:] == before[0][1][-BLOCK:]  # the data
+    assert torchfits.read(path, 0).tolist() == [[5.0] * 5] * 2
+    assert torchfits.table.read_torch(path, "TABLE")["A"].tolist() == [0, 1, 2, 3, 4]
+    assert torchfits.read(path, 3).tolist() == [[7.0] * 80] * 70
+    assert torchfits.read(path, 4).tolist() == [[3.0] * 2] * 2
+    assert os.listdir(tmp_path) == ["file.fits"]
 
 
 def test_insert_keeps_scaled_image_bytes(tmp_path):

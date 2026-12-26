@@ -72,6 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.fits.gz` files are written about 15 times as fast, and are up to 12 % larger.
 - New keywords that need more room than a header has take 40 % of the time. The data
   behind the header are copied once instead of twice.
+- `insert_hdu()` and `replace_hdu()` write a new HDU straight into the file. Before, it
+  went to the folder for temporary files first. Compressed images still do.
 - `table.writer()` and `write_batches()` take Arrow batches with texts 4 times as fast.
 - Columns of texts are written twice as fast from NumPy arrays, 5 times as fast from
   arrays of objects, and 20 times as fast from lists.
