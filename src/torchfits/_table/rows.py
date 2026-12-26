@@ -100,7 +100,10 @@ class OpenTable:
                 values, offsets = value
                 if is_moved:
                     values = _moved(values, device, **moves)
-                found[name] = list(values.split(offsets.diff().tolist()))
+                sizes = offsets.diff().tolist()
+                # It is safe, because nobody has the tensor of all values, which
+                # split() would tell of every change in the others.
+                found[name] = list(values.unsafe_split_with_sizes(sizes))
             elif is_moved:
                 found[name] = _moved(value, device, **moves)
         return dict(found)
