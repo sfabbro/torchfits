@@ -15,6 +15,7 @@ import torch
 import torchfits
 from torchfits import table
 from torchfits._io_engine import _write_helpers, write_api
+from torchfits._table import mutation
 
 TYPES = [
     torch.bool,
@@ -201,3 +202,111 @@ def test_a_stream_with_a_schema_or_a_header_looks_at_every_batch(tmp_path):
             stream.write({"A": batch["A"][1:]})
         read = [table.read(tmp_path / name) for name in ("all.fits", "t.fits")]
         assert read[0].equals(read[1]), option
+
+
+def _table(**columns: Any) -> dict[str, Any]:
+    return {"write": columns}
+
+
+FIVE = torch.arange(5)
+# How a table is made, the rows that it gets, and whether these can go in as they are.
+MORE: list[tuple[dict[str, Any], dict[str, Any], bool]] = [
+    *(
+        (_table(A=(FIVE % 2).to(dtype)), {"A": (FIVE % 2).to(dtype)}, True)
+        for dtype in TYPES
+    ),
+    (_table(A=FIVE, B=FIVE / 2), {"B": FIVE / 4, "A": FIVE}, True),
+    (_table(A=FIVE, V=torch.ones(5, 3)), {"A": FIVE, "V": torch.zeros(5, 3)}, True),
+    (_table(A=FIVE), {"A": torch.arange(10).numpy()[::-2]}, True),
+    (_table(A=FIVE / 2), {"A": torch.ones(3, requires_grad=True)}, True),
+    (
+        _table(A=FIVE / 2),
+        {"A": torch.tensor([1 + 2j, 3 - 4j], dtype=torch.complex64).conj().imag},
+        True,
+    ),
+    # A null is a number like the others for whoever has it.
+    (
+        {**_table(A=FIVE), "schema": {"A": {"tnull": 3}}},
+        {"A": FIVE},
+        True,
+    ),
+    ({**_table(A=FIVE), "header": {"CHECKSUM": True}}, {"A": FIVE}, True),
+    # Something has to be decided about these.
+    (_table(A=FIVE), {"A": FIVE.int()}, False),
+    (_table(A=FIVE), {"A": FIVE / 2}, False),
+    (_table(A=FIVE.int()), {"A": FIVE + 2**40}, False),
+    (_table(A=FIVE, B=FIVE), {"A": FIVE}, False),
+    (_table(A=FIVE, B=FIVE), {"A": FIVE, "B": FIVE[:2]}, False),
+    (_table(A=FIVE), {"C": FIVE}, False),
+    (_table(A=FIVE), {"a": FIVE}, False),
+    (_table(A=FIVE), {"A": FIVE[:, None]}, False),
+    (_table(A=FIVE), {"A": FIVE[:0]}, False),
+    (_table(V=torch.ones(5, 3)), {"V": torch.ones(5, 2)}, False),
+    (_table(V=torch.ones(5, 3)), {"V": torch.ones(3)}, False),
+    (_table(S=["a", "b"]), {"S": FIVE}, False),
+    (_table(R=[FIVE, FIVE[:2]]), {"R": FIVE}, False),
+    (_table(A=FIVE.to(torch.uint16)), {"A": FIVE.short()}, False),
+    ({**_table(A=FIVE), "schema": {"A": {"bzero": 5}}}, {"A": FIVE}, False),
+    ({**_table(A=FIVE / 2), "schema": {"A": {"bscale": 2.0}}}, {"A": FIVE / 2}, False),
+    ({**_table(A=FIVE), "table_type": "ascii"}, {"A": FIVE}, False),
+    ({**_table(A=FIVE), "compress": True}, {"A": FIVE}, False),
+    ({**_table(A=FIVE), "hdu": 2}, {"A": FIVE}, False),
+    ({**_table(A=FIVE), "hdu": 0}, {"A": FIVE}, False),
+    ({**_table(A=FIVE), "hdu": "STARS", "extname": "STARS"}, {"A": FIVE}, False),
+]
+
+
+@pytest.mark.parametrize("made, more, is_plain", MORE)
+def test_rows_that_are_as_the_table_stores_them(
+    tmp_path, monkeypatch, made, more, is_plain
+):
+    from bolide import _native
+
+    made = dict(made)
+    columns, hdu = made.pop("write"), made.pop("hdu", 1)
+    checksums = made.get("header", {}).get("CHECKSUM") and made.pop("header")
+    given = []
+    append = _native.append_plain
+
+    def tell(*arguments):
+        given.append(append(*arguments))
+        return given[-1]
+
+    monkeypatch.setattr(_native, "append_plain", tell)
+    results = []
+    for way in (mutation.plain_layout, lambda data: None):
+        monkeypatch.setattr(mutation, "plain_layout", way)
+        path = tmp_path / f"{len(results)}.fits"
+        table.write(path, columns, **made)
+        if checksums:
+            torchfits.write_checksums(path)
+        try:
+            table.append_rows(path, more, hdu=hdu)
+            error = None
+        except Exception as raised:
+            error = (type(raised), str(raised).replace(str(path), "PATH"))
+        results.append((path.read_bytes(), error))
+    assert results[0] == results[1]
+    assert any(given) == is_plain
+    if is_plain:
+        read = table.read(tmp_path / "0.fits")
+        assert len(read) == 5 + len(next(iter(more.values())))
+        if checksums:
+            report = torchfits.verify_checksums(tmp_path / "0.fits", 1)
+            assert report
+
+
+def test_plain_rows_for_files_that_nobody_can_change(tmp_path):
+    rows = {"A": FIVE}
+    for name in ("no.fits", "text.fits", "cut.fits", "packed.fits.gz"):
+        path = tmp_path / name
+        if name == "text.fits":
+            path.write_text("SIMPLE  = no")
+        elif name != "no.fits":
+            table.write(path, {"A": torch.arange(5000)})
+        if name == "cut.fits":
+            path.write_bytes(path.read_bytes()[:20000])
+        before = path.read_bytes() if path.exists() else None
+        with pytest.raises((OSError, RuntimeError, ValueError)):
+            table.append_rows(path, rows)
+        assert (path.read_bytes() if path.exists() else None) == before

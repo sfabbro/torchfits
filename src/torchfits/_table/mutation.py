@@ -16,6 +16,7 @@ from .._io_engine._write_helpers import (
     check_column_kind,
     empty_cells_format,
     empty_list_column,
+    plain_layout,
     text_bytes_for_format,
     null_only_rows,
     nulls_for_format,
@@ -516,6 +517,15 @@ def append_rows(
         raise ValueError("rows must be a non-empty dictionary")
     from bolide import _native
 
+    if type(hdu) is int and hdu >= 0 and plain_layout(rows) is not None:
+        _mutation_cache_barrier(path)
+        plain = {
+            name: value if type(value) is np.ndarray else value.detach().cpu()
+            for name, value in rows.items()
+        }
+        if _native.append_plain(path, hdu, plain):
+            _mutation_cache_barrier(path)
+            return
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
     _reject_unknown_columns(rows, columns, path, target_hdu, "append_rows")
     tnull_map, unsigned, scaling = _column_maps(header_map)
