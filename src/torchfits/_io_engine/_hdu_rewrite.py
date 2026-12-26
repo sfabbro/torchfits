@@ -590,7 +590,10 @@ def _write_hdus_with_optional_compression(
                 and dtype_name(stored) in ("int16", "int32")
                 and numel(stored)
             ):
-                lo, hi = int(stored.min()), int(stored.max())
+                lo = int(stored.min())
+                # No int16 is too large, so its maximum is only for the message.
+                needs_max = lo < 0 or dtype_name(stored) == "int32"
+                hi = int(stored.max()) if needs_max else 0
                 if lo < 0 or hi >= 2**24:
                     # CFITSIO fails mid-write with a bare "error compressing
                     # image" (status 413); say why before anything is written.
