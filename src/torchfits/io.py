@@ -660,8 +660,12 @@ def _write_header_cards_if_supported(
     header: dict[str, Any] | Header | None,
     *,
     invalidate: bool = True,
+    is_alone: bool = False,
 ) -> None:
-    """Replay selected header cards, without torch."""
+    """Replay selected header cards, without torch.
+
+    When the header *is_alone*, the file ends with it, and its data come later.
+    """
     if not header:
         return
     from .hdu import Header as _Header
@@ -672,16 +676,17 @@ def _write_header_cards_if_supported(
 
     if invalidate:
         _invalidate_path_caches(path)
-        _native.write_cards(path, int(hdu), list(header_obj.cards))
+    _native.write_cards(path, int(hdu), list(header_obj.cards), is_alone=is_alone)
+    if invalidate:
         _invalidate_path_caches(path)
-        return
-    _native.write_cards(path, int(hdu), list(header_obj.cards))
 
 
-def _delete_header_key_if_supported(path: str, hdu: int, key: str) -> None:
+def _delete_header_key_if_supported(
+    path: str, hdu: int, key: str, *, is_alone: bool = False
+) -> None:
     """Delete one header key, without torch."""
     _invalidate_path_caches(path)
-    _native.delete_key(path, int(hdu), str(key))
+    _native.delete_key(path, int(hdu), str(key), is_alone=is_alone)
     _invalidate_path_caches(path)
 
 

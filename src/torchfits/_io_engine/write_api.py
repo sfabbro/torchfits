@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, Optional, Sequence, Union
-
+from functools import partial
+from typing import Any, Callable, Dict, Optional, Sequence, Union
 
 from .._env import durable
 from ..hdu import HDUList, Header
@@ -140,13 +140,7 @@ def write(
             "Writing bzip2-wrapped FITS files ('.bz2') is not supported; "
             "use compress='BZIP2_1' for tile compression inside the file."
         )
-    path_exists = os.path.exists(path)
-    if not overwrite and path_exists:
-        raise FileExistsError(
-            f"File '{path}' already exists. Use overwrite=True to overwrite."
-        )
-    if path_exists and os.path.isdir(path):
-        raise IsADirectoryError(path)
+    path_exists = _check_target(path, overwrite)
     options = compression_options(
         compress,
         tile_shape=tile_shape,
@@ -163,18 +157,17 @@ def write(
     # Always write a fresh temp file and publish it afterwards: a failed write
     # then never creates or deletes anything at ``path``, and overwrite=False
     # never clobbers a file that another writer created meanwhile.
+    write_to = partial(
+        _write_new_file,
+        data=data,
+        header=header,
+        compress=compress,
+        quantize=quantize,
+        checksum=checksum,
+        options=options,
+    )
     if _is_one_native_call(path, data, compress):
-        try:
-            _write_checked(
-                path, data, header, compress, quantize, checksum, options, overwrite
-            )
-        except FileExistsError:
-            raise already_exists(path) from None
-        except OSError:
-            _require_writable_parent(path, None)  # which says what is wrong with it
-            raise
-        _reclaim_stale_temps(os.path.dirname(path) or ".")
-        invalidate_path_caches(path)
+        _write_at_once(path, data, partial(write_to, replace=overwrite))
         return
     # A new file (nothing at ``path``, not even a dangling symlink) is
     # published at ``path`` itself: its directory is resolved by the kernel,
@@ -183,11 +176,52 @@ def write(
         path if not path_exists and not os.path.islink(path) else os.path.realpath(path)
     )
     with atomic_write_target(path, overwrite, target=target) as temp_path:
-        _write_checked(
-            temp_path, data, header, compress, quantize, checksum, options, name=path
-        )
+        _write_checked(temp_path, data, write_to, name=path)
     # After the rename, never before: see atomic_write_target.
     _invalidate_written_target(path, target)
+
+
+def write_plain_table(
+    path: str, data: Dict[str, Any], *, overwrite: bool, checksum: bool
+) -> bool:
+    """:func:`write` for columns that :func:`plain_layout` knows, without all that
+    it does for other data. The caller has checked the name of the file. False,
+    and nothing done, if the file is to be a ``.gz``."""
+    if path.lower().endswith(".gz"):
+        return False
+    _check_target(path, overwrite)
+    write_to = partial(
+        _write_plain_columns, data=data, checksum=checksum, replace=overwrite
+    )
+    _write_at_once(path, data, write_to)
+    return True
+
+
+def _check_target(path: str, overwrite: bool) -> bool:
+    """Whether there is something at ``path``. Raises if it has to stay."""
+    if not os.path.exists(path):
+        return False
+    if not overwrite:
+        raise FileExistsError(
+            f"File '{path}' already exists. Use overwrite=True to overwrite."
+        )
+    if os.path.isdir(path):
+        raise IsADirectoryError(path)
+    return True
+
+
+def _write_at_once(path: str, data: Any, write_to: Callable[[str], None]) -> None:
+    """:func:`_write_checked` for a single native call, which publishes the file
+    too, and what comes after each write."""
+    try:
+        _write_checked(path, data, write_to, publishes=True)
+    except FileExistsError:
+        raise already_exists(path) from None
+    except OSError:
+        _require_writable_parent(path, None)  # which says what is wrong with it
+        raise
+    _reclaim_stale_temps(os.path.dirname(path) or ".")
+    invalidate_path_caches(path)
 
 
 def _is_one_native_call(path: str, data: Any, compress: Union[bool, str]) -> bool:
@@ -204,39 +238,42 @@ def _is_one_native_call(path: str, data: Any, compress: Union[bool, str]) -> boo
 def _write_checked(
     path: str,
     data: Any,
-    header: Any,
-    compress: Union[bool, str],
-    quantize: Any,
-    checksum: bool,
-    options: Optional[CompressionOptions],
-    replace: Optional[bool] = None,
+    write_to: Callable[[str], None],
+    *,
+    publishes: bool = False,
     name: Optional[str] = None,
 ) -> None:
-    """:func:`_write_new_file` with the errors that :func:`write` documents;
-    they call the file ``name``."""
+    """``write_to(path)`` with the errors that :func:`write` documents; they
+    call the file ``name``."""
     try:
-        _write_new_file(
-            path,
-            data,
-            header=header,
-            compress=compress,
-            quantize=quantize,
-            checksum=checksum,
-            options=options,
-            replace=replace,
-        )
+        write_to(path)
     except (ValueError, TypeError):
         # Argument errors (non-ASCII text, bad quantize=, a compress= of the
         # wrong type, ...) are documented as ValueError / TypeError; wrapping
         # them hid the contract from callers.
         raise
     except Exception as e:
-        if replace is not None and isinstance(e, OSError):
+        if publishes and isinstance(e, OSError):
             raise  # about ``path`` itself
         reason = _unsupported_image_dtype(data) or str(e)
         raise RuntimeError(
             f"Failed to write FITS file '{name or path}': {reason}"
         ) from e
+
+
+def _write_plain_columns(
+    path: str, data: Dict[str, Any], checksum: bool, replace: Optional[bool]
+) -> None:
+    """Write columns that :func:`plain_layout` knows."""
+    from bolide import _native
+
+    _native.write_table(
+        path,
+        _normalize_cpp_table_data(data, fixed_strings=True),
+        checksum=checksum,
+        replace=replace,
+        lasts=durable(),
+    )
 
 
 def _write_dict_table(
@@ -253,13 +290,7 @@ def _write_dict_table(
     data = with_typed_lists(data)
     not_packed = quantize is None or quantize is False
     if not_packed and not header and plain_layout(data) is not None:
-        _native.write_table(
-            path,
-            _normalize_cpp_table_data(data, fixed_strings=True),
-            checksum=checksum,
-            replace=replace,
-            lasts=durable(),
-        )
+        _write_plain_columns(path, data, checksum, replace)
         return
     data = join_rows(data, can=not_packed)
     # A header that names its columns annotates the columns of those names.

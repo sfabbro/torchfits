@@ -11,7 +11,7 @@ import pytest
 import torch
 
 import torchfits
-from torchfits.hdu import Header
+from torchfits.hdu import HDUList, Header, TableHDU, TensorHDU
 from torchfits._io_engine._header_space import (
     cards_needed,
     edit_header_safely,
@@ -149,6 +149,50 @@ def test_cards_needed_is_an_upper_bound():
     assert cards_needed(header, [("FILTER", "r")]) == 1
     assert cards_needed(header, [("NOTE", LONG)]) >= 4
     assert cards_needed(header, [("HISTORY", ["a", "b"])]) == 2
+
+
+@pytest.mark.parametrize("checksum", [False, True])
+@pytest.mark.parametrize("hdu", [0, 1, 2, 3])
+def test_a_header_that_grows_ahead_of_its_data(tmp_path, monkeypatch, hdu, checksum):
+    """Its data are copied once, behind the new header, and not moved after a
+    copy of the whole file. Both ways give the same bytes."""
+    from torchfits._io_engine import _header_space
+
+    source = tmp_path / "source.fits"
+    image = torch.arange(5000, dtype=torch.int16).reshape(50, 100)
+    lists = {"A": np.arange(700), "B": [np.arange(i % 9) for i in range(700)]}
+    hdus = [
+        TensorHDU(image, header={"OBJECT": "M31", "ORIGIN": "here"}),
+        TableHDU(lists),
+        TensorHDU(torch.rand(30, 40)),
+        TableHDU({"C": np.arange(1000.0)}),
+    ]
+    HDUList(hdus).write(str(source))
+    if checksum:
+        torchfits.write_checksums(str(source), hdu)
+    answers = []
+    for name in ("steps.fits", "whole.fits"):
+        path = tmp_path / name
+        path.write_bytes(source.read_bytes())
+        torchfits.update_header(
+            str(path),
+            {**{f"NEW{i}": i / 8 for i in range(75)}, "LONGNOTE": LONG},
+            hdu=hdu,
+            delete=[] if hdu else ["OBJECT"],
+            history=["one more line"],
+        )
+        answers.append(path.read_bytes())
+        whole = _header_space.edit_header_safely
+        monkeypatch.setattr(
+            _header_space,
+            "edit_header_safely",
+            lambda path, needs, edit, *, in_steps: whole(path, needs, edit),
+        )
+    assert answers[0] == answers[1]
+    assert len(answers[0]) > source.stat().st_size
+    if checksum:
+        sums = torchfits.verify_checksums(str(tmp_path / "steps.fits"), hdu)
+        assert sums["datastatus"] == sums["hdustatus"] == 1
 
 
 def _setkey(*args: str) -> None:

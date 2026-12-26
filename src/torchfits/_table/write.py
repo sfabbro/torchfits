@@ -147,14 +147,12 @@ def _write_single_table(
     """:func:`write` of one in-memory table (not a stream, not compressed).
     *checked*: the caller (a column write) has checked the values of its
     integer columns, and warned about them (``_check_integer_payload``)."""
-    import torchfits
-
-    from .._io_engine._ragged import join_rows
     from .._io_engine._write_helpers import (
         _normalize_table_input,
         plain_layout,
         with_typed_lists,
     )
+    from .._io_engine.write_api import write_plain_table
 
     if str(path).rstrip().lower().endswith(".bz2"):
         # A plain FITS file under this name would mislead every reader.
@@ -162,8 +160,6 @@ def _write_single_table(
             "Writing bzip2-wrapped FITS files ('.bz2') is not supported; "
             "use compress='BZIP2_1' for tile compression inside the file."
         )
-    from ._cell_shape import fill_table_cell_nulls
-
     data = with_typed_lists(data)
     not_packed = quantize is None or quantize is False
     table_kind = str(table_type).lower().strip()
@@ -174,9 +170,14 @@ def _write_single_table(
         and not header
         and extname is None
         and plain_layout(data) is not None
+        and write_plain_table(path, data, overwrite=overwrite, checksum=checksum)
     ):
-        torchfits.write(path, data, overwrite=overwrite, checksum=checksum)
         return
+
+    import torchfits
+
+    from .._io_engine._ragged import join_rows
+    from ._cell_shape import fill_table_cell_nulls
 
     # Nulls in vector / N-D Arrow cells: NaN or a TNULL sentinel, so the
     # column keeps its fixed TFORM instead of turning variable-length.

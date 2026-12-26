@@ -14,10 +14,16 @@ from __future__ import annotations
 import math
 import os
 import shutil
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, NamedTuple
 
 from .._compression import MAGIC_BYTES, wrapper_of
-from .._fits_structure import FITS_BLOCK, FITS_CARD, FitsStructureError, iter_fits_hdus
+from .._fits_structure import (
+    FITS_BLOCK,
+    FITS_CARD,
+    FitsStructureError,
+    HduExtent,
+    iter_fits_hdus,
+)
 
 _COMMENTARY = frozenset({"HISTORY", "COMMENT", ""})
 
@@ -30,6 +36,19 @@ def header_free_cards(path: str, hdu: int) -> int | None:
     when the file is not a plain local FITS file (compressed, missing, or not
     parseable), in which case the edit itself says what is wrong.
     """
+    space = _measure(path, hdu)
+    return None if space is None else space.free
+
+
+class _Space(NamedTuple):
+    """The free cards of an HDU, where it is, and how large the file is."""
+
+    free: int
+    extent: HduExtent
+    size: int
+
+
+def _measure(path: str, hdu: int) -> _Space | None:
     try:
         with open(path, "rb") as handle:
             if wrapper_of(handle.read(MAGIC_BYTES)) is not None:
@@ -41,7 +60,8 @@ def header_free_cards(path: str, hdu: int) -> int | None:
                     continue
                 handle.seek(extent.header_start)
                 raw = handle.read(extent.data_start - extent.header_start)
-                return _free_cards(raw)
+                free = _free_cards(raw)
+                return None if free is None else _Space(free, extent, size)
     except (OSError, FitsStructureError, ValueError):
         return None
     return None
@@ -93,7 +113,11 @@ def cards_needed(header: Mapping[str, Any], updates: Iterable[tuple[str, Any]]) 
 
 
 def edit_header_safely(
-    path: str, needs: Mapping[int, int], edit: Callable[[str], None]
+    path: str,
+    needs: Mapping[int, int],
+    edit: Callable[[str], None],
+    *,
+    in_steps: tuple[Callable[[str], None], Callable[[str], None]] | None = None,
 ) -> bool:
     """Run ``edit(target)`` so that a failure cannot leave *path* half-shifted.
 
@@ -104,7 +128,14 @@ def edit_header_safely(
     ``False``; the file is replaced, so its inode changes). Files whose
     padding cannot be measured (gzip/bzip2, a section in the name) go to
     ``edit`` as they are.
+
+    An edit of a copy moves every byte behind the header once more. *in_steps*
+    is the same edit of a single HDU in two steps, which spares that: the first
+    one changes the header of a file that ends with it, and the second one does
+    the rest when everything behind it is there.
     """
+    from bolide import _native
+
     from ._file_ops import (
         _atomic_replace_target,
         _invalidate_written_target,
@@ -112,21 +143,34 @@ def edit_header_safely(
     )
     from .caches import invalidate_path_caches
 
-    fits = all(
-        (free := header_free_cards(path, hdu)) is None or need <= free
+    short = [
+        space
         for hdu, need in needs.items()
-        if need > 0
-    )
-    if fits:
+        if need > 0 and (space := _measure(path, hdu)) and need > space.free
+    ]
+    if not short:
         edit(path)
         return True
+    split = None
+    if in_steps is not None:
+        (space,) = short
+        # The edit pads a file that ends within a block, and refuses missing data.
+        if space.size % FITS_BLOCK == 0 and space.size >= space.extent.end:
+            split = space.extent.data_start
     # An edit, not a new file: atomic_write_target would refuse a leading
     # '!', which an edit opens as part of the name.
     _require_writable_parent(path, None)
     with _atomic_replace_target(path, gzip_gz=False) as temp_path:
-        shutil.copyfile(path, temp_path)
         try:
-            edit(temp_path)
+            if in_steps is None or split is None:
+                shutil.copyfile(path, temp_path)
+                edit(temp_path)
+            else:
+                first, second = in_steps
+                _native.assemble_file(temp_path, [(path, 0, split)])
+                first(temp_path)
+                _native.assemble_file(temp_path, [(path, split, None)], at_end=True)
+                second(temp_path)
         finally:
             invalidate_path_caches(temp_path)
     _invalidate_written_target(path)

@@ -70,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes a fifth of the time, and `get_cache_performance()` counts hits from the third
   read on.
 - `.fits.gz` files are written about 15 times as fast, and are up to 12 % larger.
+- New keywords that need more room than a header has take 40 % of the time. The data
+  behind the header are copied once instead of twice.
 - `table.writer()` and `write_batches()` take Arrow batches with texts 4 times as fast.
 - Columns of texts are written twice as fast from NumPy arrays, 5 times as fast from
   arrays of objects, and 20 times as fast from lists.

@@ -1685,9 +1685,9 @@ def _joined_texts(value: Any) -> Any:
     value as given."""
     from bolide import _native
 
-    if not has_numpy() or not len(value) or type(value[0]) is not str:
-        return value
     if type(value) is np.ndarray and (value.dtype != np.object_ or value.ndim != 1):
+        return value
+    if not has_numpy() or not len(value) or type(value[0]) is not str:
         return value
     texts = _native.pad_texts(value if type(value) is list else value.tolist())
     return value if texts is None else _byte_strings(texts)

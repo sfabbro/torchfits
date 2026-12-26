@@ -405,40 +405,69 @@ def apply_plan(path: str, plans: Sequence[HduPlan]) -> bool:
     """
     from ._header_space import edit_header_safely
 
+    def edit(target: str) -> None:
+        for plan in plans:
+            _write_ops(target, plan)
+            _refresh_sums(target, plan)
+
     needs = {plan.hdu: plan.need for plan in plans}
-    in_place = edit_header_safely(path, needs, lambda target: _apply(target, plans))
+    in_steps = None
+    if len(plans) == 1:
+        in_steps = (
+            lambda target: _write_ops(target, plans[0], is_alone=True),
+            lambda target: _complete(target, plans[0]),
+        )
+    in_place = edit_header_safely(path, needs, edit, in_steps=in_steps)
     from .caches import invalidate_path_caches
 
     invalidate_path_caches(path)
     return in_place
 
 
-def _apply(path: str, plans: Sequence[HduPlan]) -> None:
+def _write_ops(path: str, plan: HduPlan, *, is_alone: bool = False) -> None:
+    """Make the changes of *plan*, to a file that ends with this header if it
+    *is_alone*."""
     from .. import io as _io
     from .._hdu.header import Header
 
-    for plan in plans:
-        cards = Header()
-        for op in plan.ops:
-            kind = op[0]
-            if kind == "delete":
-                _io._write_header_cards_if_supported(path, plan.hdu, cards)
-                cards = Header()
-                _io._delete_header_key_if_supported(path, plan.hdu, op[1])
-            elif kind == "set":
-                _, key, value, comment = op
-                cards.append((key, value, comment or ""))
-            elif kind == "history":
-                cards.append(("HISTORY", op[1]))
-            elif kind == "comment":
-                cards.append(("COMMENT", op[1]))
-            elif kind == "blank":
-                cards.append(("", op[1]))
-        # Consecutive card writes go through one open of the file.
-        _io._write_header_cards_if_supported(path, plan.hdu, cards)
-        if plan.refresh_sums and plan.ops:
-            _native.write_checksums(path, plan.hdu, only_header=True)
-            _io._invalidate_path_caches(path)
+    cards = Header()
+    for op in plan.ops:
+        kind = op[0]
+        if kind == "delete":
+            _io._write_header_cards_if_supported(
+                path, plan.hdu, cards, is_alone=is_alone
+            )
+            cards = Header()
+            _io._delete_header_key_if_supported(
+                path, plan.hdu, op[1], is_alone=is_alone
+            )
+        elif kind == "set":
+            _, key, value, comment = op
+            cards.append((key, value, comment or ""))
+        elif kind == "history":
+            cards.append(("HISTORY", op[1]))
+        elif kind == "comment":
+            cards.append(("COMMENT", op[1]))
+        elif kind == "blank":
+            cards.append(("", op[1]))
+    # Consecutive card writes go through one open of the file.
+    _io._write_header_cards_if_supported(path, plan.hdu, cards, is_alone=is_alone)
+
+
+def _complete(path: str, plan: HduPlan) -> None:
+    """Do what waited for the data behind a header that was alone."""
+    if plan.refresh_sums:
+        _refresh_sums(path, plan)
+    else:
+        _native.write_cards(path, plan.hdu, [])
+
+
+def _refresh_sums(path: str, plan: HduPlan) -> None:
+    from .. import io as _io
+
+    if plan.refresh_sums and plan.ops:
+        _native.write_checksums(path, plan.hdu, only_header=True)
+        _io._invalidate_path_caches(path)
 
 
 def require_editable_file(path: str, *, writable: bool = True) -> None:
