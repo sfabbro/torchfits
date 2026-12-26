@@ -125,10 +125,9 @@ window = torchfits.table.read(
 bright = torchfits.table.read("catalog.fits", where="MAG < 15")
 ```
 
-**`where=` memory.** A filtered `read_torch` scans one row window at a time
-and keeps only the matching rows. The window is 64 MiB of rows, clamped to
-65,536-4,194,304 rows, so a 1-byte column of 2.1 billion rows is scanned
-4 MiB at a time ([Scale limits](compatibility.md#scale-limits)).
+**`where=` memory.** A filtered read evaluates the predicate on small pieces of rows
+and keeps only the matching rows, so it needs memory for its result, not for the
+table ([Scale limits](compatibility.md#scale-limits)).
 
 **read or scan.** `table.read()` / `read_torch()` build the whole result;
 `table.scan()` / `scan_torch()` yield one batch at a time and hold one batch

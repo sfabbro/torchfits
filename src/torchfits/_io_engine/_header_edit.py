@@ -400,7 +400,7 @@ def apply_plan(path: str, plans: Sequence[HduPlan]) -> bool:
     """Apply *plans* to *path*; ``True`` when edited in place.
 
     Edits that fit in each header's blank padding change only header bytes;
-    one that needs another 2880-byte block would make CFITSIO shift the rest
+    one that needs another 2880-byte block would shift the rest
     of the file inside it, so it runs on a copy published atomically instead.
     """
     from ._header_space import edit_header_safely
@@ -444,8 +444,8 @@ def _apply(path: str, plans: Sequence[HduPlan]) -> None:
 def require_editable_file(path: str, *, writable: bool = True) -> None:
     """Refuse what cannot be edited in place: remote, missing, whole-file
     compressed, or CFITSIO extended-syntax paths (and, with *writable*, a
-    file this process cannot write). The file checked is the one CFITSIO
-    opens to edit (:func:`~.paths.edit_path`): ``"!x.fits"`` is a file of
+    file this process cannot write). The file checked is the one that
+    an edit opens (:func:`~.paths.edit_path`): ``"!x.fits"`` is a file of
     that name."""
     from .._errors import FITSFileNotFoundError
     from ._hdu_lookup import is_local_fits_path

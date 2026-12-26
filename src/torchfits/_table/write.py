@@ -157,7 +157,7 @@ def _write_single_table(
     )
 
     if str(path).rstrip().lower().endswith(".bz2"):
-        # CFITSIO would create a plain, uncompressed FITS under this name.
+        # A plain FITS file under this name would mislead every reader.
         raise ValueError(
             "Writing bzip2-wrapped FITS files ('.bz2') is not supported; "
             "use compress='BZIP2_1' for tile compression inside the file."

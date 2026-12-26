@@ -1,6 +1,6 @@
 """Tile-compression controls for ``write(compress=...)``.
 
-fpack-style knobs for CFITSIO tile-compressed image writes: the tile geometry
+fpack-style knobs for tile-compressed image writes: the tile geometry
 (``fpack -t``), float quantization / dithering (``fpack -q``; CFITSIO
 ``fits_set_quantize_*`` / ``fits_set_dither_seed``) and integer images
 compressed as quantized floats (``fpack -i2f``). Options are validated here,
@@ -193,10 +193,9 @@ def resolve_tile_dims(
                 f"(shape {tuple(shape)})"
             )
         for size, axis in zip(dims, shape):
-            # CFITSIO grows a tile whose last partial tile along an axis
-            # would be under 4 pixels, once, and fails mid-write with a bare
-            # "error compressing image" (status 413) when that is not enough
-            # (imcompress.c, imcomp_init_table). Refuse those up front.
+            # As in CFITSIO (imcompress.c, imcomp_init_table), a tile grows once
+            # when the last partial tile along an axis would be under 4 pixels.
+            # Refuse those for which that is not enough.
             remain = axis % size
             if size > 1 and 0 < remain < _HCOMPRESS_MIN_TILE:
                 grown = size + -(-remain // (axis // size))
@@ -305,7 +304,7 @@ def compression_options(
 
     Returns ``None`` when none is set. Raises ``ValueError``/``TypeError``
     for a bad value or one that ``compress`` cannot use, and for an unknown
-    ``compress`` codec name (which CFITSIO would refuse mid-write).
+    ``compress`` codec name, before anything is written.
     """
     if isinstance(compress, str) and compress.strip():
         if canonical_algorithm(compress) not in _CODECS:

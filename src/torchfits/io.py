@@ -405,8 +405,8 @@ def write(
     ``BITPIX=16`` with robust ``BSCALE``/``BZERO``. Default keeps native float.
 
     ``compress`` takes a codec name: ``"RICE_1"``, ``"GZIP_1"``, ``"GZIP_2"``,
-    ``"HCOMPRESS_1"``, ``"PLIO_1"`` or ``"BZIP2_1"`` (when the build links
-    libbz2); ``True`` is ``"RICE_1"``. It compresses the image HDUs: a table
+    ``"HCOMPRESS_1"``, ``"PLIO_1"`` or ``"BZIP2_1"``;
+    ``True`` is ``"RICE_1"``. It compresses the image HDUs: a table
     is written uncompressed, as ``fpack`` leaves one without ``-table``
     (``torchfits.table.write(compress=)`` writes a tile-compressed table).
     Integer images are lossless with every codec. Float images are lossless with ``GZIP_1`` (and with ``GZIP_2``
@@ -415,7 +415,7 @@ def write(
     ``quantize_level`` says otherwise, and ``PLIO_1`` refuses them. BZIP2_1
     files are only readable by CFITSIO builds compiled with bzip2.
 
-    ``checksum=True`` writes CFITSIO DATASUM/CHECKSUM keywords for every HDU
+    ``checksum=True`` writes DATASUM/CHECKSUM keywords for every HDU
     after the payload lands; verify later with :func:`verify_checksums`.
 
     ``tile_shape`` sets the compression tile per image axis (tensor axis

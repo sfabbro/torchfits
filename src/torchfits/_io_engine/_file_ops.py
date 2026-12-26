@@ -92,10 +92,8 @@ def _atomic_replace_target(
 ) -> Iterator[str]:
     """Yield a temp path that is ``os.replace``d over ``path`` on clean exit.
 
-    Every whole-file writer here reaches CFITSIO's ``fits_create_file("!path")``,
-    whose leading ``!`` unlinks the target before a single byte of the payload is
-    validated -- even a *successful* rewrite changes the inode. So the payload
-    goes to a hidden temp file in the same directory (same filesystem, so the
+    A writer that opened ``path`` itself would empty it before a single byte of
+    the payload is validated. So the payload goes to a hidden temp file in the same directory (same filesystem, so the
     rename is atomic) and the target is replaced only once the write is known
     good: a rejected, failed or crashed write leaves any existing file
     byte-identical, and no reader ever observes a partial file at ``path``.
@@ -217,16 +215,15 @@ def _reclaim_stale_temps(directory: str) -> None:
 
 def _sibling_temp_path(target: str) -> str:
     """A fresh, non-existent hidden path next to ``target`` (same filesystem,
-    so publishing it is atomic). CFITSIO creates the file itself.
+    so publishing it is atomic). The writer creates the file itself.
 
-    The temp file is always plain FITS (no '.gz' anywhere in its name, which
-    CFITSIO would act on) so header-card replay and checksums can reopen it
+    The temp file is always plain FITS (no '.gz' anywhere in its name) so header-card replay and checksums can reopen it
     for writing; ``_publishable_temp`` compresses it for a '.gz' target or a
     compressed file's edit.
     """
     target_dir = os.path.dirname(target) or "."
     stem = os.path.basename(target).replace(".gz", "-gz")
-    # A 64-bit random name that nothing has created yet (CFITSIO refuses to
+    # A 64-bit random name that nothing has created yet (the writers refuse to
     # create over an existing file). mkstemp created the file only for it to
     # be unlinked again, an inode allocation per write that cost more than
     # writing a small image, and it showed the name to the directory first.

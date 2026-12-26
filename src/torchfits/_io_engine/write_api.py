@@ -106,7 +106,7 @@ def write(
             For images: ``"robust"`` or ``{"lo_q", "hi_q", "keep_zero"}``.
             For dict tables: ``"robust"`` (all float columns) or
             ``{"col": "robust" | opts}``.
-        checksum: When True, compute and write CFITSIO DATASUM/CHECKSUM
+        checksum: When True, compute and write DATASUM/CHECKSUM
             keywords for every HDU after the payload lands (archive-ingest
             friendly). Verify later with :func:`torchfits.verify_checksums`.
         tile_shape: Tile size per image axis for tile-compressed writes, in
@@ -114,7 +114,7 @@ def write(
             trailing axes and leading axes get tile size 1. ``-1`` (or a size
             past the axis length) means the whole axis. Default: one image row
             per tile (16 rows for ``HCOMPRESS_1``). Requires ``compress=``.
-        quantize_level: CFITSIO quantization of floating-point images in a
+        quantize_level: Quantization of floating-point images in a
             tile-compressed write (``fpack -q``): ``> 0`` sets the step to
             the tile noise sigma divided by the level, ``< 0`` sets an
             absolute step of ``abs(level)``, ``0`` stores floats losslessly
@@ -124,18 +124,18 @@ def write(
             ``"subtractive_dither_2"`` (also keeps exact zeros) or
             ``"no_dither"`` (default level 16).
         dither_seed: Dither seed in 1..10000 for reproducible quantization
-            (default: CFITSIO picks one from the clock).
+            (default: one from the clock).
         int_to_float: Compress integer images as quantized float32, like
             ``fpack -i2f``: physical values (after ``BSCALE``/``BZERO``,
             ``BLANK`` -> NaN) are quantized at ``quantize_level`` (default
             4.0). Lossy; the stored image becomes ``BITPIX = -32``.
 
     Image tensors on non-CPU devices are detached and copied to CPU before
-    the CFITSIO writer runs (in-memory input tensors are not modified).
+    the writer runs (in-memory input tensors are not modified).
     """
     path = guard_write_path(os.fspath(path))
     if str(path).rstrip().lower().endswith(".bz2"):
-        # CFITSIO would create a plain, uncompressed FITS under this name.
+        # A plain FITS file under this name would mislead every reader.
         raise ValueError(
             "Writing bzip2-wrapped FITS files ('.bz2') is not supported; "
             "use compress='BZIP2_1' for tile compression inside the file."

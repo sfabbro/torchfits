@@ -803,7 +803,7 @@ def _validate_selection(
 def _read_band(path: str, hdu: int) -> object:
     """Read one PNG band, naming the file and HDU in every failure.
 
-    CFITSIO's own text ("Could not move to HDU", "Could not open FITS file:
+    The native text ("Could not move to HDU", "Could not open FITS file:
     <path>") is unattributable in a multi-band invocation: the caller cannot
     tell which of the inputs failed nor that the index came from ``--bands``.
     """

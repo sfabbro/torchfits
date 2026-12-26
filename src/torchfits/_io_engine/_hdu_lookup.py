@@ -1,8 +1,7 @@
 """Typed HDU-lookup and missing-file errors for every read/edit route.
 
-CFITSIO reports a missing file, an unknown EXTNAME and an HDU index past the
-end through status codes that reach Python as RuntimeError or OSError with
-route-specific text. Rather than match that text, the routes call
+bolide reports a missing file, an unknown EXTNAME and an HDU index past the
+end as RuntimeError or OSError with route-specific text. Rather than match that text, the routes call
 :func:`raise_lookup_failure` from their ``except`` block: it *re-checks* the
 request (the file exists, the index is below the HDU count, the name resolves)
 and raises :class:`FileNotFoundError` or :class:`HDUNotFoundError` only when
@@ -19,7 +18,7 @@ from typing import Any, Callable, NoReturn, TypeVar
 
 from bolide import _native
 
-from .._compression import CFITSIO_OPENS, wrapper_of
+from .._compression import READABLE, wrapper_of
 from .._errors import (
     FITSFileNotFoundError,
     FITSFormatError,
@@ -57,11 +56,11 @@ def format_error(path: Any, hdu: Any = None) -> FITSFormatError | None:
 
     Run only after a native call failed: an empty file, one that does not
     start with ``SIMPLE``, or one that ends inside a header or data unit
-    (:class:`TruncatedFITSError`) is reported as such instead of CFITSIO's
-    status text. A truncation past an integer ``hdu`` is not blamed for a
-    failure on that HDU. A file compressed as a whole in a format CFITSIO
+    (:class:`TruncatedFITSError`) is reported as such instead of the
+    text of the native error. A truncation past an integer ``hdu`` is not blamed for a
+    failure on that HDU. A file compressed as a whole in a format that bolide
     cannot decompress (zip, pack, LZH) is named as such. Returns ``None``
-    when the file looks fine, is compressed in a format CFITSIO decompresses
+    when the file looks fine, is compressed in a format that bolide decompresses
     (the probe does not decompress), is remote, or cannot be opened.
     """
     if not is_local_fits_path(path):
@@ -80,7 +79,7 @@ def format_error(path: Any, hdu: Any = None) -> FITSFormatError | None:
                     base, "is empty (0 bytes), not a FITS file"
                 )
             wrapper = wrapper_of(head)
-            if wrapper in CFITSIO_OPENS:
+            if wrapper in READABLE:
                 return None
             if wrapper is not None:
                 return FITSFormatError.for_path(

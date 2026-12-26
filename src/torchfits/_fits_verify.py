@@ -78,7 +78,7 @@ def open_fits_stream(
 
 
 class NotFitsBytes(ValueError, TorchFitsError):
-    """Not a plain, gzip or bzip2 FITS file (left to CFITSIO)."""
+    """Not a plain, gzip or bzip2 FITS file (left to the readers)."""
 
 
 @contextmanager

@@ -1295,7 +1295,7 @@ def _validate_payload(
                 verify_fits_payload(tmp, framed=result.framed)
         except _FitsStructureError as exc:
             # A truncated body promoted here would be trusted forever and
-            # fail every later read (CFITSIO status 108).
+            # fail every later read.
             _cleanup_partial(tmp)
             raise OSError(
                 f"{shown}: incomplete FITS download ({exc}); not cached"

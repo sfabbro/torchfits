@@ -554,9 +554,7 @@ Rows hold the values as stored, whether or not `where=` is set: `where=`
 only selects rows. Integer columns keep their dtype and a `TNULL` null comes
 back as its sentinel value; character columns are `uint8` byte tensors
 (space padded). A variable-length column gives each row its own 1-D tensor,
-as `FitsTableIterableDataset` does. If the native reader rejects a table
-layout, the load falls back to pyarrow and logs a WARNING; character columns
-then come back as `str`. Convert nulls to NaN with `TNullToNan`:
+as `FitsTableIterableDataset` does. Convert nulls to NaN with `TNullToNan`:
 
 ```python
 import torchfits
@@ -664,9 +662,8 @@ stored, with or without `where=`. A `TNULL` null is its sentinel value and
 character columns are `uint8` byte tensors; use `TNullToNan` for NaN nulls.
 `where=` accepts the full `table.read` predicate dialect and is applied through
 `table.scan_torch(where=...)`: each chunk's row window is read once and only its
-matching rows are kept (natively filtered when the predicate is a conjunction of
-numeric comparisons, see [Tables](api-tables.md)); chunks with no match are
-skipped.
+matching rows are kept ([Row filters](api-tables.md#row-filters-where)); chunks with
+no match are skipped.
 
 !!! info "When to use"
     Use for large catalogs that don't fit in memory. Each worker (and each

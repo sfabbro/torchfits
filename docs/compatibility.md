@@ -404,7 +404,7 @@ and `get_num_threads()`, and `transforms.ivar_from()` and `sigma_from()`.
 - An `int16` or `int32` image with a negative or zero `BSCALE` reads as
   scaled floats, like any other scaled image. 1.4.0's `read()` and
   `read_subset()` returned the stored integers.
-- A `.fits.gz` image is decompressed by CFITSIO on every read path. 1.4.0
+- A `.fits.gz` image is decompressed as a whole on every read path. 1.4.0
   could take the pixels of some images, and `raw_scale=True` reads, from the
   gzip bytes, which gave wrong values.
 - Random groups data follow the image dtype rules: the unsigned and
@@ -817,10 +817,8 @@ materialized:
   cache (`TORCHFITS_RANGE_CACHE_BYTES`, 256 MiB by default), never the
   whole file.
 - `table.read(where=)` and `table.read_torch(where=)` keep the matching rows
-  only. `read_torch` scans one row window at a time, natively where it can
-  (only the matching rows are gathered), else reading and masking the
-  window. The window is 64 MiB of rows, clamped to 65,536-4,194,304 rows,
-  so a 1-byte column of 2.1 billion rows is scanned 4 MiB at a time.
+  only, and the numbers of these rows while they read. The predicate is
+  evaluated on pieces of at most 256 KiB for each thread.
 - `FitsTableDataset` loads the table at construction; `lazy=True` keeps
   `cache_blocks × block_rows` rows per process (per `DataLoader` worker). With
   4 workers over a 5 M-row table: ~100 MB PSS per worker eager (copy-on-write
@@ -868,7 +866,6 @@ variables are listed with their effect under
 | `apply_fits_nulls=` | `True` | `TNULL` cells read as nulls (Arrow) or NaN (scaled columns), never as the sentinel value. `where=` follows SQL three-valued logic, `NOT (...)` included: a null row is never selected by a negated predicate, so `NOT (A == 1)` and `A != 1` agree (see [How null rows are filtered](api-tables.md#row-filters-where)). |
 | `cache_capacity=` (read cache) | `10` results | `read()` keeps a table, or an image with its header, when it is read a second time, and serves further reads from memory; entries are dropped when the file changes, and `0` turns the cache off. Tables whose rows have different lengths are read again, because that is faster than a copy. |
 | `TORCHFITS_MAX_CACHED_FDS` | `256` files, or a quarter of the descriptors that the process may have | Files that stay open after a read, so that the next cutout, header or column does not start from the beginning again. Each one takes a descriptor, and other libraries in the process need some too. |
-| `where=` window (`read_torch`) | 64 MiB of rows, clamped to 65,536-4,194,304 rows | Bounds peak memory of a filtered read to the matching rows plus one window (4 MiB for a 1-byte column). |
 
 ### Threads
 

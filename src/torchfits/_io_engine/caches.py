@@ -111,7 +111,7 @@ def clear_cache_subsystem(name: str) -> None:
 
 
 def _stat_target(path: str) -> str | None:
-    """The on-disk file CFITSIO opens for *path*, or None for a URL.
+    """The on-disk file that a read of *path* opens, or None for a URL.
 
     ``mef.fits[1]``, ``" mef.fits"`` and ``file:///abs/mef.fits`` name a real
     file that can be stat'ed; treating them as unstattable kept their cache
@@ -120,7 +120,7 @@ def _stat_target(path: str) -> str | None:
     if _native.is_plain(path):
         return path
     try:
-        # The name the readers hand CFITSIO (guard_fits_path): a file: URL's
+        # The name the readers hand over (guard_fits_path): a file: URL's
         # local path, so file://localhost/x, file:/x and %20 name it too.
         path = file_url_local_path(os.fspath(path))  # callers may pass a Path
     except ValueError:  # a file URL for another host: never opened

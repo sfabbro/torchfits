@@ -2,7 +2,7 @@
 
 Each remote object gets one **sparse local file** of the object's exact size:
 only the byte ranges that were fetched are written, everything else stays a
-hole. Ordinary local readers (CFITSIO, the native table reader) then read the
+hole. The ordinary local readers then read the
 sparse file as if it were the whole object -- they only ever touch bytes the
 partial-read planner fetched first. Next to it a small JSON index records
 which ranges are present and which version of the object they belong to::

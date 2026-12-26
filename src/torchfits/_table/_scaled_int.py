@@ -1,11 +1,11 @@
 """Exact stored codes for integer payloads of scaled 64-bit (``K``) columns.
 
-CFITSIO, and the float64 checks in front of it, compute
+The writers and the float64 checks in front of them compute
 ``(value - TZERO) / TSCAL`` in double precision. Past 2**53 that rounds:
 ``2**62 - 1`` with TSCAL 0.5 becomes 2**63, which int64 cannot hold, while the
 exact code ``2**63 - 2`` fits. For an integer payload that needs it, these
 helpers compute the codes with integers; the writers then store the codes as
-given instead of letting CFITSIO scale them again.
+given, without scaling them again.
 """
 
 from __future__ import annotations

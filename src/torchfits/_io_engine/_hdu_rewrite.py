@@ -103,7 +103,7 @@ def _sanitize_header_for_compressed_write(
 ) -> Dict[str, Any]:
     """Mapping of the header cards the compressed dict writer may set.
 
-    Structural/compression keys are dropped so CFITSIO emits canonical
+    Structural/compression keys are dropped so the writer emits canonical
     metadata; HISTORY/COMMENT are excluded (fits_update_key renders them as
     value cards -- the replay step writes them properly); stale CHECKSUM/
     DATASUM never carry over. Byte values must decode as ASCII strictly:
@@ -141,7 +141,7 @@ def _sanitize_header_for_compressed_write(
         "ZTILE",
         "ZNAME",
         "ZVAL",
-        # CFITSIO computes the dither offset for the quantizer it picks;
+        # The writer picks the dither offset for the quantizer it uses;
         # a replayed ZDITHER<n> would contradict the tiles it just wrote.
         "ZDITHER",
         "TTYPE",
@@ -446,8 +446,7 @@ def without_storage_cards(header: Any) -> Header:
 
 
 def _reject_64bit_integer_tile_compression(data: Any, algorithm: str, idx: int) -> None:
-    """CFITSIO has no tile codec for BITPIX=64: it fails mid-write with a bare
-    "error compressing image" (status 413). Say what is wrong up front."""
+    """No tile codec takes BITPIX=64. Say so before anything is written."""
     if algorithm.strip().upper() == "NONE":
         return
     name = dtype_name(data) if hasattr(data, "dtype") else ""
@@ -472,9 +471,8 @@ def _reject_plio_float(idx: int) -> None:
 
 def _reject_small_default_hcompress_tile(data: Any, algorithm: str, idx: int) -> None:
     """HCOMPRESS_1 codes 2-D tiles of at least 4x4 pixels. The default tile
-    (whole rows, 16 at a time) of an image narrower or shorter than that made
-    CFITSIO fail mid-write with a bare "error compressing image" (status 413);
-    an explicit ``tile_shape`` is checked by ``resolve_tile_dims``."""
+    (whole rows, 16 at a time) of an image narrower or shorter than that is
+    refused before anything is written; an explicit ``tile_shape`` is checked by ``resolve_tile_dims``."""
     if algorithm.strip().upper() not in {"H", "HCOMPRESS", "HCOMPRESS_1"}:
         return
     if not hasattr(data, "dtype") or numel(data) == 0:
@@ -495,7 +493,7 @@ def _write_hdus_with_optional_compression(
     overwrite: bool = True,
     options: Optional[CompressionOptions] = None,
 ) -> None:
-    """Rewrite HDUs, optionally using CFITSIO compressed-image writer.
+    """Rewrite HDUs, optionally with tile-compressed images.
 
     ``options`` (tile geometry, ...) apply to every image HDU written.
 
@@ -570,7 +568,7 @@ def _write_hdus_with_optional_compression(
                 and scale.get("BZERO") == CONVENTION_OFFSET["I"]
                 and scale.get("BSCALE", 1) == 1
             ):
-                # PLIO only stores values in [0, 2**24): hand CFITSIO the
+                # PLIO only stores values in [0, 2**24): hand over the
                 # physical uint16 pixels instead of the signed -32768 codes.
                 flip = -CONVENTION_OFFSET["I"]  # the int16 sign bit
                 if is_tensor(d):
@@ -590,8 +588,7 @@ def _write_hdus_with_optional_compression(
                 needs_max = lo < 0 or dtype_name(stored) == "int32"
                 hi = int(stored.max()) if needs_max else 0
                 if lo < 0 or hi >= 2**24:
-                    # CFITSIO fails mid-write with a bare "error compressing
-                    # image" (status 413); say why before anything is written.
+                    # Say why before anything is written.
                     unsigned32 = (
                         dtype_name(stored) == "int32"
                         and scale.get("BZERO") == CONVENTION_OFFSET["J"]

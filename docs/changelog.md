@@ -15,7 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `FitsStagedCutoutIterableDataset` use it.
 - `FitsCutoutDataset(fill=)` takes windows that reach over the edges of an image.
 - `where=` takes the `=` of SQL as well as `==`.
-- Every build reads and writes bzip2: `.fits.bz2` files and `BZIP2_1` tiles.
+- `table.read_torch(where=)` takes every operator of `table.read`: also `OR`, `NOT`,
+  `IN` and `IS NULL`, and comparisons of texts.
+- Every build reads `.fits.bz2` files, and reads and writes `BZIP2_1` tiles.
 - table: Accept the equals sign of SQL in where=
 - cli: Cut out of the first image of a file by default
 - data: Cut windows over the edges with FitsCutoutDataset(fill=)

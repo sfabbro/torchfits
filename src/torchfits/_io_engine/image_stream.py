@@ -519,7 +519,7 @@ class ImageWriter:
             if algorithm == "PLIO_1" and proto.is_floating_point():
                 _reject_plio_float(1)
             name = str(self._dtype).removeprefix("torch.")
-            # Storage exactly as write(compress=) hands it to CFITSIO: unsigned
+            # Storage exactly as write(compress=) hands it over: unsigned
             # images as signed storage plus replayed BSCALE/BZERO, except
             # uint16 under PLIO (which cannot store the negative codes).
             storage = name

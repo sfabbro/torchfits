@@ -217,7 +217,7 @@ def _cutout_one(
             "pass either a section of pixels in the path or --box, not both"
         )
     if sectioned and hdu:
-        # CFITSIO applies a bare section to the primary HDU; -e N would be
+        # A bare section is one of the primary HDU, as in CFITSIO; -e N would be
         # silently ignored (or fail on a dataless primary).
         raise UsageError(
             f"-e {hdu} cannot be combined with an image section; put the "
@@ -237,8 +237,7 @@ def _cutout_one(
         # decoded buffer a tensor would wrap), so cutout never imports torch.
         with numpy_export():
             if sectioned:
-                # One open: CFITSIO extracts the section into memory on every
-                # open, so a separate read_header paid for it twice.
+                # One call, so that both are of one version of the file.
                 pixels, header = torchfits.io.read_tensor(
                     input_path, hdu=0, return_header=True
                 )

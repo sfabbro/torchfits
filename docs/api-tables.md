@@ -248,7 +248,7 @@ torchfits.table.read_torch(
 | `cache_capacity` | `int` | `10` | Has no effect any more. `read_torch` keeps no results |
 | `fast_header` | `bool` | `True` | As in [`read()`](api-core-io.md#read) |
 | `return_header` | `bool` | `False` | Also return the HDU `Header` |
-| `where` | `str` or `None` | `None` | Simple numeric filter (see below) |
+| `where` | `str` or `None` | `None` | SQL-like row filter (full dialect, see below) |
 | `shape_cells` | `bool` | `False` | Return a multi-axis `TDIMn` column as `(N, *cell)`; see [N-D cells](#n-d-cells-tdim) |
 
 **Returns:** `dict[str, torch.Tensor]` (scalar columns; VLA columns use
@@ -273,21 +273,11 @@ scaled (`TSCAL`/`TZERO`) column is NaN. `table.read`, `table.scan` and the
 a prefix of the field instead (`TNULLn = '-9'` makes `-99` null); torchfits
 does not. An `Iw` field of 10 or more digits reads as `int64`, exactly.
 
-`where=` on `read_torch` accepts only **simple** predicates: comparisons
-(`==`, `!=`, `<`, `<=`, `>`, `>=`), `BETWEEN`, and `AND` of those, on scalar
-numeric or logical columns. Expressions with `OR`, `IN`, `IS NULL`, or `NOT`,
-and comparisons of a character or vector column, raise `ValueError` — use
-`table.read(..., where=...)` for the full dialect. The predicate is evaluated
-one row window (about 64 MiB of rows) at a time and only matching rows are
-kept, so memory follows the result, not the table. In an uncompressed local
-binary table, a conjunction of integer and
-float comparisons runs in the native scan, which gathers only the matching
-rows of each window; logical or scaled (`TSCAL`/`TZERO`) predicate or output
-columns, variable-length outputs, NaN/infinite literals and integer literals
-a float column cannot hold exactly use the torch evaluator instead. Both
-select the same rows (a `TNULL` cell never matches) and return the same
-dtypes. Variable-length output columns are split into row tensors only for
-the matching rows. When combined with a
+`where=` takes the same dialect as `table.read`
+([Row filters](#row-filters-where)) and selects the same rows: a `TNULL` cell never
+matches. The predicate is evaluated on small pieces of rows, and only the matching rows
+are kept, so memory follows the result, not the table. Variable-length output columns
+are split into row tensors only for the matching rows. When combined with a
 row window (`start_row` / `num_rows`), the window selects file rows first and
 the predicate filters inside it — identical to `table.read(row_slice=..., where=...)`.
 
@@ -1130,12 +1120,11 @@ cards as stored (`ZTABLE`, `ZFORMn`, `ZCTYPn`, ...), as for compressed images.
 A read decodes only the row tiles its `row_slice` / `rows` /
 `start_row`–`num_rows` window touches and the columns it projects (plus its
 `where=` columns) -- reading only those tiles' compressed bytes, their
-variable-length arrays included -- natively and on all cores, into an uncompressed temporary
-copy (a sparse file under the system temp directory, `TMPDIR`); later reads
-that need no more than a copy holds reuse it, so a scan decodes once. A row
+variable-length arrays included -- on all cores and in memory. The table keeps up to
+256 MiB of what it has decoded while its file stays open, so a scan in small batches
+decodes a tile once or twice, and not for every batch. A row
 window costs the whole tiles it touches: write with a smaller `tile_rows`
-when random row access matters more than the last few percent of ratio. Copies
-are dropped least recently used first and removed at exit. Mutations
+when random row access matters more than the last few percent of ratio. Mutations
 (`append_rows`, `insert_column`, ...) refuse a compressed table with
 `ValueError`: expand it with `torchfits decompress` first. Corrupt tiles
 raise `ValueError` naming the tile and column. `fpack -table` output of a
@@ -1191,28 +1180,17 @@ as `fpack -table`'s.
 
 Pass `where=` to keep matching rows.
 
-| Call | Dialect | How it filters |
-|---|---|---|
-| `table.read` / `table.scan` / `table.reader` / `table.scan_torch` | Full (see operators below) | Native filtered scan when eligible (see below); otherwise read then Arrow filter. Arrow `where=` reads never import PyTorch |
-| `table.read_torch` | Simple only: compare / `BETWEEN` / `AND` | Read projected columns and torch-mask them one row window at a time. `OR` / `IN` / `IS NULL` / `NOT` raise `ValueError` |
+`table.read`, `read_torch`, `scan`, `scan_torch`, `reader` and the table datasets all
+take the operators below, and give the same rows. bolide evaluates the predicate while
+it reads the columns that it names, and then gathers only the matching rows, so a filter
+never imports PyTorch or NumPy, and needs memory only for its result. That holds for
+binary, ASCII and tile-compressed tables. It applies
+inside the requested window (`row_slice=`, `rows=`, and each batch of a scan).
+A predicate on a vector, N-D or variable-length column raises `ValueError`.
 
 Root `torchfits.read()` has no `where=` parameter.
 
-**Native filtered scan.** A predicate that is a conjunction (`AND`,
-`BETWEEN`) of comparisons between a scalar numeric column (`B`/`I`/`J`/`K`/
-`E`/`D`, including the unsigned and signed-byte `TZERO` conventions) and a
-finite number is evaluated while the rows are read, and the scan returns the
-selected rows as Arrow-ready buffers without importing PyTorch. It applies
-inside the requested window (`row_slice=`, and each `table.scan` /
-`scan_torch` batch window), so every window is read once and only its
-matching rows are gathered. It needs an
-uncompressed local binary table, and a projection without VLA or scaled
-(`TSCAL`/`TZERO`) columns. Anything else -- string or logical predicates,
-`OR` / `IN` / `NOT` / `IS NULL`, `rows=` -- uses the Arrow
-evaluator; both give the same rows and values. A predicate on a vector, N-D
-or variable-length column raises `ValueError` on every path.
-
-**Operators (full dialect):**
+**Operators:**
 
 | Operator | Example |
 |---|---|

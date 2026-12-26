@@ -20,7 +20,7 @@ import torchfits
 import torchfits.table as tf_table
 
 # The library's TruncatedFITSError says "is truncated (HDU n: ..."; other
-# routes get the CLI's "truncated or unreadable" note.
+# routes say "truncated or unreadable".
 _TRUNCATED = r"truncated or unreadable|is truncated \(HDU \d+: "
 
 

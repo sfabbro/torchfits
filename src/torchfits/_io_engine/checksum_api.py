@@ -34,7 +34,7 @@ def _validate_hdu(hdu: Union[int, str], path: str) -> int:
 
 @one_change_at_a_time
 def write_checksums(path: str, hdu: Union[int, str] = 0) -> None:
-    """Compute and write DATASUM/CHECKSUM keywords for an HDU (CFITSIO).
+    """Compute and write the DATASUM and CHECKSUM keywords of an HDU.
 
     ``hdu`` is an index or an EXTNAME (case-insensitive, as in ``read()``).
     """
@@ -47,7 +47,7 @@ def write_checksums(path: str, hdu: Union[int, str] = 0) -> None:
     index = _validate_hdu(hdu, str(path))
     # Two new cards when the HDU has no CHECKSUM/DATASUM yet: written in the
     # header padding when they fit, else on a copy published atomically, so
-    # CFITSIO never shifts the rest of the file in place.
+    # the rest of the file is never shifted in place.
     from ._header_space import edit_header_safely
     from .hdu_api import get_header, autodetect_hdu
 
@@ -69,11 +69,11 @@ def write_checksums(path: str, hdu: Union[int, str] = 0) -> None:
 
 
 def verify_checksums(path: str, hdu: Union[int, str] = 0) -> Dict[str, Any]:
-    """Verify DATASUM/CHECKSUM keywords for an HDU (CFITSIO).
+    """Verify the DATASUM and CHECKSUM keywords of an HDU.
 
     ``hdu`` is an index or an EXTNAME (case-insensitive, as in ``read()``).
 
-    CFITSIO ``ffvcks`` status codes (``datastatus`` / ``hdustatus``):
+    ``datastatus`` and ``hdustatus`` are the codes of CFITSIO's ``ffvcks``:
     - ``0`` — checksum keywords absent (nothing to verify)
     - ``1`` — checksum present and correct
     - ``-1`` — checksum present but incorrect (corrupt)
@@ -82,7 +82,7 @@ def verify_checksums(path: str, hdu: Union[int, str] = 0) -> Dict[str, Any]:
     and ``status`` (``"ok"``, ``"no_checksums"``, or ``"fail"``).
     ``status`` is ``"fail"`` only when a present checksum is incorrect; a
     correct DATASUM without a CHECKSUM keyword (or vice versa) is ``"ok"``.
-    ``present`` is False when CFITSIO reports no checksum keywords at all.
+    ``present`` is False when the HDU has neither keyword.
     """
     from .paths import coerce_fits_path, fetch_whole, guard_fits_path
 

@@ -92,6 +92,9 @@ decoded. Pixels equal those of CFITSIO bit for bit.
 - The numbers of a plain image are copied from a mapping of the file when that is
   faster: from the second read on, and at once when a read takes 4 MB or more.
   Compressed tiles are always read.
+- On Linux, a large part of a file that is not in memory is read past the page cache
+  (`O_DIRECT`), as long as fewer bytes of the file have been read that way than it has.
+  See [Performance](performance.md).
 - An open image may be used by all threads at once, without a lock.
 - An open image learns where decoding can start inside its tiles, so later
   cutouts from the same tile are much faster than the first ones. That is why
@@ -140,14 +143,10 @@ cell gets the `TNULLn` text.
 
 ### Filtered reads (`where=`)
 
-`torchfits.where` parses the predicate. Comparisons of plain numeric columns
-with constants, joined by `AND`, run in bolide while the rows are read
-(`_native_where_filters`), and only the matching rows are gathered.
-
-- `table.read`, `table.scan` and `table.scan_torch` accept the full dialect.
-  What the native scan cannot do is filtered with Arrow after a wider read.
-- `table.read_torch` accepts comparisons, `BETWEEN` and `AND`, and masks in torch
-  what the native scan cannot do, a window of about 64 MB of rows at a time.
+`torchfits.where` parses the predicate, and bolide evaluates it: piece by piece on the
+columns that it names, with the three answers of SQL (a comparison with a null is
+neither true nor false). Then only the matching rows are gathered. Python helps only
+where a text has to be decoded in another encoding than ASCII before it is compared.
 
 ### Writing and changing rows
 
@@ -162,13 +161,12 @@ would leave the table broken.
 
 bolide compresses and expands tables (`ZTABLE`, as `fpack -table` writes them).
 
-- **Reading** turns the compressed table into a *decoded copy*: an uncompressed
-  file with the table at the same HDU index, under the header that `funpack`
-  restores. The ordinary reader runs on that, so every column convention behaves
-  as for an uncompressed table. Only the row tiles and columns that the read
-  needs are expanded. Every descriptor, length and size is checked against the
-  heap and the declared shape. Copies are kept per file version (16 entries /
-  4 GiB) and removed at exit.
+- **Reading** expands only the row tiles and columns that a read needs, in memory,
+  and gathers the rows out of them like those of an uncompressed table, under the
+  header that `funpack` restores. So every column convention behaves the same. Every
+  descriptor, length and size is checked against the heap and the declared shape. What
+  has been expanded stays with the open file, as described
+  [below](#files-that-stay-open).
 - **Writing** (`table.write(compress=)`, `table.writer(compress=)`,
   `torchfits compress --table`) writes the uncompressed table first and
   compresses it into a new file, whose other HDUs are copied byte for byte.

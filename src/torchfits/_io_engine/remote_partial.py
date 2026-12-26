@@ -3,7 +3,7 @@
 A read of an ``http(s)://`` or object-store (``s3://``, ``gs://``,
 ``az://``) URL is turned into a read of a *sparse local copy* (:mod:`.range_cache`): this module plans which byte ranges the local
 reader will touch, makes sure they are cached, and hands back the local path.
-Everything after that -- CFITSIO, the native table reader, scaling, null
+Everything after that -- the native readers, scaling, null
 handling, ``where=`` evaluation -- is the ordinary local read, so results are
 identical to a read of the fully downloaded file.
 

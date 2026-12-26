@@ -1,9 +1,9 @@
 """In-place header edits that never shift a file's bytes.
 
-CFITSIO edits a header in place: a card that fits in the blank padding of the
-header's last 2880-byte block is written there, but one that does not makes it
-insert a whole block and shift every later byte of the file inside the file
-itself -- a crash or a full disk midway leaves a corrupt file. The helpers
+A card that fits in the blank padding of a header's last 2880-byte block can be
+written there, but one that does not takes another block, and every later byte of
+the file moves. Inside the file itself, a crash or a full disk midway would leave a
+corrupt file. The helpers
 here measure the padding first: an edit that fits runs in place (no other
 byte of the file moves), and one that does not runs on a copy that is
 published atomically, so the original is either untouched or replaced whole.
@@ -26,9 +26,9 @@ def header_free_cards(path: str, hdu: int) -> int | None:
     """Cards that fit before HDU *hdu*'s header needs another block.
 
     Counts the blank cards between the last non-blank card and ``END`` plus
-    those after ``END`` up to the data unit (CFITSIO reuses both). ``None``
+    those after ``END`` up to the data unit (an edit uses both). ``None``
     when the file is not a plain local FITS file (compressed, missing, or not
-    parseable), in which case callers keep CFITSIO's own behaviour.
+    parseable), in which case the edit itself says what is wrong.
     """
     try:
         with open(path, "rb") as handle:
@@ -60,7 +60,7 @@ def _free_cards(raw: bytes) -> int | None:
             last = i
     if end is None:
         return None
-    # The END card moves down to just after the last keyword CFITSIO writes.
+    # The END card moves down to just after the last keyword that is written.
     return ncards - (last + 1) - 1
 
 
@@ -102,8 +102,8 @@ def edit_header_safely(
     runs on *path* itself (only header bytes change; returns ``True``).
     Otherwise it runs on a copy published over *path* atomically (returns
     ``False``; the file is replaced, so its inode changes). Files whose
-    padding cannot be measured (gzip/bzip2, CFITSIO extended syntax) are
-    edited in place by CFITSIO as before.
+    padding cannot be measured (gzip/bzip2, a section in the name) go to
+    ``edit`` as they are.
     """
     from ._file_ops import (
         _atomic_replace_target,

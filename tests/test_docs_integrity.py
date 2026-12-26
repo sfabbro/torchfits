@@ -334,37 +334,35 @@ def test_docs_examples_reference_existing_scripts() -> None:
         )
 
 
-def test_api_tables_where_strategy_mentions_mask_or_project() -> None:
-    """where= strategy text must not silently regress to C++-only story."""
-    tables_api = (ROOT / "docs" / "api-tables.md").read_text(encoding="utf-8")
-    where_section = re.search(
-        r"## (?:Predicate Pushdown|Row filters \(``where=``\)|Row filters \(`where=`\))\n(.*?)(?=\n## |\Z)",
-        tables_api,
-        flags=re.S,
-    )
-    assert where_section, "missing where= section in api-tables.md"
-    body = where_section.group(1).lower()
-    assert "mask" in body or "project" in body, (
-        "api-tables where= section must mention mask/project strategy"
-    )
-    assert "filtering happens in c++ for most table sizes" not in body
-    # read_torch dialect is narrower than table.read — docs must say so.
-    assert "simple" in body and ("or" in body or "in" in body), (
-        "api-tables must document that read_torch where= is a simple dialect"
-    )
+@pytest.mark.parametrize("kind", ["binary", "ascii", "compressed"])
+def test_every_reader_takes_the_operators_of_the_row_filters(tmp_path, kind) -> None:
+    """The page says that all readers take every operator, for every kind of table."""
+    import torchfits.table as table
 
-
-def test_api_tables_read_torch_where_not_full_dialect() -> None:
-    """Guard against claiming read_torch accepts the full where= dialect."""
-    tables_api = (ROOT / "docs" / "api-tables.md").read_text(encoding="utf-8")
-    rt = re.search(
-        r"## `table\.read_torch\(\)`\n(.*?)(?=\n## |\Z)", tables_api, flags=re.S
-    )
-    assert rt, "missing table.read_torch section"
-    body = rt.group(1).lower()
-    assert "same predicate dialect" not in body
-    assert "same simple numeric predicate dialect" not in body
-    assert "simple" in body or "valueerror" in body
+    page = (ROOT / "docs" / "api-tables.md").read_text(encoding="utf-8")
+    section = page.split("## Row filters (`where=`)\n")[1].split("\n## ")[0]
+    examples = re.findall(r"^\| .*`where=\"(.*)\"` \|$", section, flags=re.M)
+    assert len(examples) >= 8
+    path = str(tmp_path / "catalog.fits")
+    numbers = [float(i) for i in range(40)]
+    columns = {
+        "ID": list(range(40)),
+        "MAG_G": numbers,
+        "DEC": [None if i % 7 == 0 else i - 10 for i in range(40)],
+        "CLASS": ["star" if i % 3 else "galaxy" for i in range(40)],
+    }
+    options = {
+        "binary": {},
+        "ascii": {"table_type": "ascii"},
+        "compressed": {"compress": True},
+    }
+    table.write(path, columns, **options[kind])
+    for where in examples:
+        found = table.read(path, columns=["ID"], where=where)["ID"].to_pylist()
+        assert 0 < len(found) < 40, where
+        assert table.read_torch(path, where=where)["ID"].tolist() == found
+        batches = table.scan_torch(path, where=where, batch_size=16)
+        assert [i for batch in batches for i in batch["ID"].tolist()] == found
 
 
 def test_every_published_example_is_linked_from_a_docs_page() -> None:

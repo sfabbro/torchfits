@@ -62,45 +62,21 @@ class IoError(CliError):
     Command bodies catch ``Exception`` at each file boundary and re-raise it
     as ``IoError`` (after letting ``CliError`` through): that is the exit-3
     contract in docs/cli.md. ``main`` maps anything that escapes to exit 5.
-
-    Raw CFITSIO read failures (``status=107``/``108``, "error reading data
-    buffer") get a plain-language note: they almost always mean the file is
-    shorter than its headers declare.
     """
 
     exit_code = EXIT_IO
 
     def __init__(self, message: str, *, exit_code: int | None = None) -> None:
-        super().__init__(_clarify_io_message(message), exit_code=exit_code)
+        super().__init__(_named_once(str(message)), exit_code=exit_code)
 
 
-_TRUNCATION_MARKERS = (
-    "status=107",
-    "status=108",
-    "error reading from fits file",
-    "tried to move past end of file",
-    "error reading data buffer",
-    "fits image is truncated",
-    "fits table is truncated",
-)
-_TRUNCATION_NOTE = (
-    " [truncated or unreadable FITS file: it is shorter than its headers declare]"
-)
-
-
-def _clarify_io_message(message: str) -> str:
-    text = str(message)
-    # "<path>: <path> is not a FITS file": the library's typed errors already
-    # name the file, so the per-file prefix the commands add is dropped.
-    head, sep, rest = text.partition(": ")
+def _named_once(message: str) -> str:
+    """``<path>: <path> is not a FITS file`` without the prefix that the commands add:
+    the typed errors of the library name the file themselves."""
+    head, sep, rest = message.partition(": ")
     if sep and head and rest.startswith((head + " ", head + ":")):
-        text = rest
-    if _TRUNCATION_NOTE in text:
-        return text
-    lowered = text.lower()
-    if any(marker in lowered for marker in _TRUNCATION_MARKERS):
-        return text + _TRUNCATION_NOTE
-    return text
+        return rest
+    return message
 
 
 def is_remote_path(path: str) -> bool:
