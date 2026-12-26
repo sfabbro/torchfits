@@ -386,15 +386,20 @@ def _clone_read_value(value: Any) -> Any:
     if isinstance(value, tuple):
         return tuple(_clone_read_value(item) for item in value)
     if isinstance(value, dict):
-        return {name: _clone(column) for name, column in value.items()}
-    return _clone(value)
+        # One call for all columns, so that the threads share the work.
+        tensors = [column for column in value.values() if is_tensor(column)]
+        copies = iter(_clone_tensors(tensors))
+        return {
+            name: next(copies) if is_tensor(column) else column
+            for name, column in value.items()
+        }
+    return _clone_tensors([value])[0] if is_tensor(value) else value
 
 
-def _clone(value: Any) -> Any:
-    if not is_tensor(value):
-        return value
-    is_large = value.numel() >= _MANY_NUMBERS
-    return _native.copy_tensor(value) if is_large else value.clone()
+def _clone_tensors(tensors: list[Any]) -> list[Any]:
+    if sum(tensor.numel() for tensor in tensors) >= _MANY_NUMBERS:
+        return _native.copy_tensors(tensors)
+    return [tensor.clone() for tensor in tensors]
 
 
 def store_cached_read(cache_key: Any, value: Any, capacity: int) -> None:

@@ -107,6 +107,15 @@ first large read of a process, and again after a minute. Files on a network alwa
 through the page cache, and torchfits tells the system beforehand which parts of them a
 read needs.
 
+**Large new files.** The page cache takes the bytes of one file from one thread at a time,
+so more threads do not write a plain image or table faster. On Linux, torchfits sends the
+first megabyte of a new image or table of 8 MB or more through the page cache, and the
+second one straight to the disk. If the disk has its bytes first, the rest goes there too,
+and the next read of the file comes from the disk. A disk that was slower is tried again
+after a second, and then less and less often, up to once a minute. Set
+`TORCHFITS_FSYNC=1` if a file has to survive a power failure right after the
+write: neither way promises that.
+
 **On the GPU.** `device="cuda"` reads into host memory and copies once;
 there is no GPU decode. For training, prefer a loader that copies
 batches ahead of the model (below). Evidence: harness

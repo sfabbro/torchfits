@@ -5201,13 +5201,25 @@ def _caller_zeros(header: Any, columns: List[Any]) -> Dict[str, Any]:
 _PLAIN_DTYPES = frozenset(
     {"bool", "uint8", "int16", "int32", "int64", "float32", "float64"}
 )
+_NATIVE = "<" if sys.byteorder == "little" else ">"
+# The same by what NumPy says a lot sooner than the name of a type.
+_PLAIN_CODES = {"|b1": "bool", "|u1": "uint8"} | {
+    _NATIVE + code: name
+    for code, name in (
+        ("i2", "int16"),
+        ("i4", "int32"),
+        ("i8", "int64"),
+        ("f4", "float32"),
+        ("f8", "float64"),
+    )
+}
 
 
 def with_typed_lists(data: Any) -> Any:
     """*data* with arrays in place of the lists of a dict which have nothing but
     numbers (:func:`typed_list_column` makes the same of them later), so that
     nothing has to look at each number again."""
-    if type(data) is not dict:
+    if type(data) is not dict or list not in map(type, data.values()):
         return data
     typed = {name: list_array(value) for name, value in data.items()}
     if all(array is None for array in typed.values()):
@@ -5230,13 +5242,12 @@ def plain_layout(data: Any) -> Optional[tuple[Any, ...]]:
         return None
     torch, numpy = sys.modules.get("torch"), sys.modules.get("numpy")
     out = []
+    dtype: Optional[str]
     for name, value in data.items():
         if torch is not None and type(value) is torch.Tensor:
             dtype, size = str(value.dtype).removeprefix("torch."), value.numel()
         elif numpy is not None and type(value) is numpy.ndarray:
-            dtype, size = value.dtype.name, value.size
-            if not value.dtype.isnative:
-                return None
+            dtype, size = _PLAIN_CODES.get(value.dtype.str), value.size
         else:
             return None
         if (
@@ -5444,7 +5455,16 @@ def _normalize_cpp_table_data(
     columns as fixed-width bytes; the row mutations take lists of ``str``.
     """
     out: Dict[str, Any] = {}
+    numpy = sys.modules.get("numpy")
     for name, value in table_dict.items():
+        if (
+            numpy is not None
+            and type(value) is numpy.ndarray
+            and value.dtype.str in _PLAIN_CODES
+            and value.flags.c_contiguous
+        ):
+            out[name] = value
+            continue
         logical = value if is_logical_nulls(value) else logical_with_nulls(value, name)
         if logical is not None:
             out[name] = logical

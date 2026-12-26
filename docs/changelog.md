@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Large images and tables that are not in memory are read past the page cache of the
   system where the disk is faster than that, and cold files on a network with fewer and
   larger requests: see [Performance](performance.md).
+- Large new files are written past the page cache too, where the disk is faster than
+  that. On a server with a fast local disk, a table of 45 MB takes 12 ms instead of 44.
 - Damaged compressed images raise where CFITSIO returned pixels that made no
   sense, for example when `ZTILEn` or `ZVALn` is not an integer.
 - Compressed images are written faster. On one thread, a `float32` image of
