@@ -14,6 +14,7 @@ import os
 from typing import IO, Iterable, List, Optional, Sequence, Tuple, Union
 
 from .._compression import open_wrapped, sniff
+from .._errors import FITSFileNotFoundError
 from ._file_ops import (
     _atomic_replace_target,
     _invalidate_written_target,
@@ -81,7 +82,11 @@ def scan_hdus(path: str) -> List[Tuple[int, int, int, bytes]]:
     """
     from bolide import _native
 
-    return _native.read_places(path)
+    try:
+        return _native.read_places(path)
+    except FileNotFoundError:
+        # Also a RuntimeError, as every reader's (FITSFileNotFoundError).
+        raise FITSFileNotFoundError(f"FITS file not found: {path}") from None
 
 
 def hdu_byte_spans(path: str) -> List[Tuple[int, int, int]]:
