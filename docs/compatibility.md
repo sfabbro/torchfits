@@ -14,7 +14,8 @@ Supported FITS structures and conventions are listed under [FITS format coverage
 | **PyTorch** | **2.12 or newer** (`torch>=2.12`, no upper bound) |
 | **Hardware & CUDA** | **CPU**, **any CUDA build of a supported PyTorch**, **Apple Silicon MPS** |
 | **Operating Systems** | **Linux** (`x86_64`, `aarch64`, glibc 2.28+)<br>**macOS 14+** (`arm64` Apple Silicon) |
-| **Core Libraries** | **bolide 0.1**, **NumPy ≥ 2.4.6**, **PyArrow ≥ 26.0.0** |
+| **Core Libraries** | **bolide 0.1**, **PyArrow ≥ 26.0.0** |
+| **Optional** | **NumPy ≥ 2.4.6** ([what needs it](install.md#without-numpy)) |
 
 torchfits is written in Python, and one wheel serves every platform. The
 operating systems above are those that [bolide](https://github.com/astroai/bolide)

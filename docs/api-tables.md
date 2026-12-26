@@ -1307,7 +1307,7 @@ from torchfits.where import evaluate_where, parse_where_expression
 
 expr = parse_where_expression("MAG_G < 20 AND DEC IS NOT NULL")
 mask = evaluate_where(expr, {"MAG_G": magnitudes, "DEC": declinations})
-# mask: numpy bool array, one entry per row
+# mask: one bool per row, a NumPy array, or a tensor where NumPy is not installed
 ```
 
 Additional public names: `parse_where_literal`, `tokenize_where_expression`,

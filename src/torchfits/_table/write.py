@@ -17,6 +17,7 @@ from .write_stream import TableWriter, _StreamTableWriter
 # Internal write/mutation helpers re-exported on torchfits.io (not a public API).
 # Crossing _table → io → _io_engine is intentional package-internal wiring.
 from ..io import _normalize_cpp_table_data, _write_header_cards_if_supported
+from .._numpy import np, tensor_array
 
 _log = logging.getLogger(__name__)
 
@@ -310,8 +311,6 @@ def _encode_text_vla_cells(
     """
     if not schema:
         return data
-    import numpy as np
-
     from ..fits_schema import parse_tform
 
     out: dict[str, Any] | None = None
@@ -363,8 +362,6 @@ def _encode_text_vla_cells(
 
 def _has_bool_cells(cells: Any) -> bool:
     """True when a variable-length column's cells hold booleans."""
-    import numpy as np
-
     dtype = getattr(cells, "dtype", None)
     if dtype is not None and str(dtype) in ("bool", "torch.bool"):
         return True
@@ -841,15 +838,13 @@ def _table_column_spans(
 
 def _vla_cells_as_stored(path: str, hdu: int, col: Any) -> list[Any]:
     """Stored codes of a scaled variable-length column, cell by cell."""
-    import numpy as np
-
     import torchfits
 
     cells = torchfits.table.read_torch(path, hdu=hdu, columns=[col.name])[col.name]
     integer = col.tform_info.code in {"B", "I", "J", "K"}
     out = []
     for cell in cells:
-        phys = np.asarray(cell.numpy(), dtype=np.float64)
+        phys = np.asarray(tensor_array(cell), dtype=np.float64)
         stored = (phys - (col.tzero or 0.0)) / (col.tscal or 1.0)
         if integer:
             if col.tnull is not None:
@@ -886,8 +881,6 @@ def _scaled_columns_as_stored(
     file as-is; ASCII-table cells are recovered by inverting the scaling.
     Unsigned-convention columns are left to the unsigned write path.
     """
-    import numpy as np
-
     from .. import fits_schema
 
     unsigned = fits_schema.unsigned_column_dtype_names_from_header(header_map)
@@ -914,12 +907,8 @@ def _scaled_columns_as_stored(
         import torchfits
 
         for col in scaled:
-            phys = np.asarray(
-                torchfits.table.read_torch(path, hdu=hdu, columns=[col.name])[
-                    col.name
-                ].numpy(),
-                dtype=np.float64,
-            )
+            read = torchfits.table.read_torch(path, hdu=hdu, columns=[col.name])
+            phys = tensor_array(read[col.name]).astype(np.float64)
             stored = (phys - (col.tzero or 0.0)) / (col.tscal or 1.0)
             if col.tform_info.code == "I":
                 # An ASCII TNULL is the text of an undefined field ('NULL',
@@ -1048,7 +1037,6 @@ def _put_column_by_bytes(
     The new header is the one that :func:`_put_column_by_values` gives to a
     table of the first row alone.
     """
-    import numpy as np
     from bolide import _native
 
     from .._compression import sniff

@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Optional, TextIO
 from xml.sax.saxutils import escape, quoteattr
+from .._numpy import arrow_array, np
 
 VOTABLE_NS = "http://www.ivoa.net/xml/VOTable/v1.3"
 
@@ -186,8 +187,6 @@ class _Field:
         arrays -- are formatted a column at a time; strings and times go
         through :meth:`cell` value by value.
         """
-        import numpy as np
-
         if isinstance(column, pa.ChunkedArray):
             column = column.combine_chunks()
         if self.text:
@@ -197,7 +196,7 @@ class _Field:
         from ._cell_shape import flat_slots
 
         rows = len(column)
-        cell_null = np.asarray(column.is_null().to_numpy(zero_copy_only=False))
+        cell_null = np.asarray(arrow_array(column.is_null()))
         # A null cell's slots are unspecified: they become nulls too.
         values, elem_null = flat_slots(pa, column)
         width = len(values) // rows if rows else 1
@@ -212,14 +211,10 @@ class _Field:
         """Cells of a variable-length list column (of numbers, booleans or
         fixed-size arrays of them): the values are formatted at once and
         each row joins its span (a null cell is empty)."""
-        import numpy as np
-
         from ._cell_shape import flat_slots
 
-        cell_null = np.asarray(column.is_null().to_numpy(zero_copy_only=False))
-        offsets = np.asarray(
-            column.offsets.to_numpy(zero_copy_only=False), dtype=np.int64
-        )
+        cell_null = np.asarray(arrow_array(column.is_null()))
+        offsets = np.asarray(arrow_array(column.offsets), dtype=np.int64)
         first, last = int(offsets[0]), int(offsets[-1])
         child = column.values.slice(first, last - first)
         # Null inner cells keep their slots: a (2, *) cell [[1, 2], null]
@@ -238,10 +233,8 @@ class _Field:
     def _formatted(self, pa: Any, values: Any, missing: Any) -> Any:
         """Object array of the VOTable text of flat *values* (numbers or
         booleans), *missing* ones spelled as nulls."""
-        import numpy as np
-
         if pa.types.is_boolean(values.type):
-            raw = np.asarray(values.fill_null(False).to_numpy(zero_copy_only=False))
+            raw = np.asarray(arrow_array(values.fill_null(False)))
             text = np.where(raw, "T", "F").astype(object)
         else:
             text = self._numbers(pa, values.fill_null(0))
@@ -255,21 +248,18 @@ class _Field:
         Arrow prints each value's shortest form at its own precision (float32
         cells are not padded to 17 digits), several times faster than numpy.
         """
-        import numpy as np
         import pyarrow.compute as pc
 
         if self.uint64 and len(values):
             top = pc.max(values).as_py()
             if top is not None and top > 2**63 - 1:
                 raise self._too_large(top)
-        text = np.asarray(
-            pc.cast(values, pa.string()).to_numpy(zero_copy_only=False), dtype=object
-        )
+        text = np.asarray(arrow_array(pc.cast(values, pa.string())), dtype=object)
         if pa.types.is_floating(values.type):
-            raw = np.asarray(values.to_numpy(zero_copy_only=False))
+            raw = np.asarray(arrow_array(values))
             text[np.isnan(raw)] = "NaN"
-            text[np.isposinf(raw)] = "+Inf"
-            text[np.isneginf(raw)] = "-Inf"
+            text[raw == np.inf] = "+Inf"
+            text[raw == -np.inf] = "-Inf"
         return text
 
     def _null_text(self) -> str:

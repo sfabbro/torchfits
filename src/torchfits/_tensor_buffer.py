@@ -17,6 +17,8 @@ from typing import Any
 
 import torch
 
+from ._numpy import tensor_memory
+
 # torch dtype → Arrow type factory name (resolved via ``getattr(pa, name)()``).
 _TORCH_DTYPE_ARROW: dict[torch.dtype, str] = {
     torch.float32: "float32",
@@ -82,5 +84,5 @@ def tensor_to_arrow_array(tensor: torch.Tensor, pa: Any) -> Any:
         return pa.array(tensor.tolist())
 
     arrow_type = getattr(pa, arrow_name)()
-    buf = pa.py_buffer(tensor.numpy())
+    buf = pa.py_buffer(tensor_memory(tensor))
     return pa.Array.from_buffers(arrow_type, tensor.numel(), [None, buf])

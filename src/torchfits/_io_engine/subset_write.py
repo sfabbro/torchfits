@@ -23,6 +23,7 @@ from ._file_ops import (
     one_change_at_a_time,
 )
 from .paths import guard_edit_path
+from .._numpy import np
 
 __all__ = ["write_subset"]
 
@@ -34,8 +35,6 @@ def _as_array(data: Any) -> Any:
         return data.detach().cpu().resolve_conj().resolve_neg()
     if hasattr(data, "__dlpack__"):
         return data
-
-    import numpy as np
 
     return np.asarray(data)
 

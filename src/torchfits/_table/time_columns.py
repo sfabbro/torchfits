@@ -36,6 +36,7 @@ from typing import Any, Union
 
 from .. import fits_schema
 from .._errors import UnknownColumnError
+from .._numpy import arrow_array, np, to_arrow
 
 _NS_PER_S = 1_000_000_000
 _NS_PER_DAY = 86_400 * _NS_PER_S
@@ -318,8 +319,6 @@ def _convert_column(
     pa: Any, array: Any, name: str, header: Mapping[str, Any]
 ) -> tuple[Any, Any]:
     """``(timestamp array, field)`` for one column."""
-    import numpy as np
-
     index = _columns_by_name(header).get(name)
     if isinstance(array, pa.ChunkedArray):
         array = array.combine_chunks()
@@ -338,10 +337,10 @@ def _convert_column(
     )
     tunit = _text(header.get(f"TUNIT{index}")) if index is not None else None
     absolute = _ABSOLUTE_NAMES.get(name.strip().upper())
-    values = array.to_numpy(zero_copy_only=False).astype(np.float64, copy=False)
+    values = arrow_array(array).astype(np.float64, copy=False)
     valid = np.isfinite(values)
     if array.null_count:
-        valid &= ~np.asarray(array.is_null().to_numpy(zero_copy_only=False))
+        valid &= ~np.asarray(arrow_array(array.is_null()))
     clean = np.where(valid, values, 0.0)
     meta: dict[str, str] = {"fits_timesys": scale}
     if absolute is not None:
@@ -382,7 +381,7 @@ def _convert_column(
     # Range check before any integer arithmetic (int64 nanoseconds cover
     # 1677-09-21 .. 2262-04-11).
     approx_days = base_days + days * (unit_ns / _NS_PER_DAY) - _MJD_UNIX_EPOCH
-    if valid.any() and np.max(np.abs(approx_days[valid])) > 106_000:
+    if valid.any() and np.abs(approx_days[valid]).max() > 106_000:
         raise ValueError(
             f"time column {name!r} has times outside the nanosecond timestamp "
             "range (years 1677-2262)"
@@ -395,8 +394,9 @@ def _convert_column(
         whole_days = count * per_day
         left_ns = count * rest
     else:  # s, min, h: a whole number of units per day
-        whole_days, left = np.divmod(count, _NS_PER_DAY // unit_ns)
-        left_ns = left * unit_ns
+        units = _NS_PER_DAY // unit_ns
+        whole_days = count // units
+        left_ns = (count - whole_days * units) * unit_ns
     ns = (
         (whole_days + (base_days - _MJD_UNIX_EPOCH)) * _NS_PER_DAY
         + left_ns
@@ -411,7 +411,7 @@ def _convert_column(
         if text is not None:
             meta[f"fits_{key.lower()}"] = text
     tz = "UTC" if scale == "UTC" else None
-    out = pa.array(ns, type=pa.timestamp("ns", tz=tz), mask=~valid)
+    out = to_arrow(ns, type=pa.timestamp("ns", tz=tz), mask=~valid)
     return out, pa.field(name, out.type, nullable=True, metadata=meta)
 
 

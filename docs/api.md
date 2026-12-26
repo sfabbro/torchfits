@@ -297,7 +297,7 @@ against the live annotations, so it cannot drift.
 | `where.tokenize_where_expression()` | `List[Tuple[str, str]]` |
 | `where.normalize_where_syntax()` | `str` |
 | `where.where_columns_from_ast()` | `List[str]` |
-| `where.evaluate_where()` | `np.ndarray` (a boolean row mask) |
+| `where.evaluate_where()` | `np.ndarray` (a boolean row mask), or `torch.Tensor` without NumPy |
 
 ---
 

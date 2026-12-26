@@ -22,7 +22,6 @@ hatchling = ">=1.27"
 [package.run-dependencies]
 bolide = ">=0.1.0,<0.2"
 pytorch = ">=2.12"
-numpy = ">=2.4.6"
 pyarrow = ">=26.0.0"
 
 # Workspace dependencies - development environment

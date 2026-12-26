@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 from .._warn import warn_caller
+from .._numpy import np
 
 if TYPE_CHECKING:
     import torch
@@ -185,7 +186,6 @@ def vla_rows_to_device(
     host-side concatenation of the rows first). Row ``i`` is
     ``values[offsets[i] - offsets[0]:offsets[i + 1] - offsets[0]]``.
     """
-    import numpy as np
     import torch
 
     bounds = np.asarray(offsets, dtype=np.int64)

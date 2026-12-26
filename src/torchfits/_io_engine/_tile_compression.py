@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence, Tuple
 
 from .._int_codes import CONVENTION_OFFSET
+from .._numpy import np
 
 SIGNED_BYTE_ZERO = CONVENTION_OFFSET["B"]  # -128
 
@@ -137,8 +138,6 @@ def _normalize_tile_shape(tile_shape: Any) -> Tuple[int, ...]:
     for value in tile_shape:
         if isinstance(value, bool) or not isinstance(value, int):
             try:
-                import numpy as np
-
                 if isinstance(value, np.integer):
                     value = int(value)
                 else:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .. import fits_schema
+from .._numpy import arrow_array, arrow_dtype, np
 
 
 _TABLE_IO_KEYS = {
@@ -74,8 +75,6 @@ def _masked_arrow_cells(pa: Any, column: Any) -> Any:
     fixed-size list cells (a null cell nulls each of its elements) -- as a
     NumPy masked array of its element dtype (0 / False under the mask); None
     for any other column."""
-    import numpy as np
-
     typ = column.type
     size = 0
     if pa.types.is_fixed_size_list(typ):
@@ -88,10 +87,10 @@ def _masked_arrow_cells(pa: Any, column: Any) -> Any:
     ):
         return None
     fill: Any = False if pa.types.is_boolean(typ) else 0
-    dtype = np.dtype(typ.to_pandas_dtype())
+    dtype = arrow_dtype(typ)
     if not size:
-        values = column.fill_null(fill).to_numpy(zero_copy_only=False)
-        mask = column.is_null().to_numpy(zero_copy_only=False)
+        values = arrow_array(column.fill_null(fill))
+        mask = arrow_array(column.is_null())
         return np.ma.MaskedArray(
             np.asarray(values, dtype=dtype), mask=np.asarray(mask, dtype=bool)
         )
@@ -107,8 +106,6 @@ def _masked_arrow_cells(pa: Any, column: Any) -> Any:
 
 
 def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
-    import numpy as np
-
     if isinstance(column, pa.ChunkedArray):
         column = column.combine_chunks()
 
@@ -137,7 +134,7 @@ def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
         return masked
 
     if pa.types.is_fixed_size_list(column.type):
-        values = column.values.to_numpy(zero_copy_only=False)
+        values = arrow_array(column.values)
         size = column.type.list_size
         return values.reshape((len(column), size))
     if pa.types.is_list(column.type) or pa.types.is_large_list(column.type):
@@ -150,7 +147,7 @@ def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
                 out.append(np.asarray(item))
         return out
 
-    return column.to_numpy(zero_copy_only=False)
+    return arrow_array(column)
 
 
 def _normalize_row_slice(

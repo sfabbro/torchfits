@@ -22,9 +22,9 @@ from .._int_codes import CODE_BITPIX, CONVENTION_DTYPE, CONVENTION_OFFSET
 from ._repr import render_html_table
 from .dataview import blank_card_value, scale_card_values, scale_pair
 from .header import Header
+from .._numpy import array_tensor, np
 
 if TYPE_CHECKING:
-    import numpy as np
     from torch import Tensor
 
 _BITPIX_DTYPE = {8: "u1", 16: "i2", 32: "i4", 64: "i8", -32: "f4", -64: "f8"}
@@ -207,8 +207,6 @@ def _open_stream(path: str) -> Any:
 
 def _read_raw(path: str, geometry: GroupsGeometry) -> "np.ndarray":
     """The data unit as a native-endian ``(GCOUNT, PCOUNT + N)`` array."""
-    import numpy as np
-
     from .._io_engine.paths import local_read_path
 
     handle, size = _open_stream(local_read_path(path))
@@ -221,18 +219,14 @@ def _read_raw(path: str, geometry: GroupsGeometry) -> "np.ndarray":
         handle.seek(extent.data_start)
         dtype = np.dtype(">" + _BITPIX_DTYPE[geometry.bitpix])
         count = geometry.gcount * geometry.group_elements
-        if size is not None:
-            raw = np.fromfile(handle, dtype=dtype, count=count)
-        else:
-            raw = np.frombuffer(handle.read(count * dtype.itemsize), dtype=dtype)
+        body = handle.read(count * dtype.itemsize)
+        raw = np.frombuffer(body[: len(body) // dtype.itemsize * dtype.itemsize], dtype)
     if raw.size != count:
         raise ValueError(
             f"{path}: truncated random groups data: expected {count} elements, "
             f"found {raw.size}"
         )
-    if size is None:
-        raw = raw.copy()  # frombuffer of bytes is read-only
-    raw = raw.byteswap(inplace=True).view(dtype.newbyteorder("="))
+    raw = raw.astype(dtype.newbyteorder("="))
     return raw.reshape(geometry.gcount, geometry.group_elements)
 
 
@@ -240,8 +234,6 @@ def read_random_groups(
     path: str, header: Optional[Header] = None, device: Any = "cpu"
 ) -> RandomGroups:
     """Decode the random-groups primary HDU of *path* (a local file)."""
-    import numpy as np
-    import torch
 
     if header is None:
         from ..io import read_header
@@ -305,9 +297,7 @@ def read_random_groups(
         data = np.ascontiguousarray(data)
     data = data.reshape(geo.shape)
 
-    result = RandomGroups(
-        torch.from_numpy(data), torch.from_numpy(par), geo.parnames, header
-    )
+    result = RandomGroups(array_tensor(data), array_tensor(par), geo.parnames, header)
     if str(device) != "cpu":
         result = result.to(device)
     return result

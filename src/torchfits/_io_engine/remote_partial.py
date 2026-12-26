@@ -63,6 +63,7 @@ from .range_cache import (
     default_range_cache,
 )
 from .range_fetch import RangeSourceChanged, is_range_url, range_source_for
+from .._numpy import np
 
 _log = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -436,8 +437,6 @@ def heap_spans(
     The row bytes (descriptors) must already be cached. Rows are 0-based
     half-open ``[first, stop)`` spans.
     """
-    import numpy as np
-
     vla = [c for c in columns if c.vla is not None]
     if not vla:
         return []
@@ -488,8 +487,6 @@ def heap_spans(
 
 def _coalesce_arrays(begin: Any, end: Any, gap: int) -> list[Range]:
     """:func:`coalesce` for numpy arrays of starts and stops (many spans)."""
-    import numpy as np
-
     order = np.argsort(begin, kind="stable")
     begin = begin[order]
     end = end[order]

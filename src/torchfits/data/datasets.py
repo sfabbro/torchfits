@@ -31,6 +31,7 @@ from .remote import (
     resolve_local_path,
     retire_prefetches,
 )
+from .._numpy import array_tensor, np, tensor_array
 
 HduRef = int | str
 HduSpec = HduRef | Sequence[HduRef]
@@ -582,13 +583,11 @@ def _promote_dtypes(dtypes: Sequence[torch.dtype]) -> torch.dtype:
         try:
             result = torch.promote_types(result, dtype)
         except RuntimeError:
-            import numpy as np
-
             both = np.promote_types(
-                torch.empty(0, dtype=result).numpy().dtype,
-                torch.empty(0, dtype=dtype).numpy().dtype,
+                tensor_array(torch.empty(0, dtype=result)).dtype,
+                tensor_array(torch.empty(0, dtype=dtype)).dtype,
             )
-            result = torch.from_numpy(np.empty(0, dtype=both)).dtype
+            result = array_tensor(np.empty(0, dtype=both)).dtype
     return result
 
 

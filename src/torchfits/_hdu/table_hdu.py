@@ -11,6 +11,7 @@ from torch import Tensor
 from .._errors import ColumnExistsError, FITSFileNotFoundError, UnknownColumnError
 from ._repr import render_html_table
 from .header import Header, naxis2_row_count
+from .._numpy import array_tensor, np
 
 
 def _row_aligned_count(value: Any) -> Optional[int]:
@@ -110,8 +111,6 @@ class TableHDU:
         source_path: Optional[str] = None,
         source_hdu: Optional[int] = None,
     ):
-        import numpy as np
-
         from .._io_engine._write_helpers import _normalize_table_input
 
         # The table forms table.write takes: a pandas, polars or Arrow table,
@@ -290,8 +289,6 @@ class TableHDU:
 
     def _compute_num_rows(self) -> int:
         if hasattr(self, "_raw_data") and self._raw_data:
-            import numpy as np
-
             for value in self._raw_data.values():
                 if isinstance(value, torch.Tensor):
                     return value.shape[0] if value.dim() > 0 else 1
@@ -425,8 +422,6 @@ class TableHDU:
 
     @staticmethod
     def _value_num_rows(value: Any) -> int:
-        import numpy as np
-
         if isinstance(value, torch.Tensor):
             return int(value.shape[0]) if value.dim() > 0 else 1
         if isinstance(value, np.ndarray):
@@ -437,13 +432,9 @@ class TableHDU:
 
     @staticmethod
     def _append_column_values(name: str, old_value: Any, new_value: Any) -> Any:
-        import numpy as np
-
         if isinstance(old_value, torch.Tensor):
             if not isinstance(new_value, torch.Tensor):
-                new_value = torch.as_tensor(
-                    np.asarray(new_value), dtype=old_value.dtype
-                )
+                new_value = array_tensor(np.asarray(new_value)).to(old_value.dtype)
             if old_value.device.type != new_value.device.type:
                 new_value = new_value.to(old_value.device)
 

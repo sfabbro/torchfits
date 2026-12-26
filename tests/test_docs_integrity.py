@@ -856,19 +856,20 @@ def _pyproject() -> dict[str, Any]:
 
 
 def _dependency_floor(name: str) -> str:
-    """The installed-version floor pyproject declares for a runtime dependency."""
-    for req in _pyproject()["project"]["dependencies"]:
+    """The floor pyproject declares for a runtime dependency, or for the numpy extra."""
+    project = _pyproject()["project"]
+    for req in project["dependencies"] + project["optional-dependencies"]["numpy"]:
         if req.split(">")[0].split("=")[0].split("[")[0].strip() == name:
             match = re.search(r">=([0-9][0-9.]*)", req)
             assert match, f"{name} dependency has no >= floor: {req!r}"
             return match.group(1)
-    raise AssertionError(f"{name} is not a runtime dependency in pyproject.toml")
+    raise AssertionError(f"{name} is not a dependency in pyproject.toml")
 
 
 def test_docs_state_the_real_numpy_and_pyarrow_floors() -> None:
     """docs/compatibility.md must not advertise floors the package cannot install.
 
-    The "Core Libraries" row is the first place a reader looks when asking
+    The "Core Libraries" and "Optional" rows are the first place a reader looks when asking
     "can I run this on my numpy/pyarrow?", and the release tooling
     (scripts/release_lane.py) only ever renders the *torch* specifier.
     The page claimed NumPy >= 1.20 and PyArrow >= 5.0 while pyproject,
@@ -890,13 +891,16 @@ def test_docs_state_the_real_numpy_and_pyarrow_floors() -> None:
     )
 
     text = (ROOT / "docs" / "compatibility.md").read_text(encoding="utf-8")
-    row = re.search(r"^\| \*\*Core Libraries\*\* \| (?P<cells>.+?) \|$", text, re.M)
-    assert row, "compatibility.md lost its 'Core Libraries' support-matrix row"
-    cells = row.group("cells")
-    for label, floor in (("NumPy", numpy_floor), ("PyArrow", pyarrow_floor)):
+    for row_name, label, floor in (
+        ("Optional", "NumPy", numpy_floor),
+        ("Core Libraries", "PyArrow", pyarrow_floor),
+    ):
+        row = re.search(rf"^\| \*\*{row_name}\*\* \| (?P<cells>.+?) \|$", text, re.M)
+        assert row, f"compatibility.md lost its {row_name!r} support-matrix row"
+        cells = row.group("cells")
         claimed = re.search(rf"\*\*{label} [≥>]=?\s*([0-9][0-9.]*)\*\*", cells)
         assert claimed, (
-            f"compatibility.md's Core Libraries row states no {label} floor; "
+            f"compatibility.md's {row_name} row states no {label} floor; "
             f"pyproject requires >={floor}"
         )
         assert claimed.group(1) == floor, (

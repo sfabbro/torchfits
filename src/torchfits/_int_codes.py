@@ -9,8 +9,10 @@ has no convention: it holds the values themselves.
 
 from __future__ import annotations
 
+import sys
 import functools
 from typing import Any
+from ._numpy import np
 
 # The integer each binary-table TFORM code stores (image BITPIX 8/16/32/64).
 CODE_RANGE: dict[str, tuple[int, int]] = {
@@ -75,8 +77,6 @@ UINT64_MAX = 2**64 - 1
 def exact_integers(items: Any, arr: Any, name: str | None = None) -> Any:
     """*arr*, ``numpy.asarray(items)``, with a list of integers typed exactly
     (:func:`exact_integer_dtype`)."""
-    import numpy as np
-
     dtype = exact_integer_dtype(items, arr, name)
     return arr if dtype is None else np.array(items, dtype=dtype)
 
@@ -95,8 +95,6 @@ def exact_integer_dtype(items: Any, arr: Any, name: str | None = None) -> Any:
     gives up and makes an object array (``[1.5, 2**64]``). *name* is the
     column the error names.
     """
-    import numpy as np
-
     if arr.dtype.kind not in "fO" or arr.size == 0:
         return None
     ints: list[int] = []
@@ -115,7 +113,7 @@ def exact_integer_dtype(items: Any, arr: Any, name: str | None = None) -> Any:
     low, high = min(ints), max(ints)
     where = f"column {name!r}: " if name is not None else ""
     if floats:
-        limit = int(np.finfo(np.float64).max)
+        limit = int(sys.float_info.max)
         if -limit <= low and high <= limit:
             return np.dtype(np.float64)
         raise ValueError(
@@ -142,8 +140,6 @@ def integer_range_error(name: str | None, low: int, high: int) -> ValueError:
 
 def leaves(items: Any) -> Any:
     """The scalars of a nested list, tuple or NumPy array, in order."""
-    import numpy as np
-
     for x in items:
         if isinstance(x, np.ndarray):
             yield from x.ravel().tolist()

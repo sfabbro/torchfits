@@ -10,7 +10,16 @@ import numbers
 import re
 import sys
 from operator import itemgetter
-from typing import Any, Dict, Iterator, List, NamedTuple, Optional, TYPE_CHECKING
+from typing import (
+    Any,
+    Dict,
+    Iterator,
+    List,
+    NamedTuple,
+    Optional,
+    TYPE_CHECKING,
+    cast,
+)
 
 from .._int_codes import (
     ASCII_INT_EXACT,
@@ -32,7 +41,6 @@ from .._native_arrays import LazyModule, dtype_name, is_floating, is_tensor, num
 from .._warn import warn_caller
 
 if TYPE_CHECKING:
-    import numpy as np
     import torch
     from torch import Tensor
 else:
@@ -74,6 +82,7 @@ from .quantize import (
     parse_table_quantize_spec,
     quantize_int16_robust,
 )
+from .._numpy import array_tensor, arrow_array, arrow_dtype, has_numpy, np, tensor_array
 
 
 _log = logging.getLogger(__name__)
@@ -475,8 +484,6 @@ def _binary_tnull_cards(
     integer and astropy as no null, and an ASCII table's null fields read
     back as numbers. Returns ``({"TNULLn": integer}, {"TNULLn" to drop})``.
     """
-    import numpy as np
-
     names = list(data)
     integers: Dict[str, int] = {}
     drop: set[str] = set()
@@ -524,8 +531,6 @@ def _ascii_null_as_stored(
     binary table: the value ``read_torch`` reads the null fields as, if the
     header is an ASCII table's, does not scale the column, and the written
     *column* is of a signed integer dtype that holds it; else None."""
-    import numpy as np
-
     from ..fits_schema import ascii_null_field_value
 
     if str(given.get("XTENSION", "")).strip().upper() != "TABLE":
@@ -747,8 +752,6 @@ def _check_keyword_name(key: str) -> None:
 def _prepared_tform_code(value: Any) -> Optional[str]:
     """TFORM type char matching a prepared column's storage, or None when the
     storage is not a plain numeric/bool cell (strings, VLA, bits)."""
-    import numpy as np
-
     if is_tensor(value):
         mapping: Dict[Any, str] = {
             torch.int8: "B",
@@ -829,8 +832,6 @@ def _derived_column_layout(value: Any) -> Optional[tuple[str, int, str]]:
     ``kind`` is 'num' (fixed-width numeric/bool), 'str' (repeat = max string
     length) or 'vla' (repeat = max row length). None when unknown.
     """
-    import numpy as np
-
     code = _prepared_tform_code(value)
     if code is not None:
         shape = tuple(value.shape)
@@ -1019,8 +1020,6 @@ def _char_matrices_as_strings(
     ASCII only (NUL padding ends a cell): a matrix holding other bytes stays
     one and loses its format (it is laid down as 'wB', its bytes kept).
     """
-    import numpy as np
-
     data = dict(prepared_data)
     kept = dict(formats)
     for name, tform in formats.items():
@@ -1033,17 +1032,17 @@ def _char_matrices_as_strings(
             or getattr(value, "ndim", 0) != 2
         ):
             continue
-        arr = value.detach().cpu().numpy() if is_tensor(value) else np.asarray(value)
+        arr = tensor_array(value) if is_tensor(value) else np.asarray(value)
         if arr.dtype != np.uint8:
             continue
+        rows, width = arr.shape
         # A cell ends at its last non-NUL byte; the NULs after it are padding.
-        text = np.flip(
-            np.logical_or.accumulate(np.flip(arr != 0, axis=1), axis=1), axis=1
-        )
-        if arr.shape[1] < 1 or np.any(text & ((arr < 32) | (arr > 126))):
+        at = np.arange(1, width + 1)
+        ends = np.where(arr != 0, at, 0).max(axis=1) if arr.size else np.zeros(rows)
+        text = at <= ends[:, None]
+        if width < 1 or (text & ((arr < 32) | (arr > 126))).any():
             del kept[name]
             continue
-        width = int(arr.shape[1])
         cells = np.ascontiguousarray(arr).view(np.dtype(f"S{width}"))
         data[name] = cells.reshape(arr.shape[0])
     return data, kept
@@ -1208,10 +1207,8 @@ def _ndarray_to_tensor(arr: Any) -> Tensor:
     """``torch.as_tensor`` for numpy images; torch cannot view negative
     strides (``a[::-1]``), so those are copied to a contiguous array first."""
     if any(stride < 0 for stride in getattr(arr, "strides", ())):
-        import numpy as np
-
         arr = np.ascontiguousarray(arr)
-    return torch.as_tensor(_native_byte_order(arr))
+    return cast("Tensor", array_tensor(_native_byte_order(arr)))
 
 
 def _native_byte_order(arr: Any) -> Any:
@@ -1276,8 +1273,6 @@ def _host_tensor_for_fits_write(tensor: Tensor) -> Tensor:
     A numpy image (a file-backed HDU read without torch) is made C-contiguous.
     """
     if not is_tensor(tensor):
-        import numpy as np
-
         return np.ascontiguousarray(tensor)  # type: ignore[return-value]
     if tensor.device.type != "cpu":
         tensor = tensor.detach().cpu()
@@ -1342,10 +1337,8 @@ def _arrow_column_values(column: Any, field: Any = None, name: Any = None) -> An
                 # Scalar, vector or N-D cells: nulls become FITS logical nulls
                 # (see logical_with_nulls); a TDIM in the metadata still shapes
                 # a flat vector.
-                import numpy as np
-
                 values, missing = flat_slots(pa, column)
-                truth = values.fill_null(False).to_numpy(zero_copy_only=False)
+                truth = arrow_array(values.fill_null(False))
                 shape = [len(column), *(int(n) for n in levels if n is not None)]
                 encoded = logical_nulls(
                     np.asarray(truth, dtype=bool).reshape(shape),
@@ -1368,12 +1361,10 @@ def _arrow_column_values(column: Any, field: Any = None, name: Any = None) -> An
 def _masked_arrow_integers(pa: Any, column: Any) -> Any:
     """An integer Arrow column with nulls as a NumPy masked array of its
     dtype (0 under the mask)."""
-    import numpy as np
-
     if isinstance(column, pa.ChunkedArray):
         column = column.combine_chunks()
-    values = column.fill_null(0).to_numpy(zero_copy_only=False)
-    mask = column.is_null().to_numpy(zero_copy_only=False)
+    values = arrow_array(column.fill_null(0))
+    mask = arrow_array(column.is_null())
     return np.ma.MaskedArray(values, mask=np.asarray(mask, dtype=bool))
 
 
@@ -1381,7 +1372,7 @@ def _arrow_flat_column_values(column: Any) -> Any:
     try:
         import pyarrow as pa
     except ImportError:  # not an Arrow column after all
-        return column.to_numpy(zero_copy_only=False)
+        return arrow_array(column)
     # Conversion failures of this column (types to_numpy cannot express);
     # anything else is a real error and propagates.
     conversion_errors = (pa.ArrowException, ValueError, TypeError, NotImplementedError)
@@ -1401,9 +1392,7 @@ def _arrow_flat_column_values(column: Any) -> Any:
             )
             flat = arr.flatten()
             if flat.null_count == 0:
-                return flat.to_numpy(zero_copy_only=False).reshape(
-                    len(arr), typ.list_size
-                )
+                return arrow_array(flat).reshape(len(arr), typ.list_size)
     except conversion_errors:
         _log.debug("fixed-size-list fast path failed; using to_numpy", exc_info=True)
     typ = getattr(column, "type", None)
@@ -1419,9 +1408,7 @@ def _arrow_flat_column_values(column: Any) -> Any:
     ):
         # to_numpy gives an empty object array, from which the writer cannot
         # tell a character column (std::bad_cast before).
-        import numpy
-
-        return numpy.array([], dtype="<U1")
+        return np.array([], dtype="<U1")
     if (
         typ is not None
         and (pa.types.is_list(typ) or pa.types.is_large_list(typ))
@@ -1437,7 +1424,7 @@ def _arrow_flat_column_values(column: Any) -> Any:
     if texts is not None:
         return texts
     try:
-        return column.to_numpy(zero_copy_only=False)
+        return arrow_array(column)
     except conversion_errors:
         return column.to_pylist()
 
@@ -1446,7 +1433,8 @@ def _arrow_texts(pa: Any, column: Any) -> Any:
     """An Arrow column of printable ASCII texts without nulls as a NumPy array
     of bytes (``S``), or None for any other column. ``to_numpy`` makes a
     ``str`` of every cell, which took most of the time of a write."""
-    import numpy as np
+    if not has_numpy():
+        return None
     from bolide import _native
 
     typ = column.type
@@ -1475,8 +1463,6 @@ def _byte_strings(padded: np.ndarray) -> np.ndarray:
 
 @functools.lru_cache(maxsize=1)
 def _empty_cells_type() -> Any:
-    import numpy as np
-
     class EmptyCells(np.ndarray):
         """A variable-length column of no rows, of a known element dtype."""
 
@@ -1491,8 +1477,6 @@ def empty_cells(dtype: Any) -> Any:
     sequence"); this zero-length array of the element dtype is laid out as
     the column its cells would be (:func:`empty_cells_format`).
     """
-    import numpy as np
-
     return np.empty(0, dtype=dtype).view(_empty_cells_type())
 
 
@@ -1518,8 +1502,6 @@ def empty_cells_format(value: Any) -> tuple[str, Optional[int]]:
 def _arrow_empty_list_cells(pa: Any, typ: Any) -> Any:
     """An :func:`empty_cells` column for a list column type of numbers or
     booleans, else None."""
-    import numpy as np
-
     if typ is None or not (pa.types.is_list(typ) or pa.types.is_large_list(typ)):
         return None
     value_type = typ.value_type
@@ -1529,7 +1511,7 @@ def _arrow_empty_list_cells(pa: Any, typ: Any) -> Any:
         or pa.types.is_boolean(value_type)
     ):
         return None
-    cells = empty_cells(np.dtype(value_type.to_pandas_dtype()))
+    cells = empty_cells(arrow_dtype(value_type))
     try:
         empty_cells_format(cells)
     except TypeError:  # an element type no FITS format holds (float16)
@@ -1580,8 +1562,6 @@ def _all_null_list_cells(pa: Any, column: Any) -> Optional[List[Any]]:
     element type: it wrote a character column ('1A'), and a stream then
     refused the next batch's numbers (``std::bad_cast``).
     """
-    import numpy as np
-
     typ = getattr(column, "type", None)
     if typ is None or not (pa.types.is_list(typ) or pa.types.is_large_list(typ)):
         return None
@@ -1594,7 +1574,7 @@ def _all_null_list_cells(pa: Any, column: Any) -> Optional[List[Any]]:
         or pa.types.is_boolean(value_type)
     ):
         return None
-    dtype = np.dtype(value_type.to_pandas_dtype())
+    dtype = arrow_dtype(value_type)
     return [np.empty(0, dtype=dtype) for _ in range(len(column))]
 
 
@@ -1656,7 +1636,7 @@ def _dict_column(value: Any, name: Any = None) -> Any:
     writers refused a dict of Series or Arrow arrays, or failed in the
     native writer ("Unsupported table dtype"). A list of printable ASCII texts
     becomes an array of bytes at once, without a look at each from here."""
-    if type(value) is list and value and type(value[0]) is str:
+    if type(value) is list and value and type(value[0]) is str and has_numpy():
         from bolide import _native
 
         texts = _native.pad_texts(value)
@@ -1686,8 +1666,10 @@ def _frame_column(series: Any) -> Any:
     """A pandas / polars column as numpy. A nullable boolean column with
     nulls comes back encoded as logical nulls (see :func:`logical_with_nulls`)
     straight from its dtype, so a column of nulls only stays logical."""
-    import numpy as np
+    if not has_numpy():  # polars, as pandas needs it
+        import pyarrow as pa
 
+        return _arrow_column_values(pa.chunked_array([series.to_arrow()]))
     masked = _masked_frame_column(series)
     if masked is not None:
         return masked
@@ -1733,8 +1715,6 @@ def _masked_frame_column(series: Any) -> Any:
     past 2**53. A pandas complex column marks a missing value NaN with a
     zero imaginary part (``nan+0j``): it is masked too, so that it is
     written as a complex null, NaN in both parts (:func:`null_float`)."""
-    import numpy as np
-
     try:
         if hasattr(series, "is_null") and hasattr(series, "fill_null"):  # polars
             # A Boolean column filled with 0 came back as integers.
@@ -2125,14 +2105,12 @@ def _prepare_quantized_table_data_for_write(
         if is_tensor(value):
             tensor = value
         else:
-            import numpy as np
-
             arr = np.asarray(value)
             if not np.issubdtype(arr.dtype, np.floating):
                 raise TypeError(
                     f"quantize column {name!r} must be floating-point, got dtype={arr.dtype}"
                 )
-            tensor = torch.as_tensor(arr, dtype=torch.float64)
+            tensor = array_tensor(arr).to(torch.float64)
         if not tensor.is_floating_point():
             raise TypeError(
                 f"quantize column {name!r} must be floating-point, got dtype={tensor.dtype}"
@@ -2294,8 +2272,6 @@ def _vla_item_signature(item: Any) -> tuple[Any, ...] | None:
     writer infers the type of the column from the first non-empty row. ``None``
     means the item type is unsupported.
     """
-    import numpy as np
-
     if item is None:
         return ("none",)
     if isinstance(item, (str, bytes, np.str_, np.bytes_)):
@@ -2383,8 +2359,6 @@ def _vla_column_items_ok(items: Any) -> bool:
 
 def _decode_col_string(x: Any) -> str:
     """Decode an object/string-column entry to a plain str for the native writer."""
-    import numpy as np
-
     if x is None:
         return ""
     if isinstance(x, bytes):
@@ -2417,9 +2391,8 @@ def _logical_nulls_type() -> Any:
     import, and most writes never hold a boolean null)."""
     global _LOGICAL_NULLS_TYPE
     if _LOGICAL_NULLS_TYPE is None:
-        import numpy.ma as ma
 
-        class LogicalNulls(ma.MaskedArray):
+        class LogicalNulls(np.ma.MaskedArray):
             """A boolean column holding FITS logical nulls (masked
             elements); ``numpy.asarray`` of it is its values, False at a
             null -- what every reader returns for one."""
@@ -2431,8 +2404,6 @@ def _logical_nulls_type() -> Any:
 def logical_nulls(values: Any, nulls: Any) -> Any:
     """A boolean column with logical nulls: *values* (bool) where *nulls*
     (bool, same shape) is False, a null where it is True."""
-    import numpy as np
-
     mask = np.asarray(nulls, dtype=bool)
     data = np.where(mask, False, np.asarray(values, dtype=bool))
     return _logical_nulls_type()(data, mask=mask.copy())
@@ -2451,8 +2422,6 @@ def split_logical_nulls(
     logical-null column as its plain values (contiguous bool, False at a
     null), and ``{name: null mask}`` for those columns (``None`` when there
     are none)."""
-    import numpy as np
-
     if _LOGICAL_NULLS_TYPE is None:
         return table_dict, None
     nulls: Dict[str, Any] = {}
@@ -2504,8 +2473,6 @@ def null_element_cells(name: str, cells: Any, *, booleans: bool = False) -> Any:
     nothing masked is its data. *cells* comes back as given when no cell
     changes.
     """
-    import numpy as np
-
     if isinstance(cells, np.ndarray):
         if cells.dtype != np.object_ or cells.ndim != 1:
             return cells
@@ -2542,8 +2509,6 @@ _LOGICAL_CELL = object()  # a cell of booleans with a null (null_element_cells)
 
 def _cell_length(cell: Any) -> Optional[int]:
     """The length of a list, tuple or 1-D array cell; None for any other."""
-    import numpy as np
-
     if isinstance(cell, (list, tuple)):
         return len(cell)
     if isinstance(cell, np.ndarray) and cell.ndim == 1:
@@ -2555,8 +2520,6 @@ def _null_element_cell(name: str, cell: Any) -> Any:
     """One cell of :func:`null_element_cells`: *cell* with its null elements
     as NaN, *cell* itself when it has none (or holds no numbers), or
     ``_LOGICAL_CELL`` for booleans with a null."""
-    import numpy as np
-
     if isinstance(cell, np.ma.MaskedArray):
         mask = np.ma.getmaskarray(cell)
         data = np.ma.getdata(cell)
@@ -2603,8 +2566,6 @@ def _nan_cell(name: str, data: Any, mask: Any) -> Any:
     """1-D numeric *data* with NaN where *mask* is set: in its own dtype when
     floating-point or complex (the complex null is NaN in both parts), else
     float64, which must hold its integers exactly."""
-    import numpy as np
-
     kind = data.dtype.kind
     if kind in "iu":
         values = data[~mask]
@@ -2626,8 +2587,6 @@ def _logical_cell(item: Any) -> tuple[Any, tuple[int, ...], bool, bool] | None:
     """``(codes, shape, has_null, has_bool)`` of one list / array cell of
     booleans and nulls (any depth, one shape; codes 0 false, 1 true, 2
     null), or ``None`` when it holds anything else or is ragged."""
-    import numpy as np
-
     if is_logical_nulls(item):
         carried = np.where(np.ma.getmaskarray(item), 2, item.filled(False))
         return carried.astype(np.uint8).ravel(), item.shape, bool(item.mask.any()), True
@@ -2687,8 +2646,6 @@ def logical_with_nulls(value: Any, name: str = "?") -> Any:
     mixed with other values, or with ragged cells holding null elements,
     raises a ``ValueError`` naming *name*. One pass over the values.
     """
-    import numpy as np
-
     if isinstance(value, np.ndarray) and value.dtype != np.object_:
         return None
     if not isinstance(value, (list, tuple, np.ndarray)) or len(value) == 0:
@@ -2771,8 +2728,6 @@ def _can_use_cpp_table_writer(table_dict: Dict[str, Any]) -> bool:
 
     A boolean column with nulls is accepted (see :func:`logical_with_nulls`).
     """
-    import numpy as np
-
     if not table_dict:
         return False
 
@@ -2842,15 +2797,13 @@ def _can_use_cpp_table_writer(table_dict: Dict[str, Any]) -> bool:
 
 def _normalize_vla_item(item: Any) -> np.ndarray:
     """Normalize a single VLA item."""
-    import numpy as np
-
     if is_tensor(item):
         t = item.detach()
         if t.device.type != "cpu":
             t = t.cpu()
         if t.dim() == 0:
             t = t.reshape(1)
-        out = np.ascontiguousarray(t.numpy())
+        out = np.ascontiguousarray(tensor_array(t))
     elif isinstance(item, np.ndarray):
         out = np.ascontiguousarray(item)
     elif item is None:
@@ -2882,8 +2835,6 @@ def typed_list_column(name: str, value: Any) -> Any:
     refused). Any other value comes back as given: strings, and nulls among
     the numbers (:func:`null_marked_column`), take their own paths.
     """
-    import numpy as np
-
     if (
         isinstance(value, np.ndarray)
         and value.dtype == np.object_
@@ -2911,8 +2862,6 @@ def typed_list_column(name: str, value: Any) -> Any:
 def _cell_dtype(cell: Any) -> Any:
     """The numpy dtype of an array, tensor or NumPy scalar cell; None for
     any other cell, and for a tensor dtype numpy has not (bfloat16)."""
-    import numpy as np
-
     if not (is_tensor(cell) or isinstance(cell, (np.ndarray, np.generic))):
         return None
     try:
@@ -2925,8 +2874,6 @@ def _exact_cells_dtype(name: str, cells: List[Any]) -> Any:
     """int64 when it holds every value of integer *cells* (arrays), else
     uint64; ValueError naming the column when neither does (NumPy makes
     int64 and uint64 cells float64, rounding them)."""
-    import numpy as np
-
     filled = [cell for cell in cells if cell.size]
     low = min((int(cell.min()) for cell in filled), default=0)
     high = max((int(cell.max()) for cell in filled), default=0)
@@ -2958,8 +2905,6 @@ def _uniform_numpy_cells(cells: Any) -> Any:
     """The dtype that every cell of *cells* -- a 1-D numpy array, or None
     -- shares (``object`` when every cell is None); None when a cell is
     anything else, or the dtypes differ."""
-    import numpy as np
-
     shared = None
     for cell in cells:
         if cell is None:
@@ -2991,8 +2936,6 @@ def _typed_cells(name: str, value: Any) -> Any:
     variable-length cell is 1-D (insert_column flattened it, and the other
     writers refused it as a column type they do not take).
     """
-    import numpy as np
-
     items = list(value)
     if _uniform_numpy_cells(items) is not None:
         return value  # the common case, kept to one cheap pass
@@ -3046,7 +2989,7 @@ def _typed_cells(name: str, value: Any) -> Any:
             cells.append(None)
             continue
         if is_tensor(cell):
-            cell = cell.detach().cpu().numpy()
+            cell = tensor_array(cell)
         # Python numbers as typed together: alone, NumPy makes [1, 2**64 - 1]
         # float64 (stored as [1, 0]) and [1.5, 2**64] an object array.
         number = isinstance(cell, (list, tuple, bool, int, float, complex))
@@ -3075,8 +3018,6 @@ def _typed_cells(name: str, value: Any) -> Any:
 
 def _normalize_list_sequence(items: list[Any]) -> Any:
     """Normalize a list or tuple sequence."""
-    import numpy as np
-
     if not items:
         return np.asarray(items)
     has_str = any(isinstance(item, (str, bytes, np.str_, np.bytes_)) for item in items)
@@ -3106,8 +3047,6 @@ class _FixedWidthStrings:
     __slots__ = ("_array", "_fits_fixed_bytes")
 
     def __init__(self, array: np.ndarray):
-        import numpy as np
-
         self._array = array
         self._fits_fixed_bytes = array.view(np.uint8).reshape(
             array.shape[0], array.dtype.itemsize
@@ -3121,17 +3060,13 @@ class _FixedWidthStrings:
         return values
 
     def str_lengths(self) -> np.ndarray:
-        import numpy as np
-
         return np.char.str_len(self._array)
 
 
 def _fixed_width_strings(value: np.ndarray) -> Optional[_FixedWidthStrings]:
     """``value`` as fixed-width ASCII bytes, or None for the generic path
     (non-ASCII text keeps raising the error it always raised)."""
-    import numpy as np
-
-    if value.ndim != 1 or value.dtype.itemsize == 0:
+    if not has_numpy() or value.ndim != 1 or value.dtype.itemsize == 0:
         return None
     if value.dtype.kind == "U":
         # numpy casts U to S one cell at a time (about 110 ns a cell, most of
@@ -3157,8 +3092,6 @@ def _normalize_ndarray_column(value: np.ndarray, *, fixed_strings: bool = False)
     ``fixed_strings``: return ASCII ``S``/``U`` columns as
     :class:`_FixedWidthStrings` (only ``write_table_hdu`` takes them).
     """
-    import numpy as np
-
     if value.dtype == np.object_:
         if value.ndim == 1 and _only_text_types(value):
             if all(t is str for t in set(map(type, value))):
@@ -3182,8 +3115,6 @@ def _convention_storage(value: Any) -> tuple[Any, str, int] | None:
     unsigned bytes: FITS has no signed-byte code): one output buffer, no
     widened temporaries.
     """
-    import numpy as np
-
     if not (is_tensor(value) or isinstance(value, np.ndarray)):
         return None
     convention = dtype_convention(value.dtype)
@@ -3202,8 +3133,6 @@ def _ascii_signed_integer_column(name: str, value: Any) -> Any | None:
     """An int8/uint16/uint32/uint64 column in a signed dtype that holds its
     values, for an ASCII table (``ascii_integer_storage``); None for any
     other column."""
-    import numpy as np
-
     if not (is_tensor(value) or isinstance(value, np.ndarray)):
         return None
     dtype = dtype_name(value)
@@ -3211,7 +3140,7 @@ def _ascii_signed_integer_column(name: str, value: Any) -> Any | None:
     if storage is None or storage[0] == dtype:
         return None
     if is_tensor(value):
-        value = value.detach().cpu().numpy()
+        value = tensor_array(value)
     # No uint64 value past int64 reaches here: _check_ascii_table_columns
     # refuses those past ASCII_INT_EXACT.
     return value.astype(storage[0])
@@ -3222,8 +3151,6 @@ def _convention_vla_storage(value: Any) -> tuple[list[Any], str, int] | None:
     they come in, see ``convention_cells``) as the stored codes of their
     dtype's offset convention, as a fixed-width column of that dtype stores
     them, with the code and offset; None for any other column."""
-    import numpy as np
-
     found = convention_cells(value)
     if found is None:
         return None
@@ -3235,8 +3162,6 @@ def _convention_vla_storage(value: Any) -> tuple[list[Any], str, int] | None:
 
 def _unsigned_table_tform(value: Any, code: str) -> str:
     """Infer a TFORM repeat for an unsigned column that was converted to signed storage."""
-    import numpy as np
-
     if is_tensor(value):
         if value.dim() <= 1:
             repeat = 1
@@ -3361,8 +3286,6 @@ def _check_stored_tnull(
 def _column_dtype_kind(value: Any) -> Optional[str]:
     """The dtype kind (``i``, ``f``, ``b``, ``U``...) of a column value -- a
     NumPy array or a tensor -- None for any other (a list: not settled)."""
-    import numpy as np
-
     if is_tensor(value):
         if value.is_floating_point():
             return "f"
@@ -3398,8 +3321,6 @@ def _string_column_width(value: Any) -> Optional[int]:
     is a 3-character column even though no cell uses all 3 characters, and
     a 0-row column has no cell to infer from at all.
     """
-    import numpy as np
-
     if not (
         isinstance(value, np.ndarray)
         and value.dtype.kind in {"U", "S"}
@@ -3456,8 +3377,6 @@ def _warn_clipped_string_columns(
 def _ascii_integer_tform(dtype: Any) -> str:
     """The ``Iw`` field an integer column of *dtype* is written in, in an
     ASCII table (:func:`ascii_integer_storage`)."""
-    import numpy as np
-
     storage = ascii_integer_storage(np.dtype(dtype).name)
     return "I20" if storage is None else storage[1]
 
@@ -3491,8 +3410,6 @@ def pick_integer_tnull(
     CFITSIO reads as null (it takes ``TNULLn`` for a prefix: ``'1'`` makes
     ``199`` in an ``I3`` field null). None when no such value is free.
     """
-    import numpy as np
-
     info = np.iinfo(dtype)
     dtype = info.dtype
     values = np.asarray(values)
@@ -3548,8 +3465,6 @@ def null_float(dtype: Any) -> Any:
     one NaN in both parts (``nan+nanj``), as the row mutations write it; a
     complex NaN with one finite part (``nan+0j``, what ``np.nan`` gives a
     complex array) reads back as a value with a finite part."""
-    import numpy as np
-
     if np.dtype(dtype).kind == "c":
         return complex(np.nan, np.nan)
     return np.nan
@@ -3559,8 +3474,6 @@ def filled_float_nulls(marked: Any) -> Any:
     """Masked floating-point or complex array *marked* as a plain array with
     its masked elements the column's null (:func:`null_float`); its data is
     copied, never written."""
-    import numpy as np
-
     filled = np.array(marked.data, copy=True)
     filled[np.ma.getmaskarray(marked)] = null_float(filled.dtype)
     return filled
@@ -3572,8 +3485,6 @@ def null_only_rows(value: Any) -> int:
     ``pandas.NA`` (as an Arrow ``null``, a polars ``Null`` and a pandas
     ``object`` column of them arrive); 0 for any other value. A NaN is a
     float, so ``[nan, None]`` is typed by it."""
-    import numpy as np
-
     if isinstance(value, np.ndarray):
         if value.dtype != np.object_ or value.ndim != 1:
             return 0
@@ -3612,8 +3523,6 @@ def nulls_for_format(
     blank one-character strings: nothing says what a column of nulls only
     holds. A bit column (``X``) has no null, so it is refused. None for a
     format this cannot read, which the writer then refuses."""
-    import numpy as np
-
     if tform is None:
         return np.full(rows, "", dtype="U1")
     text = str(tform).strip().upper()
@@ -3679,8 +3588,6 @@ def null_marked_column(value: Any, name: Optional[str] = None) -> Any:
     missing string; blank under the mask). Any other value comes back as
     given (booleans with nulls are logical nulls:
     :func:`logical_with_nulls`). *name* is the column an error names."""
-    import numpy as np
-
     if isinstance(value, np.ma.MaskedArray):
         return value
     if isinstance(value, np.ndarray):
@@ -3739,8 +3646,6 @@ def _null_marked_text(items: list[Any]) -> Any:
     """*items*, strings (all ``str`` or all ``bytes``) with nulls among them
     (:func:`_is_null`), as a masked string array blank under the mask; None
     for any other list. A NaN is no string, so it is null here."""
-    import numpy as np
-
     nulls = [_is_null(x) for x in items]
     if not any(nulls) or all(nulls):
         return None
@@ -3757,8 +3662,6 @@ def _null_marked_text(items: list[Any]) -> Any:
 
 def _is_masked_text(value: Any) -> bool:
     """*value* is a masked array of strings (``U`` or ``S``)."""
-    import numpy as np
-
     return isinstance(value, np.ma.MaskedArray) and value.dtype.kind in "US"
 
 
@@ -3786,8 +3689,6 @@ def _binary_null_cells(
     ``table.writer`` picks one (:func:`pick_integer_tnull`). Returns the
     columns and whether any changed.
     """
-    import numpy as np
-
     out = dict(table_dict)
     changed = False
     for name, raw in table_dict.items():
@@ -3917,8 +3818,6 @@ def _dtype_kind(value: Any) -> Optional[str]:
 def _element_kind(item: Any) -> Optional[str]:
     """The kind of one value of a column: ``"cells"`` for an array, tensor,
     list or tuple of values (a cell), None for a value of another type."""
-    import numpy as np
-
     kind = _KIND_OF_TYPE.get(type(item))
     if kind is not None:
         return kind
@@ -3947,7 +3846,7 @@ def _container_values(value: Any) -> Any:
     ):
         return value
     try:
-        return value.to_numpy(zero_copy_only=False)
+        return arrow_array(value)
     except TypeError:
         return value.to_numpy()
 
@@ -3955,8 +3854,6 @@ def _container_values(value: Any) -> Any:
 def _kind_items(value: Any) -> Optional[List[Any]]:
     """The values of a list, tuple or object-array column (an N-D object
     array's in order); None for any other value."""
-    import numpy as np
-
     if isinstance(value, (list, tuple)):
         return list(value)
     if isinstance(value, np.ndarray) and value.dtype == np.object_:
@@ -3982,8 +3879,6 @@ def value_kind(value: Any) -> Optional[str]:
     for values of a type of no kind here, which the writers take or refuse
     on their own paths. Nulls (None, pandas.NA, a float NaN, a masked
     element) are of no kind: ``[None, True]`` is booleans."""
-    import numpy as np
-
     if value is None:
         return None
     value = _container_values(value)
@@ -4022,8 +3917,6 @@ def _cells_element_kind(value: Any, *, lengths: bool) -> tuple[Optional[str], bo
     when it is of no kind, or when a cell is itself cells -- an N-D cell,
     which the writers shape or refuse) and, with *lengths*, whether every
     cell that is not null has as many values as the others."""
-    import numpy as np
-
     items = _kind_items(_container_values(value))
     if items is None:
         return None, True
@@ -4052,8 +3945,6 @@ def _cells_element_kind(value: Any, *, lengths: bool) -> tuple[Optional[str], bo
 def _uint8_values(value: Any) -> bool:
     """*value* is uint8 numbers: a uint8 array or tensor, or cells that all
     are (a null cell aside)."""
-    import numpy as np
-
     value = _container_values(value)
     if is_tensor(value) or (
         isinstance(value, np.ndarray) and value.dtype != np.object_
@@ -4162,14 +4053,12 @@ def vla_value_cells(value: Any, *, rows: bool = True) -> Optional[List[Any]]:
     of values -- a cell of one value per row, a masked value an empty cell
     (None) -- or, with *rows*, a 2-D one (a cell per row); None for any
     other value (a sequence of cells is taken as it is)."""
-    import numpy as np
-
     value = _container_values(value)
     if is_tensor(value):
         if value.dim() not in (1, 2):
             return None
         try:
-            value = value.detach().cpu().numpy()
+            value = tensor_array(value)
         except TypeError:  # a dtype NumPy has not (bfloat16)
             return None
     elif not isinstance(value, np.ndarray) or value.dtype == np.object_:
@@ -4196,8 +4085,6 @@ def _complex_cells(value: Any, code: str) -> Any:
     ``M``) in its complex dtype: a real cell's values with a zero imaginary
     part, its NaN the complex null (:func:`null_float`). CFITSIO wrote real
     cells' bytes as complex ones: ``[1.5]`` read as an empty cell."""
-    import numpy as np
-
     dtype = np.dtype(np.complex64 if code == "C" else np.complex128)
 
     def one(cell: Any) -> Any:
@@ -4205,7 +4092,7 @@ def _complex_cells(value: Any, code: str) -> Any:
             return None
         if is_tensor(cell):
             try:
-                cell = cell.detach().cpu().numpy()
+                cell = tensor_array(cell)
             except TypeError:
                 return cell
         arr = np.asarray(cell)
@@ -4234,8 +4121,6 @@ def _complex_cells(value: Any, code: str) -> Any:
 def _stacked_cells(value: Any) -> Any:
     """Cells of one shape, none of them null, as one ``(rows, ...)`` array;
     None when *value* is not such cells."""
-    import numpy as np
-
     items = _kind_items(value)
     if not items:
         return None
@@ -4243,7 +4128,7 @@ def _stacked_cells(value: Any) -> Any:
     for cell in items:
         if is_tensor(cell):
             try:
-                cell = cell.detach().cpu().numpy()
+                cell = tensor_array(cell)
             except TypeError:
                 return None
         elif not isinstance(cell, np.ndarray):
@@ -4364,8 +4249,6 @@ def _complex_format_values(
     that is not complex raise ``TypeError``: the native writer wrote their
     two parts as two rows, doubling the table and padding the other
     columns with zeros. Returns the columns and whether any changed."""
-    import numpy as np
-
     from ..fits_schema import parse_tform
 
     out = dict(table_dict)
@@ -4384,7 +4267,7 @@ def _complex_format_values(
             if value.is_complex():
                 marked: Any = None if target_complex else value
             elif target_complex:
-                marked = value.detach().cpu().numpy()
+                marked = tensor_array(value)
             else:
                 continue
         else:
@@ -4430,8 +4313,6 @@ def _integer_format_nulls(
     infinity is refused (CFITSIO failed with an opaque overflow error), as
     is a value outside the TFORM's range. Returns the columns and whether
     any changed."""
-    import numpy as np
-
     from ..fits_schema import parse_tform
 
     out = dict(table_dict)
@@ -4449,7 +4330,7 @@ def _integer_format_nulls(
         if is_tensor(value):
             if not value.is_floating_point():
                 continue
-            data = value.detach().cpu().numpy()
+            data = tensor_array(value)
         elif isinstance(value, np.ndarray) and value.dtype.kind == "f":
             data = value
         else:
@@ -4526,8 +4407,6 @@ def _check_integer_payload(
     with variable-length cells cast to the TFORM's dtype, as the column
     writes store them.
     """
-    import numpy as np
-
     if tform is None:
         return value
 
@@ -4600,8 +4479,6 @@ def _check_integer_payload(
 def _payload_dtype_label(value: Any) -> str:
     """The dtype name of column *value*, or of its first variable-length
     cell."""
-    import numpy as np
-
     for cell in [value] if not isinstance(value, (list, tuple)) else value:
         dtype = _cell_dtype(cell)
         if dtype is not None and dtype.kind != "O":
@@ -4614,10 +4491,8 @@ def _payload_dtype_label(value: Any) -> str:
 def _numpy_cell(cell: Any) -> Any:
     """*cell* (an array, tensor, list or number) as a 1-D-or-more numpy
     array, on the host."""
-    import numpy as np
-
     if is_tensor(cell):
-        return np.asarray(cell.detach().cpu().numpy())
+        return np.asarray(tensor_array(cell))
     return np.asarray(cell)
 
 
@@ -4626,8 +4501,6 @@ def _integer_tnull(tnull: Any, dtype: Any) -> Optional[int]:
     ASCII table's readers take for null; None for a null string such as
     ``'NULL'``, an integer *dtype* cannot hold, and a *dtype* that is not an
     integer one (``np.iinfo`` refused a masked float column's ``-99``)."""
-    import numpy as np
-
     if tnull is None or np.dtype(dtype).kind not in "iu":
         return None  # a float column's null fields hold its text only
     text = tnull if isinstance(tnull, str) else str(tnull)
@@ -4676,8 +4549,6 @@ def _ascii_null_cells(
     only) and the null mask of each column that has nulls, for
     :func:`_ascii_null_payload`.
     """
-    import numpy as np
-
     tnull_keys = frozenset(f"TNULL{n}" for n in range(1, len(table_dict) + 1))
     cards = _as_card_header(header)
     header_tnulls = written_values(cards, tnull_keys) if cards else {}
@@ -4699,7 +4570,7 @@ def _ascii_null_cells(
             mask = np.ma.getmaskarray(value)
             data = np.asarray(value.data)
         elif is_tensor(value):
-            data = value.detach().cpu().numpy()
+            data = tensor_array(value)
         elif isinstance(value, np.ndarray):
             data = value
         elif isinstance(value, (list, tuple)) and not _has_array_cells(value):
@@ -4780,8 +4651,6 @@ def _ascii_null_cells(
 def _ascii_field_width(meta: Dict[str, Any], dtype: Any) -> Optional[int]:
     """The width of the field an ASCII-table column of *dtype* is written in:
     the schema's ``format`` if it gives one, else the one the writer derives."""
-    import numpy as np
-
     fmt = meta.get("format", meta.get("tform"))
     if fmt is None:
         dtype = np.dtype(dtype)
@@ -4798,8 +4667,6 @@ def _ascii_null_payload(value: Any, mask: Any, meta: Dict[str, Any]) -> Any:
     native writers write as the column's TNULLn text. An integer column
     keeps its integer field (``Iw``): its values go as float64, exact up to
     ``ASCII_INT_EXACT``, which CFITSIO formats them through in any case."""
-    import numpy as np
-
     data = np.asarray(value)
     if data.dtype.kind in "iu":
         if meta.get("format", meta.get("tform")) is None:
@@ -4824,8 +4691,6 @@ def _check_ascii_table_columns(
     NaN is a null, written as the column's ``TNULLn`` text:
     :func:`_ascii_null_cells` runs first.)
     """
-    import numpy as np
-
     from ..fits_schema import parse_tform
 
     hint = "; write a binary table (table_type='binary') instead"
@@ -4875,8 +4740,6 @@ def _check_ascii_table_columns(
 
 def _has_array_cells(value: Any) -> bool:
     """Whether a list, tuple or object-array column holds an array cell."""
-    import numpy as np
-
     if isinstance(value, np.ndarray):
         if value.dtype != np.object_:
             return False
@@ -4894,8 +4757,6 @@ def _has_array_cells(value: Any) -> bool:
 def _past_ascii_int_exact(value: Any) -> bool:
     """Whether integer column *value* holds a value past ``ASCII_INT_EXACT``
     in magnitude (only 64-bit dtypes and Python ints can)."""
-    import numpy as np
-
     if isinstance(value, (list, tuple)):
         return any(
             isinstance(v, (int, np.integer))
@@ -4906,7 +4767,7 @@ def _past_ascii_int_exact(value: Any) -> bool:
     if is_tensor(value):
         if value.dtype not in (torch.int64, torch.uint64):
             return False
-        value = value.detach().cpu().numpy()
+        value = tensor_array(value)
     if value.dtype.kind not in "iu" or value.dtype.itemsize < 8 or not value.size:
         return False
     return int(value.max()) > ASCII_INT_EXACT or int(value.min()) < -ASCII_INT_EXACT
@@ -4992,8 +4853,6 @@ def _column_storage(
     if is_empty_cells(value):
         # A list column of no rows: the column its cells' dtype lays out, or
         # the caller's format.
-        import numpy as np
-
         plain = np.asarray(value)
         if tform is not None:
             return _Storage(plain)
@@ -5480,8 +5339,6 @@ def _normalize_cpp_table_data(
     (``write_fits_table``, ``write_fits_file*``), which take numpy string
     columns as fixed-width bytes; the row mutations take lists of ``str``.
     """
-    import numpy as np
-
     out: Dict[str, Any] = {}
     for name, value in table_dict.items():
         logical = value if is_logical_nulls(value) else logical_with_nulls(value, name)
@@ -5610,8 +5467,6 @@ def _coerce_compressed_hdu_item(item: Any) -> Any:
             img = item["data"]
             if not is_tensor(img):
                 try:
-                    import numpy as np
-
                     if isinstance(img, np.ndarray):
                         img = _ndarray_to_tensor(img)
                     elif isinstance(img, (list, tuple)):

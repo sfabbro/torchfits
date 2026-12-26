@@ -22,6 +22,7 @@ import re
 from typing import Any, Mapping, Optional
 
 from .. import fits_schema
+from .._numpy import arrow_array, arrow_dtype, np
 
 _TDIM_RE = re.compile(r"^\s*\(\s*(\d+(?:\s*,\s*\d+)*)\s*\)\s*$")
 
@@ -174,8 +175,6 @@ def flatten_string_cells(
     are concatenated, the layout a ``TFORM = 'nA'`` / ``TDIM = '(w,...)'``
     column stores. Arrays with fewer than two axes are returned unchanged.
     """
-    import numpy as np
-
     if _ndim(value) < 2:
         return value, None
     arr = np.asarray(value)
@@ -285,8 +284,6 @@ def _string_cells_dim(name: str, value: Any, meta: Mapping[str, Any]) -> Optiona
     the format's repeat does not hold do: the cells were written with a
     TDIM wider than the format (``(4,2)`` under ``4A``), so every element
     past the first was lost."""
-    import numpy as np
-
     fmt = meta.get("format", meta.get("tform"))
     if fmt is None:
         return None
@@ -322,8 +319,6 @@ def shape_string_cells_for_write(
     The writers that take no ``schema=`` (``torchfits.write``, ``HDUList``)
     handed the array to the native writer, which failed with
     ``std::bad_cast``."""
-    import numpy as np
-
     cells = {
         name: value
         for name, value in data.items()
@@ -358,7 +353,7 @@ def _arrow_string_cells(pa: Any, arr: Any, field: Any = None) -> Any:
         flat = flat.flatten()
     if flat.null_count:
         return None
-    values = flat.to_numpy(zero_copy_only=False).astype(str)
+    values = arrow_array(flat).astype(str)
     width = _string_width(values)
     metadata = getattr(field, "metadata", None) or {}
     dims = parse_tdim(metadata.get(b"fits_tdim", b"").decode("utf-8", "replace"))
@@ -374,8 +369,6 @@ def arrow_cell_values(pa: Any, column: Any, field: Any = None) -> Any:
     string array. Returns None for any other column, or when the column has
     nulls (the caller's generic conversion handles those).
     """
-    import numpy as np
-
     typ = column.type
     arr = column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
     if pa.types.is_fixed_size_list(typ):
@@ -389,7 +382,7 @@ def arrow_cell_values(pa: Any, column: Any, field: Any = None) -> Any:
             typ.permutation
         ):
             return None
-        return np.ascontiguousarray(arr.to_numpy_ndarray())
+        return arrow_array(arr.storage.flatten()).reshape(len(arr), *typ.shape)
     if not (
         pa.types.is_fixed_size_list(typ) and pa.types.is_fixed_size_list(typ.value_type)
     ):
@@ -412,7 +405,7 @@ def arrow_cell_values(pa: Any, column: Any, field: Any = None) -> Any:
         flat = flat.flatten()
     if flat.null_count:
         return None
-    return flat.to_numpy(zero_copy_only=False).reshape(len(arr), *shape)
+    return arrow_array(flat).reshape(len(arr), *shape)
 
 
 def arrow_unnest(pa: Any, column: Any) -> Any:
@@ -474,8 +467,6 @@ def _split_metadata_strings(value: Any, tdim: str) -> Any:
     string-array TDIM as metadata; cutting each row back into its ``w``-wide
     elements lets the writer store the same ``TFORM`` / ``TDIM``.
     """
-    import numpy as np
-
     dims = parse_tdim(tdim)
     if dims is None or len(dims) < 2:
         return value
@@ -503,15 +494,13 @@ def flat_slots(pa: Any, arr: Any) -> tuple[Any, Any]:
     when it is null or any cell holding it is. Other arrays come back as
     they are, with their null mask.
     """
-    import numpy as np
-
     values = arr
     level_nulls = []
     while pa.types.is_fixed_size_list(values.type):
         size = int(values.type.list_size)
-        level_nulls.append(values.is_null().to_numpy(zero_copy_only=False))
+        level_nulls.append(arrow_array(values.is_null()))
         values = values.values.slice(values.offset * size, len(values) * size)
-    missing = np.asarray(values.is_null().to_numpy(zero_copy_only=False))
+    missing = np.asarray(arrow_array(values.is_null()))
     for nulls in level_nulls:
         if len(nulls) and nulls.any():
             missing = missing | np.repeat(nulls, len(values) // len(nulls))
@@ -529,7 +518,6 @@ def fill_cell_nulls(pa: Any, column: Any, tnull: Any = None) -> tuple[Any, Any]:
     ``(column, None)`` unchanged for any other column, a column without
     nulls, or an integer column whose dtype has no free value.
     """
-    import numpy as np
     import pyarrow.compute as pc
 
     typ = column.type
@@ -553,8 +541,8 @@ def fill_cell_nulls(pa: Any, column: Any, tnull: Any = None) -> tuple[Any, Any]:
         filled = pc.if_else(pa.array(missing), pa.scalar(np.nan, type=inner), values)
         sentinel = None
     else:
-        dtype = np.dtype(inner.to_pandas_dtype())
-        present = values.filter(pa.array(~missing)).to_numpy(zero_copy_only=False)
+        dtype = arrow_dtype(inner)
+        present = arrow_array(values.filter(pa.array((~missing).tolist())))
         if tnull is not None:
             sentinel = int(tnull)
             if sentinel in set(np.unique(present).tolist()):

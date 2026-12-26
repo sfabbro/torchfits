@@ -93,6 +93,7 @@ from ._write_helpers import (
     _without_unfit_column_cards,
     _write_header_cards_if_supported,
 )
+from .._numpy import np
 
 _SCALE_NAMES = frozenset({"BZERO", "BSCALE"})
 
@@ -108,8 +109,6 @@ def _sanitize_header_for_compressed_write(
     DATASUM never carry over. Byte values must decode as ASCII strictly:
     silently discarding undecodable bytes would write a shortened card.
     """
-    import numpy as np
-
     if not header:
         return {}
 
@@ -577,8 +576,6 @@ def _write_hdus_with_optional_compression(
                 if is_tensor(d):
                     hdu_dict["data"] = (d ^ flip).view(torch.uint16)
                 else:
-                    import numpy as np
-
                     hdu_dict["data"] = (d ^ np.int16(flip)).view(np.uint16)
             stored: Any = hdu_dict.get("data")
             # int8 and uint8/uint16 pixels always land in range (CFITSIO
@@ -652,8 +649,6 @@ def _new_hdu_from_args(data: Any, header: Optional[Dict[str, Any]]) -> Any:
         return TableHDU(data, header=Header(header or {}))
     if is_tensor(data):
         return TensorHDU(data=data, header=Header(header or {}))
-    import numpy as np
-
     if isinstance(data, np.ndarray) and data.dtype.names is None:
         # A NumPy image, as write() writes one (refused here before):
         # TensorHDU keeps the array, and an HDU is written from it as

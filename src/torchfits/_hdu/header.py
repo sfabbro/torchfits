@@ -9,6 +9,7 @@ from bolide import _native
 
 from ._repr import render_html_table
 from .card import Card
+from .._numpy import np
 
 # HISTORY / COMMENT carry no value: they legitimately repeat, and the mapping
 # view tracks the most recent line (see .cards / get_comment / get_history for
@@ -25,8 +26,6 @@ def _normalize_header_value(value: Any) -> Any:
     if type(value) in (str, bool, int, float, bytes):
         return value
     try:
-        import numpy as np
-
         if isinstance(value, np.generic):
             return value.item()
         if isinstance(value, np.ndarray) and value.ndim == 0:

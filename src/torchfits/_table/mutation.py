@@ -63,6 +63,7 @@ from ._mutation_coerce import (
     _replacement_column_layout,
     _update_column_codes,
 )
+from .._numpy import np
 
 
 def _resolve_mutable_table(
@@ -264,8 +265,6 @@ def _empty_list_layout(
     no_rows = empty_list_column(values)
     if no_rows is None:
         return values, format, tzero
-    import numpy as np
-
     fmt, offset = empty_cells_format(no_rows)
     if tzero is None and tscal is None:
         tzero = offset
@@ -335,8 +334,6 @@ def replace_column(
     # np.uint16 was taken as a uint16 array, which put TZERO = 32768 on an
     # E or J column it went into, or replaced a C column with a 1I one.
     if isinstance(values, (list, tuple)):
-        import numpy as np
-
         number = (np.integer, np.floating, np.complexfloating, np.bool_)
         values = [v.item() if isinstance(v, number) else v for v in values]
     # A Python int list is the array it makes, its integers exact (numpy

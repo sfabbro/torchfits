@@ -24,6 +24,7 @@ from .._int_codes import (
 )
 from .._native_arrays import is_tensor
 from ..fits_schema import parse_tform
+from .._numpy import np, tensor_array
 
 
 def caller_zero(
@@ -90,9 +91,7 @@ def offset_storage(
     (uint16 with ``TZERO = 0`` is ``J``), or failing that every value
     present. A value that does not fit raises before anything is written.
     """
-    import numpy as np
-
-    arr = value.detach().cpu().numpy() if is_tensor(value) else np.asarray(value)
+    arr = tensor_array(value) if is_tensor(value) else np.asarray(value)
     info = np.iinfo(arr.dtype)
     dtype_lo, dtype_hi = int(info.min), int(info.max)
     if arr.size:
@@ -132,8 +131,6 @@ def scaled_storage(
     one those of the narrowest signed code that holds every value of the
     dtype (``J`` for uint16); under ``E`` / ``D`` they are float64, which
     the writer converts (code None). None for any other column or TFORM."""
-    import numpy as np
-
     code = parse_tform(tform).code if tform is not None else None
     if code in ("E", "D"):
         found = convention_cells(value)
@@ -142,7 +139,7 @@ def scaled_storage(
         if (is_tensor(value) or isinstance(value, np.ndarray)) and dtype_convention(
             value.dtype
         ) is not None:
-            arr = value.detach().cpu().numpy() if is_tensor(value) else value
+            arr = tensor_array(value) if is_tensor(value) else value
             return np.asarray(arr, dtype=np.float64), None
         return None
     if code is not None and code not in CODE_RANGE:
@@ -173,8 +170,6 @@ def convention_cells(value: Any) -> Optional[Tuple[List[Any], Tuple[str, int]]]:
     that of its first cell. A None cell, and an empty cell of any dtype, is
     an empty cell.
     """
-    import numpy as np
-
     if isinstance(value, np.ndarray):
         if value.dtype != np.object_ or value.ndim != 1:
             return None
@@ -207,7 +202,7 @@ def convention_cells(value: Any) -> Optional[Tuple[List[Any], Tuple[str, int]]]:
             return None  # another dtype, or mixed ones (which are refused)
         convention = found
         if is_tensor(cell):
-            cell = cell.detach().cpu().numpy()
+            cell = tensor_array(cell)
         dtype = cell.dtype.newbyteorder("=")
         cells.append(np.ascontiguousarray(np.asarray(cell).reshape(-1), dtype=dtype))
     convention = convention or first
@@ -226,8 +221,6 @@ def caller_offset_storage(
     code of the caller's TFORM (*tform*, or None); None for any other
     column. A *zero* float64 cannot hold is refused (``check_zero_is_exact``)
     before the values are checked against the code."""
-    import numpy as np
-
     found = convention_cells(value)
     convention: Optional[Tuple[str, int]]
     cells: Optional[List[Any]] = None

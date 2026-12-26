@@ -83,6 +83,7 @@ from torchfits._sources.base import (
     redact_uri,
 )
 from torchfits.cache import remote_cache_root
+from ._numpy import np
 
 _log = logging.getLogger("torchfits.cache")
 
@@ -721,8 +722,6 @@ def _datasum_value(raw: bytes | None) -> int | None:
 
 def _ones_complement_sum(handle: Any, offset: int, length: int) -> int:
     """32-bit ones' complement sum of *length* bytes (zero-padded to 2880)."""
-    import numpy as np
-
     total = 0
     remaining = length
     pos = offset

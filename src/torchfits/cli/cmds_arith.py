@@ -34,6 +34,7 @@ from .common import (
     run_file_jobs,
     selected_hdu_indices,
 )
+from .._numpy import array_tensor, np, tensor_array
 
 _OPS: dict[str, Callable[[torch.Tensor, torch.Tensor | float], torch.Tensor]] = {
     "add": lambda t, v: t + v,
@@ -116,13 +117,12 @@ def _exact_int_op(
     with Python integers. Returns the result and the number of saturated
     elements.
     """
-    import numpy as np
     import torch
 
-    a = left.detach().cpu().contiguous().numpy()
+    a = tensor_array(left.contiguous())
     b: Any
     if isinstance(right, torch.Tensor):
-        b = right.detach().cpu().contiguous().numpy()
+        b = tensor_array(right.contiguous())
         shape = np.broadcast_shapes(a.shape, b.shape)
     else:
         b = int(right)
@@ -142,7 +142,7 @@ def _exact_int_op(
         b64 = b.astype(np.int64) if isinstance(b, np.ndarray) else np.int64(b)
         exact = np.broadcast_to(_OPS[op](a.astype(np.int64), b64), shape)  # type: ignore[arg-type]
 
-    np_out = torch.empty(0, dtype=out_dtype).numpy().dtype
+    np_out = tensor_array(torch.empty(0, dtype=out_dtype)).dtype
     lo64, hi64 = max(lo, int(i64.min)), min(hi, int(i64.max))
     out = np.empty(shape, dtype=np_out)
     in_range = (exact >= lo64) & (exact <= hi64)
@@ -165,7 +165,7 @@ def _exact_int_op(
                 value = lo if value < lo else hi
             values.append(value)
         out.reshape(-1)[unsafe] = np.array(values, dtype=np_out)
-    return torch.from_numpy(out), n_clipped
+    return array_tensor(out), n_clipped
 
 
 def _two_sum(x: Any, y: Any) -> tuple[Any, Any]:
@@ -214,19 +214,18 @@ def _exact_float_operand_op(
     """
     from fractions import Fraction
 
-    import numpy as np
     import torch
 
-    a = left.detach().cpu().contiguous().numpy()
+    a = tensor_array(left.contiguous())
     if isinstance(right, torch.Tensor):
-        b: Any = right.detach().cpu().to(torch.float64).contiguous().numpy()
+        b: Any = tensor_array(right.to(torch.float64).contiguous())
         shape = np.broadcast_shapes(a.shape, b.shape)
     else:
         b = np.float64(right)
         shape = a.shape
     info = torch.iinfo(out_dtype)
     lo, hi = int(info.min), int(info.max)
-    np_out = torch.empty(0, dtype=out_dtype).numpy().dtype
+    np_out = tensor_array(torch.empty(0, dtype=out_dtype)).dtype
 
     af = np.broadcast_to(a.astype(np.float64), shape)
     bf = np.broadcast_to(b, shape)
@@ -303,7 +302,7 @@ def _exact_float_operand_op(
                 n_frac += 1
             values.append(value)
         out.reshape(-1)[rest] = np.array(values, dtype=np_out)
-    return torch.from_numpy(out), n_clipped, n_frac
+    return array_tensor(out), n_clipped, n_frac
 
 
 def _saturate_to(t: torch.Tensor, dtype: torch.dtype) -> tuple[torch.Tensor, int]:

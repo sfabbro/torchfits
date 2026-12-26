@@ -29,6 +29,7 @@ from ._write_helpers import (
     _require_image_hdu_dict_keys,
     _unsigned_image_storage_for_fits_write,
 )
+from .._numpy import np
 
 HeaderArg = Optional[Header | Dict[str, Any]]
 
@@ -74,8 +75,6 @@ def compressed_hdus_for_write(
     ``as_table`` marks a column dict made from a table object, which is a
     table even with a column named ``data``.
     """
-    import numpy as np
-
     if is_tensor(data) or isinstance(data, np.ndarray):
         if isinstance(data, np.ndarray):
             data = _image_payload(data, quantize)
@@ -132,8 +131,6 @@ def image_hdu_dicts_for_write(
     tables and :class:`HDUList` take their own writers. Numpy images go to
     the native writer as they are, so writing one never imports torch.
     """
-    import numpy as np
-
     hdus_to_write: List[Dict[str, Any]] = []
     if is_tensor(data):
         hdus_to_write.append(

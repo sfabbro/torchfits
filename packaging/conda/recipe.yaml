@@ -43,8 +43,9 @@ requirements:
     - python >=3.11
     - bolide >=0.1.0,<0.2
     - pytorch ${{ torch_pin }}
-    - numpy >=2.4.6
     - pyarrow >=26.0.0
+  run_constraints:
+    - numpy >=2.4.6
 
 tests:
   - python:
