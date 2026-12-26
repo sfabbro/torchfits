@@ -349,10 +349,10 @@ def staged_output(path: str, *, gzip_gz: bool = True) -> Iterator[str]:
     ``atomic_write_target``, as for every library writer: exit 3.
     """
     from torchfits._io_engine._file_ops import (
-        _invalidate_path_caches,
         _invalidate_written_target,
         atomic_write_target,
     )
+    from torchfits._io_engine.caches import invalidate_path_caches
 
     temp_path: str | None = None
     try:
@@ -364,7 +364,7 @@ def staged_output(path: str, *, gzip_gz: bool = True) -> Iterator[str]:
         raise
     finally:
         if temp_path is not None:
-            _invalidate_path_caches(temp_path)
+            invalidate_path_caches(temp_path)
     _invalidate_written_target(path)
 
 

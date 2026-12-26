@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from .._errors import HDUNotFoundError
 from .._io_engine._hdu_lookup import call_with_lookup
-from .._io_engine.caches import invalidate_path_caches as _invalidate_path_caches
+from .._io_engine.caches import invalidate_path_caches
 from .._progress import Progress
 from .write_stream import TableWriter, _StreamTableWriter
 
@@ -244,7 +244,7 @@ def _write_single_table(
         from bolide import _native
         from .._io_engine.write_api import atomic_write_target
 
-        _invalidate_path_caches(path)
+        invalidate_path_caches(path)
         data, nulls = split_logical_nulls(
             _normalize_cpp_table_data(data, fixed_strings=True)
         )
@@ -282,7 +282,7 @@ def _write_single_table(
                 checksum=checksum,
                 logical_nulls=nulls,
             )
-        _invalidate_path_caches(path)
+        invalidate_path_caches(path)
         return
 
     torchfits.write(
@@ -497,7 +497,7 @@ def _publish_compressed(
 
     with atomic_write_target(path, overwrite) as out:
         ztable.compress_file(plain, out, compress=compress, tile_rows=tile_rows)
-    _invalidate_path_caches(out)
+    invalidate_path_caches(out)
     _invalidate_written_target(path)
 
 
@@ -528,7 +528,7 @@ def _write_compressed(
         write_plain(plain)
         _publish_compressed(plain, path, overwrite, compress, tile_rows)
     finally:
-        _invalidate_path_caches(plain)
+        invalidate_path_caches(plain)
         try:
             os.unlink(plain)
         except OSError:
@@ -603,7 +603,7 @@ class _CompressingTableWriter(TableWriter):
             self._cleanup()
 
     def _cleanup(self) -> None:
-        _invalidate_path_caches(self._plain)
+        invalidate_path_caches(self._plain)
         try:
             os.unlink(self._plain)
         except OSError:
@@ -1204,7 +1204,7 @@ def _rewrite_table_hdu_with_schema(
         ]
         publish_spliced(
             path,
-            [p for p in pieces if isinstance(p, bytes) or p[2] is None or p[2] > p[1]],
+            pieces,
             restamp=[target_hdu] if restamp_checksums else [],
         )
     finally:

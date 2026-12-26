@@ -20,12 +20,12 @@ from ._hdu_rewrite import (
     _write_hdus_with_optional_compression,
 )
 from ._file_ops import (
-    _invalidate_path_caches,
     _invalidate_written_target,
     _reclaim_stale_temps,
     _require_writable_parent,
     already_exists,
 )
+from .caches import invalidate_path_caches
 from .groups_write import is_random_groups_payload
 
 # Re-exported: _table/write.py imports the atomic publish helper from here.
@@ -171,7 +171,7 @@ def write(
             _require_writable_parent(path, None)  # which says what is wrong with it
             raise
         _reclaim_stale_temps(os.path.dirname(path) or ".")
-        _invalidate_path_caches(path)
+        invalidate_path_caches(path)
         return
     # A new file (nothing at ``path``, not even a dangling symlink) is
     # published at ``path`` itself: its directory is resolved by the kernel,
@@ -380,7 +380,7 @@ def _write_new_file(
         )
         if checksum:
             _write_all_checksums(path)
-        _invalidate_path_caches(path)
+        invalidate_path_caches(path)
         return
 
     if isinstance(data, HDUList):

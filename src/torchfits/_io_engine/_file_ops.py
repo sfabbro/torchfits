@@ -21,7 +21,7 @@ from typing import Any, Optional, TypeVar, Union, cast
 from torchfits import _posix
 from torchfits._compression import STREAMED, open_wrapped, sniff
 from torchfits._env import durable
-from .caches import invalidate_path_caches as _invalidate_path_caches
+from .caches import invalidate_path_caches
 from .paths import refuse_clobber_prefix
 
 
@@ -375,9 +375,9 @@ def _invalidate_written_target(path: str, target: Optional[str] = None) -> None:
     exits; see there for why. ``target``: ``os.path.realpath(path)``, if known.
     """
     target = os.path.realpath(path) if target is None else target
-    _invalidate_path_caches(path)
+    invalidate_path_caches(path)
     if target != path:
-        _invalidate_path_caches(target)
+        invalidate_path_caches(target)
 
 
 def _resolve_compression_algorithm(compress: Union[bool, str]) -> Optional[str]:

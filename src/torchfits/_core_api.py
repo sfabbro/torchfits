@@ -10,11 +10,14 @@ This module is private.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from bolide import _native
 
 from torchfits._io_engine.paths import guard_fits_path
+
+if TYPE_CHECKING:
+    from torchfits._hdu.header import Header
 
 __all__ = [
     "check_open_name",
@@ -39,15 +42,16 @@ __all__ = [
 check_open_name = _native.check_open_name
 
 
-def read_header(path: str, hdu: int | str) -> Any:
+def read_header(path: str, hdu: int | str) -> Header:
     """The Header of an HDU, by its number or its name."""
     from torchfits._hdu.card import Card
     from torchfits._hdu.header import Header
 
-    return _native.read_header(guard_fits_path(path), hdu, Header, Card)
+    header: Header = _native.read_header(guard_fits_path(path), hdu, Header, Card)
+    return header
 
 
-def read_headers(path: str) -> list[tuple[str, Any]]:
+def read_headers(path: str) -> list[tuple[str, Header]]:
     """``(hdu type, Header)`` of every HDU of a file."""
     from torchfits._hdu.card import Card
     from torchfits._hdu.header import Header

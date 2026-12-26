@@ -451,7 +451,7 @@ class TNullToNan(FITSTransform):
     def forward(
         self, x: dict[str, torch.Tensor], mask: torch.Tensor | None = None
     ) -> dict[str, torch.Tensor]:
-        x = _require_columns(x, type(self).__name__)
+        _require_columns(x, type(self).__name__)
         check_state(x, self.expects, type(self).__name__, state=self.state)
         if not self.nulls:
             return x

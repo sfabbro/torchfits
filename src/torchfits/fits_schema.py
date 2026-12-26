@@ -42,7 +42,7 @@ class TformInfo:
 class TableColumnMeta(NamedTuple):
     """One binary-table column inferred from header cards."""
 
-    index: int
+    index: int  # type: ignore[assignment]  # hides tuple.index
     name: str
     tform: str
     tform_info: TformInfo

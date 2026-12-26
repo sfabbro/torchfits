@@ -76,7 +76,15 @@ def _has_checksums(hdus: List[Tuple[int, int, int, bytes]]) -> bool:
 
 
 def _nonempty(pieces: List[Piece]) -> List[Piece]:
-    return [p for p in pieces if isinstance(p, bytes) or p[2] is None or p[2] > p[1]]
+    """The pieces without the ranges of a file that are empty."""
+
+    def is_empty(piece: Piece) -> bool:
+        if isinstance(piece, bytes) or not isinstance(piece[0], str):
+            return False
+        _path, start, end = piece
+        return end is not None and end <= start
+
+    return [piece for piece in pieces if not is_empty(piece)]
 
 
 @one_change_at_a_time

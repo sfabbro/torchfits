@@ -304,7 +304,8 @@ def get_header(
     """Get the header of a FITS file."""
     if type(hdu) is int and is_plain(path):
         try:
-            return _native.read_header(path, hdu, Header, Card)
+            header: Header = _native.read_header(path, hdu, Header, Card)
+            return header
         except Exception:
             pass  # the long way says what is wrong
     path = coerce_fits_path(path)

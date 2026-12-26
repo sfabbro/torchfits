@@ -339,6 +339,7 @@ def _read_hdu(
                 return _read_random_groups(path, device, options, return_header)
             is_table = kind in ("ASCII_TABLE", "BINARY_TABLE") and not force_image
             header = None
+            data: Any
             if is_table or force_table:
                 table, data = _read_rows(file, path, number, options)
                 if return_header:
