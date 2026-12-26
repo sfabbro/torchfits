@@ -51,9 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   loop is as fast as a persistent reader.
 - `mmap=` makes no difference any more, neither for images nor for tables. It is
   still accepted.
-- Whole images and tables that are not in memory are read up to twice as fast. The
-  first read goes past the page cache of the system, so the second one may come from
-  the disk again: see [Performance](performance.md).
+- Large images and tables that are not in memory are read past the page cache of the
+  system where the disk is faster than that, and cold files on a network with fewer and
+  larger requests: see [Performance](performance.md).
 - Damaged compressed images raise where CFITSIO returned pixels that made no
   sense, for example when `ZTILEn` or `ZVALn` is not an integer.
 - Compressed images are written faster. On one thread, a `float32` image of

@@ -98,13 +98,14 @@ byte-identical to a one-thread run. Evidence: harness compressed-image cases
 Tiles that lie close together in the file are read in one request, and on
 network file systems several requests are made at the same time.
 
-**Files that are not in memory.** On Linux, the first read of a large image or of
-all columns of a table goes from the disk straight to the tensor, past the page cache
-of the system. That takes one half to two thirds of the time, but the system keeps
-nothing for the next read. So torchfits reads through the page cache as soon as it has
-read as many bytes as the image or the table has: the second read of the same data
-comes from the disk again, and the third one from memory. Reads of a few columns, and
-those of small files, always use the page cache.
+**Files that are not in memory.** Reads go through the page cache of the system, so that
+the next read of the same data comes from memory. On Linux, large images and tables go
+from the disk straight to the tensor in two cases: when one request is larger than half
+of the memory, and when the disk delivers bytes faster than the page cache can take
+them, as some fast local disks do. torchfits measures that with the first 4 MB of the
+first large read of a process, and again after a minute. Files on a network always go
+through the page cache, and torchfits tells the system beforehand which parts of them a
+read needs.
 
 **On the GPU.** `device="cuda"` reads into host memory and copies once;
 there is no GPU decode. For training, prefer a loader that copies

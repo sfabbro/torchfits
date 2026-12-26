@@ -91,14 +91,14 @@ def test_row_writers_let_other_threads_run(table_path, op) -> None:
         "insert": lambda: cpp.insert_fits_table_rows(table_path, 1, payload, 1),
         "update": lambda: cpp.update_fits_table_rows(table_path, 1, payload, 1, N_ROWS),
     }
-    # An update takes some milliseconds, in which a busy machine may have no
-    # processor for the other thread. With the GIL held it never runs.
-    for _ in range(5 if op == "update" else 1):
+    # This takes some milliseconds, in which a busy machine may have no processor
+    # for the other thread. With the GIL held it never runs.
+    for times in range(1, 6):
         during, duration = _ticks_during(calls[op])
         if during:
             break
     assert during, f"no other thread ran during a {duration * 1e3:.1f} ms {op}"
-    expected = N_ROWS if op == "update" else 2 * N_ROWS
+    expected = N_ROWS if op == "update" else (1 + times) * N_ROWS
     assert torchfits.read_nrows(table_path, 1) == expected
     head = cpp.read_fits_table_rows(table_path, 1, ["a"], 1, 2, False)["a"].tolist()
     if op == "append":

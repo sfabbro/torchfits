@@ -93,8 +93,8 @@ decoded. Pixels equal those of CFITSIO bit for bit.
   faster: from the second read on, and at once when a read takes 4 MB or more.
   Compressed tiles are always read.
 - On Linux, a large part of a file that is not in memory is read past the page cache
-  (`O_DIRECT`), as long as fewer bytes of the file have been read that way than it has.
-  See [Performance](performance.md).
+  (`O_DIRECT`) if it would not stay in memory anyway, or if the disk is faster than the
+  page cache. See [Performance](performance.md).
 - An open image may be used by all threads at once, without a lock.
 - An open image learns where decoding can start inside its tiles, so later
   cutouts from the same tile are much faster than the first ones. That is why
