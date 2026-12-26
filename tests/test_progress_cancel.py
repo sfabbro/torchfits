@@ -76,16 +76,15 @@ def test_cancelled_overwrite_keeps_the_old_file(tmp_path):
     assert _listing(tmp_path) == ["t.fits"]
 
 
-def test_interrupted_image_write_leaves_nothing(tmp_path, monkeypatch):
+def test_interrupted_image_write_leaves_nothing(tmp_path):
     from bolide import _native
 
-    def interrupted(path, *args, **kwargs):
-        Path(path).write_bytes(b"SIMPLE  =" + b" " * 100)  # a partial file
+    def interrupted():
+        yield {"data": torch.zeros(4, 4)}
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(_native, "write_file", interrupted)
     with pytest.raises(KeyboardInterrupt):
-        torchfits.write(str(tmp_path / "i.fits"), torch.zeros(4, 4))
+        _native.write_file(str(tmp_path / "i.fits"), interrupted())
     assert _listing(tmp_path) == []
 
 

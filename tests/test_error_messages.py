@@ -485,7 +485,14 @@ def test_write_into_read_only_directory(tmp_path: Path) -> None:
 def test_write_permission_check_uses_access(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Same check as above, runnable as root: the directory reports no access."""
+    """Same check as above, runnable as root: the system refuses the file, and
+    the directory reports no access."""
+    from bolide import _native
+
+    def refuse(path: str, *args: object, **kwargs: object) -> None:
+        raise PermissionError(13, "Permission denied", path)
+
+    monkeypatch.setattr(_native, "write_file", refuse)
     real_access = os.access
     monkeypatch.setattr(
         os,
