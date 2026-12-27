@@ -89,9 +89,29 @@ the pixi environment, and again after each change:
 pixi run pip install ../bolide
 ```
 
-A change that torchfits needs is made and tested in bolide first. torchfits then asks
-for the version that has it, with the same words in `pyproject.toml`, `pixi.toml` and
-`packaging/conda/recipe.yaml` (a test compares them).
+A change that torchfits needs is made and tested in bolide first. bolide is not on PyPI
+yet, so `pyproject.toml` and `pixi.toml` ask for its `main` branch. pip and the CI take the
+newest commit, and pixi the one in `pixi.lock`. After a change in bolide,
+`pixi update bolide` renews that.
+
+The repository of bolide is private. git on your computer needs an account that can read
+it, and the CI a deploy key, which can read this one repository and nothing else. The
+owner of both makes it once, for each repository in which the workflows run:
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "CI of torchfits" -f bolide-key
+gh repo deploy-key add bolide-key.pub --repo astroai/bolide --title "CI of torchfits"
+gh secret set BOLIDE_DEPLOY_KEY --repo OWNER/torchfits < bolide-key
+rm bolide-key bolide-key.pub
+```
+
+The CI builds one wheel of bolide for each platform, and keeps it in the cache for as long
+as bolide does not change. It is encrypted there, because everybody can read the cache of a
+public repository. The log is public too, and shows some lines of bolide if the build fails.
+
+GitHub gives no secrets to a pull request from a fork, so its CI cannot install torchfits.
+Start the CI by hand in the fork instead, once the tests have passed elsewhere:
+`gh workflow run ci.yml --repo OWNER/torchfits --ref BRANCH`.
 
 ## Testing
 

@@ -87,9 +87,18 @@ pip install -e .
 ```
 
 On a platform that bolide has no wheel for, `pip` builds bolide from source. That
-takes [Rust](https://www.rust-lang.org/tools/install) 1.88 or later and a C compiler,
-and no other library. To work on both at once, install your own copy of bolide first
-(`pip install ../bolide`).
+takes [Rust](https://www.rust-lang.org/tools/install) 1.89 or later and a C compiler,
+and no other library.
+
+**Before 2.0 is released,** bolide is not on PyPI, and `pip` builds it from the `main`
+branch of its repository on every platform. That takes some minutes, and git has to be
+able to read this repository. With a copy or a wheel of bolide, install it yourself, and
+torchfits without its dependencies:
+
+```bash
+pip install torch pyarrow ../bolide
+pip install --no-deps -e .
+```
 
 Windows is unsupported; use WSL2.
 
@@ -164,7 +173,7 @@ export KMP_DUPLICATE_LIB_OK=TRUE
 
 bolide has wheels for Linux (x86_64 and aarch64, glibc 2.28+) and macOS 14+ (Apple
 Silicon arm64) on CPython 3.11 and later. Elsewhere, such as on musl Linux or on
-macOS with x86_64, `pip` builds it from source, which needs Rust 1.88 or later and a C
+macOS with x86_64, `pip` builds it from source, which needs Rust 1.89 or later and a C
 compiler, and is not tested. Windows and free-threaded CPython builds are unsupported.
 
 **`ImportError: torchfits was built for PyTorch 2.x.x but found PyTorch ...`**

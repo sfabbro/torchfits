@@ -9,7 +9,7 @@ it publishes. It needs nothing but the standard library.
 
 Usage::
 
-    python scripts/check_wheel_contents.py dist/torchfits-*.whl [--version 2.0.0]
+    python scripts/check_wheel_contents.py dist/torchfits-*.whl [--version 2.0.0] [--for-pypi]
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ def _torch_problems(metadata: Message) -> list[str]:
     return problems
 
 
-def problems_of(wheel: Path, version: str) -> list[str]:
+def problems_of(wheel: Path, version: str, for_pypi: bool = False) -> list[str]:
     if not wheel.is_file():
         return ["no such file"]
     if wheel.name != f"torchfits-{version}-py3-none-any.whl":
@@ -113,8 +113,11 @@ def problems_of(wheel: Path, version: str) -> list[str]:
             problems.append(f"METADATA {field} is {metadata.get(field)!r}, not {want}")
     if tags.get_all("Tag") != ["py3-none-any"]:
         problems.append(f"WHEEL tags are {tags.get_all('Tag')}")
-    if len(requirements(metadata, "bolide")) != 1:
+    bolide = requirements(metadata, "bolide")
+    if len(bolide) != 1:
         problems.append("the wheel does not require bolide")
+    elif for_pypi and bolide[0][0].startswith("@"):
+        problems.append("bolide comes from a repository, which PyPI does not allow")
     return problems + _torch_problems(metadata)
 
 
@@ -122,8 +125,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wheel", type=Path)
     parser.add_argument("--version", default=committed_version())
+    parser.add_argument("--for-pypi", action="store_true")
     args = parser.parse_args()
-    problems = problems_of(args.wheel, args.version)
+    problems = problems_of(args.wheel, args.version, args.for_pypi)
     for problem in problems:
         print(f"[FAIL] {args.wheel.name}: {problem}")
     if not problems:

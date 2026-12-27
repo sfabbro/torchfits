@@ -20,6 +20,7 @@ hatchling = ">=1.27"
 # are rendered from scripts/torch_support.json by scripts/release_lane.py (no
 # upper bound).
 [package.run-dependencies]
+# There is no conda package of bolide yet, so `pixi build` cannot work.
 bolide = ">=0.1.0,<0.2"
 pytorch = ">=2.12"
 pyarrow = ">=26.0.0"
@@ -35,6 +36,8 @@ pip = ">=24.0"
 hatchling = ">=1.27"
 pytorch = ">=2.12"
 numpy = ">=2.4.6"
+# Builds bolide from its repository. The C compiler is that of the system.
+rust = ">=1.89"
 pre-commit = ">=4.6"
 # The floor needs a cp311 build on PyPI and conda-forge alike (26.0.0 is on
 # both); the dev env resolves whatever conda-forge can actually install.
@@ -49,7 +52,9 @@ obstore = ">=0.12"
 
 [tasks]
 # Development tasks
-dev = "pip install -e . --no-build-isolation"
+# The environment has everything that torchfits needs. Without --no-deps, pip would build bolide from its repository
+# each time, also in place of your own copy.
+dev = "pip install -e . --no-build-isolation --no-deps"
 build = "pixi build"
 # Install exactly the checked-in lock before the complete local gate.
 current-source-gate = "pixi install --locked && pixi run preflight-push && pixi run ci-local"
@@ -60,7 +65,7 @@ test-scale = "pixi run dev && KMP_DUPLICATE_LIB_OK=TRUE pytest tests/ -m perform
 # The fuzz lane (tests marked fuzz; engine and knobs in tests/_fuzz.py): the PR suite runs it at fixed seeds and
 # small counts; this runs 10x the cases, at most 2 minutes per fuzz test. fuzz-nightly.yml is the long run.
 test-fuzz = "pixi run dev && KMP_DUPLICATE_LIB_OK=TRUE TORCHFITS_FUZZ_SCALE=10 TORCHFITS_FUZZ_BUDGET=120 pytest tests/ -m fuzz -q -rfE"
-release-gate = "pixi run dev && KMP_DUPLICATE_LIB_OK=TRUE pytest tests/test_package_isolation.py tests/test_docs_integrity.py tests/test_fits_schema.py tests/test_read_policy.py tests/test_examples_runner.py tests/test_transforms.py tests/test_release_smoke.py tests/test_public_boundary.py tests/test_http_probe_fixture.py -q && pixi run docs-contract && pixi run docs-links"
+release-gate = "pixi run dev && KMP_DUPLICATE_LIB_OK=TRUE pytest tests/test_package_isolation.py tests/test_docs_integrity.py tests/test_fits_schema.py tests/test_examples_runner.py tests/test_transforms.py tests/test_release_smoke.py tests/test_public_boundary.py tests/test_http_probe_fixture.py -q && pixi run docs-contract && pixi run docs-links"
 lint = "ruff check . && ruff format ."
 preflight-push = "ruff check . && ruff format --check . && mypy src/torchfits && python -m compileall -q src/torchfits tests && pixi run check-lane && pixi run changelog-check"
 # Build a wheel and assert its contents contract (what the CI wheel-smoke job does).
@@ -102,6 +107,6 @@ default = { features = ["prod"] }
 test = { features = ["prod", "test"] }
 
 [pypi-dependencies]
-bolide = ">=0.1.0,<0.2"
+bolide = { git = "https://github.com/astroai/bolide", branch = "main" }
 zensical = ">=0.1.4"
 vos = ">=3.7, <4"

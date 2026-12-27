@@ -76,7 +76,7 @@ jobs:
           python -m pip install --upgrade pip build twine
           python -m build --outdir dist
           VERSION="${RELEASE_TAG#v}"
-          python scripts/check_wheel_contents.py dist/*.whl --version "$VERSION"
+          python scripts/check_wheel_contents.py dist/*.whl --version "$VERSION" --for-pypi
           python scripts/validate_release_sdist.py dist/*.tar.gz --version "$VERSION"
           twine check --strict dist/*.whl dist/*.tar.gz
           python scripts/release_manifest.py write dist/RELEASE-MANIFEST.sha256 dist/*.whl dist/*.tar.gz

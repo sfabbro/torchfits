@@ -753,6 +753,8 @@ def test_ci_release_gate_matches_local_release_gate() -> None:
     tasks = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))["tasks"]
     pixi_files = set(re.findall(r"tests/\S+\.py", tasks["release-gate"]))
     assert pixi_files, "pixi's release-gate names no test files; check is vacuous"
+    gone = sorted(file for file in pixi_files if not (ROOT / file).is_file())
+    assert not gone, f"pytest stops at files that do not exist: {gone}"
 
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     for marker in ("\n  release-gate:\n", "name: Release gate tests"):
@@ -818,6 +820,8 @@ def test_docs_contract_gate_is_defined_once() -> None:
     tasks = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))["tasks"]
     pixi_files = set(re.findall(r"tests/\S+\.py", tasks["docs-contract"]))
     assert pixi_files, "pixi's docs-contract names no test files; check is vacuous"
+    gone = sorted(file for file in pixi_files if not (ROOT / file).is_file())
+    assert not gone, f"pytest stops at files that do not exist: {gone}"
 
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     for marker in ("\n  docs-contract:\n", "name: Docs integrity"):

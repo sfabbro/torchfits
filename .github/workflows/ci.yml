@@ -26,10 +26,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-        with:
-          # The changelog check diffs against the newest v* tag; a shallow
-          # clone has no tags and the check would pass vacuously.
-          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -37,22 +33,41 @@ jobs:
         run: python -m pip install "ruff>=0.17.6" packaging
       - name: Supported torch range check
         run: python scripts/release_lane.py --check
-      - name: Changelog freshness check
-        run: python scripts/update_changelog.py --check
       - name: Ruff check
         run: ruff check .
       - name: Ruff format
         run: ruff format --check .
       # mypy needs torch/numpy; the pixi / release-gate jobs run it.
 
+  # The other jobs install the wheels that this one makes, or finds in the cache if
+  # bolide has not changed since the last run. Nothing begins before the quick checks
+  # have passed.
+  bolide:
+    name: Wheel of bolide (${{ matrix.os }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: ./.github/actions/bolide
+        with:
+          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
+
   test:
     name: Test (${{ matrix.os }}, py${{ matrix.python-version }}, torch ${{ matrix.torch }})
+    needs: bolide
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: [ubuntu-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         # tested: exactly torch_tested (TORCH_TESTED_PIN), the newest minor
         # the support map claims. It is pinned, not floating, so a new PyTorch
@@ -67,6 +82,14 @@ jobs:
           - os: macos-15
             python-version: "3.13"
             torch: min
+          # torchfits has no compiled code, and one wheel of bolide serves every
+          # Python, so on macOS the oldest and the newest one are enough.
+          - os: macos-15
+            python-version: "3.11"
+            torch: tested
+          - os: macos-15
+            python-version: "3.15"
+            torch: tested
           # bolide has code of its own for ARM processors, and Linux on ARM is
           # a platform of its wheels.
           - os: ubuntu-24.04-arm
@@ -79,6 +102,9 @@ jobs:
         # (tests/test_release_lane.py checks it).
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/bolide
+        with:
+          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
@@ -94,7 +120,10 @@ jobs:
           fi
           pip install numpy pytest psutil
       - name: Install torchfits
-        run: pip install -e .
+        run: |
+          pip install -r .bolide/requirements.txt
+          pip install --no-deps -e .
+          pip check
       - name: Pytest
         run: pytest tests/ -q -m "not performance"
 
@@ -105,10 +134,14 @@ jobs:
   # fail instead.
   write-validity:
     name: Write validity (fitsverify, astropy, fitsio)
+    needs: bolide
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/bolide
+        with:
+          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -121,7 +154,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
           pip install numpy pytest psutil astropy fitsio
-          pip install -e .
+          pip install -r .bolide/requirements.txt
+          pip install --no-deps -e .
       - name: Write validity
         env:
           KMP_DUPLICATE_LIB_OK: "TRUE"
@@ -135,10 +169,14 @@ jobs:
   # its own.
   coverage:
     name: Coverage
+    needs: bolide
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/bolide
+        with:
+          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -149,7 +187,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
           pip install numpy pytest pytest-cov psutil
-          pip install -e .
+          pip install -r .bolide/requirements.txt
+          pip install --no-deps -e .
       - name: Tests with coverage
         env:
           KMP_DUPLICATE_LIB_OK: "TRUE"
@@ -177,10 +216,14 @@ jobs:
   # during a release. Build the wheel per PR and check it instead.
   wheel-smoke:
     name: Wheel smoke (py3.13)
+    needs: bolide
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/bolide
+        with:
+          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -197,7 +240,9 @@ jobs:
           python -m venv /tmp/smoke
           /tmp/smoke/bin/python -m pip install --upgrade pip
           /tmp/smoke/bin/python -m pip install "torch$TORCH_MIN_PIN" --index-url https://download.pytorch.org/whl/cpu
-          /tmp/smoke/bin/python -m pip install numpy pytest dist/*.whl
+          /tmp/smoke/bin/python -m pip install numpy pytest -r .bolide/requirements.txt
+          /tmp/smoke/bin/python -m pip install --no-deps dist/*.whl
+          /tmp/smoke/bin/python -m pip check
       - name: Release smoke against the installed wheel
         # The same script that the release workflow runs. Run it from outside
         # the checkout so the installed wheel is what imports.
@@ -208,9 +253,13 @@ jobs:
 
   docs-contract:
     name: Docs contract
+    needs: bolide
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/bolide
+        with:
+          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -221,7 +270,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
           pip install numpy pytest psutil
-          pip install -e .
+          pip install -r .bolide/requirements.txt
+          pip install --no-deps -e .
       - name: Docs integrity
         run: pytest tests/test_docs_integrity.py tests/test_docs_snippets.py tests/test_docs_recipes.py tests/test_format_coverage.py tests/test_package_isolation.py -q
       - name: Zensical build
@@ -232,9 +282,17 @@ jobs:
 
   release-gate:
     name: Release gate (py3.13)
+    needs: bolide
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The changelog check diffs against the newest v* tag; a shallow
+          # clone has no tags and the check would pass vacuously.
+          fetch-depth: 0
+      - uses: ./.github/actions/bolide
+        with:
+          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -246,7 +304,8 @@ jobs:
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
           pip install numpy pytest psutil
           pip install "polars>=1.43.2" "duckdb>=1.5.5" "mypy>=2.4.1"
-          pip install -e .
+          pip install -r .bolide/requirements.txt
+          pip install --no-deps -e .
       - name: Mypy type check
         run: mypy src/torchfits
       - name: Release gate tests
@@ -254,7 +313,7 @@ jobs:
           KMP_DUPLICATE_LIB_OK: "TRUE"
         run: >-
           pytest tests/test_package_isolation.py tests/test_docs_integrity.py tests/test_fits_schema.py
-          tests/test_read_policy.py tests/test_examples_runner.py tests/test_transforms.py
+          tests/test_examples_runner.py tests/test_transforms.py
           tests/test_release_smoke.py tests/test_public_boundary.py
           tests/test_http_probe_fixture.py -q
       - name: Docs contract
@@ -265,3 +324,5 @@ jobs:
           pytest tests/test_docs_integrity.py tests/test_package_isolation.py -q
       - name: Docs links
         run: python scripts/check_docs_links.py
+      - name: Changelog freshness check
+        run: python scripts/update_changelog.py --check

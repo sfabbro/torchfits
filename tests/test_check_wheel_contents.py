@@ -116,6 +116,17 @@ def test_wrong_metadata_is_named(
     assert message in _problems(tmp_path, metadata=METADATA.replace(old, new))
 
 
+def test_pypi_gets_no_wheel_that_asks_for_a_repository(tmp_path: Path) -> None:
+    address = "bolide @ git+https://github.com/astroai/bolide@main"
+    name = f"torchfits-{VERSION}-py3-none-any.whl"
+    assert not _problems(tmp_path)
+    assert not checker.problems_of(tmp_path / name, VERSION, for_pypi=True)
+    metadata = METADATA.replace("bolide<0.2,>=0.1.0", address)
+    assert not _problems(tmp_path, metadata=metadata)
+    problems = checker.problems_of(tmp_path / name, VERSION, for_pypi=True)
+    assert problems == ["bolide comes from a repository, which PyPI does not allow"]
+
+
 @pytest.mark.parametrize("torch", ["", "<2.15,>=2.12", ">=2.11", "==2.12.0"])
 def test_another_torch_floor_or_a_cap_is_rejected(tmp_path: Path, torch: str) -> None:
     metadata = METADATA.replace("torch>=2.12", f"torch{torch}")

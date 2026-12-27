@@ -63,18 +63,27 @@ def test_torch_support_range_is_consistent() -> None:
     assert "pytorch" not in pixi["package"]["host-dependencies"]
     assert pixi["package"]["run-dependencies"]["pytorch"] == f">={floor}"
     assert pixi["dependencies"]["pytorch"] == f">={floor}"
-    # bolide is asked for in the same way everywhere.
-    bolide = [
-        r.removeprefix("bolide")
+    # pip and pixi take bolide from the same branch, and so does the CI.
+    (bolide,) = [
+        r
         for r in pyproject["project"]["dependencies"]
         if _requirement_name(r) == "bolide"
     ]
-    assert bolide == [pixi["package"]["run-dependencies"]["bolide"]]
-    assert bolide == [pixi["pypi-dependencies"]["bolide"]]
+    source = pixi["pypi-dependencies"]["bolide"]
+    assert bolide == f"bolide @ git+{source['git']}@{source['branch']}"
+    lock = (REPO_ROOT / "pixi.lock").read_text(encoding="utf-8")
+    assert f"- pypi: git+{source['git']}?branch={source['branch']}#" in lock
+    action = (REPO_ROOT / ".github" / "actions" / "bolide" / "action.yml").read_text(
+        encoding="utf-8"
+    )
+    repository = source["git"].removeprefix("https://github.com/")
+    assert f"repository: {repository}\n" in action
+    assert f"ref: {source['branch']}\n" in action
+    # The conda packages have to wait for one of bolide, and ask for the same versions.
     recipe = (REPO_ROOT / "packaging" / "conda" / "recipe.yaml").read_text(
         encoding="utf-8"
     )
-    assert f"- bolide {bolide[0]}\n" in recipe
+    assert f"- bolide {pixi['package']['run-dependencies']['bolide']}\n" in recipe
 
     workflow_paths = (
         REPO_ROOT / ".github" / "workflows" / "ci.yml",

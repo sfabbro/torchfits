@@ -20,7 +20,7 @@ Supported FITS structures and conventions are listed under [FITS format coverage
 torchfits is written in Python, and one wheel serves every platform. The
 operating systems above are those that [bolide](https://github.com/astroai/bolide)
 has wheels for, which reads and writes the files. Elsewhere `pip` builds it from
-source, with Rust 1.88 or later and a C compiler.
+source, with Rust 1.89 or later and a C compiler.
 
 ---
 

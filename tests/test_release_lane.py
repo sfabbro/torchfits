@@ -225,7 +225,9 @@ def test_macos_py315_is_tested_with_torch_2_15_or_newer() -> None:
     torch_tested >= 2.15, and test_installed_wheel.sh adds a >=2.15 bound there.
     """
     test_job = _job("ci.yml", "test")
-    assert '"3.15"' in test_job and "macos-15" in test_job
+    assert re.search(
+        r'- os: macos-15\n\s+python-version: "3.15"\n\s+torch: tested', test_job
+    )
     assert "exclude:" not in test_job
     # The floor lane (torch: min) must not reach macOS py3.15.
     for entry in re.findall(
@@ -239,3 +241,26 @@ def test_macos_py315_is_tested_with_torch_2_15_or_newer() -> None:
 
     script = (ROOT / "scripts" / "test_installed_wheel.sh").read_text(encoding="utf-8")
     assert 'TORCH_SPEC="${TORCH_SPEC},>=2.15"' in script
+
+
+def test_the_ci_gets_bolide_before_it_installs_torchfits() -> None:
+    """pip would build bolide in each job otherwise, and cannot even read its
+    repository. Those jobs that only run at night would fail unseen."""
+    found = 0
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        if path.name == "build_wheels.yml":
+            continue  # a release needs a bolide on PyPI
+        jobs = path.read_text(encoding="utf-8").split("\njobs:\n")[1]
+        for job in re.split(r"(?m)^(?=  [\w-]+:$)", jobs):
+            installs = re.search(r"pip install (.*)(-e \.|dist/\*\.whl)", job)
+            if installs is None:
+                continue
+            found += 1
+            where = path.name, job[:60]
+            assert installs.group(1) == "--no-deps ", where
+            step = job.find("uses: ./.github/actions/bolide\n")
+            needed = job.find("-r .bolide/requirements.txt\n")
+            assert 0 < step < needed < installs.start(), where
+            # Only one job for each platform builds it.
+            assert path.name != "ci.yml" or "\n    needs: bolide\n" in job, where
+    assert found >= 9

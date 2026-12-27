@@ -51,3 +51,7 @@ docs/assets/gallery/_rgb_demo/
 .codex/
 .jules/
 .cursor/
+
+# bolide in the CI (.github/actions/bolide)
+.bolide/
+.bolide-cache/

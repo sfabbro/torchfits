@@ -28,9 +28,9 @@ requires-python = ">=3.11"
 # These are automatically managed by pixi for conda packages
 # but needed here for PyPI compatibility
 dependencies = [
-    # Reads and writes the files. torchfits uses its private module, so the
-    # next minor version of bolide needs a torchfits that was tested with it.
-    "bolide>=0.1.0,<0.2",
+    # Reads and writes the files. It is not on PyPI yet, so pip builds the newest
+    # state of its repository, with Rust.
+    "bolide @ git+https://github.com/astroai/bolide@main",
     # Supported floor, deliberately uncapped: bolide links no libtorch (results
     # cross into PyTorch as DLPack capsules), so one build of it works with
     # every PyTorch from the floor up. The floor is the oldest minor CI tests;
@@ -84,6 +84,9 @@ cloud = [
 examples = [
     "matplotlib>=3.11",
 ]
+
+[tool.hatch.metadata]
+allow-direct-references = true  # for bolide
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/torchfits"]

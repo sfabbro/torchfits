@@ -11,8 +11,15 @@ raised unless a fix needs it.
 and new features wait for 2.0 (direct-to-GPU reads). There is no 1.5.
 
 **bolide.** torchfits needs the wheels of bolide, so release bolide first when
-torchfits needs something new from it. `pyproject.toml`, `pixi.toml` and
-`packaging/conda/recipe.yaml` ask for the same versions of it (a test compares them).
+torchfits needs something new from it. It is not on PyPI yet, and PyPI takes no wheel that
+asks for a repository, so `check_wheel_contents.py --for-pypi` stops a release until then.
+Once bolide is there:
+
+- ask for versions of it, such as `>=0.1.0,<0.2`, in `pyproject.toml` (without
+  `allow-direct-references`) and `pixi.toml`, as `packaging/conda/recipe.yaml` does, and
+  renew `pixi.lock`;
+- take `.github/actions/bolide` out of the workflows, and delete the key and the secret;
+- take out what `docs/install.md` and `docs/contributing.md` say about the time before.
 
 ## 0. Supported PyTorch range
 

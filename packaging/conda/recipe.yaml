@@ -5,7 +5,8 @@
 # PyTorch range as the wheels.
 #
 # torchfits is written in Python, so one package serves every platform. It
-# needs bolide, which reads and writes the files and has a recipe of its own.
+# needs bolide, which reads and writes the files. There is no conda package of
+# bolide yet, so this recipe has to wait for one.
 #
 # Not yet upstreamed. Local verification:
 #   pixi run build   (or: rattler-build build -r packaging/conda)

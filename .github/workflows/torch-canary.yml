@@ -39,6 +39,9 @@ jobs:
         python-version: ["3.13", "3.15"]
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/bolide
+        with:
+          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
@@ -65,6 +68,9 @@ jobs:
               )
           PY
       - name: Install torchfits
-        run: pip install -e .
+        run: |
+          pip install -r .bolide/requirements.txt
+          pip install --no-deps -e .
+          pip check
       - name: Pytest
         run: pytest tests/ -q -m "not performance"

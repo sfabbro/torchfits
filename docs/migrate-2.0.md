@@ -125,7 +125,7 @@ argument `cpp_module=` of `clear_file_cache()`, and the helpers of
   yourself, or `torchfits[numpy]`, to give or take NumPy arrays. See
   [Without NumPy](install.md#without-numpy).
 - Building from source needs no compiler, unless `pip` finds no wheel of bolide. Then
-  it needs Rust 1.88 or later and a C compiler, and no zlib, bzip2 or libcurl. See
+  it needs Rust 1.89 or later and a C compiler, and no zlib, bzip2 or libcurl. See
   [Building from source](install.md#building-from-source).
 - `TORCHFITS_USE_VENDORED_CFITSIO` and the other options of the build are gone.
   torchfits cannot be linked to a CFITSIO of the system.
