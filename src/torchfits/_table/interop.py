@@ -17,7 +17,7 @@ from .._io_engine.one_version import of_one_version  # noqa: E402
 from .._io_engine.paths import has_url_scheme  # noqa: E402
 from .._table.utils import _require_pyarrow, _TABLE_IO_KEYS  # noqa: E402
 from .._table.read import read, scan, reader  # noqa: E402
-from .._numpy import np
+from .._numpy import in_one_piece, np
 
 
 # -- internal helpers (only used by the functions below) -------------------------
@@ -570,7 +570,7 @@ def to_polars(
             return (
                 pl.from_arrow(batch, rechunk=rechunk) for batch in scan(path, **kwargs)
             )
-        return pl.from_arrow(read(path, **kwargs), rechunk=rechunk)
+        return _polars_frame(pl, read(path, **kwargs), rechunk)
 
     _reject_detached_kwargs("to_polars", kwargs)
 
@@ -578,6 +578,15 @@ def to_polars(
         return (pl.from_arrow(batch, rechunk=rechunk) for batch in _as_batch_iter(data))
 
     return pl.from_arrow(data, rechunk=rechunk)
+
+
+def _polars_frame(pl: Any, table: Any, rechunk: bool) -> Any:
+    """A table of Arrow as a DataFrame. ``from_arrow`` gives the same, but takes twice as
+    long for one with many columns and a single batch."""
+    batches = table.to_batches()
+    if rechunk or len(batches) != 1 or not (table.num_rows and table.num_columns):
+        return pl.from_arrow(table, rechunk=rechunk)
+    return pl.DataFrame(batches[0])
 
 
 def _astropy_fits_column_meta(
@@ -663,11 +672,7 @@ def _fixed_size_list_to_astropy(
     n_rows = int(len(chunked_arr))
     squeeze = list_size == 1
 
-    arr = (
-        chunked_arr.combine_chunks()
-        if isinstance(chunked_arr, pa.ChunkedArray)
-        else chunked_arr
-    )
+    arr = in_one_piece(chunked_arr)
     if isinstance(arr, pa.ChunkedArray):
         arr = arr.chunk(0) if arr.num_chunks else None
 
@@ -681,19 +686,21 @@ def _fixed_size_list_to_astropy(
         return np_arr
 
     child = arr.values.slice(int(arr.offset) * list_size, n_rows * list_size)
-    mask_np = np.zeros((n_rows, list_size), dtype=bool)
+    # Most columns have no nulls, and a mask takes as long as the rest together.
+    mask_np: Any = None
     if child.null_count:
-        mask_np |= np.asarray(child.is_null().to_numpy(zero_copy_only=False)).reshape(
-            n_rows, list_size
-        )
+        mask_np = child.is_null().to_numpy(zero_copy_only=False)
+        mask_np = mask_np.reshape(n_rows, list_size)
     row_mask = None
     if arr.null_count:
-        row_mask = np.asarray(arr.is_null().to_numpy(zero_copy_only=False))
-        mask_np |= row_mask[:, None]
+        row_mask = arr.is_null().to_numpy(zero_copy_only=False)
+        of_rows = np.broadcast_to(row_mask[:, None], (n_rows, list_size))
+        mask_np = of_rows.copy() if mask_np is None else mask_np | of_rows
+    is_masked = mask_np is not None and mask_np.any()
 
     data_np = None
     try:
-        if mask_np.any():
+        if is_masked:
             fill = _null_fill_for(pa, arr_type.value_type)
             data_np = _arrow_to_numpy(child.fill_null(fill), own)
         else:
@@ -712,17 +719,11 @@ def _fixed_size_list_to_astropy(
         )
         return MaskedColumn(data=values, mask=rows_mask)
 
-    data_np = np.asarray(data_np).reshape(n_rows, list_size)
-    squeezed: Any
-    mask_out: Any = mask_np
-    if squeeze:
-        squeezed = data_np.reshape(n_rows)
-        mask_out = mask_np.reshape(n_rows)
-    else:
-        squeezed = data_np
-    if mask_out.any():
-        return MaskedColumn(data=squeezed, mask=mask_out)
-    return squeezed
+    shape = (n_rows,) if squeeze else (n_rows, list_size)
+    data_np = np.asarray(data_np).reshape(shape)
+    if is_masked:
+        return MaskedColumn(data=data_np, mask=mask_np.reshape(shape))
+    return data_np
 
 
 def _arrow_column_to_astropy(
@@ -974,11 +975,9 @@ def read_polars(
 ) -> FITSPolarsFrame:
     """Read a FITS table directly as a Polars DataFrame with FITS metadata.
 
-    This is a convenience wrapper that calls :func:`read` with
-    ``include_fits_metadata=True``, extracts the FITS field and table metadata
-    from the Arrow schema, converts the table to Polars via
-    ``pl.from_arrow(rechunk=rechunk)``, and returns an
-    :class:`FITSPolarsFrame` containing both the DataFrame and the metadata.
+    This is a convenience wrapper that calls :func:`read`, converts the table to
+    Polars, and returns a :class:`FITSPolarsFrame` with both the DataFrame and the
+    FITS metadata that ``include_fits_metadata=True`` gives.
 
     Unlike :func:`to_polars`, this preserves FITS metadata (TFORM, TUNIT,
     TDIM, TNULL, TSCAL, TZERO, HDU identity) that would otherwise be lost
@@ -1002,15 +1001,27 @@ def read_polars(
     except ImportError as exc:
         raise ImportError("polars is required for read_polars conversion") from exc
 
-    # Force metadata inclusion so we can extract it before Polars conversion.
-    kwargs.setdefault("include_fits_metadata", True)
-    arrow_table = read(path, **kwargs)
+    name = _as_input_path(path)
+    changes_columns = {"include_fits_metadata", "shape_cells", "time_columns"}
+    if name is None or has_url_scheme(name) or changes_columns & kwargs.keys():
+        kwargs.setdefault("include_fits_metadata", True)
+        arrow_table = read(path, **kwargs)
+        # Extract FITS metadata from the Arrow schema before conversion.
+        meta = _fits_meta_from_arrow_schema(arrow_table.schema)
+    else:
+        # The same without the way through the schema, which has to pack all of it.
+        from .rows import notes_of, open_table
 
-    # Extract FITS metadata from the Arrow schema before conversion.
-    field_meta, table_meta = _fits_meta_from_arrow_schema(arrow_table.schema)
+        def rows_and_notes() -> tuple[Any, Any]:
+            rows = read(name, **kwargs)
+            table = open_table(name, kwargs.get("hdu", 1))
+            names = rows.schema.names
+            notes, of_table = notes_of(table.header(), table.hdu, names)
+            notes = {name: notes[name] for name in names if notes.get(name)}
+            return rows, (notes, of_table)
 
-    df = pl.from_arrow(arrow_table, rechunk=rechunk)
-    return FITSPolarsFrame(frame=df, field_meta=field_meta, table_meta=table_meta)
+        arrow_table, meta = of_one_version(name, rows_and_notes)
+    return FITSPolarsFrame(_polars_frame(pl, arrow_table, rechunk), *meta)
 
 
 def _fits_meta_from_arrow_schema(

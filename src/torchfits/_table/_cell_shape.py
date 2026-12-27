@@ -22,7 +22,7 @@ import re
 from typing import Any, Mapping, Optional
 
 from .. import fits_schema
-from .._numpy import arrow_array, arrow_dtype, np
+from .._numpy import arrow_array, arrow_dtype, in_one_piece, np
 
 _TDIM_RE = re.compile(r"^\s*\(\s*(\d+(?:\s*,\s*\d+)*)\s*\)\s*$")
 
@@ -370,7 +370,7 @@ def arrow_cell_values(pa: Any, column: Any, field: Any = None) -> Any:
     nulls (the caller's generic conversion handles those).
     """
     typ = column.type
-    arr = column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
+    arr = in_one_piece(column)
     if pa.types.is_fixed_size_list(typ):
         strings = _arrow_string_cells(pa, arr, field)
         if strings is not None:
@@ -419,7 +419,7 @@ def arrow_unnest(pa: Any, column: Any) -> Any:
         pa.types.is_fixed_size_list(typ) and pa.types.is_fixed_size_list(typ.value_type)
     ):
         return column
-    arr = column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
+    arr = in_one_piece(column)
     size = 1
     values = arr
     # ``.values`` ignores the list's own offset, and a sliced child carries
@@ -531,7 +531,7 @@ def fill_cell_nulls(pa: Any, column: Any, tnull: Any = None) -> tuple[Any, Any]:
     is_float = pa.types.is_floating(inner)
     if not (is_float or pa.types.is_integer(inner)):
         return column, None
-    arr = column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
+    arr = in_one_piece(column)
     # The slots of null cells (whose values are unspecified) stay, so the
     # layout stays fixed.
     values, missing = flat_slots(pa, arr)
@@ -598,7 +598,7 @@ def fill_table_cell_nulls(
 
 
 def _has_nulls(pa: Any, column: Any) -> bool:
-    arr = column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
+    arr = in_one_piece(column)
     while True:
         if arr.null_count:
             return True

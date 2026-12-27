@@ -87,6 +87,7 @@ from .._numpy import (
     arrow_array,
     arrow_dtype,
     has_numpy,
+    in_one_piece,
     list_array,
     np,
     tensor_array,
@@ -1355,8 +1356,7 @@ def _arrow_column_values(
             inner = inner.value_type
         if pa.types.is_boolean(inner):
             name = field.name if field is not None else ("?" if name is None else name)
-            if isinstance(column, pa.ChunkedArray):
-                column = column.combine_chunks()
+            column = in_one_piece(column)
             if None in levels:
                 # A variable-length axis: its null cells are empty cells (the
                 # variable-length path below); a null element has no form.
@@ -1392,8 +1392,7 @@ def _arrow_column_values(
 def _masked_arrow_integers(pa: Any, column: Any) -> Any:
     """An integer Arrow column with nulls as a NumPy masked array of its
     dtype (0 under the mask)."""
-    if isinstance(column, pa.ChunkedArray):
-        column = column.combine_chunks()
+    column = in_one_piece(column)
     values = arrow_array(column.fill_null(0))
     mask = arrow_array(column.is_null())
     return np.ma.MaskedArray(values, mask=np.asarray(mask, dtype=bool))
@@ -1418,9 +1417,7 @@ def _arrow_flat_column_values(column: Any) -> Any:
                 or pa.types.is_boolean(typ.value_type)
             )
         ):
-            arr = (
-                column.combine_chunks() if hasattr(column, "combine_chunks") else column
-            )
+            arr = in_one_piece(column)
             flat = arr.flatten()
             if flat.null_count == 0:
                 return arrow_array(flat).reshape(len(arr), typ.list_size)
@@ -1474,8 +1471,7 @@ def _arrow_texts(pa: Any, column: Any) -> Any:
         column = column.cast(typ)
     if typ not in (pa.string(), pa.large_string()) or column.null_count:
         return None
-    if isinstance(column, pa.ChunkedArray):
-        column = column.combine_chunks()
+    column = in_one_piece(column)
     if not isinstance(column, pa.Array):  # too long for one array
         return None
     _missing, ends, cells = column.buffers()

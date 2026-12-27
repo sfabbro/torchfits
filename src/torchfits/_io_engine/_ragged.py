@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from bolide import _native
 
 from .._native_arrays import dtype_name, is_tensor
-from .._numpy import arrow_array, has_numpy, np, tensor_array
+from .._numpy import arrow_array, has_numpy, in_one_piece, np, tensor_array
 
 if TYPE_CHECKING:
     from typing_extensions import TypeIs
@@ -168,9 +168,7 @@ def joined_arrow(column: Any) -> Ragged | None:
         return None
     if str(kind.value_type) not in _ARROW_TYPES:
         return None
-    lists = column
-    if isinstance(lists, pa.ChunkedArray):
-        lists = lists.combine_chunks()
+    lists = in_one_piece(column)
     if not isinstance(lists, pa.Array) or lists.null_count == len(lists):
         return None  # too long for one array, or without any list
     values = lists.flatten()

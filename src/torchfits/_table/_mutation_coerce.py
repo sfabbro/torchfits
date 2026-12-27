@@ -37,7 +37,7 @@ from ._int_checks import (
     _check_vla_integers,
     _warn_vla_fractions,
 )
-from .._numpy import arrow_array, np, tensor_array
+from .._numpy import arrow_array, in_one_piece, np, tensor_array
 
 # -- module-level dtype maps (populated once on first use) -----------------------
 
@@ -346,8 +346,7 @@ def column_write_cells(name: str, value: Any) -> Any:
 
     from .utils import _masked_arrow_cells
 
-    if isinstance(value, pa.ChunkedArray):
-        value = value.combine_chunks()
+    value = in_one_piece(value)
     if not isinstance(value, pa.Array):
         return value
     if pa.types.is_null(value.type):

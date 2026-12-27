@@ -36,7 +36,7 @@ from typing import Any, Union
 
 from .. import fits_schema
 from .._errors import UnknownColumnError
-from .._numpy import arrow_array, np, to_arrow
+from .._numpy import arrow_array, in_one_piece, np, to_arrow
 
 _NS_PER_S = 1_000_000_000
 _NS_PER_DAY = 86_400 * _NS_PER_S
@@ -320,8 +320,7 @@ def _convert_column(
 ) -> tuple[Any, Any]:
     """``(timestamp array, field)`` for one column."""
     index = _columns_by_name(header).get(name)
-    if isinstance(array, pa.ChunkedArray):
-        array = array.combine_chunks()
+    array = in_one_piece(array)
     if not (pa.types.is_floating(array.type) or pa.types.is_integer(array.type)):
         raise TypeError(
             f"time column {name!r} is {array.type}, not a numeric column; only "

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .. import fits_schema
-from .._numpy import arrow_array, arrow_dtype, np
+from .._numpy import arrow_array, arrow_dtype, in_one_piece, np
 
 
 _TABLE_IO_KEYS = {
@@ -106,8 +106,7 @@ def _masked_arrow_cells(pa: Any, column: Any) -> Any:
 
 
 def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
-    if isinstance(column, pa.ChunkedArray):
-        column = column.combine_chunks()
+    column = in_one_piece(column)
 
     typ = column.type
     if pa.types.is_string(typ) or pa.types.is_large_string(typ):

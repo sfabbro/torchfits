@@ -87,6 +87,14 @@ def list_array(values: Any) -> Any:
     return None if tensor is None else np.asarray(tensor)
 
 
+def in_one_piece(column: Any) -> Any:
+    """A column of Arrow as one array, or as it is if that would be too long. To combine
+    the chunks of a column that has only one copies it."""
+    if not hasattr(column, "combine_chunks"):
+        return column
+    return column.chunk(0) if column.num_chunks == 1 else column.combine_chunks()
+
+
 def arrow_array(column: Any) -> Any:
     """``column.to_numpy(zero_copy_only=False)`` of an Arrow column, which needs NumPy."""
     if has_numpy():
@@ -94,8 +102,7 @@ def arrow_array(column: Any) -> Any:
     import pyarrow as pa
     from torch.utils.dlpack import from_dlpack
 
-    if isinstance(column, pa.ChunkedArray):
-        column = column.combine_chunks()
+    column = in_one_piece(column)
     of, nulls = column.type, column.null_count
     if pa.types.is_boolean(of) and not nulls:
         return np.asarray(from_dlpack(column.cast(pa.uint8())) != 0)

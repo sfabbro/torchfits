@@ -31,7 +31,15 @@ from typing import Any, Callable, NoReturn, Optional, Self
 from .._io_engine._ragged import VLA_DTYPES, is_ragged, ragged
 from .._native_arrays import dtype_name, is_tensor
 from .._warn import warn_caller
-from .._numpy import array_tensor, arrow_array, arrow_dtype, np, tensor_array, to_arrow
+from .._numpy import (
+    array_tensor,
+    arrow_array,
+    arrow_dtype,
+    in_one_piece,
+    np,
+    tensor_array,
+    to_arrow,
+)
 
 __all__ = ["TableWriter", "is_batch_stream", "write_batches"]
 
@@ -829,8 +837,7 @@ class _StreamTableWriter(TableWriter):
             import pyarrow.compute as pc
 
             if pa.types.is_fixed_size_list(values.type):
-                if isinstance(values, pa.ChunkedArray):
-                    values = values.combine_chunks()
+                values = in_one_piece(values)
                 while pa.types.is_fixed_size_list(values.type):
                     values = values.flatten()  # vector cells: every element
 

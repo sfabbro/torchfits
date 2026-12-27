@@ -118,7 +118,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `table.to_astropy()` of a file takes a tenth to three fifths. The memory of the rows
   goes to Astropy without a copy.
 - A table in memory goes to Arrow in a fifth to three fifths of the time, to Polars in a
-  third to a tenth, and to Astropy in a quarter to two thirds. `iter_rows()` of an open
+  third to a tenth, and to Astropy in a quarter to a half. `iter_rows()` of an open
   table takes a third to three fifths. The memory of the columns is shared as before.
 - `torchfits arith` takes half the time for an image of floating point numbers.
 - The transforms of images take a half to a fortieth of the time on the CPU, and turned or
@@ -141,6 +141,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `insert_hdu()` and `replace_hdu()` write a new HDU straight into the file. Before, it
   went to the folder for temporary files first. Compressed images still do.
 - `table.writer()` and `write_batches()` take Arrow batches with texts 4 times as fast.
+- `table.write()` takes a table of Arrow in a ninth to a third of the time, and does not
+  copy columns that are in one piece.
+- `table.read_polars()` takes half the time.
 - Columns of texts are written twice as fast from NumPy arrays, 5 times as fast from
   arrays of objects, and 20 times as fast from lists.
 - Columns whose rows are arrays of different lengths are written 10 to 300 times as

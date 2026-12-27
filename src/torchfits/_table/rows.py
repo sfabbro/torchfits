@@ -461,12 +461,21 @@ _NOTES = ("tform", "tunit", "tdim", "tnull", "tscal", "tzero")
 
 def _noted(pa: Any, schema: Any, header: Header, hdu: int) -> Any:
     """The schema of a batch, with what the header says about its columns."""
+    notes, of_table = notes_of(header, hdu, schema.names)
+    fields = [field.with_metadata(notes.get(field.name)) for field in schema]
+    return pa.schema(fields, metadata=of_table)
+
+
+def notes_of(
+    header: Header, hdu: int, names: Sequence[str]
+) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+    """What the header says about the columns with these names, and about the table."""
     from ..fits_schema import iter_table_columns
 
     # A blank field is a missing value in a table of text whose TNULLn is empty.
     is_text = str(header.get("XTENSION", "")).strip().upper() == "TABLE"
     notes: dict[str, dict[str, str]] = {}
-    for column in iter_table_columns(header, selected=set(schema.names)):
+    for column in iter_table_columns(header, selected=set(names)):
         found = notes[column.name] = {}
         for key in _NOTES:
             if key == "tunit":
@@ -476,5 +485,4 @@ def _noted(pa: Any, schema: Any, header: Header, hdu: int) -> Any:
             if value is None or value == "" and not (key == "tnull" and is_text):
                 continue
             found[f"fits_{key}"] = str(value)
-    fields = [field.with_metadata(notes.get(field.name)) for field in schema]
-    return pa.schema(fields, metadata={"fits_hdu": str(hdu)})
+    return notes, {"fits_hdu": str(hdu)}
