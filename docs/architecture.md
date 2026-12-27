@@ -234,6 +234,11 @@ already:
 - `torchfits.open` reads all headers at once, and the pixels and rows of an HDU when they
   are asked for. If another program has given that HDU another header meanwhile, reading
   it raises the error, and the other HDUs can still be read.
+- `open_subset_reader()` keeps the file that it has opened, also if its name leads to
+  another one now, and sees what another program writes into it. The datasets of images
+  look at the name again for each item or batch. Each cutout is of one version, but a loop
+  or an epoch over a file that changes meanwhile can give the pixels of both, without an
+  error.
 
 Changes that this process makes with torchfits are known to it. A scan goes on after them
 with the new values, unless rows were inserted or deleted, and so does an open file.
