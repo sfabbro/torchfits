@@ -80,6 +80,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each number.
 - `FitsTableIterableDataset(shuffle_buffer_size=)` keeps the numbers of rows in its buffer
   and not the rows. The order is the same.
+- Streams of files with a shuffle buffer keep the numbers of files in it and no pixels. The
+  order is the same. A `transform` sees the items in the order in which they come out now,
+  so a random one draws other numbers for the same seed than in 1.4. They are still the
+  same in every run.
+- `FitsCubeDataset` reads the planes that it gives out and not the whole cube, and
+  `FitsSpectrumDataset` the rows. One plane or one row takes less than a thirtieth of the
+  time. With `pad=True`, images of different sizes are read straight into the batch, in
+  half the time.
+- With `num_workers > 0` on Linux, batches reach the main process in memory that goes back
+  to the worker when nobody has the batch any more, and not in the shared memory of
+  PyTorch. Images take a seventh to a quarter of the time with two workers. Such a tensor
+  cannot be resized, `is_shared()` is False, and it is copied if it goes on to a third
+  process. `/dev/shm` is not needed after the first batches. Where that way is closed,
+  batches go as PyTorch sends them.
+- `read_batch()` and tables reach a GPU sooner: threads read the next images or rows while
+  the GPU fetches those before them.
 - `read()` keeps a result in its cache when it is read a second time, and not at the
   first read, where the copy took longer than the read. The first read of a table
   takes a fifth of the time, and `get_cache_performance()` counts hits from the third
@@ -93,6 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `torchfits compress --table` takes two fifths of the time, and writes no second file.
 - `table.write_csv` and `torchfits convert` to CSV and TSV take a fifth of the time, with the
   same text, and VOTables take a twentieth.
+- `filter()` of a table takes a quarter of the time, and `get_string_column()` an eighth.
+  `table.to_astropy()` of a file takes a tenth to three fifths. The memory of the rows
+  goes to Astropy without a copy.
 - The transforms of images take a half to a fortieth of the time on the CPU, and turned or
   mirrored images even less. For a sky of 2048 x 2048 pixels, `ZScaleNormalize` takes
   1.2 ms instead of 9, `RobustNormalize` 1 ms instead of 6.6, `ArcsinhStretch` 3 ms

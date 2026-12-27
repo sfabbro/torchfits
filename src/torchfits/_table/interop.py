@@ -625,6 +625,28 @@ def _null_fill_for(pa: Any, value_type: Any) -> Any:
     return ""
 
 
+class _Changeable:
+    """Numbers of Arrow for a NumPy array that can be changed.
+
+    The arrays that Arrow gives cannot, because others may use the same memory.
+    This is only for rows that nobody else has.
+    """
+
+    def __init__(self, numbers: Any) -> None:
+        self._owner = numbers
+        about = dict(numbers.__array_interface__)
+        about["data"] = (about["data"][0], False)
+        self.__array_interface__ = about
+
+
+def _arrow_to_numpy(values: Any, own: bool) -> Any:
+    """The values of an Arrow array, which can be changed if we *own* them."""
+    numbers = values.to_numpy(zero_copy_only=False)
+    if own and not numbers.flags.writeable:
+        numbers = np.asarray(_Changeable(numbers))
+    return numbers
+
+
 def _fixed_size_list_to_astropy(
     pa: Any,
     Column: Any,
@@ -632,6 +654,7 @@ def _fixed_size_list_to_astropy(
     chunked_arr: Any,
     name: str,
     meta: dict[str, Any],
+    own: bool,
 ) -> Any:
     """Convert a FixedSizeList column to a numpy array or astropy MaskedColumn.
 
@@ -677,11 +700,10 @@ def _fixed_size_list_to_astropy(
     data_np = None
     try:
         if mask_np.any():
-            data_np = child.fill_null(_null_fill_for(pa, arr_type.value_type)).to_numpy(
-                zero_copy_only=False
-            )
+            fill = _null_fill_for(pa, arr_type.value_type)
+            data_np = _arrow_to_numpy(child.fill_null(fill), own)
         else:
-            data_np = child.to_numpy(zero_copy_only=False)
+            data_np = _arrow_to_numpy(child, own)
     except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError):
         data_np = None
 
@@ -710,7 +732,7 @@ def _fixed_size_list_to_astropy(
 
 
 def _arrow_column_to_astropy(
-    pa: Any, chunked_arr: Any, name: str, meta: dict[str, Any]
+    pa: Any, chunked_arr: Any, name: str, meta: dict[str, Any], own: bool
 ) -> Any:
     """Convert one Arrow column to a numpy array or astropy MaskedColumn."""
     import importlib
@@ -735,7 +757,7 @@ def _arrow_column_to_astropy(
             shape.append(int(inner.list_size))
             inner = inner.value_type
         flat = _fixed_size_list_to_astropy(
-            pa, Column, MaskedColumn, arrow_unnest(pa, chunked_arr), name, meta
+            pa, Column, MaskedColumn, arrow_unnest(pa, chunked_arr), name, meta, own
         )
         if flat.dtype == np.object_:
             return flat
@@ -751,14 +773,12 @@ def _arrow_column_to_astropy(
 
     if pa.types.is_fixed_size_list(arr_type):
         return _fixed_size_list_to_astropy(
-            pa, Column, MaskedColumn, chunked_arr, name, meta
+            pa, Column, MaskedColumn, chunked_arr, name, meta, own
         )
 
     if chunked_arr.null_count == 0:
         try:
-            return Column(
-                chunked_arr.to_numpy(zero_copy_only=False), name=name, unit=unit
-            )
+            return Column(_arrow_to_numpy(chunked_arr, own), name=name, unit=unit)
         except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError):
             values = np.asarray(chunked_arr.to_pylist(), dtype=object)
             return Column(values, name=name, unit=unit)
@@ -780,7 +800,7 @@ def _arrow_column_to_astropy(
     mask_np = np.asarray(chunked_arr.is_null())
     if filled is not None:
         try:
-            data_np = filled.to_numpy(zero_copy_only=False)
+            data_np = _arrow_to_numpy(filled, own)
         except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError):
             data_np = None
     else:
@@ -830,6 +850,8 @@ def to_astropy(
 
     pa_table = _materialize_arrow_table(data, **kwargs)
     field_meta = _astropy_fits_column_meta(data, kwargs)
+    # Nobody else has the rows of a file, so Astropy can have their memory.
+    own = _as_input_path(data) is not None
     cols: dict[str, Any] = {}
     for schema_field in pa_table.schema:
         name = schema_field.name
@@ -839,8 +861,8 @@ def to_astropy(
             raw_unit = field_metadata.get(b"fits_tunit")
             if raw_unit:
                 meta.setdefault("unit", raw_unit.decode("utf-8").strip())
-        cols[name] = _arrow_column_to_astropy(pa, pa_table[name], name, meta)
-    return Table(cols)
+        cols[name] = _arrow_column_to_astropy(pa, pa_table[name], name, meta, own)
+    return Table(cols, copy=not own)
 
 
 def read_astropy(

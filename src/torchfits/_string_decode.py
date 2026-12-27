@@ -2,8 +2,7 @@
 
 FITS stores fixed-width string columns as ``uint8`` tensors of shape
 ``(N, width)``.  This module provides a single helper, :func:`decode_byte_tensor`,
-that decodes such a tensor into a ``list[str]`` using only the Python buffer
-protocol — no numpy dependency.
+that decodes such a tensor into a ``list[str]`` without NumPy.
 """
 
 from __future__ import annotations
@@ -14,8 +13,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from bolide import _native
+
 if TYPE_CHECKING:  # torch-free at runtime: the Arrow read paths import this
     import torch
+
+# In these encodings, the bytes of ASCII mean the same.
+_LIKE_ASCII = ("ascii", "utf-8", "iso8859-1")
 
 DECODE_ERRORS = ("strict", "replace", "ignore")
 
@@ -86,9 +90,7 @@ def decode_byte_tensor(
 ) -> list[str]:
     """Decode a 2-D uint8 tensor ``(N, width)`` into a list of strings.
 
-    Replaces the previous ``np.char.decode`` / ``np.char.rstrip`` path with
-    pure-Python byte decoding.  Handles CPU transfer, contiguity, and
-    storage offset correctly.
+    Handles CPU transfer, contiguity, and storage offset correctly.
 
     Args:
         tensor: 2-D ``torch.uint8`` tensor of shape ``(N, width)``.
@@ -113,6 +115,11 @@ def decode_byte_tensor(
     n_rows, width = tensor.shape
     if width == 0:
         return [""] * n_rows
+
+    if codecs.lookup(encoding).name in _LIKE_ASCII:
+        texts = _native.list_texts(tensor, strip=strip)
+        if texts is not None:
+            return texts
 
     # memcpy the view's window straight from the storage pointer. The obvious
     # ``bytes(tensor.untyped_storage())`` copies the whole backing storage
