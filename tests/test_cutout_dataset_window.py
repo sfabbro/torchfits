@@ -87,6 +87,20 @@ def test_a_batch_with_one_window_of_each_file(tmp_path, monkeypatch, fill):
         dataset.__getitems__([0, len(windows) - 1, 2])
 
 
+def test_a_fill_that_an_image_cannot_hold_fails_in_every_batch(tmp_path):
+    # Not only in those with a window that reaches over an edge.
+    paths = [str(tmp_path / f"{i}.fits") for i in range(3)]
+    for path, dtype in zip(paths, (torch.float32, torch.float64, torch.int16)):
+        torchfits.write(path, torch.ones(20, 20, dtype=dtype))
+    dataset = FitsCutoutDataset(
+        [(path, 0, 2, 2, 5) for path in paths], fill=float("nan")
+    )
+    assert [item.shape for item in dataset.__getitems__([1, 0])] == [(1, 5, 5)] * 2
+    for read in (lambda: dataset[2], lambda: dataset.__getitems__([0, 1, 2])):
+        with pytest.raises(ValueError, match="fill=nan does not fit .* torch.int16"):
+            read()
+
+
 def test_a_batch_uses_an_item_that_a_subclass_defines(tmp_path):
     path = str(tmp_path / "x.fits")
     torchfits.write(path, torch.zeros(20, 20))

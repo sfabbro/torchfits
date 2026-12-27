@@ -301,21 +301,34 @@ def read_subset(
 
 def read_windows(
     windows: Sequence[tuple[Any, Any, int, int, int, int]],
-) -> list[Tensor] | None:
+    *,
+    fill: float | None = None,
+) -> Sequence[Tensor | None]:
     """``[read_subset(*window) for window in windows]``, but all of them at the
     same time: windows of many files wait for the disk together.
 
-    ``None`` if they have to be read one by one, because one of the files is on a
-    server, or because something is wrong with one. The read of that one says what.
+    ``None`` stands for each that has to be read alone. These are all of them if
+    one of the files is on a server, or if something is wrong with one, because the
+    read of that one says what. With ``fill``, these are also the windows that reach
+    over an edge, and those of an image whose type cannot hold that number.
     """
     checked = [
         (_checked_path(path, hdu), hdu, x1, y1, x2, y2)
         for path, hdu, x1, y1, x2, y2 in windows
     ]
-    if any(is_remote_read_url(window[0]) for window in checked):
-        return None
-    cutouts: list[Tensor] | None = _native.read_windows(checked)
-    return cutouts
+    cutouts: list[Tensor] | None = None
+    if not any(is_remote_read_url(window[0]) for window in checked):
+        cutouts = _native.read_windows(checked)
+    if cutouts is None:
+        return [None] * len(checked)
+    if fill is None:
+        return cutouts
+    return [
+        cutout
+        if cutout.shape[-2:] == (y2 - y1, x2 - x1) and _can_hold(cutout.dtype, fill)
+        else None
+        for cutout, (*_, x1, y1, x2, y2) in zip(cutouts, checked)
+    ]
 
 
 def read_cutouts(
@@ -491,6 +504,14 @@ def _as_fill(fill: Any, dtype: torch.dtype) -> Tensor:
             f"fill={value} does not fit into the {dtype} of the cutouts{hint}"
         )
     return torch.tensor(value, dtype=dtype)
+
+
+def _can_hold(dtype: torch.dtype, fill: Any) -> bool:
+    try:
+        _as_fill(fill, dtype)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def _fill_outside(

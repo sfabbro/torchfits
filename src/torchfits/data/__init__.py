@@ -1476,13 +1476,9 @@ class FitsCutoutDataset(Dataset[Any]):
         images: list[Any] = [None] * len(windows)
         alone = [places[0] for places in same.values() if len(places) == 1]
         if len(alone) > 1:
-            for place, cutout in zip(
-                alone, read_windows([windows[place] for place in alone]) or ()
-            ):
-                *_, x1, y1, x2, y2 = windows[place]
-                # With a fill, no item is smaller than its window.
-                if self.fill is None or cutout.shape[-2:] == (y2 - y1, x2 - x1):
-                    images[place] = cutout
+            found = read_windows([windows[place] for place in alone], fill=self.fill)
+            for place, cutout in zip(alone, found):
+                images[place] = cutout
         for (path, hdu, *size), places in same.items():
             if len(places) == 1:
                 continue
