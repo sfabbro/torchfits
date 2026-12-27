@@ -22,6 +22,7 @@ import torchfits
 from torchfits import http_util
 from torchfits._errors import HDUNotFoundError
 from torchfits._io_engine import range_cache, range_fetch
+from torchfits._io_engine.remote_partial import WINDOW_PROBE_BYTES
 
 
 def _card(key: str, value: object = None) -> str:
@@ -348,8 +349,8 @@ def test_cutout_of_a_large_image_fetches_only_its_rows(server, www):
     )
     hits = _hits(log, "/big.fits", since)
     fetched = sum(h[2] for h in hits)
-    # 100 rows of 8000 bytes (+ the 64 KiB opening probe) of a 12 MB file.
-    assert fetched <= 100 * 8000 + 64 * 1024
+    # 100 rows of 8000 bytes (+ the opening probe) of a 12 MB file.
+    assert fetched <= 100 * 8000 + WINDOW_PROBE_BYTES
     assert len(hits) == 2
     # Wide rows: only the row segments, not whole rows.
     wide = np.zeros((40, 100_000), np.float32)
@@ -362,7 +363,7 @@ def test_cutout_of_a_large_image_fetches_only_its_rows(server, www):
     )
     assert (
         sum(h[2] for h in _hits(log, "/wide.fits", since))
-        < 64 * 1024 + 20 * 400_000 / 4
+        < WINDOW_PROBE_BYTES + 20 * 400_000 / 4
     )
 
 
@@ -377,7 +378,7 @@ def test_many_cutouts_fetch_only_their_rows(server, www):
     got = torchfits.read_cutouts(url, 0, corners, 100)
     _same(got, torchfits.read_cutouts(str(path), 0, corners, 100))
     fetched = sum(h[2] for h in _hits(log, "/many.fits", since))
-    assert fetched <= 210 * 8000 + 2 * 64 * 1024
+    assert fetched <= 210 * 8000 + 2 * WINDOW_PROBE_BYTES
     with torchfits.open_subset_reader(url) as remote:
         _same(remote.read_cutouts(corners, 100), got)
     corners = [(1950, 0), (3, 1490)]
@@ -433,7 +434,7 @@ def test_cutout_of_a_wide_image_coalesces_its_rows(server, www):
     hits = _hits(log, "/wide_rows.fits", since)
     assert len(hits) == 2
     # The rows' block, not the whole 12.8 MB image.
-    assert sum(h[2] for h in hits) <= 64 * 80_000 + 64 * 1024
+    assert sum(h[2] for h in hits) <= 64 * 80_000 + WINDOW_PROBE_BYTES
 
 
 def test_cli_cutout_of_a_url_reads_partially(server, images, tmp_path):
@@ -562,12 +563,17 @@ def test_compressed_cutout_fetches_only_the_tiles_it_needs(server, www):
     _same(
         torchfits.read_subset(url, 1, *box), torchfits.read_subset(str(path), 1, *box)
     )
-    fetched = sum(h[2] for h in _hits(log, "/bigrice.fits", since))
+    hits = _hits(log, "/bigrice.fits", since)
+    fetched = sum(h[2] for h in hits)
     tile_bytes = path.stat().st_size / 1024  # 1024 tiles
-    # Opening probe + one tile-row window + the heap spans of 9 tiles (each
-    # coalesced with its neighbours across small gaps): far below the file.
-    assert fetched < 64 * 1024 + 3 * 256 * 1024 + 30 * tile_bytes
+    # Opening probe + the heap spans of 9 tiles (each coalesced with its
+    # neighbours across small gaps): far below the file.
+    assert fetched < WINDOW_PROBE_BYTES + 3 * 256 * 1024 + 30 * tile_bytes
     assert fetched < path.stat().st_size / 5
+    # The probe brings the places of all tiles along, so that they take no
+    # request of their own.
+    assert hits[0][2] == WINDOW_PROBE_BYTES
+    assert len(hits) <= 1 + 3  # at most one for each row of tiles
 
 
 # ---------------------------------------------------------------------------

@@ -272,7 +272,8 @@ fetch only the bytes the call needs, with Range requests:
   cube, as one request per plane while the bytes skipped between two row
   segments are at most 256 KiB (only the row segments, fetched
   concurrently, when rows are wider); for a tile-compressed image only the
-  tiles the window intersects;
+  tiles the window intersects. The first request for a cutout fetches 256 KiB,
+  which mostly bring the places of the tiles along with the headers;
 - for a table, only the requested rows of the requested columns (plus the
   `where=` columns and the heap cells of variable-length columns).
 

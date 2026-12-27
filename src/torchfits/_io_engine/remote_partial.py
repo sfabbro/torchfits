@@ -753,9 +753,20 @@ def _run(
     return None  # pragma: no cover
 
 
+# First look at a file whose reader wants windows of an image. In a compressed file the
+# places of the tiles come behind the header, often further away than the usual 64 KiB,
+# and another request takes longer than these bytes do.
+WINDOW_PROBE_BYTES = 256 * 1024
+
+
 def localize_headers(url: str, *, head_bytes: int = 0) -> Localized | None:
     """Cache every header of *url* (metadata reads); ``None`` = fall back."""
     return _run(url, lambda local: local, head_bytes=head_bytes)
+
+
+def localize_windows(url: str) -> Localized | None:
+    """The same for a caller that reads windows of an image next."""
+    return localize_headers(url, head_bytes=WINDOW_PROBE_BYTES)
 
 
 def localize_subset(
@@ -768,7 +779,7 @@ def localize_subset(
         ensure_subset(local, index, x1, y1, x2, y2)
         return local, index
 
-    return _run(url, plan)
+    return _run(url, plan, head_bytes=WINDOW_PROBE_BYTES)
 
 
 def ensure_subset(

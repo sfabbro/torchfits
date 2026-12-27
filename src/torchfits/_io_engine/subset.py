@@ -91,11 +91,11 @@ class _RemoteSubset:
 
     @classmethod
     def open(cls, url: str, hdu: int | str) -> _RemoteSubset | None:
-        from .remote_partial import is_partial_url, localize_headers, partial_enabled
+        from .remote_partial import is_partial_url, localize_windows, partial_enabled
 
         if not (partial_enabled() and is_partial_url(url)):
             return None
-        local = localize_headers(url)
+        local = localize_windows(url)
         if local is None:
             return None
         index = local.resolve(hdu)
@@ -105,9 +105,9 @@ class _RemoteSubset:
         return cls(url, hdu, local, index)
 
     def _relocalize(self) -> None:
-        from .remote_partial import localize_headers
+        from .remote_partial import localize_windows
 
-        local = localize_headers(self.url)
+        local = localize_windows(self.url)
         if local is None:
             raise OSError(f"{redact_uri(self.url)}: partial read no longer possible")
         self.close()

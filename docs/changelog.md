@@ -213,6 +213,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read a small table from the read cache with less work around the copy
 - Fetch parts of remote files as fast with many files in the range cache as with few. Each
   fetch looked at all of them, which took 31 ms with 5,000 files
+- Cut windows out of a compressed image on a server with two requests instead of three:
+  the first one mostly brings the places of the tiles along
 - Move the data of a file once instead of twice when its checksums need another
   block of the header
 - Keep the checksums of an HDU up to date from the bytes that a change replaces,
