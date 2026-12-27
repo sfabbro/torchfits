@@ -211,6 +211,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Find the free room of a header without a walk through all HDUs before it, so that a new
   keyword in a late HDU takes half the time
 - Read a small table from the read cache with less work around the copy
+- Fetch parts of remote files as fast with many files in the range cache as with few. Each
+  fetch looked at all of them, which took 31 ms with 5,000 files
 - Move the data of a file once instead of twice when its checksums need another
   block of the header
 - Keep the checksums of an HDU up to date from the bytes that a change replaces,

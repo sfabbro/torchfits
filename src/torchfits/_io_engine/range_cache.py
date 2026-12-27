@@ -34,6 +34,8 @@ which ranges are present and which version of the object they belong to::
 * **Budget**: ``TORCHFITS_RANGE_CACHE_BYTES`` (default 256 MiB) bounds the
   disk the cache keeps; least-recently used entries are evicted after a read
   (never the entry in use, nor one used in the last :data:`EVICT_GRACE_S`).
+  Every process counts what it adds itself, and sees what others have added
+  within :data:`LOOK_AGAIN_S`.
   A single read larger than the budget still completes and is evicted later.
 
 The transport is any :class:`range_fetch.RangeSource`.
@@ -43,6 +45,7 @@ from __future__ import annotations
 
 from torchfits import _posix
 from torchfits._errors import TorchFitsError
+import contextlib
 import functools
 import hashlib
 import json
@@ -99,6 +102,11 @@ MAX_REQUESTS = 256
 OPEN_HEAD_BYTES = 64 * 1024
 # Entries used this recently are never evicted (another reader may be on them).
 EVICT_GRACE_S = 30.0
+# A look at all entries takes longer than a request when there are thousands of them. So
+# there is one after so many seconds, or when this process has added this part of the
+# budget. Before that, only entries of other processes could be too many.
+LOOK_AGAIN_S = 10.0
+LOOK_AGAIN_PART = 16
 _INDEX_VERSION = 1  # bump when the index layout changes
 
 
@@ -1027,7 +1035,9 @@ class RangeEntry:
             if error is not None:
                 raise error
             fetched = total_bytes(done)
-        self._cache.enforce_budget(keep=self.digest)
+        # Each range can take a block of the disk more at both ends.
+        on_disk = fetched + 8192 * len(done)
+        self._cache.enforce_budget(keep=self.digest, added=on_disk)
         return fetched
 
     def _record(self, done: list[Range]) -> None:
@@ -1139,6 +1149,10 @@ class RangeCache:
         self._budget = budget
         self._entries: dict[tuple[int, str], RangeEntry] = {}
         self._lock = threading.Lock()
+        # What this process has added, and what the last look at the directory found:
+        # when it was, how much this process had added, and how much there was.
+        self._added = 0
+        self._looked: tuple[float, int, int] | None = None
         #: Called with the data-file path after new bytes land in it.
         self.on_new_bytes: Callable[[str], None] | None = None
 
@@ -1155,26 +1169,43 @@ class RangeCache:
                 self._entries[key] = found
             return found
 
-    def enforce_budget(self, *, keep: str | None = None) -> None:
+    def enforce_budget(self, *, keep: str | None = None, added: int = 0) -> None:
         """Evict least-recently used entries until the cache fits its budget."""
         budget = self.budget
-        try:
-            names = os.listdir(self.root)
-        except OSError:
-            return
-        usage: dict[str, int] = {}
-        for name in names:
-            if not name.endswith(".fits"):
-                continue
-            digest = name.split("-", 1)[0]
-            try:
-                st = os.stat(self.root / name)
-            except OSError:
-                continue
-            usage[digest] = usage.get(digest, 0) + getattr(st, "st_blocks", 0) * 512
+        with self._lock:
+            self._added += added
+            added = self._added
+            if self._looked is not None:
+                at, before, there = self._looked
+                new = added - before
+                fits = there + new <= budget and new < budget // LOOK_AGAIN_PART
+                if fits and time.monotonic() - at < LOOK_AGAIN_S:
+                    return
+        usage = self._usage()
         total = sum(usage.values())
-        if total <= budget:
-            return
+        if total > budget:
+            total -= self._evict_until(budget, usage, total, keep)
+        with self._lock:
+            self._looked = (time.monotonic(), added, total)
+
+    def _usage(self) -> dict[str, int]:
+        """The bytes on disk of each entry, by its digest."""
+        usage: dict[str, int] = {}
+        with contextlib.suppress(OSError), os.scandir(self.root) as files:
+            for file in files:
+                if not file.name.endswith(".fits"):
+                    continue
+                digest = file.name.split("-", 1)[0]
+                with contextlib.suppress(OSError):  # another process has evicted it
+                    size = getattr(file.stat(), "st_blocks", 0) * 512
+                    usage[digest] = usage.get(digest, 0) + size
+        return usage
+
+    def _evict_until(
+        self, budget: int, usage: dict[str, int], total: int, keep: str | None
+    ) -> int:
+        """How much was evicted. It is some more than there has to be, so that the next
+        fetch need not evict again."""
         now = time.time()
         candidates: list[tuple[float, str]] = []
         for digest in usage:
@@ -1187,11 +1218,13 @@ class RangeCache:
             if now - used < EVICT_GRACE_S:
                 continue
             candidates.append((used, digest))
+        evicted = 0
         for _used, digest in sorted(candidates):
-            if total <= budget:
+            if total - evicted <= budget - budget // LOOK_AGAIN_PART:
                 break
             self._evict(digest)
-            total -= usage[digest]
+            evicted += usage[digest]
+        return evicted
 
     def _evict(self, digest: str) -> None:
         lock = self.root / f"{digest}.lock"
@@ -1213,6 +1246,7 @@ class RangeCache:
         """Remove every entry (tests; ``torchfits cache`` will build on it)."""
         with self._lock:
             self._entries.clear()
+            self._looked = None
         try:
             names = os.listdir(self.root)
         except OSError:

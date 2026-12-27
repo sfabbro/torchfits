@@ -228,6 +228,37 @@ def test_budget_evicts_least_recently_used_entries(server, tmp_path, monkeypatch
     assert not first.index_path.exists()
 
 
+def test_the_whole_cache_is_not_looked_at_for_each_fetch(server, tmp_path, monkeypatch):
+    # That took 5 ms for each fetch with a thousand files in the cache.
+    root, base, _log = server
+    (root / "many").write_bytes(_blob(400_000))
+    monkeypatch.setattr(range_cache, "EVICT_GRACE_S", 0.0)
+    cache = RangeCache(tmp_path / "many", budget=1_600_000)
+    looks = []
+    usage = cache._usage
+    monkeypatch.setattr(cache, "_usage", lambda: looks.append(1) or usage())
+    entry = _entry(cache, f"{base}/many")
+    for start in range(200_000, 230_000, 10_000):  # the first ones came with the entry
+        entry.ensure([(start, start + 1000)], gap=0)
+    assert len(looks) == 1
+    # A sixteenth of the budget is new now.
+    entry.ensure([(100_000, 200_000)])
+    assert len(looks) == 2
+    # Another process has filled the cache, which this one sees later.
+    old = time.time() - 100
+    for name in ("other", "older"):
+        (cache.root / f"{name}-1.fits").write_bytes(_blob(1_000_000))
+        (cache.root / f"{name}.json").write_text("{}")
+        os.utime(cache.root / f"{name}.json", (old, old - (name == "older")))
+    entry.ensure([(300_000, 301_000)])
+    assert len(looks) == 2 and (cache.root / "older-1.fits").exists()
+    monkeypatch.setattr(range_cache, "LOOK_AGAIN_S", 0.0)
+    entry.ensure([(350_000, 351_000)])
+    assert len(looks) == 3 and not (cache.root / "older-1.fits").exists()
+    assert (cache.root / "other-1.fits").exists()
+    assert entry.data_path is not None and entry.data_path.exists()
+
+
 def test_new_bytes_bump_the_data_file_mtime(server, tmp_path):
     root, base, _log = server
     (root / "h.bin").write_bytes(_blob(10_000))
