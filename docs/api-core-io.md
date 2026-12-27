@@ -1576,3 +1576,9 @@ the parent has read cannot lower it; `set_num_threads` in the worker's
 initializer can. In a `DataLoader` worker torchfits applies a share of the
 CPUs on its own ([Workers and threads](performance.md#datasets-and-loaders)); once
 `set_num_threads` has been called, that share is left alone.
+
+A child of `os.fork()` can read and write files with torchfits, whatever its
+parent did. PyTorch with several threads and Polars cannot promise that: if the
+parent has used them, the same step can hang in the child. The workers of a
+`DataLoader` give PyTorch one thread and are safe. For Polars, or for processes
+of your own, use `multiprocessing.get_context("spawn")`.
