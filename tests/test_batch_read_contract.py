@@ -17,6 +17,7 @@ from unittest import mock
 import numpy as np
 import pytest
 import torch
+from astropy.io import fits
 from bolide import _native
 
 import torchfits
@@ -237,6 +238,27 @@ def test_plain_image_list_read_still_uses_the_batch_fast_path(images):
         _native.read_images = original
     assert len(calls) == 1, f"batch fast path called {len(calls)} time(s)"
     assert list(calls[0]) == images
+
+
+def test_each_file_of_a_list_can_have_its_data_in_another_hdu(images, tmp_path):
+    second = str(tmp_path / "second.fits")
+    pixels = np.full((4, 4), 5.0)
+    fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(pixels)]).writeto(second)
+    paths = [images[0], second, images[1]]
+    for hdu in (None, "auto"):
+        listed, batch_calls = _count_batch_calls(
+            lambda hdu=hdu: torchfits.read(paths, hdu=hdu)
+        )
+        assert batch_calls == 1
+        assert [float(image[0, 0]) for image in listed] == [1.0, 5.0, 2.0]
+    assert [image.numel() for image in torchfits.read(paths, hdu=0)] == [16, 0, 16]
+
+
+def test_a_table_among_images_without_an_hdu(images, tables):
+    paths = [images[0], tables[0], images[1]]
+    listed = torchfits.read(paths, hdu=None)
+    assert [type(one) for one in listed] == [torch.Tensor, dict, torch.Tensor]
+    assert listed[1]["A"].tolist() == [0, 1, 2, 3, 4]
 
 
 def test_plain_image_list_read_matches_single_read_values(images):

@@ -798,9 +798,6 @@ def _resolve_file_labels(
 ) -> list[int] | None:
     """Per-file integer labels from an explicit list or a key of header ``hdu``.
 
-    Remote paths are resolved through the download cache first, exactly like
-    the data reads, so that a file is fetched once.
-
     Returns ``None`` when neither is supplied, which keeps the legacy
     label-free payload return for spectra.
     """
@@ -812,16 +809,26 @@ def _resolve_file_labels(
         return [int(v) for v in labels]
     if label_key is None:
         return None
-    from torchfits import read_keys
+    return _labels_from_headers(files, label_key, hdu, cache_dir)
 
-    return [
-        int(
-            read_keys(
-                _local_read_path(path, cache_dir=cache_dir), [label_key], hdu=hdu
-            )[label_key]
-        )
-        for path in files
-    ]
+
+def _labels_from_headers(
+    files: list[str], label_key: str, hdu: HduRef, cache_dir: Path | None
+) -> list[int]:
+    """The integer that each file has under a key of header ``hdu``.
+
+    A remote file comes through the download cache first, exactly like its data, so
+    that it is fetched once. It is read before the next one can push it out of there.
+    """
+    from torchfits._io_engine.hdu_api import read_keys_of_files
+
+    keys = [label_key]
+    if any(map(is_remote_url, files)):
+        copies = (_local_read_path(path, cache_dir=cache_dir) for path in files)
+        found = [read_keys_of_files([copy], keys, hdu)[0] for copy in copies]
+    else:
+        found = read_keys_of_files(files, keys, hdu)
+    return [int(of_file[label_key]) for of_file in found]
 
 
 # Zeropoint header keys, most specific first. FITS files name the same
@@ -1523,18 +1530,9 @@ class FitsTensorDataset(Dataset[Any]):
                 )
             self._labels = list(labels)
         elif label_key is not None:
-            from torchfits import read_keys
-
-            self._labels = [
-                int(
-                    read_keys(
-                        _local_read_path(f, cache_dir=self.cache_dir),
-                        [label_key],
-                        hdu=self.hdus[0],
-                    )[label_key]
-                )
-                for f in self.files
-            ]
+            self._labels = _labels_from_headers(
+                self.files, label_key, self.hdus[0], self.cache_dir
+            )
         else:
             self._labels = [0] * len(self.files)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from typing import Any, Callable, TypeVar, Union, TypeGuard
 
 from bolide import _native
@@ -189,6 +190,19 @@ def read_keys(
             raise missing_error from exc
 
     return _ask(path, hdu, ask)
+
+
+def read_keys_of_files(
+    paths: Sequence[str], keys: Sequence[str], hdu: Any = 0
+) -> list[dict[str, Any]]:
+    """What :func:`read_keys` gives for each of many files, which are read at the same
+    time if all of them are plain local files."""
+    if _is_exact(hdu) and all(map(is_plain, paths)):
+        found = _native.read_keys_of_files(paths, hdu, keys)
+        if found is not None:
+            return found
+        # One of them is wrong, and its own read says why.
+    return [read_keys(path, list(keys), hdu) for path in paths]
 
 
 def _missing_keywords_error(

@@ -12,7 +12,12 @@ import torch
 from torch.utils.data import DataLoader
 
 import torchfits
-from torchfits.data import FitsCubeIterableDataset, FitsImageIterableDataset
+from bolide import _native
+from torchfits.data import (
+    FitsCubeIterableDataset,
+    FitsImageDataset,
+    FitsImageIterableDataset,
+)
 
 N = 7
 
@@ -71,6 +76,30 @@ def test_label_key_reads_header(files):
     payload, label = next(iter(ds))
     assert payload.shape == (1, 4, 4)
     assert sorted(_check_pairs(iter(ds))) == list(range(N))
+
+
+def test_labels_come_from_all_headers_at_once(files, monkeypatch):
+    calls = []
+    many, one = _native.read_keys_of_files, _native.read_keys
+    monkeypatch.setattr(
+        _native, "read_keys_of_files", lambda *args: calls.append(args) or many(*args)
+    )
+    monkeypatch.setattr(
+        _native, "read_keys", lambda *args: calls.append(args) or one(*args)
+    )
+    ds = FitsImageDataset(files, label_key="CLS")
+    assert calls == [(files, 0, ["CLS"])]
+    assert ds._labels == [100 + i for i in range(N)]
+
+
+def test_the_first_file_without_a_label_is_named(files, tmp_path):
+    bare = str(tmp_path / "bare.fits")
+    torchfits.write(bare, torch.zeros(4, 4))
+    none = str(tmp_path / "none.fits")
+    with pytest.raises(KeyError, match="CLS.*bare.fits"):
+        FitsImageDataset([*files, bare, none], label_key="CLS")
+    with pytest.raises(FileNotFoundError, match="none.fits"):
+        FitsImageDataset([*files, none, bare], label_key="CLS")
 
 
 def test_duplicate_paths_keep_their_own_labels(files):

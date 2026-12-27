@@ -112,7 +112,8 @@ files of a batch at the same time. If threads spend more time waiting for the st
 working, up to 24 files are on their way at once, however few cores there are, so a job
 or a worker with one core does not wait for one file after the other. On CANFAR's `/arc`,
 a batch of 32 images of 20 MB takes 0.5 s like that when nobody has read them before, and
-2 to 5 s one by one.
+2 to 5 s one by one. Labels from the headers (`label_key=`) come in the same way when a
+dataset is made: those of 500 new files take 1 s with one core, and 17 to 22 s one by one.
 
 **Large new files.** The page cache takes the bytes of one file from one thread at a time,
 so more threads do not write a plain image or table faster. On Linux, torchfits sends the

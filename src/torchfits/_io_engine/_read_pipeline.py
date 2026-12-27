@@ -28,10 +28,8 @@ from .hdu_api import autodetect_hdu, header_with_comments
 from .one_version import (
     Changed,
     Watch,
-    is_same,
     require_open,
     until_same,
-    version_of,
 )
 from .options import ReadOptions
 from .paths import coerce_fits_path, guard_fits_path, is_remote_read_url
@@ -216,28 +214,21 @@ def _read_files(
     """The same HDU of many files, or with ``hdu=None`` the one of each with data."""
     _reject_negative_hdu(paths[0], hdu)
     _, force_table = _validate(hdu, device, mmap, options)
-    is_local = not any(is_remote_read_url(path) for path in paths)
-    of_all, versions = hdu, []
-    if _is_auto(hdu):
-        # In one go only if every file has its data in the same HDU, also when it is read.
-        versions = [version_of(path) for path in paths] if is_local else []
-        picks = {autodetect_hdu(path) for path in paths} if is_local else set()
-        of_all = picks.pop() if len(picks) == 1 else None
-    elif not isinstance(hdu, int):
+    of_each = None if _is_auto(hdu) else hdu
+    if of_each is not None and not isinstance(of_each, int):
         raise ValueError("Batch read requires a single integer HDU")
 
     is_plain = _is_plain(options, force_table) and not return_header
-    if is_local and of_all is not None and is_plain:
+    if is_plain and not any(map(is_remote_read_url, paths)):
         try:
             images: list[Any] | None = None
             if device.startswith("cuda"):
-                images = _native.bring_images(list(paths), of_all, device)
+                images = _native.bring_images(list(paths), of_each, device)
             if images is None:
-                images = _native.read_images(list(paths), of_all)
+                images = _native.read_images(list(paths), of_each)
                 if device != "cpu":
                     images = batch_to_device(images, device)
-            if all(map(is_same, versions, map(path_version, paths))):
-                return images
+            return images
         except _READ_ERRORS as exc:
             # Not all are images, or one of them cannot be read. Its own read
             # says why.
