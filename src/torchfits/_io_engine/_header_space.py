@@ -17,13 +17,7 @@ import shutil
 from typing import Any, Callable, Iterable, Mapping, NamedTuple
 
 from .._compression import MAGIC_BYTES, wrapper_of
-from .._fits_structure import (
-    FITS_BLOCK,
-    FITS_CARD,
-    FitsStructureError,
-    HduExtent,
-    iter_fits_hdus,
-)
+from .._fits_structure import FITS_BLOCK, FITS_CARD
 
 _COMMENTARY = frozenset({"HISTORY", "COMMENT", ""})
 
@@ -41,47 +35,40 @@ def header_free_cards(path: str, hdu: int) -> int | None:
 
 
 class _Space(NamedTuple):
-    """The free cards of an HDU, where it is, and how large the file is."""
+    """The free cards of an HDU, where its data are, and how large the file is."""
 
     free: int
-    extent: HduExtent
+    data_start: int
+    end: int
     size: int
 
 
 def _measure(path: str, hdu: int) -> _Space | None:
+    from bolide import _native
+
     try:
         with open(path, "rb") as handle:
             if wrapper_of(handle.read(MAGIC_BYTES)) is not None:
                 return None
-            handle.seek(0)
             size = os.fstat(handle.fileno()).st_size
-            for extent in iter_fits_hdus(handle, size, check_data=False):
-                if extent.index < hdu:
-                    continue
-                handle.seek(extent.header_start)
-                raw = handle.read(extent.data_start - extent.header_start)
-                free = _free_cards(raw)
-                return None if free is None else _Space(free, extent, size)
-    except (OSError, FitsStructureError, ValueError):
+        _, data_start, end, raw = _native.read_places(path)[hdu]
+    except (OSError, RuntimeError, ValueError, IndexError):
         return None
-    return None
+    free = _free_cards(raw)
+    return None if free is None else _Space(free, data_start, end, size)
 
 
 def _free_cards(raw: bytes) -> int | None:
-    ncards = len(raw) // FITS_CARD
-    end = None
-    last = -1
-    for i in range(ncards):
-        card = raw[i * FITS_CARD : (i + 1) * FITS_CARD]
-        if card[:8] == b"END     ":
-            end = i
+    count = len(raw) // FITS_CARD
+    # The header ends with the block that has END.
+    for end in range(max(count - FITS_BLOCK // FITS_CARD, 0), count):
+        if raw[end * FITS_CARD : end * FITS_CARD + 8] == b"END     ":
             break
-        if card.strip():
-            last = i
-    if end is None:
+    else:
         return None
-    # The END card moves down to just after the last keyword that is written.
-    return ncards - (last + 1) - 1
+    # The END card moves up to just after the last keyword that is written.
+    written = math.ceil(len(raw[: end * FITS_CARD].rstrip()) / FITS_CARD)
+    return count - written - 1
 
 
 def _string_cards(key: str, value: str) -> int:
@@ -155,8 +142,8 @@ def edit_header_safely(
     if in_steps is not None:
         (space,) = short
         # The edit pads a file that ends within a block, and refuses missing data.
-        if space.size % FITS_BLOCK == 0 and space.size >= space.extent.end:
-            split = space.extent.data_start
+        if space.size % FITS_BLOCK == 0 and space.size >= space.end:
+            split = space.data_start
     # An edit, not a new file: atomic_write_target would refuse a leading
     # '!', which an edit opens as part of the name.
     _require_writable_parent(path, None)

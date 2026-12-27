@@ -331,8 +331,6 @@ def local_read_path(path: str) -> str:
     it, so they look at the file CFITSIO reads."""
     if _native.is_plain(path):
         return path
-    if _native.is_plain(path):
-        return path
     return cfitsio_base_path(cfitsio_open_name(path))
 
 

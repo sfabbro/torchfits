@@ -119,6 +119,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep the rows of an open compressed image unpacked that small cutouts want often. One
   cutout after the other can then be as fast as from a plain image
 - Read an image or cutouts for a GPU by the short way that an image on the CPU takes
+- Find the free room of a header without a walk through all HDUs before it, so that a new
+  keyword in a late HDU takes half the time
+- Read a small table from the read cache with less work around the copy
 - Move the data of a file once instead of twice when its checksums need another
   block of the header
 - Keep the checksums of an HDU up to date from the bytes that a change replaces,

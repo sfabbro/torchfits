@@ -379,6 +379,8 @@ def _clone_read_value(value: Any) -> Any:
     mutates ``result["flux"]`` in place would otherwise poison every later
     read served from the cache.
     """
+    if value is None:
+        return None
     from torchfits.hdu import Header
 
     if isinstance(value, Header):
@@ -387,12 +389,9 @@ def _clone_read_value(value: Any) -> Any:
         return tuple(_clone_read_value(item) for item in value)
     if isinstance(value, dict):
         # One call for all columns, so that the threads share the work.
-        tensors = [column for column in value.values() if is_tensor(column)]
-        copies = iter(_clone_tensors(tensors))
-        return {
-            name: next(copies) if is_tensor(column) else column
-            for name, column in value.items()
-        }
+        tensors = {name: column for name, column in value.items() if is_tensor(column)}
+        copies = dict(zip(tensors, _clone_tensors(list(tensors.values()))))
+        return {**value, **copies}
     return _clone_tensors([value])[0] if is_tensor(value) else value
 
 

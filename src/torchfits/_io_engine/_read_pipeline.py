@@ -128,13 +128,14 @@ def _read(
     options: ReadOptions,
     return_header: bool,
 ) -> Any:
-    options = copy.copy(options)
-    if options.use_cache is not None and not isinstance(options.use_cache, bool):
-        raise ValueError("use_cache must be bool when provided")
-    if options.use_cache is False:
-        options.cache_capacity = 0
-    elif options.use_cache and options.cache_capacity <= 0:
-        options.cache_capacity = 10
+    if options.use_cache is not None:
+        if not isinstance(options.use_cache, bool):
+            raise ValueError("use_cache must be bool when provided")
+        options = copy.copy(options)
+        if not options.use_cache:
+            options.cache_capacity = 0
+        elif options.cache_capacity <= 0:
+            options.cache_capacity = 10
     device = str(device)
 
     path = coerce_fits_path(path)
