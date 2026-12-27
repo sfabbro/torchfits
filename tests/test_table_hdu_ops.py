@@ -211,6 +211,34 @@ def test_in_memory_table_slices_numpy_and_tuple_columns():
     assert t.filter("a > 2")._raw_data["b"].tolist() == [30, 40]
 
 
+@pytest.mark.parametrize("size", [1, 3, 8, 200, 1000])
+@pytest.mark.parametrize("rows", [0, 1, 8, 192, 193, 200])
+def test_in_memory_table_batches_are_slices(rows, size):
+    """Tensors are cut into up to 64 batches at a time."""
+    columns = {
+        "number": torch.arange(rows),
+        "vector": torch.arange(rows * 3.0).reshape(rows, 3),
+        "one": torch.arange(rows).reshape(rows, 1),
+        "history": torch.arange(float(rows), requires_grad=True),
+        "list": list(range(rows)),
+    }
+    wanted = {**columns, "one": columns["one"].reshape(rows)}
+    batches = list(TableHDU(columns).iter_rows(size))
+    assert len(batches) == -(-rows // size)
+    for i, batch in enumerate(batches):
+        assert list(batch) == list(columns)
+        part = slice(i * size, (i + 1) * size)
+        assert batch["list"] == wanted["list"][part]
+        for name in ("number", "vector", "one", "history"):
+            assert torch.equal(batch[name], wanted[name][part])
+            assert batch[name].data_ptr() == wanted[name][part].data_ptr()
+        assert batch["history"].requires_grad and not batch["vector"].requires_grad
+        # A batch can go into a loss, and its shape can change.
+        batch["vector"].requires_grad_()
+        batch["number"].unsqueeze_(0)
+    assert columns["number"].shape == (rows,) and not columns["vector"].requires_grad
+
+
 def _filter_vs_read(tmp_path, data, schema, where):
     p = str(tmp_path / "f.fits")
     table.write(p, data, schema=schema, overwrite=True)

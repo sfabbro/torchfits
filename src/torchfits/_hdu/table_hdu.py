@@ -662,19 +662,49 @@ class TableHDU:
         if batch_size < 1:
             raise ValueError("batch_size must be > 0")
 
-        if self._raw_data:
-            total_rows = self.num_rows
-            for start in range(0, total_rows, batch_size):
-                batch: Dict[str, Any] = {}
-                for k, v in self._raw_data.items():
-                    # Same row-aligned test as head()/filter(): tensors, numpy
-                    # arrays, lists and tuples are sliced (numpy and tuple
-                    # columns used to be yielded whole in every batch).
-                    if _row_aligned_count(v) is not None:
-                        batch[str(k)] = v[start : start + batch_size]
-                    else:
-                        batch[str(k)] = v
-                yield _squeeze_scalar_columns(batch)
+        if not self._raw_data:
+            return
+        rows = self.num_rows
+        columns = {
+            str(name): column
+            for name, column in _squeeze_scalar_columns(self._raw_data).items()
+        }
+        # PyTorch cuts a tensor into many batches at once in half the time. These share
+        # the memory of the column like any slice, only the history that is there for
+        # gradients does not know that. So it is for tensors without one.
+        tensors = {
+            name: column
+            for name, column in columns.items()
+            if isinstance(column, torch.Tensor)
+            and not column.requires_grad
+            and column.dim()
+        }
+        # Anything else that has rows. What has none comes whole with every batch.
+        others = {
+            name: column
+            for name, column in columns.items()
+            if name not in tensors and _row_aligned_count(column) is not None
+        }
+        # If there are very many batches, this makes some of them at a time.
+        step = batch_size * 64
+        for first in range(0, rows, step):
+            if step < rows:
+                cut = [
+                    column[first : first + step].unsafe_split(batch_size)
+                    for column in tensors.values()
+                ]
+            elif batch_size < rows:
+                cut = [column.unsafe_split(batch_size) for column in tensors.values()]
+            else:
+                cut = [(column.detach(),) for column in tensors.values()]
+            for i, start in enumerate(
+                range(first, min(first + step, rows), batch_size)
+            ):
+                batch = dict(columns)
+                batch.update(zip(tensors, [pieces[i] for pieces in cut]))
+                for name, column in others.items():
+                    batch[name] = column[start : start + batch_size]
+                yield batch
 
     @classmethod
     def from_fits(cls, file_path: str, hdu_index: int = 1) -> "TableHDU":

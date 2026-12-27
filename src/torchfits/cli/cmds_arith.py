@@ -44,6 +44,16 @@ _OPS: dict[str, Callable[[torch.Tensor, torch.Tensor | float], torch.Tensor]] = 
     "div": lambda t, v: t / v,
 }
 
+# The same into the memory of the first image, for one that nobody needs any more.
+_OPS_IN_PLACE: dict[
+    str, Callable[[torch.Tensor, torch.Tensor | float], torch.Tensor]
+] = {
+    "add": lambda t, v: t.add_(v),
+    "sub": lambda t, v: t.sub_(v),
+    "mul": lambda t, v: t.mul_(v),
+    "div": lambda t, v: t.div_(v),
+}
+
 _DTYPE_CHOICES = ("auto", "float32", "float64")
 
 
@@ -337,6 +347,7 @@ def _compute(
     overflow, exact rationals for a float operand) and saturating-cast back
     to ``out_dtype``; out-of-range pixels and dropped fractions raise a
     RuntimeWarning instead of wrapping silently, and NaN results are refused.
+    A float result can take the memory of *left*.
     """
     import torch
 
@@ -345,11 +356,7 @@ def _compute(
         # float64 B must not be promoted to a float64 result.
         if isinstance(right, torch.Tensor):
             right = right.to(out_dtype)
-        return op_fn(left.to(out_dtype), right)
-
-    if left.dtype.is_floating_point:
-        # Already float: native semantics are exact enough for preview math.
-        return op_fn(left, right)
+        return _OPS_IN_PLACE[op](left.to(out_dtype), right)
 
     # Integer input: accumulate wide so 65535 + 1 cannot wrap uint16.
     if isinstance(right, float) or (

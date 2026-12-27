@@ -129,6 +129,8 @@ def tensor_memory(tensor: Any) -> memoryview:
     import ctypes
 
     size = tensor.numel() * tensor.element_size()
+    if not size:
+        return memoryview(bytearray())  # at a real address, without which Arrow aborts
     memory = (ctypes.c_ubyte * size).from_address(tensor.data_ptr())
     memory.tensor = tensor  # must live as long
     return memoryview(memory).cast("B")

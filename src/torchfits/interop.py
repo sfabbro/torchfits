@@ -2,6 +2,7 @@ import os
 from typing import TYPE_CHECKING, Any, Dict, cast
 
 import torch
+from bolide import _native
 
 from ._string_decode import DecodeSpec
 from ._string_decode import decode_byte_tensor as _decode_byte_tensor
@@ -84,10 +85,10 @@ def to_polars(
     header: Any = None,
 ) -> "pl.DataFrame":
     """
-    Convert a dictionary of PyTorch tensors to a Polars DataFrame (via PyArrow).
+    Convert a dictionary of PyTorch tensors to a Polars DataFrame.
 
-    Same arguments as :func:`to_arrow`; uses :func:`polars.from_arrow` on the
-    intermediate table so the result stays Arrow-backed.
+    Same arguments as :func:`to_arrow`. Polars uses the numbers where they are, as
+    Arrow does. Only columns with something else than numbers go through PyArrow.
 
     Args:
         rechunk: When True (default False), force Polars to concatenate chunks
@@ -99,6 +100,14 @@ def to_polars(
     except ImportError as exc:
         raise ImportError("Polars is required for to_polars conversion.") from exc
 
+    _, convert_times = _check_options(
+        vla_policy, encoding, decode_errors, time_columns, header
+    )
+    numbers = _numbers_of(data, decode_bytes)
+    if len(numbers) == len(data) and not convert_times:
+        rows = _native.tensors_to_arrow(numbers)
+        if rows is not None:
+            return pl.DataFrame(rows)
     return cast(
         "pl.DataFrame",
         pl.from_arrow(
@@ -132,8 +141,9 @@ def to_astropy(
     :func:`torchfits.table.to_astropy` (MaskedColumn / TUNIT).
     A tensor dict is a numpy Table without FITS TNULL/TUNIT metadata; Arrow
     nulls become :class:`astropy.table.MaskedColumn` and fixed-size vector
-    tensors keep their ``(N, repeat)`` shape.
+    tensors keep their ``(N, repeat)`` shape. The table has copies of the numbers.
     """
+    from torchfits._table.interop import arrow_to_astropy
     from torchfits._table.interop import to_astropy as table_to_astropy
 
     if isinstance(data, (str, os.PathLike)):
@@ -146,15 +156,65 @@ def to_astropy(
             decode_errors=decode_errors,
         )
 
+    # bolide copies the numbers of all columns at once, into memory that it has had
+    # before. Astropy would do it one by one, and each time wait for new memory.
+    numbers = _numbers_of(data, decode_bytes)
+    copies = _native.copy_tensors(
+        [column.detach().cpu().contiguous() for column in numbers.values()]
+    )
     arrow_table = to_arrow(
-        data,
+        {**data, **dict(zip(numbers, copies))},
         decode_bytes=decode_bytes,
         encoding=encoding,
         strip=strip,
         vla_policy=vla_policy,
         decode_errors=decode_errors,
     )
-    return table_to_astropy(arrow_table)
+    # Arrow uses arrays of NumPy where they are, and makes everything else anew.
+    own = all(isinstance(column, (torch.Tensor, list)) for column in data.values())
+    return arrow_to_astropy(arrow_table, {}, own=own)
+
+
+def _check_options(
+    vla_policy: str,
+    encoding: str,
+    decode_errors: str,
+    time_columns: "TimeColumnsSpec",
+    header: Any,
+) -> tuple[DecodeSpec, bool]:
+    """Refuse a wrong option also if no column needs it. The answer is how to
+    decode text, and whether there are times to convert."""
+    if vla_policy not in ("list", "drop"):
+        raise ValueError("vla_policy must be 'list' or 'drop'")
+    spec = DecodeSpec(encoding, decode_errors)
+    from ._table.time_columns import check_spec
+
+    convert_times = check_spec(time_columns)
+    if convert_times and header is None:
+        raise TypeError(
+            "time_columns= needs header=, the table HDU's header (for example "
+            "read_torch(path, return_header=True))"
+        )
+    return spec, convert_times
+
+
+def _is_text(column: Any, decode_bytes: bool) -> bool:
+    """Whether a tensor has the bytes of texts, which somebody wants decoded."""
+    return bool(decode_bytes and column.dtype == torch.uint8 and column.dim() == 2)
+
+
+def _are_texts(column: list[Any]) -> bool:
+    """Whether a list has texts, and not the cells of a column with variable length."""
+    return all(isinstance(cell, (str, bytes)) or cell is None for cell in column)
+
+
+def _numbers_of(data: Dict[str, Any], decode_bytes: bool) -> Dict[str, torch.Tensor]:
+    """The tensors that stay numbers."""
+    return {
+        name: column
+        for name, column in data.items()
+        if isinstance(column, torch.Tensor) and not _is_text(column, decode_bytes)
+    }
 
 
 def to_arrow(
@@ -171,9 +231,8 @@ def to_arrow(
     """
     Convert a dictionary of PyTorch tensors to a PyArrow Table.
 
-    Uses zero-copy ``pa.Array.from_buffers`` over the tensor's NumPy view for
-    numeric columns (mutations to the source tensor are visible in the Arrow
-    buffer) and pure-Python byte decoding for string columns.
+    Arrow uses numbers where they are, so mutations to the source tensor are
+    visible in the table. Truth values and texts are copies.
 
     Args:
         data: Dictionary mapping column names to PyTorch tensors or lists of tensors (VLA).
@@ -193,57 +252,48 @@ def to_arrow(
     except ImportError:
         raise ImportError("PyArrow is required for to_arrow conversion.") from None
 
-    # Checked once, up front: the old per-column check only fired when a
-    # VLA column was actually reached, so a misspelled policy was accepted
-    # silently by every table without one -- including through to_polars,
-    # which forwards the value here untouched. to_pandas validates its own
-    # 'object'/'drop' spelling and maps it below.
-    if vla_policy not in ("list", "drop"):
-        raise ValueError("vla_policy must be 'list' or 'drop'")
-    # Validated up front too (and an unknown encoding refused), like the
-    # table readers' decode_errors=.
-    encoding = DecodeSpec(encoding, decode_errors)
-    from ._table.time_columns import check_spec
+    encoding, convert_times = _check_options(
+        vla_policy, encoding, decode_errors, time_columns, header
+    )
 
-    convert_times = check_spec(time_columns)
-    if convert_times and header is None:
-        raise TypeError(
-            "time_columns= needs header=, the table HDU's header (for example "
-            "read_torch(path, return_header=True))"
-        )
-
-    arrays = []
-    names = []
-
-    for key, value in data.items():
-        names.append(key)
-        if isinstance(value, torch.Tensor):
-            if decode_bytes and value.dtype == torch.uint8 and value.dim() == 2:
-                # Decode fixed-width byte column to strings (pure Python).
-                decoded = _decode_byte_tensor(
-                    value, encoding=encoding, strip=strip, column=key
-                )
-                arrays.append(pa.array(decoded))
+    # All of them in one call takes much less time than one call for each. It is None
+    # if there is something to do or to say about one of them.
+    numbers = _numbers_of(data, decode_bytes)
+    rows = _native.tensors_to_arrow(numbers)
+    if rows is not None and len(numbers) == len(data):
+        table = pa.table(rows)
+    else:
+        columns = {}
+        if rows is not None:
+            columns = dict(zip(numbers, pa.record_batch(rows).columns))
+        arrays = []
+        names = []
+        for key, value in data.items():
+            if (
+                isinstance(value, list)
+                and vla_policy == "drop"
+                and not _are_texts(value)
+            ):
+                continue
+            names.append(key)
+            if key in columns:
+                arrays.append(columns[key])
+            elif isinstance(value, torch.Tensor):
+                if _is_text(value, decode_bytes):
+                    # Decode fixed-width byte column to strings (pure Python).
+                    value = _decode_byte_tensor(
+                        value, encoding=encoding, strip=strip, column=key
+                    )
+                    arrays.append(pa.array(value))
+                else:
+                    arrays.append(_tensor_to_arrow_array(value, pa))
             else:
-                arrays.append(_tensor_to_arrow_array(value, pa))
-        elif isinstance(value, list) and not all(
-            isinstance(v, (str, bytes)) or v is None for v in value
-        ):
-            # Handle VLA (list of tensors). A list of strings is a text
-            # column, not variable-length cells: it is kept under 'drop'.
-            if vla_policy == "list":
-                converted_list = [
-                    t.tolist() if isinstance(t, torch.Tensor) else t for t in value
-                ]
-                arrays.append(pa.array(converted_list))
-            elif vla_policy == "drop":
-                names.pop()
-            else:  # unreachable: vla_policy is checked before the loop
-                raise ValueError("vla_policy must be 'list' or 'drop'")
-        else:
-            arrays.append(pa.array(value))
-
-    table = pa.Table.from_arrays(arrays, names=names)
+                if isinstance(value, list):
+                    value = [
+                        t.tolist() if isinstance(t, torch.Tensor) else t for t in value
+                    ]
+                arrays.append(pa.array(value))
+        table = pa.Table.from_arrays(arrays, names=names)
     if convert_times:
         from ._table.time_columns import convert_time_columns
 

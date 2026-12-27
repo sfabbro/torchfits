@@ -113,6 +113,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `filter()` of a table takes a quarter of the time, and `get_string_column()` an eighth.
   `table.to_astropy()` of a file takes a tenth to three fifths. The memory of the rows
   goes to Astropy without a copy.
+- A table in memory goes to Arrow in a fifth to three fifths of the time, to Polars in a
+  third to a tenth, and to Astropy in a quarter to two thirds. `iter_rows()` of an open
+  table takes a third to three fifths. The memory of the columns is shared as before.
+- `torchfits arith` takes half the time for an image of floating point numbers.
 - The transforms of images take a half to a fortieth of the time on the CPU, and turned or
   mirrored images even less. For a sky of 2048 x 2048 pixels, `ZScaleNormalize` takes
   1.2 ms instead of 9, `RobustNormalize` 1 ms instead of 6.6, `ArcsinhStretch` 3 ms
