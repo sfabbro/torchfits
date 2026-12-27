@@ -25,7 +25,7 @@ import torchfits
 
 _FD_PROBE = textwrap.dedent(
     """
-    import os, sys
+    import os, sys, time
     import torchfits
     # torchfits imports torch lazily, on the first tensor result. torch's own
     # import can hold descriptors (seen with newer torch on Linux/Python 3.14+),
@@ -40,8 +40,12 @@ _FD_PROBE = textwrap.dedent(
         return len([e for e in os.listdir(d) if e.isdigit()])
 
     before = open_fds()
-    for p in paths:
-        torchfits.read_subset(p, 0, 0, 0, 4, 4)
+    # While the process makes room for more descriptors in the background, that takes
+    # one of its own, and not all images stay open. A second pass finds the room there.
+    for _ in range(2):
+        for p in paths:
+            torchfits.read_subset(p, 0, 0, 0, 4, 4)
+        time.sleep(0.2)
     retained = open_fds() - before
     # Saving a different FITS file should preserve the warm read descriptors.
     torchfits.write(paths[0] + ".output.fits", torch.ones((4, 4)), overwrite=True)
@@ -117,10 +121,13 @@ _RECENCY_PROBE = textwrap.dedent(
                 pass
         return out
 
-    for p in (a, b, a, c, a, d):
-        torchfits.read_subset(p, 0, 0, 0, 2, 2)
-    held = open_paths()
-    print(",".join(name for name, p in zip("abcd", (a, b, c, d)) if p in held))
+    def held_after(*reads):
+        for p in reads:
+            torchfits.read_subset(p, 0, 0, 0, 2, 2)
+        held = open_paths()
+        return "".join(name for name, p in zip("abcd", (a, b, c, d)) if p in held)
+
+    print(held_after(a, b), held_after(c, d), held_after(a, c, c), held_after(d, d))
     """
 )
 
@@ -129,6 +136,8 @@ _RECENCY_PROBE = textwrap.dedent(
     not os.path.isdir("/proc/self/fd"), reason="needs /proc/self/fd readlinks"
 )
 def test_raw_descriptor_cache_evicts_the_least_recently_read_path(paths):
+    # A file that is read once does not take the place of another one. When it is
+    # read again, it takes that of the one that was not read for the longest time.
     env = {**os.environ, "TORCHFITS_MAX_CACHED_FDS": "2"}
     result = subprocess.run(
         [sys.executable, "-c", _RECENCY_PROBE, *paths[:4]],
@@ -139,4 +148,4 @@ def test_raw_descriptor_cache_evicts_the_least_recently_read_path(paths):
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.strip().splitlines()[-1] == "a,d"
+    assert result.stdout.strip().splitlines()[-1] == "ab ab ac cd"

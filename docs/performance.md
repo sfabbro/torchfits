@@ -86,7 +86,7 @@ page cache. The files that were read
 last, up to 256 of them, stay open on their own
 ([`TORCHFITS_MAX_CACHED_FDS`](architecture.md#environment-variables)), so this
 helps a loop of `read_subset()` calls as well. A loop over more files than that
-gains nothing from it: sort the cutouts by file, or keep them in blocks of files.
+gains little from it: sort the cutouts by file, or keep them in blocks of files.
 [Stamps of a catalog](examples-ml.md#catalog-stamps) has a recipe for training, and
 compares it with astropy and fitsio.
 
