@@ -67,6 +67,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tables with many columns are read faster: a million rows of 50 columns take a
   sixth of the time, 20,000 of 400,000 rows that `rows=` names a fortieth, and the
   rows that `where=` finds about half.
+- Loaders make each batch at once. A dataset sees that a `DataLoader` collates with
+  `fits_collate_fn`, reads all images of the batch straight into it, and gathers the rows
+  of a table for all columns together. That holds for datasets of both kinds, with `ivar`,
+  `mask` and labels, in workers, and for pinned memory. The batches are the same as before.
+  On one thread, an epoch over images takes a fifth to a third of the time that 1.4 took,
+  over the rows of a table a third, or two fifths when they are shuffled, and over
+  `FitsTableIterableDataset` a sixth to a fiftieth.
+- With a `transform`, the files of a batch are still read together, and every item has
+  memory of its own.
+- `make_loader(shuffle=True)` draws the same order as PyTorch, without a step in Python for
+  each number.
+- `FitsTableIterableDataset(shuffle_buffer_size=)` keeps the numbers of rows in its buffer
+  and not the rows. The order is the same.
 - `read()` keeps a result in its cache when it is read a second time, and not at the
   first read, where the copy took longer than the read. The first read of a table
   takes a fifth of the time, and `get_cache_performance()` counts hits from the third
@@ -92,6 +105,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - cache: Keep pinned and offline entries in cleanup_downloaded_file
 - cache: Remove the older of two entries first when both were made within one step of
   the clock of the file system
+- data: Ask the `__getitem__` of a subclass of `FitsTableDataset` for each row in loaders
+  too. Before, they gathered the rows without it
+- data: Give a `transform` rows of its own. Before, one that worked in place could change a
+  table in memory, and with it the next epoch
 - A read returns one version of a file when another program replaces the file at
   that moment. Before, a table could have the rows of one version and the length or
   types of the other, an image the header of the other, and an HDU that was asked
