@@ -20,6 +20,7 @@ the built-in types shown, so an `except` clause on any of them catches it:
 | `torchfits.KeywordNotFoundError` | `read_keys`, `header[key]` or `update_header(delete=/rename=)` names a keyword the HDU does not carry | `KeyError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.FITSFormatError` | the file is empty, does not start with `SIMPLE`, has an unparseable header, or is compressed as a whole with something else than gzip, bzip2 or `compress` (zip, pack, LZH), or is a directory | `OSError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.TruncatedFITSError` | the file ends inside a header or data unit (an interrupted download or copy); an edit made in place of such a data unit raises it before it writes. A file that ends inside the fill after its last data unit holds all its data, reads and takes edits | `FITSFormatError` |
+| `torchfits.FileChangedError` | another program changes the file for two seconds while torchfits reads it, or it has changed since a scan, a stream or `open()` gave the first part of it: see [Files that stay open](architecture.md#files-that-stay-open). `path` names the file | `OSError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.UnknownColumnError` / `torchfits.ColumnExistsError` | see [Column errors](api-tables.md#column-errors) | `KeyError`, `ValueError`, `TorchFitsError` |
 | `UnsupportedURLSchemeError` | a `scheme://` path that torchfits does not read (`ftp://`, `sftp://`, a typo); the message names the scheme and the supported ones. Not exported: catch `ValueError` | `ValueError`, `OSError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.TorchFitsError` | the base of every exception on this page; catches any error torchfits raises on purpose | `Exception` |
@@ -620,6 +621,10 @@ of `read()`: `data[...]` is the whole image, `data[y1:y2, x1:x2]` a window
 spectrum `data[i:j]` a range. An integer index keeps its axis with length 1
 (`data[0]` has shape `(1, n)`), and slices take no step; use `read()` for
 NumPy indexing.
+
+The headers are those at the time of `open()`. If another program gives an HDU another
+header before its data are read, reading them raises `FileChangedError`. See
+[Files that stay open](architecture.md#files-that-stay-open).
 
 In a notebook or REPL every object describes itself in one line or one
 table: `hdul` shows the `hdul.info()` listing, an HDU shows its kind,

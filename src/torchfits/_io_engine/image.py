@@ -28,6 +28,7 @@ from ._hdu_lookup import (
     raise_hdu_index_error,
     raise_lookup_failures,
 )
+from .one_version import of_one_version
 from .paths import (
     coerce_fits_path,
     guard_fits_path,
@@ -98,7 +99,16 @@ def read_image(
         )
         return _native.read_image(path, hdu, raw=raw_scale, device=there), None
 
-    data, header = call_with_lookup(path, hdu, read, expect="image")
+    if fallback_get_header is None or not return_header:
+        data, header = call_with_lookup(path, hdu, read, expect="image")
+    else:
+        get_header = fallback_get_header
+
+        def read_both() -> tuple[Tensor, Header]:
+            image, _ = call_with_lookup(path, hdu, read, expect="image")
+            return image, get_header(path, hdu)
+
+        data, header = of_one_version(path, read_both)
 
     if fp16:
         data = data.to(torch.float16)
@@ -108,8 +118,6 @@ def read_image(
     if str(device) != "cpu" and data.device.type == "cpu":
         data = to_device(data, device)
 
-    if fallback_get_header is not None and return_header:
-        header = fallback_get_header(path, hdu)
     return data if header is None else (data, header)
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any, Iterator, Optional
 
 from .._compression import open_wrapped, sniff
@@ -28,6 +29,7 @@ from .groups_header import (
     is_random_groups_header,
 )
 from .header import Header
+from .open_file import OpenFile, read_of
 from .._numpy import array_tensor, np
 
 if TYPE_CHECKING:
@@ -240,6 +242,7 @@ class GroupsHDU:
     def __init__(self, header: Header, source_path: Optional[str] = None) -> None:
         self.header = header
         self._source_path = source_path
+        self._opened: OpenFile | None = None
         self._data: Optional[RandomGroups] = None
 
     @property
@@ -251,7 +254,8 @@ class GroupsHDU:
         if self._data is None:
             if self._source_path is None:
                 raise ValueError("GroupsHDU has no file to read from")
-            self._data = read_random_groups(self._source_path, self.header)
+            read = partial(read_random_groups, self._source_path, self.header)
+            self._data = read_of(self._opened, 0, read)
         return self._data
 
     def to_tensor(self, device: Any = "cpu") -> "Tensor":

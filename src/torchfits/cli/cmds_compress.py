@@ -24,6 +24,7 @@ from torchfits._io_engine.paths import cfitsio_base_path
 from torchfits._table import ztable
 
 from .common import (
+    Inputs,
     EXIT_OK,
     IoError,
     UsageError,
@@ -328,12 +329,14 @@ def _compress_file(
     # Write and post-edit a temp file; publish only once it is complete.
     tables = tables or {}
     mode = tables.get("mode")
+    inputs = Inputs(input_path)
     with staged_output(output_path) as temp_path:
         plain = temp_path + ".plain.fits"
         try:
             if mode == "table-only":
                 source = _plain_fits(input_path, plain)
                 ztable.compress_file(source, temp_path, tile_rows=tables.get("rows"))
+                inputs.check()
                 return
             # Every table keeps its input bytes (a tile-compressed one stays
             # compressed, as fpack copies it), unless --table compresses it.
@@ -344,6 +347,7 @@ def _compress_file(
             _compress_to(
                 input_path, temp_path, algorithm=algorithm, options=options, pack=pack
             )
+            inputs.check()
         finally:
             with contextlib.suppress(OSError):
                 os.unlink(plain)
@@ -567,9 +571,11 @@ def _move_card_before(path: str, hdu: int, key: str, anchor: str) -> None:
 
 def _decompress_file(input_path: str, output_path: str) -> None:
     # Write and post-edit a temp file; publish only once it is complete.
+    inputs = Inputs(input_path)
     with staged_output(output_path) as temp_path:
         if not _compressed_table_indices(input_path):
             _decompress_to(input_path, temp_path)
+            inputs.check()
             return
         # Compressed tables expand byte for byte as funpack restores them;
         # compressed images (if any) then expand as before.
@@ -577,6 +583,7 @@ def _decompress_file(input_path: str, output_path: str) -> None:
         plain = temp_path + ".plain.fits"
         try:
             ztable.decompress_file(_plain_fits(input_path, plain), stage)
+            inputs.check()
             with torchfits.open(stage) as hdul:
                 images = any(
                     is_compressed_image_header(hdul[i].header) for i in range(len(hdul))
@@ -736,6 +743,7 @@ def _rewrite_one_input_split_hdu(
     from torchfits._io_engine._hdu_rewrite import _image_write_header
     from torchfits._native_arrays import numpy_export
 
+    inputs = Inputs(input_path)
     try:
         with torchfits.open(input_path) as hdul:
             indices = selected_hdu_indices(len(hdul), hdu, path=input_path)
@@ -757,6 +765,7 @@ def _rewrite_one_input_split_hdu(
             with numpy_export():
                 tensor = torchfits.io.read_tensor(input_path, hdu=index, raw_scale=True)
             header = _image_write_header(torchfits.read_header(input_path, index))
+            inputs.check()
             output_path = _hdu_output_path(out_dir, input_path, index, width=width)
             # A generated split name may coincide with another input of the
             # batch (re-splitting into the same directory): refuse instead of

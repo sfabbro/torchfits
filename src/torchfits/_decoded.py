@@ -68,7 +68,7 @@ import struct
 import sys
 import time
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -84,6 +84,7 @@ from torchfits._sources.base import (
     is_disk_full,
     redact_uri,
 )
+from ._io_engine.one_version import Watch, until_same
 from ._numpy import np, tensor_array, tensor_memory
 
 if TYPE_CHECKING:
@@ -311,7 +312,20 @@ def ensure_derived(
         if dest.exists():
             store.remove_entry_locked(dest)
         _valid_memo.pop(str(dest), None)
-        _derive_with_eviction(origin, dest, layout, values)
+        local = str(origin.local)
+
+        def derive() -> Origin:
+            """The entry, and the version of the source that it was made from."""
+            with Watch(local):
+                now = origin_of(local)
+                if now.key == origin.key:
+                    now = replace(origin, token=now.token)
+                else:
+                    now = origin
+                _derive_with_eviction(now, dest, layout, values)
+                return now
+
+        origin = until_same(local, derive)
         store.write_sidecar(
             dest,
             {

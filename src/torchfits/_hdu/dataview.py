@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import math
 import warnings
+from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, Any, Tuple, cast
 
 from ..header_parser import _parse_fits_number
 from .header import Header
+from .open_file import OpenFile, read_of
 
 if TYPE_CHECKING:
     import torch
@@ -250,18 +253,23 @@ class DataView:
         file_handle: Any,
         hdu_index: int,
         header: Any = None,
+        opened: OpenFile | None = None,
     ):
         self._handle = file_handle
+        self._opened = opened
         self._index = hdu_index
         self._header = header
 
+    def _read(self, work: Callable[[], Any]) -> Any:
+        return read_of(self._opened, self._index, work, by_name=False)
+
     @property
     def shape(self) -> Tuple[int, ...]:
-        return tuple(self._handle.shape(self._index))
+        return tuple(self._read(partial(self._handle.shape, self._index)))
 
     @property
     def dtype(self) -> torch.dtype:
-        bitpix = self._handle.bitpix(self._index)
+        bitpix = self._read(partial(self._handle.bitpix, self._index))
         if bitpix_to_dtype(bitpix) is None:
             return _dtype("float32")
         return _dtype(decoded_kind(bitpix, self._header))
@@ -276,7 +284,10 @@ class DataView:
         correct; the kept axis is what makes one code path serve both. Use
         ``torchfits.read`` when numpy-style indexing semantics are wanted.
         """
-        shape = self.shape
+        return cast("Tensor", self._read(partial(self._cut, slice_spec)))
+
+    def _cut(self, slice_spec: Any) -> Tensor:
+        shape = tuple(self._handle.shape(self._index))
         if not shape:
             raise ValueError("The HDU has no data (NAXIS = 0): nothing to read")
         if len(shape) == 1:

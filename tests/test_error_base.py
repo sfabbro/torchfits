@@ -35,6 +35,7 @@ CLASSES = [
     (_errors.HDUTypeError, (TypeError, RuntimeError)),
     (_errors.FITSFormatError, (OSError, RuntimeError)),
     (_errors.TruncatedFITSError, (OSError, RuntimeError)),
+    (_errors.FileChangedError, (OSError, RuntimeError)),
     (QuantizeError, (ValueError,)),
     (UInt64WriteError, (ValueError,)),
     (sources_base.OfflineError, (OSError,)),
@@ -97,6 +98,9 @@ def test_pickling_keeps_error_attributes():
     error = _errors.HDUNotFoundError.for_request("x.fits", "SCI", 2)
     again = pickle.loads(pickle.dumps(error))
     assert (again.hdu, again.path, again.n_hdus) == ("SCI", "x.fits", 2)
+    changed = _errors.FileChangedError.for_path("x.fits", "it has changed")
+    again = pickle.loads(pickle.dumps(changed))
+    assert (again.path, str(again)) == ("x.fits", "x.fits: it has changed")
     fetch = sources_base.TransientFetchError("503 from x", retry_after=2.5)
     again = pickle.loads(pickle.dumps(fetch))
     assert again.retry_after == 2.5

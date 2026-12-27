@@ -1592,6 +1592,7 @@ _INTERNAL_EXCEPTIONS = {
     "FitsStructureError": "caught by verify / partial reads / HDU lookup",
     "NotFitsBytes": "caught by the format check",
     "RangeSourceChanged": "caught: the partial read restarts or falls back",
+    "Changed": "caught: the read is made again, or raises FileChangedError",
     "PartialUnsupported": "caught: the read falls back to a whole download",
     "HttpRangeNotSatisfied": "caught by the range fetcher",
     "PrefetchCancelled": "internal to the dataset prefetcher",

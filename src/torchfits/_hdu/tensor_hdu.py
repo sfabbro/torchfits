@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import threading
+from functools import partial
 from typing import TYPE_CHECKING, Any, Iterator, Optional, Tuple
 
 from bolide import _native
 
+from .._errors import FileChangedError
 from .._fits_structure import axis_count
 from .._io_engine.device import to_device
+from .._io_engine.one_version import Changed, ScanWatch, until_same
 from ._repr import render_html_table
 from .dataview import DataView, _BITPIX_TO_KIND, decoded_kind
 from .header import Header
+from .open_file import read_of
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -82,7 +86,12 @@ class TensorHDU:
                     handle = self._file_handle
                 if handle is None:
                     raise ValueError("No file handle available")
-                self._data_view = DataView(handle, self._hdu_index, header=self._header)
+                self._data_view = DataView(
+                    handle,
+                    self._hdu_index,
+                    header=self._header,
+                    opened=self._lazy_handle,
+                )
             return self._data_view
 
     @property
@@ -114,9 +123,11 @@ class TensorHDU:
                     "TensorHDU file handle is closed; cannot read image data"
                 )
             if isinstance(self._source_path, str) and self._source_path:
-                return _native.read_image(
-                    self._source_path, self._hdu_index, raw=raw_scale
+                hdu = self._hdu_index
+                read = partial(
+                    _native.read_image, self._source_path, hdu, raw=raw_scale
                 )
+                return read_of(self._lazy_handle, hdu, read)
             if self._file_handle is None:
                 raise ValueError("No file handle available")
             return self._file_handle.read_image(self._hdu_index, raw=raw_scale)
@@ -170,16 +181,32 @@ class TensorHDU:
                 raise RuntimeError(
                     "TensorHDU file handle is closed; cannot iterate chunks"
                 )
-            reader = _native.ImageReader(source, int(self._hdu_index))
+            hdu = int(self._hdu_index)
+
+            def begin() -> tuple[Any, ScanWatch, int, int]:
+                reader = _native.ImageReader(source, hdu)
+                watch = ScanWatch(source, reader.version)
+                with watch:
+                    return reader, watch, reader.width, reader.height
+
+            begin_again = partial(until_same, source, begin)
+            reader, watch, width, height = read_of(self._lazy_handle, hdu, begin_again)
         try:
-            height = int(reader.height)
             step = max(1, int(chunk_size[0])) if chunk_size else 64
             for y0 in range(0, height, step):
                 with self._io_lock:
                     closed = self._closed
                 if closed:
                     raise RuntimeError("TensorHDU was closed during chunk iteration")
-                yield reader.read(0, y0, int(reader.width), min(y0 + step, height))
+                try:
+                    with watch:
+                        band = reader.read(0, y0, width, min(y0 + step, height))
+                except Changed as changed:
+                    raise FileChangedError.for_path(
+                        source,
+                        "the file has changed since the first chunk of this image",
+                    ) from changed.__cause__
+                yield band
         finally:
             reader.close()
 

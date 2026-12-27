@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     import torch
 
 from .common import (
+    Inputs,
     EXIT_OK,
     IoError,
     UsageError,
@@ -637,6 +638,7 @@ def _arith_one_file(
 ) -> None:
     import torch
 
+    inputs = Inputs(path_a, *([] if operand2 is None else [operand2]))
     indices = _image_indices(path_a, hdu)
     if not indices:
         raise IoError(f"{path_a}: no image HDUs to process")
@@ -672,6 +674,7 @@ def _arith_one_file(
                     f"shape mismatch at HDU {index}: {tuple(left.shape)} vs "
                     f"{tuple(right.shape)}"
                 )
+    inputs.check()
 
     for index, header, b_header in zip(indices, headers, b_headers, strict=True):
         drop_data_range_cards(header)

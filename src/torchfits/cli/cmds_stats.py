@@ -9,6 +9,7 @@ from bolide import _native
 
 import torchfits
 import torchfits.io
+from torchfits._io_engine.one_version import of_one_version
 
 from .common import (
     EXIT_OK,
@@ -72,6 +73,10 @@ def _pixel_stats(image: Any) -> dict[str, Any]:
 
 
 def _stats_one(path: str, hdu: str | None) -> list[dict[str, Any]]:
+    return of_one_version(path, _stats_now, path, hdu)
+
+
+def _stats_now(path: str, hdu: str | None) -> list[dict[str, Any]]:
     from torchfits._native_arrays import plain_export
 
     try:

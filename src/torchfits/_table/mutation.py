@@ -9,7 +9,7 @@ from typing import Any, Callable, Optional
 from .._compression import sniff
 from .._errors import ColumnExistsError, UnknownColumnError
 from ._cell_shape import flatten_cells
-from .._io_engine._file_ops import one_change_at_a_time
+from .._io_engine._file_ops import one_change_at_a_time, one_move_at_a_time
 from .._io_engine._ragged import ragged
 from .._io_engine._write_helpers import (
     _validate_schema_numerics,
@@ -558,7 +558,7 @@ def append_rows(
     _mutation_cache_barrier(path)
 
 
-@one_change_at_a_time
+@one_move_at_a_time
 def insert_rows(
     path: str,
     rows: dict[str, Any],
@@ -614,7 +614,7 @@ def insert_rows(
     _mutation_cache_barrier(path)
 
 
-@one_change_at_a_time
+@one_move_at_a_time
 def delete_rows(
     path: str,
     row_slice: int | slice | tuple[int, int],

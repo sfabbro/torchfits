@@ -62,6 +62,7 @@ from .range_cache import (
     coalesce,
     default_range_cache,
 )
+from .one_version import is_growing
 from .range_fetch import RangeSourceChanged, is_range_url, range_source_for
 from .._numpy import np
 
@@ -673,7 +674,9 @@ class Localized:
     @property
     def path(self) -> str:
         assert self.entry.data_path is not None
-        return str(self.entry.data_path)
+        path = str(self.entry.data_path)
+        is_growing(path)
+        return path
 
     def resolve(self, hdu: Any, *, want_data: bool = False) -> int:
         """Index of *hdu* (int or EXTNAME) with torchfits' own lookup rules."""

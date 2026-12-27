@@ -157,7 +157,7 @@ The root `torchfits.__all__` (public surface; see `__all__`):
   `TableHDURef`
 - **Exceptions:** `TorchFitsError`, `HDUNotFoundError`, `HDUTypeError`,
   `KeywordNotFoundError`, `UnknownColumnError`, `ColumnExistsError`,
-  `FITSFormatError`, `TruncatedFITSError`, `QuantizeError`,
+  `FITSFormatError`, `TruncatedFITSError`, `FileChangedError`, `QuantizeError`,
   `TransientFetchError`, `SourceAuthError`, `HttpBlockedError`,
   `OfflineError`, `CacheFullError`, `IntegrityError`; see
   [Errors](api-core-io.md#errors)

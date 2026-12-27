@@ -10,6 +10,7 @@ from torchfits import table as tf_table
 import json
 
 import torchfits
+from torchfits._io_engine.one_version import of_one_version
 from torchfits.fits_schema import complex_column_names, iter_table_columns
 
 from .common import (
@@ -164,6 +165,32 @@ def _preview_rows(
     return [{name: columns[name][row] for name in order} for row in range(num_rows)]
 
 
+def _describe(
+    path: str, hdus: str | None, preview: int, wanted: list[str] | None
+) -> list[dict[str, Any]]:
+    """What there is to say of each table of a file."""
+    records = []
+    with torchfits.open(path) as hdul:
+        for index in selected_hdu_indices(len(hdul), hdus, path=path):
+            hdu = hdul[index]
+            header = hdu.header
+            if hdu_type_name(header, hdu) != "TABLE":
+                continue
+            complex_names = complex_column_names(header)
+            record: dict[str, Any] = {
+                "file": path,
+                "hdu": index,
+                "name": header_extname(header, index),
+                "schema": _schema_fields(path, index, header, complex_names, wanted),
+                "nrows": int(header.get("NAXIS2", 0)),
+            }
+            record["preview"] = _preview_rows(
+                path, index, preview, header, complex_names, wanted
+            )
+            records.append(record)
+    return records
+
+
 def run(args: argparse.Namespace) -> int:
     if args.preview < 0:
         # Every other numeric flag (-j, -J) rejects negatives; -n silently
@@ -178,27 +205,9 @@ def run(args: argparse.Namespace) -> int:
     records: list[dict[str, Any]] = []
     for path in paths:
         try:
-            with torchfits.open(path) as hdul:
-                indices = selected_hdu_indices(len(hdul), args.hdu, path=path)
-                for index in indices:
-                    hdu = hdul[index]
-                    header = hdu.header
-                    if hdu_type_name(header, hdu) != "TABLE":
-                        continue
-                    complex_names = complex_column_names(header)
-                    record: dict[str, Any] = {
-                        "file": path,
-                        "hdu": index,
-                        "name": header_extname(header, index),
-                        "schema": _schema_fields(
-                            path, index, header, complex_names, wanted
-                        ),
-                        "nrows": int(header.get("NAXIS2", 0)),
-                    }
-                    record["preview"] = _preview_rows(
-                        path, index, args.preview, header, complex_names, wanted
-                    )
-                    records.append(record)
+            records += of_one_version(
+                path, _describe, path, args.hdu, args.preview, wanted
+            )
         except CliError:
             raise
         except Exception as exc:

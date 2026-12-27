@@ -226,15 +226,13 @@ def stored_table_header(path: str, hdu: int) -> Any:
     """``read_header(path, hdu)``, except that a tile-compressed table is
     described by the header of the table it stores, as funpack restores it
     (what every reader of its columns expects: TFORMn, TNULLn, NAXISn)."""
-    import torchfits
-
-    header = torchfits.read_header(path, hdu)
-    if not is_ztable_header(header):
-        return header
     from .. import _core_api as core
     from .._hdu.header import Header
+    from .._io_engine._hdu_lookup import call_with_lookup
+    from .._io_engine.hdu_api import localize_metadata
 
-    text = core.read_header_string(path, int(hdu))
+    path, hdu = localize_metadata(path, hdu)
+    text = call_with_lookup(path, hdu, core.read_header_string, path, hdu)
     return Header._from_text(uncompressed_header_text(text))
 
 

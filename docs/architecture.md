@@ -214,26 +214,32 @@ covered: a clock that went backwards before the process started, on a file syste
 coarse time stamps; a server whose clock is far behind; and a single `write()` that is
 still going on after three seconds.
 
-Each read returns one version of a file as a whole, also when another program
-replaces the file at that moment: an image with its header, a list of HDUs or
-many cutouts, by the number or the name of the HDU, and the rows of a table.
-`table.scan`, `table.scan_torch`, `read_torch(where=)` and what is built on them
-keep their table open from the header to the last batch, and so go
-on with the version that they began with. These look at a file twice, and can join
-two versions:
+Each call returns one version of a file as a whole, also when another program replaces
+the file at that moment or writes into it: an image with its header, a list of HDUs,
+many cutouts, a table with its units, and an item of a dataset with its `ivar` and
+`mask`. What takes more than one read is watched (`_io_engine/one_version.py`), and done
+again from the beginning if the file has changed meanwhile. If it keeps changing for two
+seconds, that raises `FileChangedError`.
 
-- `torchfits.open` reads all headers at once, but the pixels and rows of an HDU
-  only when they are asked for, from the file that has the name then.
-- `table.read` takes null values, units and other metadata from the header, which
-  it reads before the rows.
-- The number of a table that is asked for by name is looked up before the table is
-  read.
+Some results come out in parts, and nobody can take back those that somebody has
+already:
 
-A program can also change a file in place, instead of replacing it. A read that notices
-it is done again until it has one version of the file as a whole, and raises an error if
-what it reads keeps changing for two seconds. The exceptions above can join two versions
-here too. The times of the file tell what has changed, and two ways of writing
-do not always show there, so nobody can notice them:
+- `table.scan`, `table.scan_torch`, `table.reader`, streams of a table, and the
+  `chunks()` of an image begin again if the file changes before the first part. After
+  it, they go on with their table if only the name of its file leads to another one now,
+  and raise `FileChangedError` if another program has written into the file.
+- `FitsTableDataset(lazy=True)` counts its rows first, and raises that error if the file
+  has changed when it reads them. Each worker of a `DataLoader` that streams a table opens
+  it by itself, so workers can begin with two versions if the file changes at that moment.
+- `torchfits.open` reads all headers at once, and the pixels and rows of an HDU when they
+  are asked for. If another program has given that HDU another header meanwhile, reading
+  it raises the error, and the other HDUs can still be read.
+
+Changes that this process makes with torchfits are known to it. A scan goes on after them
+with the new values, unless rows were inserted or deleted, and so does an open file.
+
+The times of the file tell what has changed, and two ways of writing do not always
+show there, so nobody can notice them:
 
 - changes in memory to which a program has mapped the file, such as `mode="update"` of
   Astropy with `memmap`;

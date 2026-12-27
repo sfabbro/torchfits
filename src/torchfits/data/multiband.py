@@ -12,6 +12,7 @@ every error names the file, the HDU, the band and the plane involved.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Mapping
 from dataclasses import KW_ONLY, dataclass, replace
 from pathlib import Path
@@ -21,6 +22,7 @@ import torch
 from torch.utils.data import Dataset
 
 from .._errors import HDUNotFoundError
+from .._io_engine.one_version import of_one_version, version_of
 from .datasets import (
     _decoded_item,
     _item_read_path,
@@ -347,9 +349,7 @@ class FitsMultiBandDataset(Dataset[Any]):
     def _directory(self, local: str) -> dict[tuple[str, int], int]:
         """``{(EXTNAME, EXTVER): index}`` of *local*, scanned once per file
         version (a rewrite that moves the extensions is scanned again)."""
-        from torchfits._io_engine.caches import path_version
-
-        version = path_version(local)
+        version = version_of(local)
         found = self._directories.get(local)
         if found is not None and found[0] == version:
             return found[1]
@@ -418,6 +418,19 @@ class FitsMultiBandDataset(Dataset[Any]):
         wanted: list[tuple[int, str, Ext]],
     ) -> list[torch.Tensor]:
         decoded = _decoded_item(self, source, lambda _item: local())
+        read = functools.partial(self._read_planes, source, local, wanted, decoded)
+        if decoded is not None or all(ext.ver is None for _, _, ext in wanted):
+            return read()
+        # The numbers of the HDUs and their pixels take several calls.
+        return of_one_version(local(), read)
+
+    def _read_planes(
+        self,
+        source: str,
+        local: Callable[[], str],
+        wanted: list[tuple[int, str, Ext]],
+        decoded: tuple[str, str] | None,
+    ) -> list[torch.Tensor]:
         scanned: list[dict[tuple[str, int], int]] = []
 
         def directory() -> dict[tuple[str, int], int]:

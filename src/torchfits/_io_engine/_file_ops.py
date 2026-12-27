@@ -22,6 +22,7 @@ from torchfits import _posix
 from torchfits._compression import STREAMED, sniff
 from torchfits._env import durable
 from .caches import invalidate_path_caches
+from .one_version import after_own_change, before_own_change
 from .paths import refuse_clobber_prefix
 
 
@@ -34,36 +35,58 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_files_in_change.clear)
 
 
-def one_change_at_a_time(change: _Change) -> _Change:
+@contextlib.contextmanager
+def no_change_of(path: Any) -> Iterator[str]:
+    """Wait until no thread of this process changes the file, and let none begin. This
+    gives the file without the links to it."""
+    name = os.path.realpath(path)
+    with _files_lock:
+        entry = _files_in_change.setdefault(name, [threading.RLock(), 0])
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield name
+    finally:
+        with _files_lock:
+            entry[1] -= 1
+            if entry[1] == 0:
+                del _files_in_change[name]
+
+
+def one_change_at_a_time(change: _Change, *, moves_rows: bool = False) -> _Change:
     """Let threads that change the same file wait for each other.
 
     All handles that write to a file share one state of it in the library
     underneath, as in CFITSIO. Threads wait for each other there too, but only
     during a single call, and a change takes several. One that publishes a new
     file would undo what others did in the meantime.
+
+    ``moves_rows`` is for changes after which a number means another row or HDU. A scan
+    of the file cannot go on then.
     """
 
     @functools.wraps(change)
     def wait_and_change(path: Any, *args: Any, **kwargs: Any) -> Any:
         try:
-            name = os.path.realpath(path)
+            os.path.realpath(path)
         except (TypeError, ValueError):
             return change(path, *args, **kwargs)  # which says what is wrong
-        with _files_lock:
-            entry = _files_in_change.setdefault(name, [threading.RLock(), 0])
-            entry[1] += 1
-        try:
-            with entry[0]:
-                return change(path, *args, **kwargs)
-        except RuntimeError as error:
-            raise _cut_off(path, error) or error
-        finally:
-            with _files_lock:
-                entry[1] -= 1
-                if entry[1] == 0:
-                    del _files_in_change[name]
+        with no_change_of(path) as name:
+            before = before_own_change(name)
+            try:
+                made = change(path, *args, **kwargs)
+            except RuntimeError as error:
+                raise _cut_off(path, error) or error
+            if before is not None:
+                after_own_change(name, before, moves_rows=moves_rows)
+            return made
 
     return cast(_Change, wait_and_change)
+
+
+def one_move_at_a_time(change: _Change) -> _Change:
+    """:func:`one_change_at_a_time` for a change that moves rows or HDUs."""
+    return one_change_at_a_time(change, moves_rows=True)
 
 
 def _cut_off(path: Any, error: RuntimeError) -> Optional[Exception]:

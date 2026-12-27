@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, TextIO, TypeVar
 
 from torchfits._fits_structure import BINARY_TABLE_XTENSIONS
+from torchfits._io_engine.one_version import Changed, Watch
 from torchfits._io_engine.paths import cfitsio_base_path
 
 EXIT_OK = 0
@@ -308,6 +309,25 @@ def reject_same_path(src: str, dst: str) -> None:
         dst_real = dst_real.casefold()
     if src_real == dst_real:
         raise UsageError(f"refusing same-path rewrite in place: {src}")
+
+
+class Inputs:
+    """Files that a command reads in several steps, and that have to stay as they are
+    until it has everything."""
+
+    def __init__(self, *paths: str) -> None:
+        self._watches = [Watch(cfitsio_base_path(path)) for path in paths]
+
+    def check(self) -> None:
+        """Fail if one of them has changed so far. Commands ask before they write."""
+        try:
+            for watch in self._watches:
+                watch.check()
+        except Changed as changed:
+            raise IoError(
+                f"{changed}: another program has changed this file while it was read; "
+                "run the command again"
+            ) from None
 
 
 @contextlib.contextmanager

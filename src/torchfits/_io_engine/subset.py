@@ -24,6 +24,7 @@ from ._hdu_lookup import (
     raise_hdu_index_error,
     resolve_hdu_name,
 )
+from .one_version import Watch, until_same
 from .paths import fetch_whole, is_remote_read_url
 from .._numpy import array_tensor, np
 
@@ -179,10 +180,12 @@ class SubsetReader:
         self._reader: Any = None
         self._remote: _RemoteSubset | None = None
 
+        self._path = path
         if is_remote_read_url(path):
             self._remote = _RemoteSubset.open(path, hdu)
             if self._remote is None:
-                self._reader = _open_cached_copy(path, fetch_whole(path), hdu)
+                self._path = fetch_whole(path)
+                self._reader = _open_cached_copy(path, self._path, hdu)
         else:
             self._reader = _cut(path, hdu, _native.ImageReader, path, hdu)
         # What reads the pixels.
@@ -199,6 +202,10 @@ class SubsetReader:
         if self._remote is not None:
             return self._remote.shape
         return int(self._reader.height), int(self._reader.width)
+
+    def version(self) -> Any:
+        """The version of the file that is open, None if that is no question."""
+        return None if self._reader is None else self._reader.version()
 
     def read_subset(self, x1: int, y1: int, x2: int, y2: int) -> Tensor:
         """The box with the corners (x1, y1)-(x2, y2), half-open."""
@@ -217,16 +224,24 @@ class SubsetReader:
         threads: int | None = None,
     ) -> Tensor:
         """Many cutouts of one size in one call, as :func:`torchfits.read_cutouts`."""
-        return _read_cutouts(
-            self._source.read_cutouts,
-            lambda: self.shape,
-            corners,
-            size,
-            out=out,
-            fill=fill,
-            device=self._device,
-            threads=threads,
-        )
+
+        def read() -> Tensor:
+            return _read_cutouts(
+                self._source.read_cutouts,
+                lambda: self.shape,
+                corners,
+                size,
+                out=out,
+                fill=fill,
+                device=self._device,
+                threads=threads,
+            )
+
+        def read_by_shape() -> Tensor:
+            with Watch(self._path, self.version):
+                return read()
+
+        return read() if fill is None else until_same(self._path, read_by_shape)
 
     def close(self) -> None:
         if self._remote is not None:
@@ -305,25 +320,29 @@ def read_cutouts(
     validate_device(device)
     corners = _as_corners(corners)
 
-    def cut() -> Tensor:
-        read: Callable[..., Any] = partial(_native.read_cutouts, path, hdu)
-        shape: Sequence[int] = ()
-        if fill is not None or len(corners) == 0:
-            # The shape and the pixels come from one version of the file.
-            image = _native.ImageReader(path, hdu, shares=True)
-            read, shape = image.read_cutouts, (image.height, image.width)
-        return _read_cutouts(
-            read,
-            lambda: shape,
-            corners,
-            size,
-            out=out,
-            fill=fill,
-            device=device,
-            threads=threads,
-        )
+    options: dict[str, Any] = {
+        "out": out,
+        "fill": fill,
+        "device": device,
+        "threads": threads,
+    }
 
-    return _cut(path, hdu, cut)
+    def cut() -> Tensor:
+        read = partial(_native.read_cutouts, path, hdu)
+        return _read_cutouts(read, lambda: (), corners, size, **options)
+
+    def cut_by_shape() -> Tensor:
+        image = _native.ImageReader(path, hdu, shares=True)
+
+        def shape() -> tuple[int, int]:
+            return image.height, image.width
+
+        with Watch(path, image.version):
+            return _read_cutouts(image.read_cutouts, shape, corners, size, **options)
+
+    if fill is None and len(corners):
+        return _cut(path, hdu, cut)
+    return until_same(path, lambda: _cut(path, hdu, cut_by_shape))
 
 
 def _read_cutouts(

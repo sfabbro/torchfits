@@ -317,6 +317,25 @@ class FITSFormatError(OSError, RuntimeError, TorchFitsError):
         return error
 
 
+class FileChangedError(OSError, RuntimeError, TorchFitsError):
+    """A file has changed while torchfits read it, usually by another program.
+
+    What takes several reads of a file is made again from the beginning if the file
+    changes meanwhile. This is the error if it changes all the time, and for a scan of a
+    table that has already given batches of the version before. The ``path`` attribute
+    names the file.
+    """
+
+    path: str | None = None
+
+    @classmethod
+    def for_path(cls, path: Any, reason: str) -> FileChangedError:
+        """``"<path>: <reason>"``, with the ``path`` attribute set."""
+        error = cls(f"{path_text(path)}: {reason}")
+        error.path = path_text(path)
+        return error
+
+
 class TruncatedFITSError(FITSFormatError):
     """A FITS file that ends before the data or header its own cards declare.
 

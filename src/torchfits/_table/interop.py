@@ -13,6 +13,7 @@ from bolide import _native
 
 # -- helpers shared with table.py ------------------------------------------------
 
+from .._io_engine.one_version import of_one_version  # noqa: E402
 from .._io_engine.paths import has_url_scheme  # noqa: E402
 from .._table.utils import _require_pyarrow, _TABLE_IO_KEYS  # noqa: E402
 from .._table.read import read, scan, reader  # noqa: E402
@@ -848,10 +849,17 @@ def to_astropy(
     if _as_input_path(data) is None:
         _reject_detached_kwargs("to_astropy", kwargs)
 
-    pa_table = _materialize_arrow_table(data, **kwargs)
-    field_meta = _astropy_fits_column_meta(data, kwargs)
+    def rows_and_units() -> tuple[Any, dict[str, dict[str, Any]]]:
+        rows = _materialize_arrow_table(data, **kwargs)
+        return rows, _astropy_fits_column_meta(data, kwargs)
+
+    path = _as_input_path(data)
+    if path is None:
+        pa_table, field_meta = rows_and_units()
+    else:
+        pa_table, field_meta = of_one_version(path, rows_and_units)
     # Nobody else has the rows of a file, so Astropy can have their memory.
-    own = _as_input_path(data) is not None
+    own = path is not None
     cols: dict[str, Any] = {}
     for schema_field in pa_table.schema:
         name = schema_field.name

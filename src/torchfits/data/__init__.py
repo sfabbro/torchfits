@@ -22,6 +22,7 @@ import functools
 import itertools
 import logging
 import os
+import platform
 import random
 from collections.abc import MutableSequence
 from pathlib import Path
@@ -31,7 +32,16 @@ import torch
 from bolide import _native
 from torch.utils.data import DataLoader, Dataset, IterableDataset
 
-from .._io_engine.device import move_table_columns, to_device
+from .._errors import FileChangedError, HDUNotFoundError, HDUTypeError
+from .._io_engine.device import move_table_columns, to_device, validate_device
+from .._io_engine.one_version import (
+    Changed,
+    ScanWatch,
+    Watch,
+    is_same,
+    require_open,
+    until_same,
+)
 from .datasets import (
     BandInfo,
     FitsCubeDataset,
@@ -52,7 +62,8 @@ from .datasets import (
     _resolve_rank_and_world_size,
     discover_bands,
 )
-from .._table.rows import OpenTable, matching_rows, open_table, take_rows
+from .._table.read import tensor_reader
+from .._table.rows import OpenTable, Scan, matching_rows, open_table, take_rows
 from .._worker_threads import share_cpus_in_worker
 from .collate import ShapeBucketBatchSampler, ShuffledSampler, fits_collate_fn
 from ._made import MadeBatch, asked_for_batch, asked_for_items
@@ -227,79 +238,47 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
             self._init_labels(labels)
             return
 
-        # Read all data once and index by row. The native table reader takes
-        # an HDU index and reports a missing one as a bare RuntimeError: look
-        # an EXTNAME up first and translate a missing HDU or file into the
-        # typed errors every other reader raises (as lazy=True already does).
-        from .._io_engine._hdu_lookup import call_with_lookup, resolve_hdu_name
-
-        if meta is not None:
-            read_hdu: Any = meta[0]
-            window = _table_row_window(None, read_hdu, row_slice, total=meta[1])
-        else:
-            read_hdu = (
-                resolve_hdu_name(self.path, self.hdu)
-                if isinstance(self.hdu, str)
-                else self.hdu
-            )
-            window = _table_row_window(self.path, read_hdu, row_slice)
-        mapped = (
-            _blocks_table_chunk(
-                blocks,
-                None if meta is not None else self.path,
-                read_hdu,
-                columns,
-                where,
-                window,
-                header=None if meta is None else meta[2],
-            )
-            if blocks is not None
-            else None
-        )
-        if mapped is None and blocks is not None:  # the entry went away meanwhile
-            read_hdu = (
-                resolve_hdu_name(self.path, self.hdu)
-                if isinstance(self.hdu, str)
-                else self.hdu
-            )
-        self._data = (
-            _move_table_chunk(mapped, device)
-            if mapped is not None
-            else call_with_lookup(
-                self.path,
-                read_hdu,
-                lambda: open_table(self.path, read_hdu).tensors(
-                    self.columns,
-                    *(window or (0, None)),
-                    where=self.where,
-                    device=self.device,
-                ),
-            )
-        )
-        # Two authorities, and which one applies depends on the read:
-        #   * the data itself, when a ``where=`` filter or a projection means
-        #     the materialised columns are the whole truth;
-        #   * the table's own NAXIS2, when the read is unfiltered. A
-        #     zero-column BINTABLE materialises no columns at all, so the
-        #     data route reported 0 rows for a table torchfits itself opens
-        #     as ``num_rows = 6`` -- and ``ds[0]`` then handed back an empty
-        #     dict instead of raising IndexError.
-        import torchfits as _tf
-
-        data_rows = 0
-        for v in self._data.values():
-            if isinstance(v, (torch.Tensor, list)):
-                data_rows = len(v)
-                break
-        if self._data:
-            self._n_rows = data_rows
-        elif window is not None:
-            self._n_rows = window[1] - window[0]
-        elif meta is not None and mapped is not None:
-            self._n_rows = meta[1]
-        else:
-            self._n_rows = int(_tf.read_nrows(self.path, read_hdu))
+        # Read all data once and index by row.
+        if blocks is None or not self._load_blocks(blocks, meta):
+            path = self.path
+            until_same(path, lambda: self._load(path))
         self._init_labels(labels)
+
+    def _load(self, path: str) -> None:
+        """The rows and their number, from one version of the file."""
+        table = open_table(path, self.hdu)
+        with Watch(path, table.version):
+            window = _table_row_window(self.row_slice, table.num_rows)
+            data = table.tensors(
+                self.columns, *window, where=self.where, device=self.device
+            )
+        self._keep(data, window)
+
+    def _load_blocks(self, blocks: str, meta: tuple[int, int, Any] | None) -> bool:
+        """The same from a decoded cache entry, or False if that is gone meanwhile."""
+        if meta is None:
+            table = open_table(self.path, self.hdu)
+            meta = table.hdu, table.num_rows, table.header()
+        hdu, count, header = meta
+        window = _table_row_window(self.row_slice, count)
+        found = _blocks_table_columns(blocks, hdu, self.columns, self.where)
+        if found is None:
+            return False
+        rows = _blocks_rows(
+            *found, self._shown_path(), hdu, header, self.columns, self.where, window
+        )
+        self._keep(_move_table_chunk(rows, self.device), window)
+        return True
+
+    def _keep(self, data: dict[str, Any], window: tuple[int, int]) -> None:
+        self._data = data
+        # A table without columns has rows too, and says how many. Otherwise that is
+        # what ``where=`` has left of them.
+        self._n_rows = window[1] - window[0]
+        for column in data.values():
+            if isinstance(column, (torch.Tensor, list)):
+                self._n_rows = len(column)
+                break
 
     def _init_labels(self, labels: list[int] | None) -> None:
         if labels is not None:
@@ -577,40 +556,52 @@ class _TableBlockCache(_LazyLocalPath):
         for name, value in (("block_rows", block_rows), ("cache_blocks", cache_blocks)):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive int, got {value!r}")
-        import torchfits
 
         # *path* is None while the source's copy is not needed yet: *meta*
         # (from the blocks entry) answers the index, row count and header.
         self._source = source
         self._path = path
         self._header = None if meta is None else meta[2]
-        if meta is not None:
-            hdu = meta[0]
-        elif isinstance(hdu, str):
-            # The native block reader takes an HDU index.
-            from .._io_engine._hdu_lookup import resolve_hdu_name
-
-            hdu = resolve_hdu_name(self.path, hdu)
         self.hdu = hdu
         self.columns = list(columns) if columns else []
         self.device = device
         _resolve_table_mmap(mmap)  # validates the value
         self.block_rows = block_rows
         self.cache_blocks = cache_blocks
-        self.total_rows = (
-            meta[1] if meta is not None else int(torchfits.read_nrows(self.path, hdu))
-        )
-        # The served rows [first, stop) of the table (row_slice=); blocks stay
-        # aligned to absolute table rows.
-        window = _table_row_window(None, hdu, row_slice, total=self.total_rows)
-        self.first, self.stop = (0, self.total_rows) if window is None else window
-        self.row_index: torch.Tensor | None = None
         # A blocks entry (cache_layout="blocks"): blocks are sliced from its
         # mapped columns instead of read from the file.
         self.blocks = blocks
+        # What the file has to be for the rows to have these numbers.
+        self._watch: ScanWatch | None = None
+        # The machine that has counted them, and the version of the file there.
+        self._counted: tuple[str, Any] = ("", None)
+        self.total_rows = -1
+        self.row_index: torch.Tensor | None = None
+
+        def count(rows: int) -> None:
+            self.total_rows = rows
+            # The served rows [first, stop) of the table (row_slice=); blocks stay
+            # aligned to absolute table rows.
+            self.first, self.stop = _table_row_window(row_slice, rows)
+            self.row_index = None if where is None else self._where_rows(where)
+
+        def count_in_file() -> None:
+            self.hdu, self._watch, self.total_rows = hdu, None, -1
+            self._reset()
+            table = self._table()
+            self.hdu = table.hdu
+            count(table.num_rows)
+
         self._reset()
-        if where is not None:
-            self.row_index = self._where_rows(where)
+        if meta is not None:
+            self.hdu = meta[0]
+            count(meta[1])
+        else:
+            until_same(self.path, count_in_file)
+        # A program can have thousands of these, too many for all of them to be open.
+        self._open: OpenTable | None = None
+        if self._watch is not None:
+            self._watch.follow(None)
 
     def _reset(self) -> None:
         import os
@@ -621,16 +612,20 @@ class _TableBlockCache(_LazyLocalPath):
         self._lock = threading.Lock()
         self._pid = os.getpid()
         self._mapped: dict[str, Any] | None = None  # this process's mapping
-        self._open: OpenTable | None = None
+        self._open = None
 
     def __getstate__(self) -> dict[str, Any]:
         state = self.__dict__.copy()
         for key in ("_blocks", "_lock", "_pid", "_mapped", "_open"):
             state.pop(key, None)
+        watch = state.pop("_watch")
+        if watch is not None:
+            state["_counted"] = platform.node(), watch.version
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         self.__dict__.update(state)
+        self._watch = None
         self._reset()
 
     def __len__(self) -> int:
@@ -647,20 +642,65 @@ class _TableBlockCache(_LazyLocalPath):
         if self.blocks is not None:
             mapped = _mapped_columns(self.blocks, self.hdu, pred_cols)
         if mapped is None:
-            found: torch.Tensor = self._table().find(where, self.first, self.stop)
+            found: torch.Tensor = self._ask("find", where, self.first, self.stop)
             return found
         chunk = {k: v[self.first : self.stop] for k, v in mapped.items()}
         header = self._header
         if header is None:
-            header = open_table(self.path, self.hdu).header()
+            header = self._table().header()
         rows: torch.Tensor = matching_rows(chunk, where, header)
         return rows + self.first
 
     def _table(self) -> OpenTable:
         """The table, which stays open. A child process opens it again."""
         if self._open is None:
-            self._open = open_table(self.path, self.hdu)
+            try:
+                table = open_table(self.path, self.hdu)
+            except (HDUNotFoundError, HDUTypeError) as exc:
+                if self.total_rows < 0:
+                    raise
+                raise self._changed() from exc
+            if self._watch is None:
+                watch = ScanWatch(self.path, table.version)
+                if not self._is_counted(table, watch.version):
+                    raise self._changed()
+                self._watch = watch
+            else:
+                self._watch.follow(table.version)
+            self._open = table
         return self._open
+
+    def _is_counted(self, table: OpenTable, version: Any) -> bool:
+        """Whether this is the table whose rows were counted, or none were so far."""
+        node, counted = self._counted
+        if node == platform.node():
+            return counted is None or is_same(counted, version)
+        # Another machine gives the same file other numbers, or has a copy of it.
+        return self.total_rows in (-1, table.num_rows)
+
+    def _changed(self) -> FileChangedError:
+        return FileChangedError.for_path(
+            self.path,
+            "the file has changed since this dataset counted its rows; make the "
+            "dataset again",
+        )
+
+    def _ask(self, method: str, *args: Any, **options: Any) -> Any:
+        """Call a method of the table, as long as its rows have the same numbers."""
+        table = self._table()
+        assert self._watch is not None
+        with self._watch:
+            return getattr(table, method)(*args, **options)
+
+    def _read(self, *window: int, **options: Any) -> dict[str, Any]:
+        """Some rows of the table, for whoever counts on their numbers."""
+        try:
+            rows: dict[str, Any] = self._ask(
+                "tensors", self.columns, *window, device=self.device, **options
+            )
+        except Changed as changed:
+            raise self._changed() from changed.__cause__
+        return rows
 
     def _read_block(self, block: int) -> dict[str, Any]:
         start = block * self.block_rows
@@ -680,7 +720,7 @@ class _TableBlockCache(_LazyLocalPath):
                     {k: v[start : start + n].clone() for k, v in self._mapped.items()},
                     self.device,
                 )
-        return self._table().tensors(self.columns, start, start + n, device=self.device)
+        return self._read(start, start + n)
 
     def _forget_parent(self) -> None:
         """A forked process never uses the cache or the lock of its parent."""
@@ -722,7 +762,7 @@ class _TableBlockCache(_LazyLocalPath):
         else:
             rows = self.row_index[torch.tensor(indices, dtype=torch.long)].tolist()
         self._forget_parent()
-        return self._table().tensors(self.columns, rows=rows, device=self.device)
+        return self._read(rows=rows)
 
 
 def _mapped_columns(entry: str, hdu: Any, names: Any) -> dict[str, Any] | None:
@@ -843,43 +883,14 @@ def _blocks_rows(
     return chunk
 
 
-def _blocks_table_chunk(
-    entry: str,
-    path: str | None,
-    hdu: int,
-    columns: list[str] | None,
-    where: str | None,
-    window: tuple[int, int] | None,
-    header: Any = None,
-) -> dict[str, Any] | None:
-    """Rows of a table from its blocks entry, or ``None`` (read the file).
-    ``where=`` needs the table's *header*, read from *path* when not given."""
-    found = _blocks_table_columns(entry, hdu, columns, where)
-    if found is None:
-        return None
-    if where is not None and header is None:
-        from .._table import ztable
-
-        assert path is not None
-        header = ztable.stored_table_header(path, hdu)
-    return _blocks_rows(*found, path or entry, hdu, header, columns, where, window)
-
-
-def _table_row_window(
-    path: str | None, hdu: int | str, row_slice: Any, total: int | None = None
-) -> tuple[int, int] | None:
+def _table_row_window(row_slice: Any, total: int) -> tuple[int, int]:
     """``row_slice=`` of a table dataset as a 0-based ``(start, stop)`` window
-    clipped to the table's *total* rows (read from *path* when not given), or
-    ``None`` for the whole table."""
+    clipped to the table's *total* rows."""
     if row_slice is None:
-        return None
-    import torchfits
+        return 0, total
     from .._table.utils import _normalize_row_slice
 
     start_row, num_rows = _normalize_row_slice(row_slice)
-    if total is None:
-        assert path is not None
-        total = int(torchfits.read_nrows(path, hdu))
     start = min(start_row - 1, total)
     stop = total if num_rows < 0 else min(start + num_rows, total)
     return start, stop
@@ -946,6 +957,12 @@ def _rows_taken(data: dict[str, Any], rows: list[int]) -> dict[str, Any] | None:
         name: found[name] if name in found else [column[row] for row in rows]
         for name, column in data.items()
     }
+
+
+def _without(chunk: dict[str, Any], names: set[str]) -> dict[str, Any]:
+    if not names:
+        return chunk
+    return {name: value for name, value in chunk.items() if name not in names}
 
 
 def _part_of_chunk(
@@ -1107,8 +1124,8 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
                 dropped.add(str(name))
         return dropped
 
-    def _row_window(self) -> tuple[int, int] | None:
-        """This slot's ``(start, stop)`` row window, or None for the whole table."""
+    def _row_window(self, total: int) -> tuple[int, int]:
+        """This slot's ``(start, stop)`` row window in a table with so many rows."""
         rank, world_size = _resolve_rank_and_world_size(self.rank, self.world_size)
         worker_info = torch.utils.data.get_worker_info()
         worker_id = 0 if worker_info is None else worker_info.id
@@ -1116,24 +1133,9 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
 
         total_slots = world_size * num_workers
         slot_id = rank * num_workers + worker_id
-        if total_slots <= 1 and self.row_slice is None:
-            return None
-
-        import torchfits
-
-        # Read per epoch in the worker, as before row_slice=; not at __init__.
-        meta = self.__dict__.get("_blocks_meta")
-        total = (
-            meta[1]
-            if meta is not None
-            else int(torchfits.read_nrows(self.path, self.hdu))
-        )
-        window = _table_row_window(None, self.hdu, self.row_slice, total=total)
-        if total_slots <= 1:
-            return window
-        first, last = (0, total) if window is None else window
+        first, last = _table_row_window(self.row_slice, total)
         start, stop = _shard_row_range(last - first, slot_id, total_slots)
-        return (first + start, first + stop)
+        return first + start, first + stop
 
     def _chunks(self) -> Iterator[tuple[dict[str, Any], int]]:
         """What this worker reads, in chunks: their columns, and their rows."""
@@ -1144,58 +1146,51 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
                 cache_source, self.cache_layout
             )
             self._blocks_meta = _blocks_table_meta(self._blocks_entry, self.hdu)
-        window = self._row_window()
-        if window is not None and window[1] <= window[0]:
-            return
+        blocks = self.__dict__.get("_blocks_entry") and self._blocks_chunks()
+        return blocks or self._file_chunks()
 
-        import torchfits.table
+    def _file_chunks(self) -> Iterator[tuple[dict[str, Any], int]]:
+        """The chunks from one version of the file, which also says how many rows there
+        are to share."""
+        share_cpus_in_worker()
+        _resolve_table_mmap(self.mmap)
+        if self.batch_size <= 0:
+            raise ValueError("batch_size must be > 0")
+        path = self.path
+        # where= only selects rows: each chunk's window is read once and has just its
+        # matching rows, in the exact representation of an unfiltered scan.
+        reader = tensor_reader(
+            self.columns,
+            where=self.where,
+            device=validate_device(self.device),
+            non_blocking=True,
+        )
 
-        # where= only selects rows: scan_torch reads each chunk's window once
-        # and yields just its matching rows, in the exact representation of an
-        # unfiltered scan (natively filtered when the predicate allows it).
-        # Absolute row of the next chunk, and the end of the scanned range
-        # (looked up lazily): a zero-column BINTABLE (TFIELDS = 0) yields
-        # ``{}`` chunks that carry no row count, yet holds NAXIS2 rows, which
-        # the map-style FitsTableDataset serves as empty row dicts.
-        scan_pos = 0 if window is None else window[0]
-        scan_end = None if window is None else window[1]
-        chunks = self.__dict__.get("_blocks_entry") and self._blocks_chunks(window)
-        if not chunks:
-            chunks = torchfits.table.scan_torch(
-                self.path,
-                hdu=self.hdu,
-                columns=self.columns,
-                row_slice=window,
-                batch_size=self.batch_size,
-                mmap=_resolve_table_mmap(self.mmap),
-                device=self.device,
-                where=self.where,
-            )
-        for chunk in chunks:
-            if not chunk:
-                if scan_end is None:
-                    meta = self.__dict__.get("_blocks_meta")
-                    scan_end = (
-                        meta[1]
-                        if meta is not None
-                        else int(torchfits.read_nrows(self.path, self.hdu))
-                    )
-                # scan_torch chunks are ``min(batch_size, remaining)`` rows.
-                n_rows = max(0, min(self.batch_size, scan_end - scan_pos))
-                scan_pos += n_rows
-                if n_rows == 0:
-                    continue
-            else:
-                n_rows = next(
-                    (
-                        v.shape[0] if isinstance(v, torch.Tensor) else len(v)
-                        for v in chunk.values()
-                        if isinstance(v, (torch.Tensor, list))
-                    ),
-                    0,
-                )
-                scan_pos += n_rows
-            yield chunk, n_rows
+        def prepare(table: OpenTable) -> Callable[[int, int], Any]:
+            read = reader(table)
+            skipped = self._skipped_columns()
+            require_open(path, table.version())
+
+            def chunk(first: int, last: int) -> tuple[dict[str, Any], int] | None:
+                rows = read(first, last)
+                if rows is None:
+                    return None
+                return _without(rows, skipped), self._count(rows, last - first)
+
+            return chunk
+
+        return Scan(path, self.hdu, prepare).parts(self._row_window, self.batch_size)
+
+    def _count(self, chunk: dict[str, Any], asked: int) -> int:
+        """How many rows a chunk has. One without columns (TFIELDS = 0) does not say
+        so, and has all that somebody asked for."""
+        for column in chunk.values():
+            if isinstance(column, (torch.Tensor, list)):
+                return len(column)
+        return asked
+
+    def _skipped_columns(self) -> set[str]:
+        return self._non_numeric_columns() if self.as_batches else set()
 
     def _generate(
         self, chunks: Iterator[tuple[dict[str, Any], int]] | None = None
@@ -1203,12 +1198,7 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         chunks = self._chunks() if chunks is None else chunks
         transform = self.transform
         if self.as_batches:
-            skipped: set[str] | None = None
             for chunk, _ in chunks:
-                if skipped is None:
-                    skipped = self._non_numeric_columns()
-                if skipped:
-                    chunk = {k: v for k, v in chunk.items() if k not in skipped}
                 yield chunk if transform is None else transform(chunk)
             return
         chunk, at, count = {}, 0, 0
@@ -1244,54 +1234,29 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
             for _ in range(ask.wanted - missing):
                 yield batch
 
-    def _blocks_chunks(self, window: tuple[int, int] | None) -> Iterator[Any] | None:
-        """``batch_size`` chunks of the window from the blocks entry (mapped
-        columns; ``where=`` applied per chunk), or ``None`` to scan the file."""
-        import torchfits
-
-        from .._io_engine._hdu_lookup import resolve_hdu_name
-        from .._table import ztable
-
+    def _blocks_chunks(self) -> Iterator[tuple[dict[str, Any], int]] | None:
+        """The chunks from the blocks entry (mapped columns; ``where=`` applied per
+        chunk), or ``None`` to scan the file."""
         meta = self.__dict__.get("_blocks_meta")
-        if meta is not None:
-            hdu = meta[0]
-        else:
-            hdu = (
-                resolve_hdu_name(self.path, self.hdu)
-                if isinstance(self.hdu, str)
-                else self.hdu
-            )
+        if meta is None:
+            table = open_table(self.path, self.hdu)
+            meta = table.hdu, table.num_rows, table.header()
+        # A ZTABLE's predicate columns are decoded with the stored table's
+        # TFORMs, not the compressed HDU's descriptors.
+        hdu, total, header = meta
         found = _blocks_table_columns(
             self.__dict__["_blocks_entry"], hdu, self.columns, self.where
         )
         if found is None:
             return None
-        mapped, pred_cols = found
-        # A ZTABLE's predicate columns are decoded with the stored table's
-        # TFORMs, not the compressed HDU's descriptors.
-        header = None
-        if self.where:
-            header = (
-                meta[2]
-                if meta is not None
-                else ztable.stored_table_header(self.path, hdu)
-            )
-        if window is not None:
-            first, stop = window
-        else:
-            first = 0
-            stop = (
-                meta[1]
-                if meta is not None
-                else int(torchfits.read_nrows(self.path, hdu))
-            )
+        first, stop = self._row_window(total)
 
-        def chunks() -> Iterator[Any]:
+        def chunks() -> Iterator[tuple[dict[str, Any], int]]:
+            skipped = self._skipped_columns()
             for start in range(first, stop, self.batch_size):
                 part = (start, min(stop, start + self.batch_size))
                 rows = _blocks_rows(
-                    mapped,
-                    pred_cols,
+                    *found,
                     self._shown_path(),
                     hdu,
                     header,
@@ -1301,7 +1266,8 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
                 )
                 if self.where is not None and not any(len(v) for v in rows.values()):
                     continue  # nothing selected here: the file scan skips it too
-                yield _move_table_chunk(rows, self.device)
+                rows = _move_table_chunk(rows, self.device)
+                yield _without(rows, skipped), self._count(rows, part[1] - part[0])
 
         return chunks()
 

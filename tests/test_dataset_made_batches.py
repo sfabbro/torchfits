@@ -9,6 +9,7 @@ whatever cannot be read that way must still work, or fail, as it does one by one
 from __future__ import annotations
 
 import functools
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -505,6 +506,19 @@ def test_batches_from_workers(
     _same(_batches(stream, num_workers=2), [first[0], second[0], first[1]])
 
 
+def _is_shared(batch: torch.Tensor) -> bool:
+    """Whether other processes can have this memory too. PyTorch only knows that of its
+    own, and once the first batches have arrived, the next ones are in memory of bolide."""
+    if batch.is_shared() or not sys.platform.startswith("linux"):
+        return batch.is_shared()
+    for line in Path("/proc/self/maps").read_text().splitlines():
+        addresses, flags, *_ = line.split()
+        first, end = (int(address, 16) for address in addresses.split("-"))
+        if first <= batch.data_ptr() < end:
+            return flags.endswith("s")
+    return False
+
+
 def test_large_batches_leave_a_worker_in_shared_memory(tmp_path: Path) -> None:
     paths = [str(tmp_path / f"{i}.fits") for i in range(4)]
     for i, path in enumerate(paths):
@@ -514,7 +528,7 @@ def test_large_batches_leave_a_worker_in_shared_memory(tmp_path: Path) -> None:
     for some in (ds, FitsImageIterableDataset(paths, hdu=0)):
         got = _batches(some, 2, num_workers=1)
         _same(got, want)
-        assert all(batch.is_shared() for batch in got)
+        assert all(map(_is_shared, got))
 
 
 @pytest.mark.parametrize("size", [1, 2, 3, 7, 10])

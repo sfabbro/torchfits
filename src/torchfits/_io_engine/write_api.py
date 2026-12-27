@@ -7,6 +7,7 @@ from functools import partial
 from typing import Any, Callable, Dict, Optional, Sequence, Union
 
 from .._env import durable
+from .._errors import FileChangedError
 from ..hdu import HDUList, Header
 from .paths import guard_write_path
 from .checksum_api import write_checksums as _write_checksums_impl
@@ -247,6 +248,8 @@ def _write_checked(
     call the file ``name``."""
     try:
         write_to(path)
+    except FileChangedError:
+        raise  # about the file from which an HDU comes
     except (ValueError, TypeError):
         # Argument errors (non-ASCII text, bad quantize=, a compress= of the
         # wrong type, ...) are documented as ValueError / TypeError; wrapping

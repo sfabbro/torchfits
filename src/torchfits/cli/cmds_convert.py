@@ -12,6 +12,7 @@ import torchfits
 from torchfits._errors import HDUNotFoundError
 
 from .common import (
+    Inputs,
     EXIT_OK,
     IoError,
     UsageError,
@@ -334,6 +335,8 @@ def _convert_table_to_fits(
     where: str | None,
     row_range: tuple[int, int | None] | None = None,
     more: list[tuple[str, int]] | None = None,
+    *,
+    inputs: Inputs,
 ) -> None:
     """FITS table -> FITS table, keeping the column layout and metadata.
 
@@ -379,10 +382,10 @@ def _convert_table_to_fits(
                 "parquet or arrow instead"
             )
         _convert_table_to_fits_materialized(
-            path, output, target_hdu, header_map, selected, where, row_range
+            path, output, target_hdu, header_map, selected, where, row_range, inputs
         )
         return
-    _convert_table_to_fits_streamed(sources, output, selected, where, row_range)
+    _convert_table_to_fits_streamed(sources, output, selected, where, row_range, inputs)
 
 
 def _check_same_stored_columns(
@@ -477,7 +480,8 @@ def _convert_table_to_fits_streamed(
     output: str,
     selected: list[str],
     where: str | None,
-    row_range: tuple[int, int | None] | None = None,
+    row_range: tuple[int, int | None] | None,
+    inputs: Inputs,
 ) -> None:
     """Stream the stored rows of each ``(path, hdu, header)`` source in turn.
 
@@ -523,6 +527,7 @@ def _convert_table_to_fits_streamed(
                 where,
                 row_range,
             )
+        inputs.check()
 
 
 def _append_stored_rows(
@@ -587,7 +592,8 @@ def _convert_table_to_fits_materialized(
     header_map: dict[str, Any],
     selected: list[str],
     where: str | None,
-    row_range: tuple[int, int | None] | None = None,
+    row_range: tuple[int, int | None] | None,
+    inputs: Inputs,
 ) -> None:
     """Whole-table rewrite for selections the byte copy cannot stream."""
     from torchfits._table.rows import open_table
@@ -623,6 +629,7 @@ def _convert_table_to_fits_materialized(
                 # The native writer cannot type an empty list of strings.
                 data[name] = np.array([], dtype="S1")
     header = _rewrite_table_header(path, target_hdu, header_map, selected)
+    inputs.check()
     table_type = (
         "ascii"
         if str(header_map.get("XTENSION", "")).strip().upper() == "TABLE"
@@ -671,11 +678,12 @@ def _convert_table(args: argparse.Namespace, fmt: str) -> int:
             _validate_selection(src, src_hdu, columns, where)
     path, hdu = tables[0]
     if fmt == "fits":
+        inputs = Inputs(*args.inputs)
         with tempfile.TemporaryDirectory(prefix="torchfits-") as folder:
             # The rows are copied as they are stored.
             (path, hdu), *more = [_uncompressed(*table, folder) for table in tables]
             _convert_table_to_fits(
-                path, args.output, hdu, columns, where, row_range, more
+                path, args.output, hdu, columns, where, row_range, more, inputs=inputs
             )
         return EXIT_OK
     if fmt in ("csv", "tsv"):
@@ -750,6 +758,8 @@ def _concatenated_batches(
     def batches() -> Any:
         for src, src_hdu in tables:
             stream = tf_table.reader(src, hdu=src_hdu, columns=columns, where=where)
+            if plain(stream.schema) != plain(schema):
+                raise IoError(f"{src}: another program has changed the columns")
             for batch in stream:
                 yield pa.RecordBatch.from_arrays(batch.columns, schema=schema)
 
@@ -838,6 +848,7 @@ def _convert_png(args: argparse.Namespace) -> int:
 
     if args.hdu is not None:
         raise UsageError("--hdu applies only to table convert; use --bands for png")
+    inputs = Inputs(*args.inputs)
     recipe = "auto" if args.recipe is None else args.recipe
     if args.where or args.columns or args.row_slice is not None:
         raise UsageError(
@@ -854,6 +865,7 @@ def _convert_png(args: argparse.Namespace) -> int:
                 raise UsageError(f"{flag} applies only to --recipe auto")
         hdus = _lupton_band_indices(args.bands, len(args.inputs))
         bands = _load_png_bands(args.inputs, hdus)
+        inputs.check()
         image = lupton_rgb(
             *bands,
             Q=8.0 if args.q is None else args.q,
@@ -880,6 +892,7 @@ def _convert_png(args: argparse.Namespace) -> int:
                 _ab_zeropoint_from_header(path, hdu)
                 for path, hdu in zip(args.inputs, hdus, strict=True)
             ]
+    inputs.check()
     image = auto_rgb(
         *rgb_args,
         brightness=0.15 if args.brightness is None else args.brightness,

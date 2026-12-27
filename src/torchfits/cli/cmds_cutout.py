@@ -9,6 +9,7 @@ from typing import Any
 import torchfits
 import torchfits.io
 from torchfits._errors import HDUNotFoundError
+from torchfits._io_engine.one_version import of_one_version
 from torchfits._io_engine.paths import has_cfitsio_filter
 
 from .common import (
@@ -244,11 +245,16 @@ def _cutout_one(
             else:
                 assert box is not None  # guarded above
                 x1, y1, x2, y2 = _parse_box(box)
-                if hdu is None:
-                    # A compressed file begins with an HDU without data.
-                    is_remote = is_remote_read_url(input_path)
-                    hdu = 0 if is_remote else _first_image(input_path)
-                header, pixels = _read_box(input_path, hdu, (x1, y1, x2, y2))
+
+                def read() -> tuple[Any, Any]:
+                    index = hdu
+                    if index is None:
+                        # A compressed file begins with an HDU without data.
+                        is_remote = is_remote_read_url(input_path)
+                        index = 0 if is_remote else _first_image(input_path)
+                    return _read_box(input_path, index, (x1, y1, x2, y2))
+
+                header, pixels = of_one_version(input_path, read)
                 # Keep the stamp on the sky, as CFITSIO does for a section.
                 _shift_crpix(header, x1, y1)
         drop_data_range_cards(header)

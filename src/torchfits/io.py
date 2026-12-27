@@ -108,7 +108,34 @@ def read(
             raise ValueError(
                 "read() takes row_slice= or start_row=/num_rows=, not both"
             )
-        start_row, num_rows = _rows_of_slice(path, hdu, row_slice)
+
+        def read_rows() -> Any:
+            first, count = _rows_of_slice(path, hdu, row_slice)
+            return read(
+                path,
+                hdu,
+                device,
+                mmap,
+                mode,
+                return_header,
+                fp16=fp16,
+                bf16=bf16,
+                raw_scale=raw_scale,
+                scale_on_device=scale_on_device,
+                use_cache=use_cache,
+                columns=columns,
+                start_row=first,
+                num_rows=count,
+                cache_capacity=cache_capacity,
+                fast_header=fast_header,
+            )
+
+        if not isinstance(path, (str, os.PathLike)):
+            return read_rows()
+        from ._io_engine.one_version import of_one_version
+        from ._io_engine.paths import coerce_fits_path
+
+        return of_one_version(coerce_fits_path(path), read_rows)
     # Most calls want an image, without options. Whatever is not one or cannot be
     # read goes the long way, which also knows what is wrong.
     if (
@@ -594,18 +621,26 @@ def read_header(
     compression cards) instead of the stored ``BINTABLE`` header; other HDUs
     are unaffected.
     """
-    header = _get_header_impl(path, hdu, autodetect_hdu=_autodetect_hdu_impl)
-    if decompress:
-        from ._hdu.header import decompressed_image_header
 
-        header = decompressed_image_header(header)
-    if inherit and "XTENSION" in header:
-        from ._hdu.header import _header_flag, merge_inherited
+    def read() -> Header:
+        header = _get_header_impl(path, hdu, autodetect_hdu=_autodetect_hdu_impl)
+        if decompress:
+            from ._hdu.header import decompressed_image_header
 
-        if _header_flag(header.get("INHERIT")):
-            primary = _get_header_impl(path, 0, autodetect_hdu=_autodetect_hdu_impl)
-            header = merge_inherited(primary, header)
-    return header
+            header = decompressed_image_header(header)
+        if inherit and "XTENSION" in header:
+            from ._hdu.header import _header_flag, merge_inherited
+
+            if _header_flag(header.get("INHERIT")):
+                primary = _get_header_impl(path, 0, autodetect_hdu=_autodetect_hdu_impl)
+                header = merge_inherited(primary, header)
+        return header
+
+    if not inherit:
+        return read()
+    from ._io_engine.one_version import of_one_version
+
+    return of_one_version(path, read)
 
 
 def read_nrows(path: str, hdu: Any = 1) -> int:

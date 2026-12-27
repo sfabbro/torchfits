@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 from bolide import _native
@@ -26,6 +25,14 @@ from .caches import (
 )
 from .device import batch_to_device, move_table_columns, to_device, validate_device
 from .hdu_api import autodetect_hdu, header_with_comments
+from .one_version import (
+    Changed,
+    Watch,
+    is_same,
+    require_open,
+    until_same,
+    version_of,
+)
 from .options import ReadOptions
 from .paths import coerce_fits_path, guard_fits_path, is_remote_read_url
 
@@ -168,12 +175,11 @@ def _read(
             mode=options.mode,
             autodetect_hdu=autodetect_hdu,
         )
-    if _is_auto(hdu):
-        hdu = autodetect_hdu(path)
     if isinstance(hdu, (list, tuple)):
         return _read_hdus(path, hdu, device, mmap, options, return_header, force_table)
 
-    if not (return_header or force_table or _selects_rows(options)):
+    is_plain_image = not (return_header or force_table or _selects_rows(options))
+    if is_plain_image and not (force_image and _is_auto(hdu)):
         image = _read_image(path, hdu, options, force_image)
         if image is not None:
             return image if device == "cpu" else to_device(image, device)
@@ -205,9 +211,10 @@ def _read_files(
     _reject_negative_hdu(paths[0], hdu)
     _, force_table = _validate(hdu, device, mmap, options)
     is_local = not any(is_remote_read_url(path) for path in paths)
-    of_all = hdu
+    of_all, versions = hdu, []
     if _is_auto(hdu):
-        # In one go only if every file has its data in the same HDU.
+        # In one go only if every file has its data in the same HDU, also when it is read.
+        versions = [version_of(path) for path in paths] if is_local else []
         picks = {autodetect_hdu(path) for path in paths} if is_local else set()
         of_all = picks.pop() if len(picks) == 1 else None
     elif not isinstance(hdu, int):
@@ -216,12 +223,15 @@ def _read_files(
     is_plain = _is_plain(options, force_table) and not return_header
     if is_local and of_all is not None and is_plain:
         try:
+            images: list[Any] | None = None
             if device.startswith("cuda"):
-                there = _native.bring_images(list(paths), of_all, device)
-                if there is not None:
-                    return there
-            images: list[Any] = _native.read_images(list(paths), of_all)
-            return images if device == "cpu" else batch_to_device(images, device)
+                images = _native.bring_images(list(paths), of_all, device)
+            if images is None:
+                images = _native.read_images(list(paths), of_all)
+                if device != "cpu":
+                    images = batch_to_device(images, device)
+            if all(map(is_same, versions, map(path_version, paths))):
+                return images
         except _READ_ERRORS as exc:
             # Not all are images, or one of them cannot be read. Its own read
             # says why.
@@ -260,34 +270,32 @@ def _read_hdus(
         except _READ_ERRORS as exc:
             # E.g. a table among them.
             _log.debug("reading the images of %r at once failed: %s", path, exc)
-    result = []
-    try:
-        file = _native.FitsFile(path)
-    except OSError:
-        raise
-    except Exception as exc:
-        raise _failed(path, exc) from exc
-    # Whatever the path leads to later, all of them come from the file that is open.
-    with file:
-        for item in hdus:
-            if isinstance(item, (list, tuple)):
-                more = return_header, force_table
-                result.append(_read_hdus(path, item, device, mmap, options, *more))
-                continue
-            _reject_negative_hdu(path, item)
-            try:
-                force = _validate(item, device, mmap, options)
-                if _is_auto(item):
-                    item = autodetect_hdu(path)
-                result.append(
-                    _read_hdu(
-                        path, item, device, mmap, options, return_header, *force, file
-                    )
-                )
-            except Exception as exc:
-                _explain(path, item, options, exc)
-                raise
-    return result
+
+    def read(file: Any, item: Any) -> Any:
+        if isinstance(item, (list, tuple)):
+            return [read(file, one) for one in item]
+        _reject_negative_hdu(path, item)
+        try:
+            force = _validate(item, device, mmap, options)
+            return _read_hdu(
+                path, item, device, mmap, options, return_header, *force, file
+            )
+        except Exception as exc:
+            _explain(path, item, options, exc)
+            raise
+
+    def read_all() -> list[Any]:
+        try:
+            file = _native.FitsFile(path)
+        except OSError:
+            raise
+        except Exception as exc:
+            raise _failed(path, exc) from exc
+        # Whatever the path leads to later, all of them come from the open file.
+        with file, Watch(path, file.version):
+            return [read(file, item) for item in hdus]
+
+    return until_same(path, read_all)
 
 
 def _as_half(image: Tensor, options: ReadOptions) -> Tensor:
@@ -353,31 +361,23 @@ def _read_hdu(
     if options.num_rows < -1:
         raise ValueError("num_rows must be >= 0, or -1 for all rows")
 
+    wanted = options, device, return_header, force_image, force_table
     try:
-        with contextlib.nullcontext(file) if file else _native.FitsFile(path) as file:
-            # The pixels, the header and what the cache keeps belong to the
-            # version of the file that is open.
-            version = file.version() or path_version(path)
-            number = _number_in(file, path, hdu)
-            kind = file.hdu_type(number)
-            if kind == "RANDOM_GROUPS" and not force_table:
-                return _read_random_groups(path, device, options, return_header)
-            is_table = kind in ("ASCII_TABLE", "BINARY_TABLE") and not force_image
-            header = None
-            data: Any
-            if is_table or force_table:
-                table, data = _read_rows(file, path, number, options)
-                if return_header:
-                    header = table.header()
-            else:
-                data = file.read_image(number, raw=options.raw_scale)
-                data = _as_half(data, options)
-                if return_header:
-                    header = header_with_comments(file.header_text(number))
-    except (OSError, HDUNotFoundError):
+        if file is not None:
+            data, header, version = _read_open(file, path, hdu, *wanted)
+        else:
+
+            def read() -> tuple[Any, Any, Any]:
+                with _native.FitsFile(path) as file, Watch(path, file.version):
+                    return _read_open(file, path, hdu, *wanted)
+
+            data, header, version = until_same(path, read)
+    except (OSError, HDUNotFoundError, Changed):
         raise
     except Exception as exc:
         raise _failed(path, exc) from exc
+    if version is None:
+        return (data, header) if return_header else data
 
     # Rows of different lengths are a tensor each, and copying those takes longer than
     # reading them.
@@ -390,14 +390,50 @@ def _read_hdu(
     return (data, header) if return_header else data
 
 
+def _read_open(
+    file: Any,
+    path: str,
+    hdu: int | str,
+    options: ReadOptions,
+    device: str,
+    return_header: bool,
+    force_image: bool,
+    force_table: bool,
+) -> tuple[Any, Any, Any]:
+    """What an HDU of an open file has, its header if somebody wants it, and the version
+    of the file. It is None for random groups, which are on the device already and stay
+    out of the cache."""
+    number = _number_in(file, path, hdu)
+    kind = file.hdu_type(number)
+    if kind == "RANDOM_GROUPS" and not force_table:
+        groups, header = _read_random_groups(path, device, options)
+        require_open(path, file.version())
+        return groups, header, None
+    version = file.version() or path_version(path)
+    header = None
+    data: Any
+    if force_table or kind in ("ASCII_TABLE", "BINARY_TABLE") and not force_image:
+        table, data = _read_rows(file, path, number, options)
+        if return_header:
+            header = table.header()
+        return data, header, version
+    data = _as_half(file.read_image(number, raw=options.raw_scale), options)
+    if return_header:
+        header = header_with_comments(file.header_text(number))
+    return data, header, version
+
+
 def _failed(path: str, exc: Exception) -> RuntimeError:
     """The documented error of a failed read."""
     return RuntimeError(f"Failed to read FITS file '{path_text(path)}': {exc}")
 
 
-def _number_in(file: Any, path: str, hdu: int | str) -> int:
+def _number_in(file: Any, path: str, hdu: int | str | None) -> int:
+    if _is_auto(hdu):
+        # No HDU with data is no error: the first one says so.
+        return file.first_with_data() or 0
     if not isinstance(hdu, str):
-        return hdu
+        return cast(int, hdu)
     try:
         return int(file.find(hdu))
     except RuntimeError as exc:
@@ -419,10 +455,8 @@ def _read_rows(
         raise RuntimeError(f"Failed to read table extension: {exc}") from exc
 
 
-def _read_random_groups(
-    path: str, device: str, options: ReadOptions, return_header: bool
-) -> Any:
-    """A random-groups primary HDU as ``RandomGroups``."""
+def _read_random_groups(path: str, device: str, options: ReadOptions) -> Any:
+    """A random-groups primary HDU as ``RandomGroups``, and its header."""
     from .._hdu.groups import read_random_groups
     from ..io import read_header
 
@@ -432,5 +466,4 @@ def _read_random_groups(
             "num_rows= do not apply to it"
         )
     header = read_header(path, 0)
-    groups = read_random_groups(path, header, device=device)
-    return (groups, header) if return_header else groups
+    return read_random_groups(path, header, device=device), header

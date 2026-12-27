@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `IN` and `IS NULL`, and comparisons of texts.
 - `TORCHFITS_UNPACKED_CACHE_BYTES` limits what stays unpacked in memory of the compressed
   images and tables that are open. It is 256 MiB by default.
+- `FileChangedError` says that another program has changed a file that torchfits reads.
 - Every build reads `.fits.bz2` files, and reads and writes `BZIP2_1` tiles.
 - table: Accept the equals sign of SQL in where=
 - cli: Cut out of the first image of a file by default
@@ -150,10 +151,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   types of the other, an image the header of the other, and an HDU that was asked
   for by its name could be another one. The HDUs of one call, such as
   `read(path, hdu=[1, 2])`, are of one version too.
-- A read is done again if another program writes into the file meanwhile, and raises an
-  error if what it reads keeps changing for two seconds. Before, it could return a mix of
-  old and new bytes.
-  [Files that stay open](architecture.md#files-that-stay-open) lists the exceptions.
+- A read is done again if another program writes into the file meanwhile, and raises
+  `FileChangedError` if what it reads keeps changing for two seconds. Before, it could
+  return a mix of old and new bytes. A scan of a table, and a file from
+  `torchfits.open()`, raise it if their next part would be of another version than the
+  first one. [Files that stay open](architecture.md#files-that-stay-open) has the details.
+- The commands of `torchfits` do not join two versions of a file either. `convert`,
+  `compress`, `decompress`, `copy`, `arith` and `setkey` end with exit code 3, and write
+  nothing, if another program changes the file meanwhile.
 - Threads that change one file wait for each other. Before, changes could get lost.
 - Children of a process that has read files can read after `os.fork()`, also when
   other threads were reading at that moment.

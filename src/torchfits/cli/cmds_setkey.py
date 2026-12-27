@@ -21,6 +21,7 @@ from torchfits._io_engine._header_edit import (
 )
 
 from .common import (
+    Inputs,
     EXIT_OK,
     IoError,
     UsageError,
@@ -348,7 +349,9 @@ def _edit_one(job: tuple[str, str, str, HeaderEdit]) -> None:
         # a failure never leaves a half-edited copy, nor clobbers an
         # existing dest.
         with staged_output(dest, gzip_gz=False) as temp_path:
+            inputs = Inputs(src)
             shutil.copy2(src, temp_path)
+            inputs.check()
             apply_plan(temp_path, plan)
     except UsageError:
         raise

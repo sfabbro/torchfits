@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import operator
 import os
-import threading
 from collections.abc import Iterator
+from functools import partial
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, List, Optional, Type, Union, cast
-
-from bolide import _native
 
 from torchfits._io_engine.paths import (
     fetch_whole,
@@ -17,10 +15,17 @@ from torchfits._io_engine.paths import (
     local_read_path,
 )
 
-from .._errors import FITSFileNotFoundError, HDUNotFoundError, path_text
+from .._errors import (
+    FileChangedError,
+    FITSFileNotFoundError,
+    HDUNotFoundError,
+    path_text,
+)
 from .._fits_structure import BINARY_TABLE_XTENSIONS
+from .._io_engine.one_version import Watch, until_same
 from ._repr import render_html_table
 from .header import Header, merge_inherited
+from .open_file import OpenFile
 
 if TYPE_CHECKING:
     from .table_hdu import TableHDU
@@ -54,37 +59,30 @@ def _table_hdu_types() -> tuple[Any, Any]:
     return _hdu_class("TableHDU"), _hdu_class("TableHDURef")
 
 
-class _LazyFileHandle:
-    """The file of an HDUList, opened when somebody first asks for data.
-
-    Every file-backed HDU in the list shares it, and closing the HDUList
-    closes it.
-    """
-
-    def __init__(self, path: str):
-        self._path = path
-        self._handle: Any = None
-        self._lock = threading.Lock()
-
-    def get(self) -> Any:
-        with self._lock:
-            if self._handle is None:
-                self._handle = _native.FitsFile(self._path)
-            return self._handle
-
-    def close(self) -> None:
-        with self._lock:
-            handle, self._handle = self._handle, None
-        if handle is not None:
-            handle.close()
-
-
 def _image_format(hdu: Any) -> str:
     """dtype, plus the codec of a tile-compressed image: ``float32 (RICE_1)``."""
     dtype = str(hdu._get_dtype_str())
     compression = getattr(hdu, "_compression", None)
     codec = compression() if callable(compression) else None
     return f"{dtype} ({codec})" if codec else dtype
+
+
+def _read_headers(path: str) -> tuple[Watch, list[tuple[str, Header]], dict[int, Any]]:
+    """The type and the header of each HDU, and the headers of the tables that are stored
+    in compressed ones, as funpack restores them."""
+    from torchfits import _core_api as core
+    from torchfits._table.ztable import is_ztable_header, uncompressed_header_text
+
+    watch = Watch(path)
+    hdus = core.read_headers(path)
+    stored = {
+        i: Header._from_text(uncompressed_header_text(core.read_header_string(path, i)))
+        for i, (kind, header) in enumerate(hdus)
+        if kind == "BINARY_TABLE" and is_ztable_header(header)
+    }
+    if stored:
+        watch.check()
+    return watch, hdus, stored
 
 
 def _display_name(idx: int, hdu: Any) -> str:
@@ -128,19 +126,12 @@ class HDUList:
 
         hdul = cls()
         hdul._source_path = path_text(path)  # to show, not to open
-        lazy = _LazyFileHandle(path)
-        hdul._lazy_handle = lazy
-
         try:
             # The headers need neither torch nor an open file; the handle is
             # opened lazily by the first HDU that touches its data.
-            from torchfits import _core_api as core
-            from torchfits._table.ztable import (
-                is_ztable_header,
-                uncompressed_header_text,
-            )
-
-            hdus = core.read_headers(path)
+            watch, hdus, stored = until_same(path, partial(_read_headers, path))
+            lazy = OpenFile(path, watch, [header for _, header in hdus])
+            hdul._lazy_handle = lazy
 
             from .._io_engine.caches import _register_open_hdulist
 
@@ -148,12 +139,7 @@ class HDUList:
 
             primary_header: Header | None = None
             for i, (hdu_type, header) in enumerate(hdus):
-                if hdu_type == "BINARY_TABLE" and is_ztable_header(header):
-                    # A tile-compressed table is described by the header of
-                    # the table it stores, as funpack restores it.
-                    header = Header._from_text(
-                        uncompressed_header_text(core.read_header_string(path, i))
-                    )
+                header = stored.get(i, header)
                 if inherit and i > 0:
                     if primary_header is None:
                         primary_header = hdus[0][1]
@@ -170,10 +156,12 @@ class HDUList:
                     from .groups import GroupsHDU
 
                     hdu = GroupsHDU(header=header, source_path=path)
+                    hdu._opened = lazy
                 elif hdu_type in ["ASCII_TABLE", "BINARY_TABLE"]:
                     hdu = _hdu_class("TableHDURef")(
                         header=header, source_path=path, source_hdu=i
                     )
+                    hdu._opened = lazy
                 else:
                     hdu = _hdu_class("TensorHDU")(header=header)
 
@@ -184,10 +172,8 @@ class HDUList:
         except Exception as e:
             # Translation boundary: every open failure is reported as the
             # documented RuntimeError naming the file.
-            try:
-                lazy.close()
-            except Exception:
-                pass  # cleanup only: never mask the open error
+            if isinstance(e, FileChangedError):
+                raise
             from .._io_engine._hdu_lookup import format_error
 
             problem = format_error(path)
@@ -264,20 +250,6 @@ class HDUList:
         exc_tb: Any,
     ) -> None:
         self.close()
-
-    def __del__(self) -> None:
-        # Only drop the registry entry: HDUs taken from this list
-        # (``torchfits.open(path)[1]``) share its lazy handle and must keep
-        # reading after the list itself is collected. The native handle
-        # closes the file when the last object using it is collected.
-        try:
-            target = self._file_handle or self._lazy_handle
-            if target:
-                from .._io_engine.caches import _unregister_open_hdulist
-
-                _unregister_open_hdulist(self._registry_key, target)
-        except Exception:
-            pass  # finalizer: exceptions here are only printed as noise
 
     def close(self) -> None:
         target = self._file_handle or self._lazy_handle

@@ -116,6 +116,7 @@ _ROOT_OBJECTS: dict[str, tuple[str, str]] = {
     "HDUTypeError": ("torchfits._errors", "HDUTypeError"),
     "FITSFormatError": ("torchfits._errors", "FITSFormatError"),
     "TruncatedFITSError": ("torchfits._errors", "TruncatedFITSError"),
+    "FileChangedError": ("torchfits._errors", "FileChangedError"),
     "TorchFitsError": ("torchfits._errors", "TorchFitsError"),
     "QuantizeError": ("torchfits._errors", "QuantizeError"),
     "TransientFetchError": ("torchfits._sources.base", "TransientFetchError"),
@@ -161,6 +162,7 @@ __all__ = tuple(
         "HDUTypeError",
         "FITSFormatError",
         "TruncatedFITSError",
+        "FileChangedError",
         "TorchFitsError",
         "QuantizeError",
         "TransientFetchError",
@@ -263,6 +265,7 @@ if TYPE_CHECKING:
     from ._errors import HDUTypeError as HDUTypeError
     from ._errors import KeywordNotFoundError as KeywordNotFoundError
     from ._errors import TruncatedFITSError as TruncatedFITSError
+    from ._errors import FileChangedError as FileChangedError
     from ._errors import TorchFitsError as TorchFitsError
     from ._errors import QuantizeError as QuantizeError
     from ._sources.base import TransientFetchError as TransientFetchError

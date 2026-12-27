@@ -7,13 +7,14 @@ the decoding of text are in the native library.
 from __future__ import annotations
 
 import codecs
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from bolide import _native
 
-from .._errors import UnknownColumnError
+from .._errors import FileChangedError, UnknownColumnError
 from .._io_engine._hdu_lookup import call_with_lookup
+from .._io_engine.one_version import Changed, ScanWatch, Watch, until_same
 from .._string_decode import column_decode_context, decode_errors_of
 from .._where import parse_where_expression, where_columns_from_ast
 from .utils import _normalize_row_slice
@@ -49,6 +50,12 @@ def row_window(row_slice: Any) -> tuple[int, int | None]:
     return start_row - 1, None if num_rows == -1 else start_row - 1 + num_rows
 
 
+def window_in(row_slice: Any) -> Callable[[int], tuple[int, int]]:
+    """:func:`row_window` for a table with any number of rows."""
+    start, stop = row_window(row_slice)
+    return lambda count: (start, count if stop is None else min(stop, count))
+
+
 def _row_numbers(rows: Any, count: int) -> list[int]:
     """The rows as integers, after a check of each of them."""
     numbers = []
@@ -76,6 +83,10 @@ class OpenTable:
     @property
     def num_rows(self) -> int:
         return int(self.native.num_rows)
+
+    def version(self) -> Any:
+        """The version of its file, as ``path_version`` gives it."""
+        return self.native.version
 
     def header(self) -> Header:
         from ..hdu import Header
@@ -145,10 +156,15 @@ class OpenTable:
         except UnicodeError:
             if where is None:
                 raise
-            found = self._find_decoded(where, *window, text, nulls)
-            native = self._ask(
-                self.native.read_arrow, columns, 0, None, found, None, **options
-            )
+            test = where
+
+            def find_and_read() -> Any:
+                with Watch(self.path, self.version):
+                    found = self._find_decoded(test, *window, text, nulls)
+                    read = self.native.read_arrow
+                    return self._ask(read, columns, 0, None, found, None, **options)
+
+            native = until_same(self.path, find_and_read)
         batch = pa.record_batch(native)
         if text.decodes:
             batch = _decoded(pa, batch, text)
@@ -241,15 +257,70 @@ def open_table(path: str, hdu: int | str = 1) -> OpenTable:
     return OpenTable(table, path)
 
 
-def windows(
-    table: OpenTable, start: int, stop: int | None, size: int
-) -> Iterator[tuple[int, int]]:
-    """Parts of ``size`` rows."""
-    last = table.num_rows
-    if stop is not None:
-        last = min(last, stop)
-    for row in range(start, last, size):
-        yield row, min(row + size, last)
+class Scan:
+    """The rows of a table in parts, all of them from one version of its file.
+
+    It begins again if another program changes the file before somebody has a part, and
+    fails if one does so later. ``prepare`` gets the open table, checks what somebody
+    wants of it, and returns what reads the rows from a first to a last one. That gives
+    None for a part that nobody needs.
+    """
+
+    def __init__(
+        self,
+        path: str,
+        hdu: int | str,
+        prepare: Callable[[OpenTable], Callable[[int, int], Any]],
+    ) -> None:
+        self._path = path
+        self._hdu = hdu
+        self._prepare = prepare
+        until_same(path, self._begin)
+
+    def _begin(self) -> None:
+        self._is_fresh = False
+        self._table = open_table(self._path, self._hdu)
+        self._watch = ScanWatch(self._path, self._table.version)
+        with self._watch:
+            self._read = self._prepare(self._table)
+        self._is_fresh = True
+
+    def parts(
+        self, window: Callable[[int], tuple[int, int]], size: int
+    ) -> Iterator[Any]:
+        """The rows in parts of ``size``. ``window`` gives the first row and the one
+        behind the last, for the number of rows that the table has."""
+
+        def first() -> tuple[Any, int, int]:
+            if not self._is_fresh:
+                self._begin()
+            self._is_fresh = False
+            with self._watch:
+                start, last = window(self._table.num_rows)
+                for row in range(start, last, size):
+                    part = self._read(row, min(row + size, last))
+                    if part is not None:
+                        break
+                else:
+                    row, part = last, None
+            self._is_fresh = True
+            return part, row + size, last
+
+        part, row, last = until_same(self._path, first)
+        while part is not None:
+            yield part
+            part = None
+            while part is None and row < last:
+                try:
+                    with self._watch:
+                        part = self._read(row, min(row + size, last))
+                except Changed as changed:
+                    raise FileChangedError.for_path(
+                        self._path,
+                        "the file has changed since this scan gave its first rows; "
+                        "scan it again",
+                    ) from changed.__cause__
+                row += size
 
 
 def matching_rows(

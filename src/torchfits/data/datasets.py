@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import glob as _glob
 import os
@@ -21,6 +20,13 @@ from torch.utils.data import Dataset, IterableDataset
 
 from .._errors import TruncatedFITSError
 from .._fits_structure import BINARY_TABLE_XTENSIONS
+from .._io_engine.one_version import (
+    Watch,
+    is_same,
+    of_one_version,
+    read_together,
+    until_same,
+)
 from .._worker_threads import share_cpus_in_worker
 from ._made import Ask, MadeBatch, asked_for_batch, asked_for_items
 from .collate import is_zero, room_for_batch
@@ -950,9 +956,13 @@ def discover_bands(
         Image extensions in file order; table HDUs and 1D extensions are
         skipped.
     """
+    resolved = resolve_local_path(str(path))
+    return of_one_version(resolved, _bands_of, resolved, extra_keys)
+
+
+def _bands_of(resolved: str, extra_keys: Sequence[str]) -> list[BandInfo]:
     import torchfits
 
-    resolved = resolve_local_path(str(path))
     n_hdus = int(torchfits.read_num_hdus(resolved))
     label_keys = ("FILTER", "BAND", *extra_keys)
     bands: list[BandInfo] = []
@@ -1342,6 +1352,28 @@ def _payloads_at_once(
     *,
     index: int | None = None,
     window: tuple[int, int] | None = None,
+) -> Any | list[Any] | None:
+    """:func:`_read_payloads`, with all planes of an item from one version of its file.
+    ``None`` as well if that has changed meanwhile."""
+    read = functools.partial(
+        _read_payloads, dataset, paths, ask, index=index, window=window
+    )
+    is_one_call = (
+        dataset.ivar_hdus is None
+        and dataset.mask_hdus is None
+        and index is None
+        and window is None
+    )
+    return read() if is_one_call else read_together(paths, read)
+
+
+def _read_payloads(
+    dataset: Any,
+    paths: list[str],
+    ask: Ask | None,
+    *,
+    index: int | None,
+    window: tuple[int, int] | None,
 ) -> Any | list[Any] | None:
     """The payloads of an image dataset for these local files, read together.
 
@@ -2302,6 +2334,18 @@ class FitsSpectrumDataset(Dataset[Any]):
             for field, role in zip(("flux", "ivar", "mask", "wavelength"), roles)
             if role is not None
         }
+        read = functools.partial(self._read_arms, paths, hdus, ask)
+        is_one_call = count == 1 and len(hdus) == 1 and self.row is None
+        return read() if is_one_call else read_together(paths, read)
+
+    def _read_arms(
+        self,
+        paths: list[str],
+        hdus: Mapping[str, list[HduRef]],
+        ask: Ask | None,
+    ) -> Any | list[Any] | None:
+        """The payloads from these HDUs of each arm."""
+        count = len(self.hdus)
         # The arms of a stack are one array, and the others have one for each.
         is_stack = self.layout == "stack"
         arms: list[Any] = []
@@ -2673,27 +2717,74 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
                         daemon=True,
                     ).start()
 
-    def _cuts(self, readers: list[Any], rng: Any) -> Iterator[list[torch.Tensor]]:
-        """What the readers have in each window of one file."""
+    def _open_readers(self, path: str) -> list[Any]:
+        """A reader for each HDU: the flux bands, those of ivar, and those of mask."""
+        from torchfits.io import open_subset_reader
+
+        def readers(hdus: list[Any] | None) -> list[Any]:
+            return [
+                open_subset_reader(path, hdu=h, device=self.device) for h in hdus or []
+            ]
+
+        flux, ivar, mask = map(readers, (self.hdus, self.ivar_hdus, self.mask_hdus))
+        companions = [("ivar", self.ivar_hdus, ivar), ("mask", self.mask_hdus, mask)]
+        _check_staged_geometry(flux, companions)
+        return [*flux, *ivar, *mask]
+
+    def _cuts(self, path: str, rng: Any) -> Iterator[list[torch.Tensor]]:
+        """What the HDUs of one file have in each window, all of it from one version of the
+        file. The next window can be of another one."""
+        readers: list[Any] = []
+        watch: Watch | None = None
+        left, count = self.cutouts_per_file, 1
+
+        def version() -> Any:
+            first, *others = (reader.version() for reader in readers)
+            is_one = all(is_same(first, other) for other in others)
+            return first if is_one or first is None else (object(),)
+
+        def read() -> list[list[torch.Tensor]]:
+            nonlocal readers, watch
+            if watch is None:
+                close()
+                with Watch(path):
+                    readers = self._open_readers(path)
+                now = Watch(path, version)
+                now.check()  # they were opened one after the other
+            else:
+                now, watch = watch, None
+            with now:
+                cuts = self._read_windows(readers, rng, min(count, left))
+            watch = now
+            return cuts
+
+        def close() -> None:
+            for reader in readers:
+                reader.close()
+
+        try:
+            while left > 0:
+                cuts = until_same(path, read)
+                yield from cuts
+                left -= len(cuts)
+                # The more in one call, the faster, up to 16 MiB for each reader.
+                count = min(64, 1 + (1 << 24) // max(1, cuts[0][0].nbytes))
+        finally:
+            close()
+
+    def _read_windows(
+        self, readers: list[Any], rng: Any, count: int
+    ) -> list[list[torch.Tensor]]:
+        """What the readers have in each of the next windows."""
         height, width = readers[0].shape
         ch, cw = self.cutout_size
         if self.cutout_generator is not None:
-            for _ in range(self.cutouts_per_file):
-                x1, y1, x2, y2 = self.cutout_generator(height, width, ch, cw)
-                yield [r.read_subset(x1, y1, x2, y2) for r in readers]
-            return
-        left, count = self.cutouts_per_file, 1
-        while left > 0:
-            corners = [
-                self._default_corner(height, width, rng)
-                for _ in range(min(count, left))
-            ]
-            size = min(ch, height), min(cw, width)
-            blocks = [r.read_cutouts(corners, size) for r in readers]
-            yield from map(list, zip(*blocks))
-            left -= len(corners)
-            # The more in one call, the faster, up to 16 MiB for each reader.
-            count = min(64, 1 + (1 << 24) // blocks[0][0].nbytes)
+            x1, y1, x2, y2 = self.cutout_generator(height, width, ch, cw)
+            return [[r.read_subset(x1, y1, x2, y2) for r in readers]]
+        corners = [self._default_corner(height, width, rng) for _ in range(count)]
+        size = min(ch, height), min(cw, width)
+        blocks = [r.read_cutouts(corners, size) for r in readers]
+        return list(map(list, zip(*blocks)))
 
     def _channels(self, cuts: list[torch.Tensor]) -> torch.Tensor:
         # A copy, so that a shuffle buffer does not keep the other cutouts that
@@ -2703,8 +2794,6 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
         return cuts[0].clone()
 
     def _cutout_stream(self, stage_root: Path, scope: PrefetchScope) -> Iterator[Any]:
-        from torchfits.io import open_subset_reader
-
         sharded_files, indices, worker_seed, _, _ = _shard_work_plan(
             self.files, self.rank, self.world_size, self._epoch, self.shuffle_files
         )
@@ -2723,72 +2812,32 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
             )
 
             try:
-                with contextlib.ExitStack() as stack:
-                    flux_readers = [
-                        stack.enter_context(
-                            open_subset_reader(local_path, hdu=h, device=self.device)
+                bands = len(self.hdus)
+                for cuts in self._cuts(local_path, rng):
+                    flux, *others = (
+                        self._channels(cuts[i : i + bands])
+                        for i in range(0, len(cuts), bands)
+                    )
+                    mask = others.pop() if self.mask_hdus is not None else None
+                    ivar = others.pop() if self.ivar_hdus is not None else None
+                    if mask is not None:
+                        # Same validity convention as the map-style readers.
+                        mask = _as_validity_mask(
+                            mask, is_dq=self.mask_is_dq, bad_bits=self.bad_bits
                         )
-                        for h in self.hdus
-                    ]
-                    ivar_readers = (
-                        [
-                            stack.enter_context(
-                                open_subset_reader(
-                                    local_path, hdu=h, device=self.device
-                                )
-                            )
-                            for h in self.ivar_hdus
-                        ]
-                        if self.ivar_hdus is not None
-                        else []
-                    )
-                    mask_readers = (
-                        [
-                            stack.enter_context(
-                                open_subset_reader(
-                                    local_path, hdu=h, device=self.device
-                                )
-                            )
-                            for h in self.mask_hdus
-                        ]
-                        if self.mask_hdus is not None
-                        else []
-                    )
 
-                    _check_staged_geometry(
-                        flux_readers,
-                        [
-                            ("ivar", self.ivar_hdus, ivar_readers),
-                            ("mask", self.mask_hdus, mask_readers),
-                        ],
-                    )
-                    readers = [*flux_readers, *ivar_readers, *mask_readers]
-                    bands = len(flux_readers)
-                    for cuts in self._cuts(readers, rng):
-                        flux, *others = (
-                            self._channels(cuts[i : i + bands])
-                            for i in range(0, len(cuts), bands)
-                        )
-                        mask = others.pop() if mask_readers else None
-                        ivar = others.pop() if ivar_readers else None
+                    if ivar is not None or mask is not None:
+                        payload: Any = {"flux": flux}
+                        if ivar is not None:
+                            payload["ivar"] = ivar
                         if mask is not None:
-                            # Same validity convention as the map-style readers.
-                            mask = _as_validity_mask(
-                                mask, is_dq=self.mask_is_dq, bad_bits=self.bad_bits
-                            )
+                            payload["mask"] = mask
+                    else:
+                        payload = flux
 
-                        if ivar is not None or mask is not None:
-                            payload: Any = {"flux": flux}
-                            if ivar is not None:
-                                payload["ivar"] = ivar
-                            if mask is not None:
-                                payload["mask"] = mask
-                        else:
-                            payload = flux
-
-                        if self.transform is not None:
-                            payload = self.transform(payload)
-                        yield payload
+                    if self.transform is not None:
+                        payload = self.transform(payload)
+                    yield payload
             finally:
                 # Keep the staged copy while another occurrence of the same
                 # URL still needs it (later in this shard or a sibling

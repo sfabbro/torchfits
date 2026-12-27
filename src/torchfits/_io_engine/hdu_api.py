@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, Union
+from typing import Any, Callable, TypeVar, Union, TypeGuard
 
 from bolide import _native
 
@@ -22,6 +22,7 @@ from ._hdu_lookup import (
     raise_hdu_index_error,
     require_existing_file,
 )
+from .one_version import of_one_version
 from .paths import (
     coerce_fits_path,
     fetch_whole,
@@ -31,8 +32,16 @@ from .paths import (
 
 # Whether a name is the path of a local file and nothing else. The functions
 # below ask for what they need at once then, and go the long way for all other
-# names, for HDUs without a number, and to find out what was wrong.
+# names, for the first HDU with data, and to find out what was wrong.
 is_plain = _native.is_plain
+
+_T = TypeVar("_T")
+
+
+def _is_exact(hdu: Any) -> TypeGuard[int | str]:
+    """Whether this is the number or the name of an HDU, and does not ask for the first
+    one with data."""
+    return type(hdu) is int or type(hdu) is str and hdu.strip().lower() != "auto"
 
 
 def localize_metadata(path: Any, hdu: Any = None) -> tuple[Any, Any]:
@@ -117,22 +126,34 @@ def _resolve_hdu_index(
     raise HDUNotFoundError.for_request(path, hdu, n_hdus)
 
 
+def _ask(path: Any, hdu: int | str | None, ask: Callable[[str, int], _T]) -> _T:
+    """``ask(path, index)`` for the HDU with this name or number, in the version of the
+    file in which it has this index."""
+    path = coerce_fits_path(path)
+    path, hdu = localize_metadata(path, hdu)
+
+    def find_and_ask() -> _T:
+        return ask(path, _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu))
+
+    return of_one_version(path, find_and_ask)
+
+
 def read_nrows(path: str, hdu: Union[int, str, None] = 1) -> int:
     """Return table row count (no full header).
 
     Default ``hdu=1`` (first extension). Raises if the HDU is not a table.
     """
-    if type(hdu) is int and is_plain(path):
+    if is_plain(path) and _is_exact(hdu):
         try:
             return _native.read_nrows(path, hdu)
         except Exception:
             pass  # the long way says what is wrong
-    path = coerce_fits_path(path)
-    path, hdu = localize_metadata(path, hdu)
-    hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
-    return call_with_lookup(
-        path, hdu_index, _core_api.read_nrows, path, hdu_index, expect="table"
-    )
+
+    def ask(path: str, index: int) -> int:
+        read = _core_api.read_nrows
+        return call_with_lookup(path, index, read, path, index, expect="table")
+
+    return _ask(path, hdu, ask)
 
 
 def read_keys(
@@ -145,28 +166,29 @@ def read_keys(
     Missing keys raise ``KeywordNotFoundError`` (also a ``RuntimeError``).
     Default ``hdu=0`` matches ``read_header``.
     """
-    if type(hdu) is int and type(keys) is list and keys and is_plain(path):
+    if is_plain(path) and _is_exact(hdu) and type(keys) is list and keys:
         try:
             return _native.read_keys(path, hdu, keys)
         except Exception:
             pass  # the long way says what is wrong
     if not keys:
         raise ValueError("keys must be a non-empty sequence of keyword names")
-    path = coerce_fits_path(path)
-    path, hdu = localize_metadata(path, hdu)
-    key_list = [str(k) for k in keys]
-    hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
-    try:
-        return call_with_lookup(
-            path, hdu_index, _core_api.read_keys, path, hdu_index, key_list
-        )
-    except RuntimeError as exc:
-        if isinstance(exc, (HDUNotFoundError, FITSFormatError)):
-            raise
-        missing_error = _missing_keywords_error(path, hdu_index, key_list)
-        if missing_error is None:
-            raise
-        raise missing_error from exc
+    names = [str(k) for k in keys]
+
+    def ask(path: str, index: int) -> dict[str, Any]:
+        try:
+            return call_with_lookup(
+                path, index, _core_api.read_keys, path, index, names
+            )
+        except RuntimeError as exc:
+            if isinstance(exc, (HDUNotFoundError, FITSFormatError)):
+                raise
+            missing_error = _missing_keywords_error(path, index, names)
+            if missing_error is None:
+                raise
+            raise missing_error from exc
+
+    return _ask(path, hdu, ask)
 
 
 def _missing_keywords_error(
@@ -200,20 +222,21 @@ def read_shape(
 
     ``shape`` is torch / row-major order (reversed NAXISn). Default ``hdu=0``.
     """
-    if type(hdu) is int and is_plain(path):
+    if is_plain(path) and _is_exact(hdu):
         try:
             return _native.read_shape(path, hdu)
         except Exception:
             pass  # the long way says what is wrong
-    path = coerce_fits_path(path)
-    path, hdu = localize_metadata(path, hdu)
-    hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
+    return _ask(path, hdu, _shape_of)
+
+
+def _shape_of(path: str, index: int) -> tuple[int, tuple[int, ...]]:
     try:
         return call_with_lookup(
-            path, hdu_index, _core_api.read_shape, path, hdu_index, expect="image"
+            path, index, _core_api.read_shape, path, index, expect="image"
         )
     except RuntimeError as exc:
-        if hdu_index != 0 or "GROUPS=T" not in str(exc):
+        if index != 0 or "GROUPS=T" not in str(exc):
             raise
     # A random-groups primary: the shape of RandomGroups.data.
     from .._hdu.groups_header import groups_geometry
@@ -228,15 +251,16 @@ def read_hdu_type(path: str, hdu: Union[int, str, None] = 0) -> str:
     A random-groups primary (``GROUPS = T``, ``NAXIS1 = 0``) is
     ``RANDOM_GROUPS``.
     """
-    if type(hdu) is int and is_plain(path):
+    if is_plain(path) and _is_exact(hdu):
         try:
             return _native.read_hdu_type(path, hdu)
         except Exception:
             pass  # the long way says what is wrong
-    path = coerce_fits_path(path)
-    path, hdu = localize_metadata(path, hdu)
-    hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
-    return call_with_lookup(path, hdu_index, _core_api.read_hdu_type, path, hdu_index)
+
+    def ask(path: str, index: int) -> str:
+        return call_with_lookup(path, index, _core_api.read_hdu_type, path, index)
+
+    return _ask(path, hdu, ask)
 
 
 def read_num_hdus(path: str) -> int:
@@ -254,45 +278,51 @@ def read_num_hdus(path: str) -> int:
 
 def read_colnames(path: str, hdu: Union[int, str, None] = 1) -> list[str]:
     """Return table column names (TTYPEn) without materializing the full header."""
-    if type(hdu) is int and is_plain(path):
+    if is_plain(path) and _is_exact(hdu):
         try:
             return _native.read_colnames(path, hdu)
         except Exception:
             pass  # the long way says what is wrong
-    path = coerce_fits_path(path)
-    path, hdu = localize_metadata(path, hdu)
-    hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
-    return call_with_lookup(
-        path, hdu_index, _core_api.read_colnames, path, hdu_index, expect="table"
-    )
+
+    def ask(path: str, index: int) -> list[str]:
+        read = _core_api.read_colnames
+        return call_with_lookup(path, index, read, path, index, expect="table")
+
+    return _ask(path, hdu, ask)
 
 
 def read_extname(path: str, hdu: Union[int, str, None] = 0) -> str | None:
     """Return EXTNAME for an HDU, or None if absent."""
-    path = coerce_fits_path(path)
-    path, hdu = localize_metadata(path, hdu)
-    hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
-    # missing_ok: an HDU without EXTNAME is the common case (most primaries),
-    # so it must not go through an exception and the lookup re-check.
-    values = call_with_lookup(
-        path, hdu_index, _core_api.read_keys, path, hdu_index, ["EXTNAME"], True
-    )
-    return values.get("EXTNAME")
+    if is_plain(path) and _is_exact(hdu):
+        try:
+            return _native.read_keys(path, hdu, ["EXTNAME"], True).get("EXTNAME")
+        except Exception:
+            pass  # the long way says what is wrong
+
+    def ask(path: str, index: int) -> str | None:
+        # missing_ok: an HDU without EXTNAME is the common case (most primaries),
+        # so it must not go through an exception and the lookup re-check.
+        values = call_with_lookup(
+            path, index, _core_api.read_keys, path, index, ["EXTNAME"], True
+        )
+        return values.get("EXTNAME")
+
+    return _ask(path, hdu, ask)
 
 
 def read_table_info(path: str, hdu: Union[int, str, None] = 1) -> dict[str, Any]:
     """One-open table metadata: ``nrows``, ``colnames``, ``tforms``."""
-    if type(hdu) is int and is_plain(path):
+    if is_plain(path) and _is_exact(hdu):
         try:
             return _native.read_table_info(path, hdu)
         except Exception:
             pass  # the long way says what is wrong
-    path = coerce_fits_path(path)
-    path, hdu = localize_metadata(path, hdu)
-    hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
-    return call_with_lookup(
-        path, hdu_index, _core_api.read_table_info, path, hdu_index, expect="table"
-    )
+
+    def ask(path: str, index: int) -> dict[str, Any]:
+        read = _core_api.read_table_info
+        return call_with_lookup(path, index, read, path, index, expect="table")
+
+    return _ask(path, hdu, ask)
 
 
 def get_header(
@@ -302,7 +332,7 @@ def get_header(
     autodetect_hdu: Callable[[str], int],
 ) -> Header:
     """Get the header of a FITS file."""
-    if type(hdu) is int and is_plain(path):
+    if is_plain(path) and _is_exact(hdu):
         try:
             header: Header = _native.read_header(path, hdu, Header, Card)
             return header
@@ -310,20 +340,16 @@ def get_header(
             pass  # the long way says what is wrong
     path = coerce_fits_path(path)
     path, hdu = localize_metadata(path, hdu)
-    if isinstance(hdu, str) and hdu.strip().lower() != "auto":
-        # The name is looked up in the file that the header is read from,
-        # because another program can replace the file at any time.
-        try:
-            return _core_api.read_header(path, hdu)
-        except (RuntimeError, OSError, ValueError):
-            pass  # the way by number says what is wrong
-    hdu_index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
 
-    def read(path: str, hdu_index: int) -> Header:
+    def read(path: str, index: int) -> Header:
         try:
-            return _core_api.read_header(path, hdu_index)
+            return _core_api.read_header(path, index)
         except RuntimeError as exc:
             # The documented error for a file that cannot be read.
             raise OSError(str(exc)) from exc
 
-    return call_with_lookup(path, hdu_index, read, path, hdu_index)
+    def find_and_read() -> Header:
+        index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
+        return call_with_lookup(path, index, read, path, index)
+
+    return of_one_version(path, find_and_read)

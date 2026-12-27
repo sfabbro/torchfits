@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any, Optional
 
 from .._io_engine.device import validate_device
+from .._errors import FileChangedError
+from .._io_engine.one_version import Watch, until_same
 from .._io_engine.paths import coerce_fits_path, guard_fits_path, is_remote_read_url
 
 if TYPE_CHECKING:
@@ -15,7 +17,7 @@ from .._string_decode import DecodeSpec
 from .._table.utils import _require_pyarrow
 from .._table_engine import validate_table_backend
 
-from .rows import OpenTable, Text, open_table, row_window, windows
+from .rows import OpenTable, Scan, Text, open_table, row_window, window_in
 from .._worker_threads import share_cpus_in_worker
 
 
@@ -178,18 +180,6 @@ class _Batches:
             batch = convert_time_columns(batch, self.header, self.time_columns)
         return batch
 
-    def scan(self, start: int, stop: Optional[int], size: int, empty: Any) -> Any:
-        """The rows in batches. Those in which no row passes the test are left out,
-        but if that are all, there is ``empty``."""
-        found = False
-        for first, last in windows(self.table, start, stop, size):
-            batch = self.get(first, last)
-            if batch.num_rows or self.where is None:
-                found = True
-                yield batch
-        if not found and self.where is not None:
-            yield empty
-
 
 def scan(
     path: str,
@@ -255,7 +245,7 @@ def _scan(
     if batch_size <= 0:
         raise ValueError("batch_size must be > 0")
     validate_table_backend(backend)
-    start, stop = row_window(row_slice)
+    row_window(row_slice)  # says what is wrong
     path, hdu, remote = _localize_remote_scan(
         path,
         hdu,
@@ -264,15 +254,34 @@ def _scan(
         where=where,
         batch_size=batch_size,
     )
-    table = open_table(path, hdu)
-    batches = _Batches(table, columns, where, text, nulls, **options)
-    empty = batches.get(0, 0)
+    empty: Any = None
+
+    def prepare(table: OpenTable) -> Callable[[int, int], Any]:
+        nonlocal empty
+        batches = _Batches(table, columns, where, text, nulls, **options)
+        empty = batches.get(0, 0)
+        if where is None:
+            return batches.get
+
+        def get(first: int, last: int) -> Any:
+            batch = batches.get(first, last)
+            return batch if batch.num_rows else None
+
+        return get
+
+    parts = Scan(path, hdu, prepare).parts
+
+    def run(rows: Any) -> Iterator[Any]:
+        # Without a row that passes the test, there is a batch without rows.
+        found = False
+        for batch in parts(window_in(rows), batch_size):
+            found = True
+            yield batch
+        if not found and where is not None:
+            yield empty
+
     if remote is None:
-        return empty, batches.scan(start, stop, batch_size, empty)
-
-    def run(rows: Any) -> Any:
-        return batches.scan(*row_window(rows), batch_size, empty)
-
+        return empty, run(row_slice)
     return empty, remote.iterate(run, row_slice)
 
 
@@ -316,17 +325,23 @@ def read(
     path, hdu = _localize_remote_table(
         path, hdu, columns=columns, row_slice=row_slice, rows=rows, where=where
     )
-    batches = _Batches(
-        open_table(path, hdu),
-        columns,
-        where,
-        text,
-        apply_fits_nulls,
-        has_metadata=include_fits_metadata,
-        shape_cells=shape_cells,
-        time_columns=time_columns,
-    )
-    return pa.Table.from_batches([batches.get(start, stop, rows)])
+
+    def read_rows() -> Any:
+        table = open_table(path, hdu)
+        with Watch(path, table.version):
+            batches = _Batches(
+                table,
+                columns,
+                where,
+                text,
+                apply_fits_nulls,
+                has_metadata=include_fits_metadata,
+                shape_cells=shape_cells,
+                time_columns=time_columns,
+            )
+            return batches.get(start, stop, rows)
+
+    return pa.Table.from_batches([until_same(path, read_rows)])
 
 
 def read_torch(
@@ -393,17 +408,25 @@ def read_torch(
     path, hdu = _localize_remote_table(
         path, hdu, columns=columns, row_slice=window, where=where
     )
-    table = open_table(path, hdu)
-    data = table.tensors(columns, start, stop, where=where, device=device)
-    if shape_cells:
-        from ._cell_shape import shape_torch_columns
+    if not (shape_cells or return_header):
+        table = open_table(path, hdu)
+        return table.tensors(columns, start, stop, where=where, device=device)
 
-        data = shape_torch_columns(data, _cell_shapes(table, columns))
-    if not return_header:
-        return data
-    from .._io_engine.hdu_api import header_with_comments
+    def read_both() -> Any:
+        table = open_table(path, hdu)
+        with Watch(path, table.version):
+            data = table.tensors(columns, start, stop, where=where, device=device)
+            if shape_cells:
+                from ._cell_shape import shape_torch_columns
 
-    return data, header_with_comments(table.native.header_text())
+                data = shape_torch_columns(data, _cell_shapes(table, columns))
+            if not return_header:
+                return data
+            from .._io_engine.hdu_api import header_with_comments
+
+            return data, header_with_comments(table.native.header_text())
+
+    return until_same(path, read_both)
 
 
 def _window_of(start_row: int, num_rows: int) -> tuple[int, Optional[int]]:
@@ -441,7 +464,7 @@ def scan_torch(
     if batch_size <= 0:
         raise ValueError("batch_size must be > 0")
     device = validate_device(device)
-    start, stop = row_window(row_slice)
+    row_window(row_slice)  # says what is wrong
     path, hdu, remote = _localize_remote_scan(
         path,
         hdu,
@@ -450,27 +473,48 @@ def scan_torch(
         where=where,
         batch_size=batch_size,
     )
-    table = open_table(path, hdu)
-    table.tensors(columns, 0, 0, where=where)  # says what is wrong
-    shapes = _cell_shapes(table, columns) if shape_cells else {}
+    prepare = tensor_reader(
+        columns,
+        where=where,
+        shape_cells=shape_cells,
+        device=device,
+        non_blocking=non_blocking,
+        pin_memory=pin_memory,
+    )
+    parts = Scan(path, hdu, prepare).parts
 
     def run(rows: Any) -> Iterator[dict[str, Any]]:
+        return parts(window_in(rows), batch_size)
+
+    return run(row_slice) if remote is None else remote.iterate(run, row_slice)
+
+
+def tensor_reader(
+    columns: Optional[list[str]],
+    *,
+    where: Optional[str] = None,
+    shape_cells: bool = False,
+    **options: Any,
+) -> Callable[[OpenTable], Callable[[int, int], dict[str, Any] | None]]:
+    """What a :class:`Scan` needs to give rows as :func:`read_torch` does, without the
+    parts in which no row passes the test."""
+
+    def prepare(table: OpenTable) -> Callable[[int, int], dict[str, Any] | None]:
         from ._cell_shape import shape_torch_columns
 
-        for first, last in windows(table, *row_window(rows), batch_size):
-            batch = table.tensors(
-                columns,
-                first,
-                last,
-                where=where,
-                device=device,
-                non_blocking=non_blocking,
-                pin_memory=pin_memory,
-            )
-            if where is None or any(len(value) for value in batch.values()):
-                yield shape_torch_columns(batch, shapes)
+        table.tensors(columns, 0, 0, where=where)  # says what is wrong
+        shapes = _cell_shapes(table, columns) if shape_cells else {}
 
-    return run((start, stop)) if remote is None else remote.iterate(run, row_slice)
+        def read(first: int, last: int) -> dict[str, Any] | None:
+            batch = table.tensors(columns, first, last, where=where, **options)
+            if where is not None and not any(len(value) for value in batch.values()):
+                return None
+            shaped: dict[str, Any] = shape_torch_columns(batch, shapes)
+            return shaped
+
+        return read
+
+    return prepare
 
 
 def reader(
@@ -508,7 +552,17 @@ def reader(
         shape_cells=shape_cells,
         time_columns=time_columns,
     )
-    return pa.RecordBatchReader.from_batches(empty.schema, batches)
+
+    def of_schema() -> Iterator[Any]:
+        for batch in batches:
+            # The scan has begun again, and the reader has the schema already.
+            if not batch.schema.equals(empty.schema, check_metadata=True):
+                raise FileChangedError.for_path(
+                    path, "the table has changed since this reader was made"
+                )
+            yield batch
+
+    return pa.RecordBatchReader.from_batches(empty.schema, of_schema())
 
 
 def schema(
