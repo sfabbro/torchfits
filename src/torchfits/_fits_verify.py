@@ -26,20 +26,22 @@ import re
 import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Iterator
+from typing import TYPE_CHECKING, Iterator
 
 from ._compression import open_wrapped, wrapper_of
 from ._fits_structure import (
     BINARY_TABLE_XTENSIONS,
     FITS_BLOCK,
     FITS_CARD,
-    ByteStream,
     FitsStructureError,
     hdu_data_size,
     header_int,
     skip_bytes,
     walk_fits_hdus,
 )
+
+if TYPE_CHECKING:
+    from ._fits_structure import ByteStream
 
 ERROR = "error"
 WARNING = "warning"

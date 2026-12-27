@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import os
 import weakref
 from collections import OrderedDict
@@ -22,7 +21,6 @@ from .paths import (
     has_url_scheme,
 )
 
-_log = logging.getLogger(__name__)
 
 _CACHE_STATS_DEFAULT = {
     "total_requests": 0,
@@ -522,7 +520,9 @@ def _close_hdulist_for_path(path: str) -> None:
         except Exception:
             # Cleanup before a mutation: the mutation's own open reports a
             # handle that is really still open.
-            _log.debug(
+            import logging
+
+            logging.getLogger(__name__).debug(
                 "closing an open HDUList handle for %r failed", path, exc_info=True
             )
         # Prevent double-close when HDUList.__exit__ calls close() later.

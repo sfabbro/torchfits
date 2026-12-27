@@ -6,7 +6,6 @@ without loading the tensor runtime or the native extension.
 
 from __future__ import annotations
 
-import difflib
 import os
 from typing import Any, Iterable, TypeVar
 
@@ -420,6 +419,8 @@ def _close_match(missing: tuple[str, ...], known: Iterable[Any]) -> str | None:
             return name
     if len(names) > 2000:
         return None  # keep an error on a huge header cheap
+    import difflib
+
     found = difflib.get_close_matches(wanted, names, n=1, cutoff=0.75)
     return found[0] if found else None
 

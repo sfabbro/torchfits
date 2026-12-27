@@ -820,10 +820,15 @@ def emit_records(
     stream: TextIO | None = None,
 ) -> None:
     """Emit inventory records as text, JSON, or JSONL."""
-    import json
-
     out = stream or sys.stdout
     items = list(records)
+    if format == "text":
+        for record in items:
+            parts = [f"{key}={record[key]!r}" for key in sorted(record)]
+            print(" ".join(parts), file=out)
+        return
+    import json
+
     if format == "jsonl":
         for record in items:
             print(
@@ -831,17 +836,10 @@ def emit_records(
                 file=out,
             )
         return
-    if format == "json":
-        print(
-            json.dumps(
-                _json_safe(items), default=json_default, indent=2, allow_nan=False
-            ),
-            file=out,
-        )
-        return
-    for record in items:
-        parts = [f"{key}={record[key]!r}" for key in sorted(record)]
-        print(" ".join(parts), file=out)
+    print(
+        json.dumps(_json_safe(items), default=json_default, indent=2, allow_nan=False),
+        file=out,
+    )
 
 
 def iter_file_hdu_pairs(

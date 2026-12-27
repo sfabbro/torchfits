@@ -8,7 +8,6 @@ Arrow-native table APIs live in :mod:`torchfits.table`.
 from __future__ import annotations
 
 import atexit
-import logging as _stdlib_logging
 import os
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, overload
@@ -55,7 +54,6 @@ from ._io_engine.hdu_api import read_shape as _read_shape_impl
 from ._io_engine.hdu_api import read_table_info as _read_table_info_impl
 from ._worker_threads import share_cpus_in_worker
 
-_log = _stdlib_logging.getLogger(__name__)
 _READ_EXC_TYPES = (
     RuntimeError,
     OSError,
@@ -719,12 +717,14 @@ def read_batch(
     unchanged.
     """
     share_cpus_in_worker()
+    import logging
+
     from ._io_engine.batch import read_batch as _read_batch_impl
 
     return _read_batch_impl(
         read_func=read,
         read_exc_types=_READ_EXC_TYPES,
-        log=_log,
+        log=logging.getLogger(__name__),
         file_paths=file_paths,
         hdu=hdu,
         device=device,

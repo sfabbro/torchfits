@@ -10,16 +10,19 @@ metadata commands stay free of the tensor runtime.
 from __future__ import annotations
 
 from torchfits._errors import TorchFitsError
-import bz2
-import gzip
-from typing import IO, Any, Iterator
+from typing import IO, TYPE_CHECKING, Any, Iterator
+
+if TYPE_CHECKING:
+    import bz2
+    import gzip
+
+    ByteStream = IO[bytes] | gzip.GzipFile | bz2.BZ2File
 
 FITS_BLOCK = 2880
 FITS_CARD = 80
 # XTENSION values that name a binary table: the standard BINTABLE plus the
 # legacy names it was proposed under (CFITSIO reads both as BINARY_TBL).
 BINARY_TABLE_XTENSIONS = frozenset({"BINTABLE", "A3DTABLE", "3DTABLE"})
-ByteStream = IO[bytes] | gzip.GzipFile | bz2.BZ2File
 
 
 class FitsStructureError(ValueError, TorchFitsError):
