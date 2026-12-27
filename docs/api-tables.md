@@ -1121,7 +1121,8 @@ A read decodes only the row tiles its `row_slice` / `rows` /
 `start_row`–`num_rows` window touches and the columns it projects (plus its
 `where=` columns) -- reading only those tiles' compressed bytes, their
 variable-length arrays included -- on all cores and in memory. The table keeps up to
-256 MiB of what it has decoded while its file stays open, so a scan in small batches
+256 MiB of what it has decoded while its file stays open
+([`TORCHFITS_UNPACKED_CACHE_BYTES`](architecture.md#environment-variables)), so a scan in small batches
 decodes a tile once or twice, and not for every batch. A row
 window costs the whole tiles it touches: write with a smaller `tile_rows`
 when random row access matters more than the last few percent of ratio. Mutations

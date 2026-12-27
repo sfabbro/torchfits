@@ -219,7 +219,9 @@ def start(
 def read_log(log_path: Path) -> list[tuple[str, int, int, int, str]]:
     """``(path, status, bytes, client_port, range)`` per logged request."""
     out = []
-    for line in log_path.read_text().splitlines():
+    # The last line may be only half there yet.
+    whole_lines = log_path.read_text().rpartition("\n")[0]
+    for line in whole_lines.splitlines():
         _method, path, status, nbytes, port, rng = line.split(" ", 5)
         out.append((path, int(status), int(nbytes), int(port), rng))
     return out

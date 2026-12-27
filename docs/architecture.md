@@ -196,9 +196,11 @@ time. What is known about a file belongs to the open file: where its HDUs are, t
 headers, the columns of its tables, and the places inside compressed tiles from which
 decoding can start.
 
-What a compressed table unpacks to stays with it too, once a read has taken some of
-the rows of a tile, or has unpacked the same tile a second time: up to 256 MiB for all
-open tables together.
+What was unpacked stays with an open file too, as soon as that pays off: the tiles of a
+compressed table, once a read has taken some of their rows, or has unpacked the same
+tile a second time, and rows of a compressed image, once small cutouts have taken as
+many pixels as these rows have. All of it together takes up to 256 MiB in a process, or
+what `TORCHFITS_UNPACKED_CACHE_BYTES` says.
 
 Each read asks the file system first which version of the file the name leads to
 (device, inode, size, mtime and ctime), and an open file is used only if it has that
@@ -413,7 +415,8 @@ always runs. Use Python logging to diagnose scaling.
 | Variable | Default | Description |
 |---|---|---|
 | `TORCHFITS_MAX_CACHED_FDS` | `256`, or a quarter of the descriptors that the process may have if that is less | Files that stay open after a read, with a descriptor each. The one that was not used for the longest time is closed first, and earlier if what is known about them takes more than 128 MiB of memory together. Every process has its own. `0` removes the limit on their number |
-| `TORCHFITS_BLOCK_CACHE_BYTES` | `268435456` (256 MiB) | Bytes of freed tensor storage that are kept for reuse. Storage of 256 KiB and more is kept when its last tensor dies, for at most ten seconds, and the next tensor of about its size reuses it, which saves the system the work of handing out empty pages. `0` gives all storage back at once. Per process: a forked worker starts with none |
+| `TORCHFITS_BLOCK_CACHE_BYTES` | `268435456` (256 MiB) | Bytes of freed tensor storage that are kept for reuse. Storage of 256 KiB and more is kept when its last tensor dies, for at most ten seconds, and the next tensor of about its size reuses it, which saves the system the work of handing out empty pages. Without a value of your own, storage in large pages that has no room there waits as well on Linux. That can be up to an eighth of the free memory, or up to half of it for a single tensor, and the system can take it back when it needs it. `0` gives all storage back at once. Per process: a forked worker starts with none |
+| `TORCHFITS_UNPACKED_CACHE_BYTES` | `268435456` (256 MiB) | Bytes of unpacked rows and tiles that stay in memory for the next reads of compressed images and tables ([Files that stay open](#files-that-stay-open)). What was not used for the longest time goes first. `0` keeps nothing. Every process has its own, so set less when many `DataLoader` workers cut from large compressed images |
 | `TORCHFITS_NUM_THREADS` | CPUs the process may use: affinity mask and cgroup CPU quota on Linux (capped at 64) | Threads of the pool that decodes and encodes images and tables. `torch.set_num_threads` does not size it; set this when the pool and PyTorch's intra-op threads would otherwise oversubscribe. Read once per process: in a worker forked after the parent read, use `torchfits.set_num_threads` |
 
 ### Debug / bench-only

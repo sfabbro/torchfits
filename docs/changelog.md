@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `where=` takes the `=` of SQL as well as `==`.
 - `table.read_torch(where=)` takes every operator of `table.read`: also `OR`, `NOT`,
   `IN` and `IS NULL`, and comparisons of texts.
+- `TORCHFITS_UNPACKED_CACHE_BYTES` limits what stays unpacked in memory of the compressed
+  images and tables that are open. It is 256 MiB by default.
 - Every build reads `.fits.bz2` files, and reads and writes `BZIP2_1` tiles.
 - table: Accept the equals sign of SQL in where=
 - cli: Cut out of the first image of a file by default
@@ -114,6 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 - Read a cutout from an open image without a second look at the file
+- Keep the rows of an open compressed image unpacked that small cutouts want often. One
+  cutout after the other can then be as fast as from a plain image
 - Read an image or cutouts for a GPU by the short way that an image on the CPU takes
 - Move the data of a file once instead of twice when its checksums need another
   block of the header

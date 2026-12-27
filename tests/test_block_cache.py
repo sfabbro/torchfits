@@ -100,3 +100,39 @@ def test_a_small_or_zero_budget_still_reads(tmp_path, value):
     )
     env = {**os.environ, "TORCHFITS_BLOCK_CACHE_BYTES": value}
     subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/status"), reason="needs /proc")
+def test_unpacked_rows_stay_up_to_the_limit(tmp_path):
+    import subprocess
+
+    size = 2048
+    path = str(tmp_path / "packed.fits")
+    torchfits.write(path, torch.randn(size, size), compress=True)
+    code = (
+        "import re, torchfits\n"
+        "def memory():\n"
+        "    status = open('/proc/self/status').read()\n"
+        "    return int(re.search(r'RssAnon:\\s+(\\d+)', status)[1]) << 10\n"
+        # A file that is as new as this one stays open only for somebody who holds it.
+        f"image = torchfits.open_subset_reader({path!r}, 1)\n"
+        "def cut(x, y):\n"
+        "    return image(x, y, x + 64, y + 64).sum()\n"
+        f"corners = [(x, y) for y in range(0, {size}, 64) for x in range(0, {size}, 64)]\n"
+        "torchfits.set_num_threads(1)\n"
+        "first = [cut(*corner) for corner in corners[:100]]\n"
+        "before = memory()\n"
+        "for _ in range(3):\n"
+        "    sums = [cut(*corner) for corner in corners]\n"
+        "    assert sums[:100] == first\n"
+        "print(memory() - before)\n"
+    )
+    more = []
+    for value in ("", "0"):
+        env = {**os.environ, "TORCHFITS_UNPACKED_CACHE_BYTES": value}
+        run = subprocess.run(
+            [sys.executable, "-c", code], env=env, check=True, capture_output=True
+        )
+        more.append(int(run.stdout))
+    image = size * size * 4
+    assert more[0] > image / 2 and more[1] < image / 4

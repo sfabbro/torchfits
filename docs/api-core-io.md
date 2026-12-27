@@ -403,7 +403,9 @@ from how long the last ones took: one when the file is in the page cache, up to
 The images that were read last stay open, so a loop of `read_subset` over a few
 files costs little more than the pixels. For a compressed image, torchfits also
 remembers where decoding can start inside its tiles, so that later windows in
-the same tile are much faster than the first ones. For many windows of one
+the same tile are much faster than the first ones, and it keeps the rows that
+were wanted often
+([`TORCHFITS_UNPACKED_CACHE_BYTES`](architecture.md#environment-variables)). For many windows of one
 size, [`read_cutouts()`](#read_cutouts) is faster still.
 
 Image sections on the path (1-based inclusive) work the same way

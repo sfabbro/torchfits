@@ -35,6 +35,9 @@ def _limits_from_environment() -> None:
     memory = _number_from_environment("TORCHFITS_BLOCK_CACHE_BYTES")
     if memory is not None:
         _native.keep_memory(memory)
+    unpacked = _number_from_environment("TORCHFITS_UNPACKED_CACHE_BYTES")
+    if unpacked is not None:
+        _native.keep_unpacked(unpacked)
 
 
 _limits_from_environment()
