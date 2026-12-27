@@ -15,7 +15,6 @@ import torchfits
 import torchfits.io
 
 from .common import EXIT_DIFF, EXIT_OK, IoError, UsageError, hdu_type_name
-from .._numpy import np
 
 
 _SKIP_HEADER_KEYS = frozenset({"CHECKSUM", "DATASUM"})
@@ -185,31 +184,15 @@ def _image_diffs(
     diffs: list[str] = []
     if image_a.dtype != image_b.dtype:
         diffs.append(f"{label} image dtype: {image_a.dtype} vs {image_b.dtype}")
-        differing = _count_differences(image_a, image_b, options)
-    else:
-        found = _native.count_differences(
-            image_a, image_b, relative=options.rtol, absolute=options.atol
-        )
-        assert found is not None  # it knows all types that an image can have
-        differing = found
+    differing = _native.count_differences(
+        image_a, image_b, relative=options.rtol, absolute=options.atol
+    )
+    assert differing is not None  # it knows all types that an image can have
     if differing:
         diffs.append(
             f"{label} image data: {differing} of {math.prod(shape)} pixels differ"
         )
     return diffs
-
-
-def _count_differences(image_a: Any, image_b: Any, options: _Options) -> int:
-    """How many pixels differ between images of two types."""
-    a, b = np.asarray(image_a), np.asarray(image_b)
-    floating = a.dtype.kind == "f" or b.dtype.kind == "f"
-    if floating and options.tolerant:
-        differ = ~np.isclose(a, b, rtol=options.rtol, atol=options.atol, equal_nan=True)
-    else:
-        differ = a != b
-        if floating:
-            differ &= ~(np.isnan(a) & np.isnan(b))
-    return int(np.count_nonzero(differ))
 
 
 def _py_equal(a: Any, b: Any, options: _Options = _Options()) -> bool:
