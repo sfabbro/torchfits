@@ -77,6 +77,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FitsTableIterableDataset` a sixth to a fiftieth.
 - With a `transform`, the files of a batch are still read together, and every item has
   memory of its own.
+- The files of a batch are read side by side where the storage takes its time, also with
+  one core: see [Performance](performance.md). `FitsCutoutDataset` reads the windows of
+  different files at the same time.
 - `make_loader(shuffle=True)` draws the same order as PyTorch, without a step in Python for
   each number.
 - `FitsTableIterableDataset(shuffle_buffer_size=)` keeps the numbers of rows in its buffer

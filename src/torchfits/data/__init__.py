@@ -1375,9 +1375,9 @@ class FitsCutoutDataset(Dataset[Any]):
     """Map-style dataset for fixed cutouts from one or more FITS images.
 
     An item is one window, as :func:`torchfits.read_subset` returns it. A
-    ``DataLoader`` asks for a whole batch at once, and then all windows of one
-    size in one image are read in one call, as with
-    :func:`torchfits.read_cutouts`.
+    ``DataLoader`` asks for a whole batch at once. Then all windows of one size
+    in one image are read in one call, as with :func:`torchfits.read_cutouts`,
+    and those of different images at the same time.
 
     A window that selects no pixels -- ``size <= 0`` in the 5-tuple form, or
     ``x2 <= x1`` / ``y2 <= y1`` in the 6-tuple form -- is rejected here rather
@@ -1467,12 +1467,22 @@ class FitsCutoutDataset(Dataset[Any]):
             return [self[i] for i in indices]
         share_cpus_in_worker()
         from torchfits import read_cutouts
+        from torchfits._io_engine.subset import read_windows
 
         same: dict[Any, list[int]] = {}
         windows = [self._window(i) for i in indices]
         for place, (path, hdu, x1, y1, x2, y2) in enumerate(windows):
             same.setdefault((path, hdu, y2 - y1, x2 - x1), []).append(place)
         images: list[Any] = [None] * len(windows)
+        alone = [places[0] for places in same.values() if len(places) == 1]
+        if len(alone) > 1:
+            for place, cutout in zip(
+                alone, read_windows([windows[place] for place in alone]) or ()
+            ):
+                *_, x1, y1, x2, y2 = windows[place]
+                # With a fill, no item is smaller than its window.
+                if self.fill is None or cutout.shape[-2:] == (y2 - y1, x2 - x1):
+                    images[place] = cutout
         for (path, hdu, *size), places in same.items():
             if len(places) == 1:
                 continue

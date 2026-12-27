@@ -107,6 +107,13 @@ first large read of a process, and again after a minute. Files on a network alwa
 through the page cache, and torchfits tells the system beforehand which parts of them a
 read needs.
 
+**Many files on the storage of a cluster.** `read_batch()` and the loaders read several
+files of a batch at the same time. If threads spend more time waiting for the storage than
+working, up to 24 files are on their way at once, however few cores there are, so a job
+or a worker with one core does not wait for one file after the other. On CANFAR's `/arc`,
+a batch of 32 images of 20 MB takes 0.5 s like that when nobody has read them before, and
+2 to 5 s one by one.
+
 **Large new files.** The page cache takes the bytes of one file from one thread at a time,
 so more threads do not write a plain image or table faster. On Linux, torchfits sends the
 first megabyte of a new image or table of 8 MB or more through the page cache, and the

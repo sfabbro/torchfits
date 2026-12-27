@@ -53,6 +53,40 @@ def test_a_batch_has_the_items_that_single_reads_have(tmp_path, compress):
         plain.__getitems__([0, 7])
 
 
+@pytest.mark.parametrize("fill", [None, -1])
+def test_a_batch_with_one_window_of_each_file(tmp_path, monkeypatch, fill):
+    paths = [str(tmp_path / f"{i}.fits") for i in range(6)]
+    for i, path in enumerate(paths):
+        pixels = torch.arange(50 * 70, dtype=torch.int16).reshape(50, 70) + 1000 * i
+        torchfits.write(path, pixels, compress="RICE_1" if i % 2 else None)
+    windows = [(path, i % 2, 8 * i, 4 * i, 16 + 2 * i) for i, path in enumerate(paths)]
+    # These two reach over an edge, and with a fill, one has a corner outside.
+    windows += [(paths[0], 0, 60, 45, 17), (paths[3], 1, 69, 0, 3)]
+    if fill is not None:
+        windows.append((paths[2], 0, -4, -5, 8))
+    dataset = FitsCutoutDataset(windows, fill=fill)
+    order = [3, 0, *range(4, len(windows)), 2, 1]
+    want = [dataset[i] for i in order]
+
+    alone = []
+    read_one = FitsCutoutDataset.__getitem__
+    monkeypatch.setattr(
+        FitsCutoutDataset,
+        "__getitem__",
+        lambda self, i: alone.append(i) or read_one(self, i),
+    )
+    batch = dataset.__getitems__(order)
+    for item, one in zip(batch, want, strict=True):
+        assert item.dtype == one.dtype and torch.equal(item, one)
+    # All are read at the same time, apart from those that need the fill.
+    assert alone == ([] if fill is None else [6, 7, 8])
+
+    windows.append((str(tmp_path / "missing.fits"), 0, 0, 0, 4))
+    dataset = FitsCutoutDataset(windows, fill=fill)
+    with pytest.raises(FileNotFoundError, match="missing.fits"):
+        dataset.__getitems__([0, len(windows) - 1, 2])
+
+
 def test_a_batch_uses_an_item_that_a_subclass_defines(tmp_path):
     path = str(tmp_path / "x.fits")
     torchfits.write(path, torch.zeros(20, 20))

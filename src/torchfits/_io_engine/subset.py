@@ -299,6 +299,25 @@ def read_subset(
     return cutout
 
 
+def read_windows(
+    windows: Sequence[tuple[Any, Any, int, int, int, int]],
+) -> list[Tensor] | None:
+    """``[read_subset(*window) for window in windows]``, but all of them at the
+    same time: windows of many files wait for the disk together.
+
+    ``None`` if they have to be read one by one, because one of the files is on a
+    server, or because something is wrong with one. The read of that one says what.
+    """
+    checked = [
+        (_checked_path(path, hdu), hdu, x1, y1, x2, y2)
+        for path, hdu, x1, y1, x2, y2 in windows
+    ]
+    if any(is_remote_read_url(window[0]) for window in checked):
+        return None
+    cutouts: list[Tensor] | None = _native.read_windows(checked)
+    return cutouts
+
+
 def read_cutouts(
     path: str,
     hdu: int | str,
