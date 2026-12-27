@@ -12,7 +12,7 @@ indented fences and run in page order like any other block.
 Rules for a page listed in ``PAGES``:
 
 * A ``python`` block runs as written. A block that imports a comparator
-  (``astropy``, ``fitsio``) only runs where that package is installed (the
+  (``astropy``, ``fitsio``, ``pandas``) only runs where that package is installed (the
   torchfits-harness environment); everywhere else it is compiled, so a typo
   still fails. Comparator blocks must not define names later blocks use,
   and must not change a file a later block asserts on (write a copy).
@@ -54,7 +54,7 @@ PAGES = [
     "cookbook.md",
 ]
 
-COMPARATORS = ("astropy", "fitsio")
+COMPARATORS = ("astropy", "fitsio", "pandas")
 # The `torchfits` console script lives next to this interpreter.
 _PATH = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")])
 

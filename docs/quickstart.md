@@ -73,11 +73,18 @@ gpu_image = torchfits.read("science.fits", device="cuda")  # "mps" on Apple Sili
 bright = torchfits.table.read(
     "catalog.fits", columns=["RA", "DEC"], where="MAG_G < 20 AND TYPE = 'GALAXY'"
 )  # pyarrow.Table
-frame = bright.to_pandas()  # needs pandas, which torchfits does not install
 
 # Columns as a dict of tensors
 tensors = torchfits.table.read_torch("catalog.fits", columns=["RA", "MAG_G"])
 print(tensors["MAG_G"].mean())
+```
+
+With pandas, which torchfits does not install, the pyarrow table becomes a data frame:
+
+```python
+import pandas as pd
+
+frame: pd.DataFrame = bright.to_pandas()
 ```
 
 ## From the shell

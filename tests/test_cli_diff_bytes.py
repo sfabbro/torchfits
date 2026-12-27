@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from astropy.io import fits
 
 from torchfits.cli.main import main
+
+fits = pytest.importorskip("astropy.io.fits")
 
 
 @pytest.fixture

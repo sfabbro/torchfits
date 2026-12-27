@@ -435,6 +435,8 @@ SCANS: dict[str, Request] = {
 def test_a_table_and_what_belongs_to_it(
     versions: Any, tmp_path: Path, how: str, name: str
 ) -> None:
+    if name in ("pandas", "polars"):
+        pytest.importorskip(name)
     _check(versions["tables"], tmp_path, how, TABLES[name], may_fail=False)
 
 
@@ -700,6 +702,8 @@ WRITING: dict[str, tuple[str, Request]] = {
 @HOW
 @pytest.mark.parametrize("name", CONVERSIONS)
 def test_conversions(versions: Any, tmp_path: Path, how: str, name: str) -> None:
+    if name == "Astropy":
+        pytest.importorskip("astropy")
     files, ask = CONVERSIONS[name]
     _check(versions[files], tmp_path, how, ask, may_fail=False)
 

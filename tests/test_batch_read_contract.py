@@ -17,7 +17,6 @@ from unittest import mock
 import numpy as np
 import pytest
 import torch
-from astropy.io import fits
 from bolide import _native
 
 import torchfits
@@ -242,8 +241,11 @@ def test_plain_image_list_read_still_uses_the_batch_fast_path(images):
 
 def test_each_file_of_a_list_can_have_its_data_in_another_hdu(images, tmp_path):
     second = str(tmp_path / "second.fits")
-    pixels = np.full((4, 4), 5.0)
-    fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(pixels)]).writeto(second)
+    empty, pixels = torch.empty(0), torch.full((4, 4), 5.0)
+    torchfits.write(
+        second,
+        torchfits.HDUList([torchfits.TensorHDU(empty), torchfits.TensorHDU(pixels)]),
+    )
     paths = [images[0], second, images[1]]
     for hdu in (None, "auto"):
         listed, batch_calls = _count_batch_calls(
