@@ -61,7 +61,8 @@ def to_device(
             warn_caller(_MPS_C128_WARNING, UserWarning)
             tensor = tensor.to(torch.complex64)
     if _is_sent(tensor, dev_str):
-        return _native.send(tensor, dev_str)
+        sent: Tensor = _native.send(tensor, dev_str)
+        return sent
     return tensor.to(dev_str, non_blocking=non_blocking)
 
 

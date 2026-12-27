@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import contextvars
+import itertools
 import math
-from collections.abc import Hashable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from typing import Any
 
 import torch
-from torch.utils.data import Sampler
+from bolide import _native
+from torch.utils.data import RandomSampler, Sampler
 
+from ._made import MadeBatch
 from ._packed import _SMALL_BYTES, shared_empty
 
 # Payload dict keys that are per-batch metadata, not per-sample tensors.
@@ -20,13 +23,6 @@ _META_KEY = "meta"
 # allocated in page-locked memory.
 _PIN_STACK: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "torchfits_pin_stack", default=False
-)
-
-
-# Whether the last batch of this thread went into page-locked memory. The next
-# one is read before anybody asks for it, straight into the same kind.
-_PINNED_LAST: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "torchfits_pinned_last", default=False
 )
 
 
@@ -63,64 +59,51 @@ def _batch_empty(
     return None
 
 
-def room_for_batch(shape: tuple[int, ...], dtype: str) -> torch.Tensor | None:
-    """Where a batch goes whose samples are all read at once, before they are
-    collated: into the memory that :func:`_batch_empty` will want, or ``None``
-    for ordinary memory."""
-    of_type = getattr(torch, dtype)
-    if _PINNED_LAST.get():
-        return _pinned_empty(shape, of_type)
-    return _batch_empty(shape, of_type, torch.device("cpu"))
+def room_for_batch(pin: bool) -> Callable[[tuple[int, ...], str], torch.Tensor | None]:
+    """Where a tensor of a batch goes that is made before it is collated: into
+    page-locked memory with *pin*, or else into the memory that
+    :func:`_batch_empty` picks. The function gets a shape and the name of a
+    dtype, and gives ``None`` for ordinary memory."""
+
+    def room(shape: tuple[int, ...], dtype: str) -> torch.Tensor | None:
+        of_type = getattr(torch, dtype)
+        if pin:
+            return _pinned_empty(shape, of_type)
+        return _batch_empty(shape, of_type, torch.device("cpu"))
+
+    return room
 
 
-def _stacked_already(values: list[torch.Tensor]) -> torch.Tensor | None:
-    """The tensor whose rows *values* are, if they are all of them and in order.
+def _in_place(made: Any) -> Any:
+    """A tensor of a batch that was made at once, or a dict of them, in the
+    memory where :func:`_batch_empty` wants it. Mostly it is there already."""
+    if isinstance(made, dict):
+        return {key: _in_place(value) for key, value in made.items()}
+    if made.is_pinned() if _PIN_STACK.get() else made.is_shared():
+        return made
+    out = _batch_empty(tuple(made.shape), made.dtype, made.device)
+    return made if out is None else out.copy_(made)
 
-    A batch that was read at once is such a tensor. What a transform has
-    replaced, cut or turned is not.
-    """
-    first = values[0]
-    whole = first._base if type(first) is torch.Tensor else None
-    if (
-        whole is None
-        or not whole.is_contiguous()
-        or whole.numel() != len(values) * first.numel()
-    ):
-        return None
-    start, size = whole.data_ptr(), first.numel() * first.element_size()
-    for i, value in enumerate(values):
-        if (
-            type(value) is not torch.Tensor
-            or value._base is not whole
-            or value.data_ptr() != start + i * size
-            or value.shape != first.shape
-            or value.dtype != whole.dtype
-            or not value.is_contiguous()
-            or value.requires_grad
-            or value.is_conj()
-            or value.is_neg()
-        ):
-            return None
-    return whole.view(len(values), *first.shape)
+
+_room_for_stack = room_for_batch(pin=False)
 
 
 def _stack(values: list[torch.Tensor]) -> torch.Tensor:
     """``torch.stack``, into the memory :func:`_batch_empty` picks."""
-    whole = _stacked_already(values)
-    if whole is not None:
-        pinned = _PIN_STACK.get()
-        _PINNED_LAST.set(pinned)
-        if whole.is_pinned() if pinned else whole.is_shared():
-            return whole
-        out = _batch_empty(tuple(whole.shape), whole.dtype, whole.device)
-        return whole if out is None else out.copy_(whole)
-    first = values[0]
-    if all(v.device == first.device and v.dtype == first.dtype for v in values) and all(
-        v.shape == first.shape for v in values
-    ):
-        out = _batch_empty((len(values), *first.shape), first.dtype, first.device)
-        if out is not None:
-            return torch.stack(values, out=out)
+    # Large ones go into memory that is used again, with several threads.
+    stacked: torch.Tensor | None = None
+    if type(values) is list:
+        stacked = _native.stack_tensors(values, _room_for_stack)
+    if stacked is not None:
+        return stacked
+    if _PIN_STACK.get() or torch.utils.data.get_worker_info() is not None:
+        first = values[0]
+        if all(
+            v.device == first.device and v.dtype == first.dtype for v in values
+        ) and all(v.shape == first.shape for v in values):
+            out = _batch_empty((len(values), *first.shape), first.dtype, first.device)
+            if out is not None:
+                return torch.stack(values, out=out)
     return torch.stack(values)
 
 
@@ -180,14 +163,16 @@ def _region_mask(
 
 
 def _stack_tensors(values: list[Any], name: str) -> torch.Tensor:
-    if not all(torch.is_tensor(v) for v in values):
-        raise ValueError(
-            f"Cannot collate non-tensor column {name!r}. "
-            f"Drop string/VLA columns or supply a custom collate_fn."
-        )
     try:
         return _stack(values)
-    except RuntimeError as exc:
+    except (RuntimeError, TypeError, AttributeError) as exc:
+        if not all(torch.is_tensor(v) for v in values):
+            raise ValueError(
+                f"Cannot collate non-tensor column {name!r}. "
+                f"Drop string/VLA columns or supply a custom collate_fn."
+            ) from None
+        if not isinstance(exc, RuntimeError):
+            raise
         shapes = sorted({tuple(v.shape) for v in values})
         raise ValueError(
             f"cannot stack {name!r}: samples have different shapes {shapes}; "
@@ -438,6 +423,11 @@ def fits_collate_fn(
         if collated is not None:
             return collated
     first = batch[0]
+    if type(first) is MadeBatch:
+        # The dataset has seen that they go nowhere else, and made them at once.
+        if first.labels is None:
+            return _in_place(first.payload)
+        return _in_place(first.payload), _in_place(first.labels)
     if isinstance(first, tuple) and len(first) == 2:
         if not all(isinstance(s, tuple) and len(s) == 2 for s in batch):
             # A bare tensor is the image, not a pair to split by rows.
@@ -449,6 +439,33 @@ def fits_collate_fn(
         labels = _stack_tensors([s[1] for s in batch], "label")
         return payloads, labels
     return _collate_samples(batch, pad=pad, pad_value=pad_value)
+
+
+class ShuffledSampler(RandomSampler):
+    """The sampler of ``DataLoader(shuffle=True)``, with the same order, which
+    hands out its numbers without a step in Python for each of them."""
+
+    def __iter__(self) -> Iterator[int]:
+        n = len(self.data_source)
+        if self.replacement or self.num_samples != n:
+            return super().__iter__()
+        generator = self.generator
+        if generator is None:
+            seed = int(torch.empty((), dtype=torch.int64).random_().item())
+            generator = torch.Generator().manual_seed(seed)
+
+        def last() -> Iterator[int]:
+            # PyTorch draws once more at the end, and nothing is left for that.
+            # The generator of a user has to be the same after every epoch.
+            torch.randperm(n, generator=generator)
+            return iter(())
+
+        numbers = torch.randperm(n, generator=generator).tolist()
+        return itertools.chain(numbers, _when_asked(last))
+
+
+def _when_asked(make: Callable[[], Iterator[int]]) -> Iterator[int]:
+    yield from make()
 
 
 class ShapeBucketBatchSampler(Sampler[list[int]]):

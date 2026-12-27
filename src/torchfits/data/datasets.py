@@ -21,6 +21,7 @@ from torch.utils.data import Dataset, IterableDataset
 from .._errors import TruncatedFITSError
 from .._fits_structure import BINARY_TABLE_XTENSIONS
 from .._worker_threads import share_cpus_in_worker
+from ._made import Ask, MadeBatch, asked_for_batch, asked_for_items
 from .collate import room_for_batch
 from .remote import (
     _quiet_cached_path,
@@ -428,6 +429,15 @@ def _label_tensor(value: Any) -> torch.Tensor:
     if type(value) is int:
         return torch.scalar_tensor(value, dtype=torch.long)
     return torch.tensor(value, dtype=torch.long)
+
+
+def _labels_of(
+    labels: Sequence[int] | None, indices: Sequence[int]
+) -> torch.Tensor | None:
+    """The labels of these items as one tensor, if there are any."""
+    if labels is None:
+        return None
+    return torch.tensor([labels[i] for i in indices], dtype=torch.long)
 
 
 def _store_forget(path: str) -> None:
@@ -1043,8 +1053,6 @@ def _load_image_payload(
         tensors = _read_images(path, wanted, device=device, mmap=mmap)
     n_flux, n_ivar = len(hdus), len(ivar_hdus or ())
     flux = _stack_flux(tensors[:n_flux], hdus, path)
-    if add_channel_dim and flux.ndim == 2:
-        flux = flux.unsqueeze(0)
     ivar = (
         None
         if ivar_hdus is None
@@ -1055,27 +1063,131 @@ def _load_image_payload(
         if mask_hdus is None
         else _stack_flux(tensors[n_flux + n_ivar :], mask_hdus, path)
     )
+    return _finish_payload(
+        flux,
+        ivar,
+        mask,
+        ivar_hdus=ivar_hdus,
+        mask_hdus=mask_hdus,
+        path=path,
+        add_channel_dim=add_channel_dim,
+        mask_is_dq=mask_is_dq,
+        bad_bits=bad_bits,
+    )
+
+
+def _finish_payload(
+    flux: torch.Tensor,
+    ivar: torch.Tensor | None,
+    mask: torch.Tensor | None,
+    *,
+    ivar_hdus: list[Any] | None,
+    mask_hdus: list[Any] | None,
+    path: str | None,
+    add_channel_dim: bool,
+    mask_is_dq: bool,
+    bad_bits: Any,
+    lead: int = 0,
+) -> torch.Tensor | dict[str, torch.Tensor]:
+    """The payload of what was read. With ``lead=1``, every tensor has one more
+    axis in front, which goes through the items of a batch."""
+
+    def with_channel(tensor: torch.Tensor) -> torch.Tensor:
+        # A single companion HDU has no channel axis, so it gets the same one
+        # as the flux. Without this ``payload["mask"][0]`` on a one-band image
+        # silently means "row 0" instead of "channel 0".
+        is_image = add_channel_dim and tensor.ndim == lead + 2
+        return tensor.unsqueeze(lead) if is_image else tensor
+
+    flux = with_channel(flux)
+    of_item = flux[0] if lead else flux
     if ivar is not None:
-        _check_companion_shape(flux, ivar, "ivar", ivar_hdus or [], path)
+        _check_companion_shape(
+            of_item, ivar[0] if lead else ivar, "ivar", ivar_hdus or [], path
+        )
+        ivar = with_channel(ivar)
     if mask is not None:
-        _check_companion_shape(flux, mask, "mask", mask_hdus or [], path)
-    if add_channel_dim:
-        # A single companion HDU has no channel axis, so give it the same one
-        # the flux got.  Without this ``payload["mask"][0]`` on a one-band
-        # image silently means "row 0" instead of "channel 0".
-        if ivar is not None and ivar.ndim == 2:
-            ivar = ivar.unsqueeze(0)
-        if mask is not None and mask.ndim == 2:
-            mask = mask.unsqueeze(0)
-    if mask is not None:
+        _check_companion_shape(
+            of_item, mask[0] if lead else mask, "mask", mask_hdus or [], path
+        )
         # A companion ``*_MASK``/``*_DQ`` extension is delivered as a boolean
         # *validity* mask (``True`` = valid) — the one convention every
         # transform and statistic in torchfits shares.  Raw DQ bitfields must
         # be decoded (``mask_is_dq=True``); a perfectly clean, all-zero DQ
         # frame handed to the stats as an integer "mask" would mark *every*
         # pixel invalid and turn each reduction into NaN.
-        mask = _as_validity_mask(mask, is_dq=mask_is_dq, bad_bits=bad_bits)
+        mask = _as_validity_mask(
+            with_channel(mask), is_dq=mask_is_dq, bad_bits=bad_bits
+        )
     return _pack_payload(flux, ivar, mask)
+
+
+def _reads_at_once(dataset: Any) -> bool:
+    """Whether the options of an image dataset leave its items to a read of
+    many files at once: plain reads for the CPU, of HDUs by number or name."""
+    roles = (dataset.hdus, dataset.ivar_hdus, dataset.mask_hdus)
+    return (
+        dataset.__dict__.get("cache_layout") is None
+        and dataset.device == "cpu"
+        and (dataset.mmap is True or dataset.mmap is False or dataset.mmap == "auto")
+        and all(type(hdu) in (int, str) for role in roles for hdu in role or ())
+    )
+
+
+def _payloads_at_once(
+    dataset: Any, paths: list[str], ask: Ask | None
+) -> Any | list[Any] | None:
+    """The payloads of an image dataset for these local files, read together.
+
+    For an *ask* they are one payload, whose tensors have one more axis in
+    front: the batch itself. Without one, they are a list, and every tensor in
+    it has memory of its own. ``None`` if the files have to be read one by one,
+    because their images do not have the same type and shape, or because
+    something is wrong with one of them. The read of that one says what.
+    """
+    # An entry of the file list can be anything, and can have been edited.
+    if any(type(path) is not str or is_remote_url(path) for path in paths):
+        return None
+    room = None if ask is None else room_for_batch(ask.pin)
+    # What becomes a mask is no part of the batch yet.
+    roles = ((dataset.hdus, room), (dataset.ivar_hdus, room), (dataset.mask_hdus, None))
+    read: list[Any] = []
+    for hdus, place in roles:
+        if hdus is None:
+            read.append(None)
+            continue
+        hdu = hdus[0] if len(hdus) == 1 else hdus
+        if ask is None:
+            tensors = _native.read_stack(paths, hdu, apart=True)
+        else:
+            tensors = _native.read_stack(paths, hdu, place)
+        if tensors is None:
+            return None
+        read.append(tensors)
+
+    def finish(flux: Any, ivar: Any, mask: Any, path: str, lead: int) -> Any:
+        return _finish_payload(
+            flux,
+            ivar,
+            mask,
+            ivar_hdus=dataset.ivar_hdus,
+            mask_hdus=dataset.mask_hdus,
+            path=path,
+            add_channel_dim=dataset.add_channel_dim,
+            mask_is_dq=dataset.mask_is_dq,
+            bad_bits=dataset.bad_bits,
+            lead=lead,
+        )
+
+    try:
+        if ask is not None:
+            flux, ivar, mask = read
+            return finish(flux, ivar, mask, paths[0], 1)
+        none = [None] * len(paths)
+        items = zip(*(none if tensors is None else tensors for tensors in read), paths)
+        return [finish(flux, ivar, mask, path, 0) for flux, ivar, mask, path in items]
+    except ValueError:
+        return None
 
 
 class FitsTensorDataset(Dataset[Any]):
@@ -1203,74 +1315,66 @@ class FitsTensorDataset(Dataset[Any]):
     def __getitems__(self, indices: Sequence[int]) -> list[Any]:
         """``[self[i] for i in indices]``, for ``DataLoader``'s batched fetch.
 
-        The common case -- flux HDUs, no companions, no decoded cache layout --
-        reads all items at once, straight into one tensor. The items are its
-        rows, so nothing has to be copied to collate them. That takes images of
-        one type and shape; otherwise each item of one flux HDU is read without
-        the per-item dispatch of ``__getitem__`` (layout, payload assembly); a
-        remote item still resolves its cached copy (and prefetches ahead)
-        first. Every other case, and a subclass that changes how an item is
-        read, goes through ``__getitem__``. The items are the same.
+        All files are read together, which takes images of one type and shape.
+        Without a ``transform``, for a ``DataLoader`` that collates with
+        :func:`~torchfits.data.fits_collate_fn`, they are read straight into
+        the batch, and the list has that batch in place of every item (see
+        :mod:`torchfits.data._made`). Everybody else gets the items.
+
+        Whatever cannot be read together is read one by one, and so is
+        everything in a subclass that changes how an item is read.
         """
         share_cpus_in_worker()
         if (
-            self.__dict__.get("cache_layout") is not None
-            or self.ivar_hdus is not None
-            or self.mask_hdus is not None
-            or type(self).__getitem__ is not FitsTensorDataset.__getitem__
+            type(self).__getitem__ is not FitsTensorDataset.__getitem__
             or type(self)._load is not FitsTensorDataset._load
             or type(self)._finish is not FitsTensorDataset._finish
+            or not _reads_at_once(self)
         ):
             return [self[i] for i in indices]
-        stack = self._read_stack(indices)
-        if stack is None and len(self.hdus) != 1:
+        labels = self._labels if self._return_label else None
+        ask = asked_for_batch(len(indices)) if self.transform is None else None
+        if ask is not None or len(indices) > 1:
+            payloads = _payloads_at_once(self, self._paths_of(indices), ask)
+            if payloads is not None and ask is not None:
+                return [MadeBatch(payloads, _labels_of(labels, indices))] * len(indices)
+            if payloads is not None:
+                payloads = map(self._finish, payloads)
+                if labels is None:
+                    return list(payloads)
+                return [
+                    (payload, _label_tensor(labels[i]))
+                    for payload, i in zip(payloads, indices)
+                ]
+        if len(self.hdus) != 1 or self.ivar_hdus or self.mask_hdus:
             return [self[i] for i in indices]
 
+        # One flux HDU for each item, without the detours of ``__getitem__``.
         files, all_local = self.files, _are_all_local(self)
         hdu, device, mmap = self.hdus[0], self.device, self.mmap
-        add_channel_dim, transform = self.add_channel_dim, self.transform
-        labels = self._labels if self._return_label else None
 
         def load(path: str) -> torch.Tensor:
             return _read_flux(path, hdu, device=device, mmap=mmap)
 
         out: list[Any] = []
-        for at, i in enumerate(indices):
-            if stack is not None:
-                flux = stack[at]
-            elif all_local and not is_remote_url(files[i]):
+        for i in indices:
+            if all_local and not is_remote_url(files[i]):
                 flux = load(files[i])
             else:
                 flux = _read_item(self, i, load)
-            if add_channel_dim and flux.ndim == 2:
+            if self.add_channel_dim and flux.ndim == 2:
                 flux = flux.unsqueeze(0)
-            payload = flux if transform is None else transform(flux)
+            payload = self._finish(flux)
             out.append(
                 payload if labels is None else (payload, _label_tensor(labels[i]))
             )
         return out
 
-    def _read_stack(self, indices: Sequence[int]) -> torch.Tensor | None:
-        """The flux of these items as the rows of one tensor, or ``None`` if
-        they have to be read one by one."""
-        if (
-            len(indices) < 2
-            or self.device != "cpu"
-            or not (self.mmap is True or self.mmap is False or self.mmap == "auto")
-            or not all(type(hdu) is int or type(hdu) is str for hdu in self.hdus)
-        ):
-            return None
+    def _paths_of(self, indices: Sequence[int]) -> list[str]:
+        """Where these items are on this machine."""
         if _are_all_local(self):
-            paths = [self.files[i] for i in indices]
-        else:
-            paths = [_item_read_path(self, i, quiet=True) for i in indices]
-        # An entry can have been edited in place since all were local.
-        if any(type(path) is not str or is_remote_url(path) for path in paths):
-            return None
-        # What a transform returns mostly has memory of its own.
-        room = room_for_batch if self.transform is None else None
-        hdus = self.hdus[0] if len(self.hdus) == 1 else self.hdus
-        return _native.read_stack(paths, hdus, room)  # type: ignore[no-any-return]
+            return [self.files[i] for i in indices]
+        return [_item_read_path(self, i, quiet=True) for i in indices]
 
     def __repr__(self) -> str:
         return (
@@ -1566,22 +1670,60 @@ class FitsTensorIterableDataset(_EpochStream, IterableDataset[Any]):
         )
 
         mark = 0  # look-ahead positions already handed to prefetch
-        for i, idx in enumerate(indices):
+
+        def local(i: int) -> Callable[[], str]:
+            """Finds the local path of item *i*, whenever that is needed."""
+            nonlocal mark
             end = min(i + 1 + prefetch_window(), len(indices))
             ahead = [sharded_files[indices[j]] for j in range(max(i + 1, mark), end)]
             mark = max(mark, end)
-            item = sharded_files[idx]
+            item = sharded_files[indices[i]]
+            return lambda: _local_read_path(
+                item, prefetch_ahead=ahead, cache_dir=self.cache_dir
+            )
 
-            def local(_item: str = item, _ahead: list[str] = ahead) -> str:
-                return _local_read_path(
-                    _item, prefetch_ahead=_ahead, cache_dir=self.cache_dir
+        # A ``DataLoader`` with our own collate function tells how many items its
+        # batch still takes. These are read together, and straight into the batch
+        # if no transform has to see them.
+        at_once = _reads_at_once(self)
+        is_plain = (
+            self.transform is None
+            and type(self)._finish is FitsTensorIterableDataset._finish
+        )
+        alone = 0  # the items before this one are read one by one
+        i = 0
+        while i < len(indices):
+            ask = asked_for_items() if at_once and i >= alone else None
+            if ask is not None:
+                part = indices[i : i + ask.wanted]
+                payloads = _payloads_at_once(
+                    self,
+                    [local(j)() for j in range(i, i + len(part))],
+                    ask if is_plain else None,
                 )
-
-            decoded = _decoded_item(self, item, local)
+                if payloads is not None:
+                    i += len(part)
+                    if is_plain:
+                        batch = MadeBatch(payloads, _labels_of(sharded_labels, part))
+                        for _ in part:
+                            yield batch
+                        continue
+                    for idx, payload in zip(part, payloads):
+                        payload = self._finish(payload)
+                        if sharded_labels is None:
+                            yield payload
+                        else:
+                            yield payload, _label_tensor(sharded_labels[idx])
+                    continue
+                alone = i + len(part)
+            idx = indices[i]
+            find = local(i)
+            i += 1
+            decoded = _decoded_item(self, sharded_files[idx], lambda _item: find())
             payload = _load_image_payload(
-                decoded[0] if decoded is not None else local(),
+                decoded[0] if decoded is not None else find(),
                 layout=decoded[1] if decoded is not None else None,
-                fallback=local if decoded is not None else None,
+                fallback=find if decoded is not None else None,
                 hdus=self.hdus,
                 ivar_hdus=self.ivar_hdus,
                 mask_hdus=self.mask_hdus,

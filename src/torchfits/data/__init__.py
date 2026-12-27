@@ -19,13 +19,16 @@ See [API Reference — Data Module](api.md#data-module).
 from __future__ import annotations
 
 import functools
+import itertools
 import logging
 import os
+import random
 from collections.abc import MutableSequence
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
 import torch
+from bolide import _native
 from torch.utils.data import DataLoader, Dataset, IterableDataset
 
 from .._io_engine.device import move_table_columns, to_device
@@ -40,6 +43,7 @@ from .datasets import (
     FitsStagedCutoutIterableDataset,
     FitsTensorDataset,
     FitsTensorIterableDataset,
+    _buffered_shuffle,
     _check_return_label,
     _decoded_entry,
     _EpochSeed,
@@ -50,7 +54,8 @@ from .datasets import (
 )
 from .._table.rows import OpenTable, matching_rows, open_table, take_rows
 from .._worker_threads import share_cpus_in_worker
-from .collate import ShapeBucketBatchSampler, fits_collate_fn
+from .collate import ShapeBucketBatchSampler, ShuffledSampler, fits_collate_fn
+from ._made import MadeBatch, asked_for_batch, asked_for_items
 from ._packed import PackingCollate
 from .multiband import Band, Ext, FitsMultiBandDataset
 from .prefetch import DevicePrefetcher
@@ -334,15 +339,46 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
         of per-row items.
         """
         share_cpus_in_worker()
-        if self._lazy_blocks is not None or self.transform is not None:
+        if type(self).__getitem__ is not FitsTableDataset.__getitem__:
             return [self[i] for i in indices]
-        n = self._n_rows
-        for i in indices:
-            if not -n <= i < n:
-                raise IndexError(f"index {i} out of range for {n} rows")
-        if any(not isinstance(v, torch.Tensor) for v in self._data.values()):
-            return [self[i] for i in indices]  # VLA / string columns
-        return _TableRowBatch(self, list(indices))
+        indices, data = list(indices), self._data
+        lazy = self._lazy_blocks
+        columns = _rows_taken(data, indices) if lazy is None else lazy.rows(indices)
+        if columns is None:
+            n = self._n_rows
+            for i in indices:
+                if not -n <= i < n:
+                    raise IndexError(f"index {i} out of range for {n} rows")
+        # A column of a VLA or of texts is a list.
+        is_batch = self.transform is None and list not in map(
+            type, (columns or data).values()
+        )
+        if lazy is None and is_batch:
+            return _TableRowBatch(self, indices, columns)
+        if columns is None:
+            return [self[i] for i in indices]
+        if is_batch and asked_for_batch(len(indices)) is not None:
+            labels = self._labels_of(indices) if self._return_label else None
+            return [MadeBatch(columns, labels)] * len(indices)
+        return self._items_of(columns, indices)
+
+    def _items_of(self, columns: dict[str, Any], indices: list[int]) -> list[Any]:
+        """The items of these rows, whose columns were gathered already."""
+        rows = _rows_of_chunk(columns, 0, len(indices))
+        if self.transform is not None:
+            rows = [self.transform(row) for row in rows]
+        if not self._return_label:
+            return rows
+        labels = self._labels_of(indices)
+        apart = _native.split_tensor(labels, 0, len(rows))
+        return list(zip(rows, labels.unbind() if apart is None else apart))
+
+    def _labels_of(self, indices: list[int]) -> torch.Tensor:
+        """The labels of these rows, which are 0 if nobody gave any."""
+        labels = self._labels
+        if labels is None:
+            return torch.zeros(len(indices), dtype=torch.long)
+        return torch.tensor([labels[i] for i in indices], dtype=torch.long)
 
     def __repr__(self) -> str:
         lazy = ", lazy=True" if self.lazy else ""
@@ -365,18 +401,28 @@ class _TableRowBatch(MutableSequence):  # type: ignore[type-arg]
     look empty until the rows were built.
     """
 
-    __slots__ = ("_dataset", "_indices", "_rows")
+    __slots__ = ("_dataset", "_indices", "_columns", "_rows")
 
-    def __init__(self, dataset: FitsTableDataset, indices: list[int]) -> None:
+    def __init__(
+        self,
+        dataset: FitsTableDataset,
+        indices: list[int],
+        columns: dict[str, torch.Tensor] | None = None,
+    ) -> None:
         self._dataset = dataset
         self._indices = indices
+        self._columns = columns  # gathered already, on the CPU
         self._rows: list[Any] | None = None
 
     def _list(self) -> list[Any]:
         rows = self._rows
         if rows is None:
-            dataset = self._dataset
-            rows = self._rows = [dataset[i] for i in self._indices]
+            dataset, columns = self._dataset, self._columns
+            if columns is None:
+                rows = [dataset[i] for i in self._indices]
+            else:
+                rows = dataset._items_of(columns, self._indices)
+            self._rows, self._columns = rows, None
         return rows
 
     def __len__(self) -> int:
@@ -486,21 +532,17 @@ class _TableRowBatch(MutableSequence):  # type: ignore[type-arg]
         if self._rows is not None:
             return None
         ds = self._dataset
-        index = torch.tensor(self._indices, dtype=torch.int64)
-        cols: dict[str, Any] = {}
-        for name, column in ds._data.items():
+        # Only once: the next batch of the same rows gets columns of its own.
+        cols, self._columns = self._columns, None
+        if cols is None:
+            index = torch.tensor(self._indices, dtype=torch.int64)
             # Advanced indexing, not index_select: torch < 2.14 has no
             # index_select kernel for uint16/uint32/uint64 columns.
-            cols[name] = column[index.to(column.device)]
-        if not ds._return_label:
-            return cols
-        if ds._labels is None:
-            labels = torch.zeros(len(self._indices), dtype=torch.long)
-        else:
-            labels = torch.tensor(
-                [ds._labels[i] for i in self._indices], dtype=torch.long
-            )
-        return cols, labels
+            cols = {
+                name: column[index.to(column.device)]
+                for name, column in ds._data.items()
+            }
+        return (cols, ds._labels_of(self._indices)) if ds._return_label else cols
 
 
 class _TableBlockCache(_LazyLocalPath):
@@ -640,12 +682,14 @@ class _TableBlockCache(_LazyLocalPath):
                 )
         return self._table().tensors(self.columns, start, start + n, device=self.device)
 
+    def _forget_parent(self) -> None:
+        """A forked process never uses the cache or the lock of its parent."""
+        if self._pid != os.getpid():
+            self._reset()
+
     def row(self, idx: int) -> dict[str, Any]:
         """Row *idx* (0-based, after any ``where=`` selection)."""
-        import os
-
-        if self._pid != os.getpid():
-            self._reset()  # forked: never reuse the parent's cache or lock
+        self._forget_parent()
         table_row = (
             self.first + idx if self.row_index is None else int(self.row_index[idx])
         )
@@ -665,6 +709,20 @@ class _TableBlockCache(_LazyLocalPath):
                 while len(self._blocks) > self.cache_blocks:
                     self._blocks.popitem(last=False)
         return {k: v[offset] for k, v in chunk.items()}
+
+    def rows(self, indices: list[int]) -> dict[str, Any] | None:
+        """The columns of these rows (0-based, after any ``where=`` selection),
+        read together. ``None`` if :meth:`row` has to take them from a decoded
+        cache entry, or if one of them is not there."""
+        n = len(self)
+        if self.blocks is not None or not all(-n <= i < n for i in indices):
+            return None
+        if self.row_index is None:
+            rows = [self.first + i % n for i in indices]
+        else:
+            rows = self.row_index[torch.tensor(indices, dtype=torch.long)].tolist()
+        self._forget_parent()
+        return self._table().tensors(self.columns, rows=rows, device=self.device)
 
 
 def _mapped_columns(entry: str, hdu: Any, names: Any) -> dict[str, Any] | None:
@@ -844,16 +902,79 @@ def _move_table_chunk(chunk: dict[str, Any], device: str) -> dict[str, Any]:
     return move_table_columns(chunk, device)
 
 
-def _row_from_torch_chunk(chunk: dict[str, Any], row_idx: int) -> dict[str, Any]:
-    row: dict[str, Any] = {}
-    for name, value in chunk.items():
+# So many rows of a chunk become items at the same time. Rows with more bytes
+# than this stay where they are, as views.
+_ROWS_AT_ONCE = 256
+_BYTES_OF_ROW = 4096
+
+
+def _rows_of_chunk(chunk: dict[str, Any], first: int, last: int) -> list[Any]:
+    """Rows of a chunk as items: a dict for each."""
+    if not chunk:
+        return [{} for _ in range(first, last)]
+    columns: list[Any] = []
+    for value in chunk.values():
+        rows: Any = None
         if isinstance(value, torch.Tensor):
-            row[name] = value[row_idx]
+            if value[:1].nbytes <= _BYTES_OF_ROW:
+                rows = _native.split_tensor(value, first, last - first)
+            if rows is None:
+                rows = [value[row] for row in range(first, last)]
         elif isinstance(value, list):
-            row[name] = value[row_idx]
+            rows = value[first:last]
         else:
-            row[name] = value
-    return row
+            rows = [value] * (last - first)
+        columns.append(rows)
+    return [dict(zip(chunk, row)) for row in zip(*columns)]
+
+
+def _rows_taken(data: dict[str, Any], rows: list[int]) -> dict[str, Any] | None:
+    """These rows of all columns, copied, or ``None`` if that is left to
+    PyTorch: for columns on another device, or rows that are no plain integers.
+    A row that is not there is an ``IndexError``."""
+    taken = _native.take_rows([list(data.values())], rows)
+    if taken is not None:
+        return dict(zip(data, taken))
+    tensors = {k: v for k, v in data.items() if isinstance(v, torch.Tensor)}
+    if len(tensors) == len(data):
+        return None
+    taken = _native.take_rows([list(tensors.values())], rows)
+    if taken is None:
+        return None
+    found = dict(zip(tensors, taken))
+    return {
+        name: found[name] if name in found else [column[row] for row in rows]
+        for name, column in data.items()
+    }
+
+
+def _part_of_chunk(
+    chunk: dict[str, torch.Tensor], first: int, last: int, count: int
+) -> dict[str, torch.Tensor]:
+    """Rows of a chunk with *count* of them, for a batch: copies, so that the
+    batch does not keep the chunk, and a worker does not send all of it."""
+    if first == 0 and last == count:
+        return chunk
+    rows = {name: column[first:last] for name, column in chunk.items()}
+    return {name: column.clone() for name, column in rows.items()}
+
+
+def _rows_gathered(
+    parts: list[dict[str, torch.Tensor]], rows: list[int]
+) -> dict[str, torch.Tensor]:
+    """These rows of a table that is in several parts, one after the other."""
+    taken = _native.take_rows([list(part.values()) for part in parts], rows)
+    if taken is None:
+        whole, index = _joined(parts), torch.tensor(rows, dtype=torch.long)
+        return {name: column[index] for name, column in whole.items()}
+    return dict(zip(parts[0], taken))
+
+
+def _joined(parts: list[dict[str, torch.Tensor]]) -> dict[str, torch.Tensor]:
+    """Parts of a table, one after the other."""
+    if len(parts) == 1:
+        return parts[0]
+    return {name: torch.cat([part[name] for part in parts]) for name in parts[0]}
 
 
 # ---------------------------------------------------------------------------
@@ -1014,7 +1135,8 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         start, stop = _shard_row_range(last - first, slot_id, total_slots)
         return (first + start, first + stop)
 
-    def _generate(self) -> Iterator[dict[str, Any]]:
+    def _chunks(self) -> Iterator[tuple[dict[str, Any], int]]:
+        """What this worker reads, in chunks: their columns, and their rows."""
         cache_source = self.__dict__.get("_cache_source")
         if self.__dict__.get("cache_layout") is not None and cache_source:
             self._source = cache_source
@@ -1025,8 +1147,6 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         window = self._row_window()
         if window is not None and window[1] <= window[0]:
             return
-
-        skipped = self._non_numeric_columns() if self.as_batches else set()
 
         import torchfits.table
 
@@ -1075,18 +1195,54 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
                     0,
                 )
                 scan_pos += n_rows
-            if self.as_batches:
+            yield chunk, n_rows
+
+    def _generate(
+        self, chunks: Iterator[tuple[dict[str, Any], int]] | None = None
+    ) -> Iterator[dict[str, Any]]:
+        chunks = self._chunks() if chunks is None else chunks
+        transform = self.transform
+        if self.as_batches:
+            skipped: set[str] | None = None
+            for chunk, _ in chunks:
+                if skipped is None:
+                    skipped = self._non_numeric_columns()
                 if skipped:
                     chunk = {k: v for k, v in chunk.items() if k not in skipped}
-                if self.transform is not None:
-                    chunk = self.transform(chunk)
-                yield chunk
+                yield chunk if transform is None else transform(chunk)
+            return
+        chunk, at, count = {}, 0, 0
+        while True:
+            if at == count:
+                following = next(chunks, None)
+                if following is None:
+                    return
+                (chunk, count), at = following, 0
                 continue
-            for row_idx in range(n_rows):
-                row = _row_from_torch_chunk(chunk, row_idx)
-                if self.transform is not None:
-                    row = self.transform(row)
-                yield row
+            ask = asked_for_items() if transform is None else None
+            if ask is None or not all(
+                isinstance(column, torch.Tensor) for column in chunk.values()
+            ):
+                last = min(at + _ROWS_AT_ONCE, count)
+                for row in _rows_of_chunk(chunk, at, last):
+                    yield row if transform is None else transform(row)
+                at = last
+                continue
+            # Nobody sees the rows of this batch, so it takes them as they are.
+            parts, missing = [], ask.wanted
+            while missing:
+                if at == count:
+                    following = next(chunks, None)
+                    if following is None:
+                        break
+                    (chunk, count), at = following, 0
+                last = min(at + missing, count)
+                parts.append(_part_of_chunk(chunk, at, last, count))
+                missing -= last - at
+                at = last
+            batch: Any = MadeBatch(_joined(parts))
+            for _ in range(ask.wanted - missing):
+                yield batch
 
     def _blocks_chunks(self, window: tuple[int, int] | None) -> Iterator[Any] | None:
         """``batch_size`` chunks of the window from the blocks entry (mapped
@@ -1149,13 +1305,90 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
 
         return chunks()
 
+    def _generate_shuffled(self, size: int) -> Iterator[dict[str, Any]]:
+        """The rows in the order that ``_buffered_shuffle`` gives them.
+
+        Its buffer holds only the numbers of the rows. The rows themselves stay
+        in the chunks where they were read, until a batch gathers them.
+        """
+        chunks = self._chunks()
+        chunk, count = next(chunks, ({}, 0))
+        if not chunk or not all(
+            isinstance(v, torch.Tensor) and v.device.type == "cpu"
+            for v in chunk.values()
+        ):
+            rows = self._generate(itertools.chain([(chunk, count)], chunks))
+            yield from _buffered_shuffle(rows, size, self._epoch)
+            return
+        transform = self.transform
+        rng = random.Random(self._epoch)
+        # randint(0, size - 1) in fewer steps, with the same answers.
+        draw, bits = rng.getrandbits, size.bit_length()
+        # The rows of all these chunks are counted through. Those before
+        # ``fresh`` were in the buffer already, and the last one is ``held - 1``.
+        live, held, fresh = [chunk], count, 0
+        buffer: list[int] = []
+        last_ones: Iterator[int] | None = None
+        while True:
+            if held > 2 * (size + count) and last_ones is None:
+                # Most of the rows are not wanted any more.
+                kept = buffer + list(range(fresh, held))
+                live = [_rows_gathered(live, kept)]
+                buffer, held, fresh = list(range(len(buffer))), len(kept), len(buffer)
+            ask = asked_for_items() if transform is None else None
+            wanted = _ROWS_AT_ONCE if ask is None else ask.wanted
+            out: list[int] = []
+            while len(out) < wanted:
+                if last_ones is not None:
+                    out.extend(itertools.islice(last_ones, wanted - len(out)))
+                    break
+                if fresh == held:
+                    following = next(chunks, None)
+                    if following is None:
+                        rng.shuffle(buffer)
+                        last_ones = iter(buffer)
+                    else:
+                        chunk, count = following
+                        live.append(chunk)
+                        held += count
+                    continue
+                if len(buffer) < size:
+                    last = min(held, fresh + size - len(buffer))
+                    buffer.extend(range(fresh, last))
+                    fresh = last
+                    continue
+                last = min(held, fresh + wanted - len(out))
+                for row in range(fresh, last):
+                    at = draw(bits)
+                    while at >= size:
+                        at = draw(bits)
+                    out.append(buffer[at])
+                    buffer[at] = row
+                fresh = last
+            if not out:
+                return
+            columns = _rows_gathered(live, out)
+            if ask is not None:
+                batch: Any = MadeBatch(columns)
+                for _ in out:
+                    yield batch
+                continue
+            for item in _rows_of_chunk(columns, 0, len(out)):
+                yield item if transform is None else transform(item)
+
     def __iter__(self) -> Iterator[dict[str, Any]]:
-        if self.shuffle_buffer_size is not None and self.shuffle_buffer_size > 1:
-            if self.as_batches:
-                raise ValueError(
-                    "shuffle_buffer_size requires per-row mode (as_batches=False)"
-                )
-        return super().__iter__()
+        size = self.shuffle_buffer_size
+        if size is None or size <= 1:
+            return super().__iter__()
+        if self.as_batches:
+            raise ValueError(
+                "shuffle_buffer_size requires per-row mode (as_batches=False)"
+            )
+        if type(self)._generate is not FitsTableIterableDataset._generate:
+            return super().__iter__()
+        share_cpus_in_worker()
+        self._epoch = self._epoch_seed.next()
+        return self._generate_shuffled(size)
 
     def __repr__(self) -> str:
         return (
@@ -1512,6 +1745,14 @@ def make_loader(
             # pinned memory (one host copy; the DataLoader's pinning and the
             # DevicePrefetcher then leave them as they are).
             collate_fn = functools.partial(collate_fn, pin_memory=True)
+
+    given = {"sampler", "batch_sampler"} & loader_kwargs.keys()
+    if shuffle and not is_iterable and not given:
+        loader_kwargs["sampler"] = ShuffledSampler(
+            dataset,  # type: ignore[arg-type]
+            generator=loader_kwargs.get("generator"),
+        )
+        shuffle = False
 
     if num_workers > 0 and device is not None:
         # The DevicePrefetcher below unpacks them: a batch's small tensors
