@@ -1,12 +1,17 @@
-"""Small batch tensors carried from DataLoader workers in one shared buffer.
+"""Batches on their way out of a DataLoader worker.
 
 A DataLoader worker hands every tensor of a batch to the main process as its
 own shared-memory segment, and the main process maps each one back: on Linux
-(the ``file_descriptor`` strategy) one socket round trip per tensor. A
-catalog batch is a dict of a few short columns, so that cost is per column,
-on the thread that also runs the training step. On an 8-CPU CANFAR session,
-4 workers, 7 columns x 1024 rows: 2.6 ms of main-thread CPU a batch, 0.75 ms
-when one storage carried them.
+(the ``file_descriptor`` strategy) one socket round trip per tensor. The system
+sets every page of a new segment to zero first, which takes longer than to read
+the pixels from the page cache.
+
+A batch that goes straight from the collate into the queue (:data:`LEAVES`) can
+lie in memory of bolide instead (:func:`room_to_leave`, ``bolide._native.leaving``).
+That comes back to the worker as soon as the main process has dropped the batch,
+and is filled again. The first batches of a worker go as PyTorch sends them,
+until the main process has shown that it can open that memory. So do all
+batches on systems without such memory.
 
 :func:`pack_batch` (run in the worker, after the collate) copies a batch's
 small tensors into one shared-memory buffer; the copy replaces the one each
@@ -19,16 +24,25 @@ pinned buffer and one host-to-device copy.
 
 from __future__ import annotations
 
+import contextvars
+import sys
 from collections.abc import Callable
+from types import CodeType, FrameType
 from typing import Any
 
 import torch
+from bolide import _native
+from torch.utils.data._utils import fetch as _fetch
+from torch.utils.data._utils import worker as _worker
 
 # Tensors up to this size are packed. Above it the per-tensor transfer cost
 # is small next to the bytes, which default_collate already writes into
 # shared memory.
 _SMALL_BYTES = 256 * 1024
 _ALIGN = 64
+# From this size on, a tensor that leaves has a block of its own. All smaller
+# ones are copied into one block together.
+_OWN_BLOCK_BYTES = 64 * 1024
 # Sub-byte integer dtypes (uint1..uint7, int1..int7) have no copy kernel:
 # their bytes are copied as the pickler copies them, through the storage.
 _RAW_COPY = frozenset(
@@ -37,6 +51,33 @@ _RAW_COPY = frozenset(
     for bits in range(1, 8)
     if hasattr(torch, f"{sign}int{bits}")
 )
+
+
+def _code_of(owner: Any, *names: str) -> CodeType | None:
+    for name in names:
+        owner = getattr(owner, name, None)
+    return getattr(owner, "__code__", None)
+
+
+FETCH_ITEMS = _code_of(_fetch, "_MapDatasetFetcher", "fetch")
+FETCH_STREAM = _code_of(_fetch, "_IterableDatasetFetcher", "fetch")
+_WORKER_LOOP = _code_of(_worker, "_worker_loop")
+
+# Set in a worker while a batch is collated that nobody sees before it leaves.
+LEAVES: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "torchfits_batch_leaves", default=False
+)
+
+
+def fetches_for_queue(frame: FrameType | None) -> bool:
+    """Whether this is PyTorch's own method ``fetch`` in the loop of a worker. What it
+    gets from the ``collate_fn`` goes straight into the queue to the main process."""
+    return (
+        frame is not None
+        and frame.f_code in (FETCH_ITEMS, FETCH_STREAM)
+        and frame.f_back is not None
+        and frame.f_back.f_code is _WORKER_LOOP
+    )
 
 
 class _Slot:
@@ -125,6 +166,19 @@ class PackedBatch:
         return f"PackedBatch({self.buffer.numel()} bytes)"
 
 
+def room_to_leave(shape: tuple[int, ...], dtype: torch.dtype) -> torch.Tensor | None:
+    """An uninitialised contiguous tensor for a batch that leaves (:data:`LEAVES`),
+    in memory that comes back. ``None`` if it is too small to have a block of its
+    own, and as long as the main process has not shown that it can open one."""
+    nbytes = dtype.itemsize
+    for n in shape:
+        nbytes *= n
+    if nbytes < _OWN_BLOCK_BYTES:
+        return None
+    room: torch.Tensor | None = _native.shared_room(shape, str(dtype)[6:])
+    return room
+
+
 def shared_empty(shape: tuple[int, ...], dtype: torch.dtype) -> torch.Tensor:
     """An uninitialised contiguous tensor in shared memory.
 
@@ -160,7 +214,11 @@ def pack_batch(batch: Any) -> Any:
         return batch
     # Straight into shared memory, as default_collate allocates in a worker:
     # pickling a storage that is already shared copies nothing.
-    buffer = shared_empty((total,), torch.uint8)
+    buffer: torch.Tensor | None = None
+    if LEAVES.get():
+        buffer = _native.shared_room((total,), "uint8")
+    if buffer is None:
+        buffer = shared_empty((total,), torch.uint8)
     for tensor, offset in found:
         if tensor.dtype in _RAW_COPY:
             raw = torch.empty(0, dtype=torch.uint8).set_(
@@ -187,10 +245,18 @@ class PackingCollate:
         self.collate_fn = collate_fn
 
     def __call__(self, batch: Any) -> Any:
-        out = self.collate_fn(batch)
         if torch.utils.data.get_worker_info() is None:
-            return out
-        return pack_batch(out)
+            return self.collate_fn(batch)
+        if not fetches_for_queue(sys._getframe(1)):
+            return pack_batch(self.collate_fn(batch))
+        token = LEAVES.set(True)
+        try:
+            packed = pack_batch(self.collate_fn(batch))
+        finally:
+            LEAVES.reset(token)
+        if type(packed) is PackedBatch:
+            return _native.leaving((packed.buffer, packed.skeleton), PackedBatch)
+        return _native.leaving(packed)
 
     def __repr__(self) -> str:
         return f"PackingCollate({self.collate_fn!r})"

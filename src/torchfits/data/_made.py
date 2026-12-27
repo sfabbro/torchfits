@@ -19,14 +19,19 @@ from __future__ import annotations
 
 import functools
 import sys
-from types import CodeType, FrameType
+from types import FrameType
 from typing import Any, NamedTuple
 
 import torch
 from torch.utils.data import Subset
-from torch.utils.data._utils import fetch as _fetch
 
-from ._packed import PackingCollate
+from ._packed import (
+    FETCH_ITEMS,
+    FETCH_STREAM,
+    PackingCollate,
+    _code_of,
+    fetches_for_queue,
+)
 
 
 class MadeBatch:
@@ -53,22 +58,20 @@ class Ask(NamedTuple):
     """Whether the batch goes into page-locked memory."""
     pad: float | None = None
     """With ``pad=True``, the ``pad_value``."""
+    leaves: bool = False
+    """Whether it goes from a worker to the main process, and nobody sees it before."""
 
 
-def _code_of(owner: Any, name: str) -> CodeType | None:
-    return getattr(getattr(owner, name, None), "__code__", None)
-
-
-_FETCH_ITEMS = _code_of(getattr(_fetch, "_MapDatasetFetcher", None), "fetch")
-_FETCH_STREAM = _code_of(getattr(_fetch, "_IterableDatasetFetcher", None), "fetch")
 _SUBSET = _code_of(Subset, "__getitems__")
 
 
-def _ask(collate_fn: Any, count: int, pads: bool) -> Ask | None:
-    """What ``collate_fn`` makes of so many items, if it is ours. If it also pads
-    them, that is only for a dataset that *pads*, and so can do the same."""
+def _ask(caller: FrameType, count: int, pads: bool) -> Ask | None:
+    """What the ``collate_fn`` of this *caller* makes of so many items, if it is ours.
+    If it also pads them, that is only for a dataset that *pads*, and so can do the
+    same."""
     from .collate import fits_collate_fn
 
+    collate_fn = caller.f_locals["self"].collate_fn
     pin, pad = False, None
     while collate_fn is not fits_collate_fn:
         if type(collate_fn) is PackingCollate:
@@ -82,7 +85,8 @@ def _ask(collate_fn: Any, count: int, pads: bool) -> Ask | None:
             collate_fn = collate_fn.func
         else:
             return None
-    return Ask(count, pin and torch.cuda.is_available(), pad)
+    pin = pin and torch.cuda.is_available()
+    return Ask(count, pin, pad, fetches_for_queue(caller))
 
 
 def asked_for_batch(count: int, *, pads: bool = False) -> Ask | None:
@@ -91,9 +95,9 @@ def asked_for_batch(count: int, *, pads: bool = False) -> Ask | None:
     caller = sys._getframe(1).f_back
     while caller is not None and caller.f_code is _SUBSET:
         caller = caller.f_back
-    if caller is None or caller.f_code is not _FETCH_ITEMS:
+    if caller is None or caller.f_code is not FETCH_ITEMS:
         return None
-    return _ask(caller.f_locals["self"].collate_fn, count, pads)
+    return _ask(caller, count, pads)
 
 
 def asked_for_items(*, pads: bool = False) -> Ask | None:
@@ -101,7 +105,7 @@ def asked_for_items(*, pads: bool = False) -> Ask | None:
     ``DataLoader`` that asks it for the next item wants."""
     stream: FrameType = sys._getframe(1)
     caller = stream.f_back
-    if caller is None or caller.f_code is not _FETCH_STREAM:
+    if caller is None or caller.f_code is not FETCH_STREAM:
         return None
     names = caller.f_locals
     fetcher = names["self"]
@@ -111,4 +115,4 @@ def asked_for_items(*, pads: bool = False) -> Ask | None:
     if not fetcher.auto_collation:
         return None
     missing = len(names["possibly_batched_index"]) - len(names["data"])
-    return _ask(fetcher.collate_fn, missing, pads) if missing > 0 else None
+    return _ask(caller, missing, pads) if missing > 0 else None

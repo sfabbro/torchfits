@@ -1250,7 +1250,7 @@ def _fields_at_once(
     # An entry of a file list can be anything, and can have been edited.
     if any(type(path) is not str or is_remote_url(path) for path in paths):
         return None
-    room = None if ask is None else room_for_batch(ask.pin)
+    room = None if ask is None else room_for_batch(ask.pin, ask.leaves)
     pad = None if ask is None else ask.pad
     values: dict[str, Any] = {}
     if pad is None:

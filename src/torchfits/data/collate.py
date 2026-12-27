@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextvars
 import itertools
 import math
+import sys
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from typing import Any
 
@@ -13,7 +14,13 @@ from bolide import _native
 from torch.utils.data import RandomSampler, Sampler
 
 from ._made import MadeBatch
-from ._packed import _SMALL_BYTES, shared_empty
+from ._packed import (
+    _SMALL_BYTES,
+    LEAVES,
+    fetches_for_queue,
+    room_to_leave,
+    shared_empty,
+)
 
 # Payload dict keys that are per-batch metadata, not per-sample tensors.
 _STATE_KEY = "state"
@@ -31,7 +38,10 @@ def _pinned_empty(shape: tuple[int, ...], dtype: torch.dtype) -> torch.Tensor:
 
 
 def _batch_empty(
-    shape: tuple[int, ...], dtype: torch.dtype, device: torch.device
+    shape: tuple[int, ...],
+    dtype: torch.dtype,
+    device: torch.device,
+    leaves: bool | None = None,
 ) -> torch.Tensor | None:
     """Where a host batch tensor goes, when not ordinary memory.
 
@@ -44,13 +54,19 @@ def _batch_empty(
     In a DataLoader worker, shared memory for a large tensor, as
     ``default_collate`` allocates: a worker's batch leaves through shared
     memory, and a tensor in private memory is copied once more on its way
-    (a 50 MB batch of 3-band 128 px cutouts). Small tensors are packed into
+    (a 50 MB batch of 3-band 128 px cutouts). If nobody sees the batch before
+    it *leaves* (as :data:`~torchfits.data._packed.LEAVES` says while it is
+    collated), that is memory that comes back. Small tensors are packed into
     one buffer instead (:mod:`torchfits.data._packed`).
     """
     if device.type != "cpu":
         return None
     if _PIN_STACK.get():
         return _pinned_empty(shape, dtype)
+    if LEAVES.get() if leaves is None else leaves:
+        room = room_to_leave(shape, dtype)
+        if room is not None:
+            return room
     if (
         dtype.itemsize * math.prod(shape) > _SMALL_BYTES
         and torch.utils.data.get_worker_info() is not None
@@ -59,7 +75,9 @@ def _batch_empty(
     return None
 
 
-def room_for_batch(pin: bool) -> Callable[[tuple[int, ...], str], torch.Tensor | None]:
+def room_for_batch(
+    pin: bool, leaves: bool | None = None
+) -> Callable[[tuple[int, ...], str], torch.Tensor | None]:
     """Where a tensor of a batch goes that is made before it is collated: into
     page-locked memory with *pin*, or else into the memory that
     :func:`_batch_empty` picks. The function gets a shape and the name of a
@@ -69,20 +87,20 @@ def room_for_batch(pin: bool) -> Callable[[tuple[int, ...], str], torch.Tensor |
         of_type = getattr(torch, dtype)
         if pin:
             return _pinned_empty(shape, of_type)
-        return _batch_empty(shape, of_type, torch.device("cpu"))
+        return _batch_empty(shape, of_type, torch.device("cpu"), leaves)
 
     return room
 
 
 def _in_place(made: Any) -> Any:
-    """A tensor of a batch that was made at once, or a dict of them, in the
-    memory where :func:`_batch_empty` wants it. Mostly it is there already."""
+    """A tensor of a batch that was made at once, or a dict of them, in
+    page-locked memory if that is asked for. Mostly it is there already. On its
+    way out of a worker, it is copied into shared memory if it has to be."""
     if isinstance(made, dict):
         return {key: _in_place(value) for key, value in made.items()}
-    if made.is_pinned() if _PIN_STACK.get() else made.is_shared():
+    if not _PIN_STACK.get() or made.is_pinned():
         return made
-    out = _batch_empty(tuple(made.shape), made.dtype, made.device)
-    return made if out is None else out.copy_(made)
+    return _pinned_empty(tuple(made.shape), made.dtype).copy_(made)
 
 
 _room_for_stack = room_for_batch(pin=False)
@@ -422,6 +440,16 @@ def fits_collate_fn(
     """
     if not batch:
         return batch
+    if fetches_for_queue(sys._getframe(1)):
+        # In a worker, and nobody sees the batch before the main process.
+        leaves = LEAVES.set(True)
+        try:
+            made = fits_collate_fn(
+                batch, pad=pad, pad_value=pad_value, pin_memory=pin_memory
+            )
+        finally:
+            LEAVES.reset(leaves)
+        return _native.leaving(made)
     if pin_memory and torch.cuda.is_available() and not _PIN_STACK.get():
         token = _PIN_STACK.set(True)
         try:
