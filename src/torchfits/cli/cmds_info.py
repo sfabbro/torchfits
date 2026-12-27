@@ -54,7 +54,7 @@ def _info_record(path: str, index: int, hdu: Any) -> dict[str, Any]:
             if dtype is not None:
                 record["dtype"] = dtype
     elif record["type"] == "RANDOM_GROUPS":
-        from .._hdu.groups import groups_geometry
+        from .._hdu.groups_header import groups_geometry
 
         try:
             groups = groups_geometry(header)

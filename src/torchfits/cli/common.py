@@ -4,13 +4,11 @@ from __future__ import annotations
 
 from torchfits._errors import TorchFitsError
 import contextlib
-import json
 import math
 import os
 import sys
 import threading
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, TextIO, TypeVar
 
@@ -233,7 +231,7 @@ def hdu_type_name(header: Any, hdu_obj: Any) -> str:
         return "TABLE"
     if xtension == "IMAGE":
         return "IMAGE"
-    from .._hdu.groups import is_random_groups_header
+    from .._hdu.groups_header import is_random_groups_header
 
     if is_random_groups_header(header):
         return "RANDOM_GROUPS"
@@ -645,6 +643,8 @@ def run_file_jobs(
             torch_module.set_num_threads(1)
         return fn(item)
 
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
     # torchfits' native pool (tile decode/encode) is not capped here: it is
     # one process-wide pool, so the workers share its threads instead of
     # multiplying them the way per-thread PyTorch intra-op pools would.
@@ -820,6 +820,8 @@ def emit_records(
     stream: TextIO | None = None,
 ) -> None:
     """Emit inventory records as text, JSON, or JSONL."""
+    import json
+
     out = stream or sys.stdout
     items = list(records)
     if format == "jsonl":

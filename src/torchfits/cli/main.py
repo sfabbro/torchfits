@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import traceback
 from importlib import import_module
 from typing import Any, Callable
 
@@ -144,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return EXIT_IO
     except Exception:
+        import traceback
+
         traceback.print_exc()
         return EXIT_INTERNAL
     # Flush here rather than leaving it to interpreter shutdown: stdout is

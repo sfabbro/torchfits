@@ -6,7 +6,6 @@ HDU-list reprs stay visually consistent without duplicating CSS.
 
 from __future__ import annotations
 
-import html
 from collections.abc import Iterable, Sequence
 from typing import Optional
 
@@ -45,6 +44,8 @@ def render_html_table(
     Every value is HTML-escaped; ``aligns`` and ``cell_extra`` are
     per-column CSS text-align values and extra td style fragments.
     """
+    import html
+
     ncols = len(headers)
     align_list = list(aligns) if aligns is not None else ["left"] * ncols
     extra_list = list(cell_extra) if cell_extra is not None else [""] * ncols

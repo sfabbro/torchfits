@@ -14,30 +14,40 @@ import contextlib
 import importlib
 import sys
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, Literal
 
 from ._numpy import has_numpy
 
 
 @contextlib.contextmanager
-def numpy_export() -> Iterator[None]:
+def _export(library: Literal["numpy"] | None) -> Iterator[None]:
+    from bolide import _native
+
+    previous = _native.set_library(library)
+    try:
+        yield
+    finally:
+        _native.set_library(previous)
+
+
+def numpy_export() -> contextlib.AbstractContextManager[None]:
     """Native reads on this thread return numpy arrays instead of tensors.
 
     Same decoded buffer, same dtype and shape, no copy: only the Python
     wrapper differs. Scoped to the calling thread and restored on exit.
     Without NumPy they stay tensors, which every caller takes as well.
     """
-    from bolide import _native
+    return _export("numpy") if has_numpy() else contextlib.nullcontext()
 
-    if not has_numpy():
-        yield
-        return
 
-    previous = _native.set_library("numpy")
-    try:
-        yield
-    finally:
-        _native.set_library(previous)
+def plain_export() -> contextlib.AbstractContextManager[None]:
+    """Native reads on this thread return arrays of bolide, which have a
+    ``shape`` and a ``dtype`` that is a string, and no methods.
+
+    They are for the other functions of bolide, and for ``numpy.asarray`` and
+    ``torch.from_dlpack``. Nobody has to import one of these libraries first.
+    """
+    return _export(None)
 
 
 def is_tensor(value: Any) -> bool:

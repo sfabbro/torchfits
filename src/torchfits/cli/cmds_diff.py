@@ -9,6 +9,8 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
+from bolide import _native
+
 import torchfits
 import torchfits.io
 
@@ -143,12 +145,22 @@ def _header_cards(
 
 
 def _read_image(path: str, index: int) -> Any:
-    """Pixels of one image HDU as a numpy array (no torch import)."""
-    from torchfits._native_arrays import numpy_export
+    """Pixels of one image HDU (no torch or numpy import)."""
+    from torchfits._native_arrays import plain_export
 
-    with numpy_export():
-        pixels = torchfits.io.read_tensor(path, hdu=index)
-    return np.asarray(pixels)
+    with plain_export():
+        return torchfits.io.read_tensor(path, hdu=index)
+
+
+def _changed_columns(
+    path_a: str, index: int, path_b: str, index_b: int
+) -> list[str] | None:
+    """The columns whose bytes differ between two HDUs, or ``None`` if only the
+    values can tell. An empty list says that all data are the same."""
+    try:
+        return _native.changed_columns(path_a, index, path_b, index_b)
+    except (OSError, ValueError, RuntimeError):
+        return None  # Whoever reads the values says what is wrong.
 
 
 def _image_diffs(
@@ -165,37 +177,39 @@ def _image_diffs(
     """
     index_b = index if index_b is None else index_b
     label = f"HDU {index}" if index == index_b else f"HDU {index}/{index_b}"
-    tensor_a = _read_image(path_a, index)
-    tensor_b = _read_image(path_b, index_b)
-    if tuple(tensor_a.shape) != tuple(tensor_b.shape):
-        return [
-            f"{label} image shape: {list(tensor_a.shape)!r} vs {list(tensor_b.shape)!r}"
-        ]
+    image_a = _read_image(path_a, index)
+    image_b = _read_image(path_b, index_b)
+    shape = tuple(image_a.shape)
+    if shape != tuple(image_b.shape):
+        return [f"{label} image shape: {list(shape)!r} vs {list(image_b.shape)!r}"]
     diffs: list[str] = []
-    if tensor_a.dtype != tensor_b.dtype:
-        diffs.append(
-            f"{label} image dtype: {str(tensor_a.dtype).replace('torch.', '')}"
-            f" vs {str(tensor_b.dtype).replace('torch.', '')}"
-        )
-    array_a = tensor_a
-    array_b = tensor_b
-    if np.array_equal(array_a, array_b, equal_nan=True):
-        return diffs
-    floating = array_a.dtype.kind in "fc" or array_b.dtype.kind in "fc"
-    if floating and options.tolerant:
-        differ = ~np.isclose(
-            array_a, array_b, rtol=options.rtol, atol=options.atol, equal_nan=True
-        )
+    if image_a.dtype != image_b.dtype:
+        diffs.append(f"{label} image dtype: {image_a.dtype} vs {image_b.dtype}")
+        differing = _count_differences(image_a, image_b, options)
     else:
-        differ = array_a != array_b
-        if floating:
-            differ &= ~(np.isnan(array_a) & np.isnan(array_b))
-    if not differ.any():
-        return diffs
-    diffs.append(
-        f"{label} image data: {int(differ.sum())} of {differ.size} pixels differ"
-    )
+        found = _native.count_differences(
+            image_a, image_b, relative=options.rtol, absolute=options.atol
+        )
+        assert found is not None  # it knows all types that an image can have
+        differing = found
+    if differing:
+        diffs.append(
+            f"{label} image data: {differing} of {math.prod(shape)} pixels differ"
+        )
     return diffs
+
+
+def _count_differences(image_a: Any, image_b: Any, options: _Options) -> int:
+    """How many pixels differ between images of two types."""
+    a, b = np.asarray(image_a), np.asarray(image_b)
+    floating = a.dtype.kind == "f" or b.dtype.kind == "f"
+    if floating and options.tolerant:
+        differ = ~np.isclose(a, b, rtol=options.rtol, atol=options.atol, equal_nan=True)
+    else:
+        differ = a != b
+        if floating:
+            differ &= ~(np.isnan(a) & np.isnan(b))
+    return int(np.count_nonzero(differ))
 
 
 def _py_equal(a: Any, b: Any, options: _Options = _Options()) -> bool:
@@ -241,13 +255,19 @@ def _table_diffs(
     index: int,
     options: _Options = _Options(),
     index_b: int | None = None,
+    changed: list[str] | None = None,
 ) -> list[str]:
+    """*changed* names the columns that can differ (``None``: any)."""
     from torchfits import table as tf_table
 
+    if changed is not None:
+        changed = [n for n in changed if not _ignored_field(n, options)]
+        if not changed:
+            return []
     index_b = index if index_b is None else index_b
     label = f"HDU {index}" if index == index_b else f"HDU {index}/{index_b}"
-    table_a = tf_table.read(path_a, hdu=index)
-    table_b = tf_table.read(path_b, hdu=index_b)
+    table_a = tf_table.read(path_a, hdu=index, columns=changed)
+    table_b = tf_table.read(path_b, hdu=index_b, columns=changed)
     diffs: list[str] = []
     if table_a.num_rows != table_b.num_rows:
         diffs.append(f"{label} table rows: {table_a.num_rows} vs {table_b.num_rows}")
@@ -269,17 +289,33 @@ def _table_diffs(
         # falls back to an exact NaN-aware per-row comparison.
         if col_a.equals(col_b):
             continue
-        rows = sum(
-            1
-            for value_a, value_b in zip(col_a.to_pylist(), col_b.to_pylist())
-            if not _py_equal(value_a, value_b, options)
-        )
+        rows = _count_rows(col_a, col_b, options)
         if rows:
             diffs.append(
                 f"{label} table column {name!r}: {rows} of {table_a.num_rows} "
                 "rows differ"
             )
     return diffs
+
+
+def _count_rows(col_a: Any, col_b: Any, options: _Options) -> int:
+    """How many rows differ between two Arrow columns of one type."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    kind = col_a.type
+    floating = pa.types.is_floating(kind)
+    if not (
+        (pa.types.is_primitive(kind) or pa.types.is_string(kind))
+        and not (floating and options.tolerant)
+    ):
+        pairs = zip(col_a.to_pylist(), col_b.to_pylist())
+        return sum(1 for a, b in pairs if not _py_equal(a, b, options))
+    differ = pc.not_equal(col_a, col_b)  # null where one of them is
+    if floating:
+        differ = pc.and_not(differ, pc.and_(pc.is_nan(col_a), pc.is_nan(col_b)))
+    one_is_null = pc.xor(pc.is_null(col_a), pc.is_null(col_b))
+    return (pc.sum(differ).as_py() or 0) + (pc.sum(one_is_null).as_py() or 0)
 
 
 def _values_equal(a: Any, b: Any, options: _Options = _Options()) -> bool:
@@ -339,10 +375,17 @@ def _diff_pair(path_a: str, path_b: str, options: _Options = _Options()) -> list
                         diffs.append(
                             f"{label} card {position + 1}: {card_a!r} vs {card_b!r}"
                         )
-                if type_a == "IMAGE" and type_b == "IMAGE":
+                if type_a != type_b:
+                    continue
+                changed = _changed_columns(path_a, index, path_b, index_b)
+                if changed == []:
+                    continue
+                if type_a == "IMAGE":
                     diffs.extend(_image_diffs(path_a, path_b, index, options, index_b))
-                elif type_a == "TABLE" and type_b == "TABLE":
-                    diffs.extend(_table_diffs(path_a, path_b, index, options, index_b))
+                elif type_a == "TABLE":
+                    diffs.extend(
+                        _table_diffs(path_a, path_b, index, options, index_b, changed)
+                    )
     except IoError:
         raise
     except Exception as exc:

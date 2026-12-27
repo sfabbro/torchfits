@@ -12,7 +12,6 @@ from __future__ import annotations
 from torchfits._errors import TorchFitsError
 import bz2
 import gzip
-from dataclasses import dataclass
 from typing import IO, Any, Iterator
 
 FITS_BLOCK = 2880
@@ -101,7 +100,6 @@ def skip_bytes(handle: ByteStream, n: int, size: int | None) -> int:
     return got
 
 
-@dataclass(frozen=True)
 class HduExtent:
     """Where one HDU sits in a byte stream (see :func:`iter_fits_hdus`).
 
@@ -110,11 +108,21 @@ class HduExtent:
     unpadded data-unit size, heap included (``hdu_data_size``).
     """
 
-    index: int
-    header_start: int
-    data_start: int
-    data_size: int
-    cards: dict[str, bytes]
+    __slots__ = ("index", "header_start", "data_start", "data_size", "cards")
+
+    def __init__(
+        self,
+        index: int,
+        header_start: int,
+        data_start: int,
+        data_size: int,
+        cards: dict[str, bytes],
+    ) -> None:
+        self.index = index
+        self.header_start = header_start
+        self.data_start = data_start
+        self.data_size = data_size
+        self.cards = cards
 
     @property
     def end(self) -> int:

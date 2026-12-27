@@ -28,8 +28,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Iterable, NamedTuple, Optional, Sequence
 
 FITS_BLOCK = 2880
 CODECS = ("GZIP_1", "GZIP_2", "RICE_1")
@@ -255,8 +254,7 @@ def uncompressed_header_text(text: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _Form:
+class _Form(NamedTuple):
     letter: str  # type letter (P/Q for variable-length arrays)
     elem: str  # element letter
     repeat: int

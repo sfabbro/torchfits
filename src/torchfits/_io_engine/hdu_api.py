@@ -216,7 +216,7 @@ def read_shape(
         if hdu_index != 0 or "GROUPS=T" not in str(exc):
             raise
     # A random-groups primary: the shape of RandomGroups.data.
-    from .._hdu.groups import groups_geometry
+    from .._hdu.groups_header import groups_geometry
 
     geometry = groups_geometry(get_header(path, 0, autodetect_hdu=autodetect_hdu))
     return geometry.bitpix, geometry.shape

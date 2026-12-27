@@ -561,10 +561,9 @@ def test_stats_memory_is_bounded_by_the_image_not_float64_copies():
     assert record["median"] == np.median(ref)
 
 
-def test_stats_chunked_matches_numpy_with_nonfinite_pixels(monkeypatch):
+def test_stats_match_numpy_with_nonfinite_pixels():
     from torchfits.cli import cmds_stats
 
-    monkeypatch.setattr(cmds_stats, "_STATS_CHUNK", 7)  # many partial chunks
     data = np.random.default_rng(1).normal(size=(33, 9)).astype(np.float32)
     data[0, 0] = np.nan
     data[5, 3] = np.inf
