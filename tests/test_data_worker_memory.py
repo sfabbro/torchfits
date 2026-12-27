@@ -303,7 +303,8 @@ def test_without_an_answer_batches_go_as_pytorch_sends_them(
     want = list(DataLoader(dataset, **options))
     batches = iter(DataLoader(dataset, num_workers=2, **options))
     # The workers are there already, so this is only for the main process.
-    monkeypatch.setattr(_native, "arrive", lambda message, batch, make: batch)
+    # What arrives is a question, and the batch with what makes something of it.
+    monkeypatch.setattr(_native, "arrive", lambda question, parcel: parcel[0])
     got, others = [], _blocks()
     for batch in batches:
         assert set(_blocks()) <= set(others)
