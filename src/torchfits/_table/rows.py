@@ -319,18 +319,25 @@ def take_rows(data: Mapping[str, Any], rows: Any) -> dict[str, Any]:
     """A copy of these rows of columns in memory. What has no rows stays as it is."""
     import torch
 
-    picked = rows.tolist()
-    out: dict[str, Any] = {}
-    for name, value in data.items():
+    tensors = {k: v for k, v in data.items() if isinstance(v, torch.Tensor)}
+    # It is None for tensors on another device, or with gradients.
+    taken = _native.take_rows([list(tensors.values())], rows) if tensors else []
+    if taken is None:
+        # No index_select, which older versions of torch have not for uint16,
+        # uint32 and uint64.
+        taken = [value[rows.to(value.device)] for value in tensors.values()]
+    found = dict(zip(tensors, taken))
+    picked = rows.tolist() if len(tensors) < len(data) else []
+
+    def some(value: Any) -> Any:
         if isinstance(value, (list, tuple)):
-            out[name] = type(value)(value[row] for row in picked)
-        elif isinstance(value, torch.Tensor):
-            # No index_select, which older versions of torch have not for uint16,
-            # uint32 and uint64.
-            out[name] = value[rows.to(value.device)]
-        else:
-            out[name] = value[picked]
-    return out
+            return type(value)(value[row] for row in picked)
+        return value[picked]
+
+    return {
+        name: found[name] if name in found else some(value)
+        for name, value in data.items()
+    }
 
 
 def _moved(value: Any, device: Any, **moves: bool) -> Any:

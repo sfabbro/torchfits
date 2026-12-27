@@ -65,6 +65,10 @@ def _commentary_lines(value: Any, key: str = "HISTORY/COMMENT") -> list[Any]:
     return [norm if norm is None else str(norm)]
 
 
+# Types of values that a card takes as they are.
+_PLAIN = frozenset({str, bool, int, float})
+
+
 def _value_and_comment(value: Any) -> tuple[Any, str]:
     """The value and comment a mapping entry gives its card.
 
@@ -96,6 +100,13 @@ class Header(dict[str, Any]):
             elif isinstance(cards, Header):
                 for card in cards.cards:
                     self._append_card(card, update_mapping=True, bump=False)
+            elif isinstance(cards, dict) and all(
+                type(k) is str and type(v) in _PLAIN and k not in _COMMENTARY_KEYS
+                for k, v in cards.items()
+            ):
+                # Each of them is one card, and needs no change.
+                self._cards = [Card(k, v, "") for k, v in cards.items()]
+                dict.update(self, cards)
             elif isinstance(cards, dict):
                 for k, v in cards.items():
                     key = str(k)
@@ -110,14 +121,13 @@ class Header(dict[str, Any]):
                 # 100k HISTORY cards are built here).
                 card_list = self._own_cards()
                 set_mapping = super().__setitem__
-                plain = (str, bool, int, float)
                 for card in cards:
                     if type(card) is tuple and len(card) == 3:
                         key, value, comment = card
                         parsed = Card(
                             key if type(key) is str else str(key),
                             value
-                            if type(value) in plain
+                            if type(value) in _PLAIN
                             else _normalize_header_value(value),
                             ""
                             if comment is None
