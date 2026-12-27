@@ -95,8 +95,11 @@ class OpenTable:
     ) -> dict[str, Any]:
         """The columns as tensors. One with arrays of different lengths becomes a
         list with the tensor of each row."""
-        found = self._ask(self.native.read, columns, start, stop, rows, where)
-        is_moved = str(device) != "cpu"
+        # The native library brings rows to a GPU while it reads the next ones.
+        is_gpu = str(device).startswith("cuda")
+        native = {"device": device} if is_gpu else {}
+        found = self._ask(self.native.read, columns, start, stop, rows, where, **native)
+        is_moved = not is_gpu and str(device) != "cpu"
         for name, value in found.items():
             if isinstance(value, tuple):
                 values, offsets = value

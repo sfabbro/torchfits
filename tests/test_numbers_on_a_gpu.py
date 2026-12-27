@@ -78,13 +78,15 @@ def test_scaled_integers(tmp_path):
         torch.testing.assert_close(found.cpu(), expected)
 
 
-def test_every_way_to_read_a_table(tmp_path):
+@pytest.mark.parametrize("rows", [5_000, 300_000])
+def test_every_way_to_read_a_table(tmp_path, rows):
+    """A large one goes to a GPU while other rows are read."""
     path = str(tmp_path / "table.fits")
     columns = {
-        "ID": _numbers(torch.int32, (5_000,)),
-        "FLUX": _numbers(torch.float32, (5_000,), 1),
-        "COLOURS": _numbers(torch.float32, (5_000, 4), 2),
-        "GOOD": _numbers(torch.uint8, (5_000,), 3) > 100,
+        "ID": _numbers(torch.int32, (rows,)),
+        "FLUX": _numbers(torch.float32, (rows,), 1),
+        "COLOURS": _numbers(torch.float32, (rows, 4), 2),
+        "GOOD": _numbers(torch.uint8, (rows,), 3) > 100,
     }
     torchfits.write(path, columns)
     expected = table.read_torch(path)
@@ -92,9 +94,10 @@ def test_every_way_to_read_a_table(tmp_path):
     found = table.read_torch(path, device=DEVICE)
     for name in columns:
         _check(found[name], expected[name])
+    size = rows // 7 - 14
     for pinned in {False, DEVICE == "cuda"}:
         parts = list(
-            table.scan_torch(path, batch_size=700, device=DEVICE, pin_memory=pinned)
+            table.scan_torch(path, batch_size=size, device=DEVICE, pin_memory=pinned)
         )
         for name in columns:
             _check(torch.cat([part[name] for part in parts]), expected[name])
