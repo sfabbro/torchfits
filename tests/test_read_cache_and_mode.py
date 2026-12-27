@@ -79,10 +79,10 @@ def test_explicit_mode_reads_are_cached_under_their_own_key(mef):
     """An explicit mode used to bypass the read cache (every read cold)."""
     path, _ = mef
     torchfits.clear_file_cache()
-    first = torchfits.read(path, 2, mode="image", return_header=True)[0]
+    first = torchfits.read(path, 1, mode="table", return_header=True)[0]["A"]
     hits = torchfits.get_cache_performance()["hits"]
     for more in 0, 1, 2:  # what is read a second time is kept from then on
-        again = torchfits.read(path, 2, mode="image", return_header=True)[0]
+        again = torchfits.read(path, 1, mode="table", return_header=True)[0]["A"]
         assert torchfits.get_cache_performance()["hits"] == hits + more
         assert torch.equal(first, again)
         again += 1  # belongs to the caller

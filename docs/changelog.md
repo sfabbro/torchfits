@@ -100,7 +100,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `read()` keeps a result in its cache when it is read a second time, and not at the
   first read, where the copy took longer than the read. The first read of a table
   takes a fifth of the time, and `get_cache_performance()` counts hits from the third
-  read on.
+  read on. It does not keep images that are not compressed any more, because reading one
+  again is quicker than a copy.
+- The `shape` and `dtype` of `hdul[0].data` are those of the header in the list, also when
+  another program has changed the file since. The pixels are not: reading them raises
+  `FileChangedError` if they do not belong to that header.
 - `torchfits stats` and `torchfits diff` take a tenth of the time and less for files in
   memory. They do not load NumPy, and `diff` looks at the values of an HDU only where the
   bytes of two files differ. Every command starts in two thirds of the time.
@@ -189,6 +193,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Where a name leaves no room for its text at all, that is a `ValueError`
 
 ### Performance
+- Read an image and its header in one step. That takes a sixth of the time for a small
+  image, and a fifteenth if its header has 150 cards
+- Take a window of an open image, as in `hdul[0].data[3:9, 4:9]`, in half the time
 - Write each keyword of a new header once, and look at the cards of a header together. A
   small image with a header of 150 cards takes a sixth of the time, and a table a quarter
 - Change a card of a header in half the time

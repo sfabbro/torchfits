@@ -249,56 +249,17 @@ def check_read_cache(
     mode: str = "auto",
     version: Any = None,
 ) -> tuple[bool, Any, Any]:
-    """Check the Python-side read cache under the cache lock."""
-    with cache_lock:
-        return _check_read_cache_locked(
-            path=path,
-            hdu=hdu,
-            device=device,
-            fp16=fp16,
-            bf16=bf16,
-            columns=columns,
-            start_row=start_row,
-            num_rows=num_rows,
-            return_header=return_header,
-            cache_capacity=cache_capacity,
-            mmap=mmap,
-            raw_scale=raw_scale,
-            mode=mode,
-            version=version,
-        )
-
-
-def _check_read_cache_locked(
-    *,
-    path: str,
-    hdu: Any,
-    device: str,
-    fp16: bool,
-    bf16: bool,
-    columns: Any,
-    start_row: int,
-    num_rows: int,
-    return_header: bool,
-    cache_capacity: int,
-    mmap: bool | str = "auto",
-    raw_scale: bool = False,
-    mode: str = "auto",
-    version: Any = None,
-) -> tuple[bool, Any, Any]:
     """Check the Python-side read cache and update cache counters.
 
     ``mode`` is part of the key: an explicit ``mode='image'`` must never be
     answered with the table dict an auto-mode read of the same HDU stored.
     ``version`` is that of the open file, for a read that has one.
     """
-    import torch
-
-    cache_stats["total_requests"] += 1
-    use_cache = cache_capacity > 0
-
-    cache_key = None
-    if use_cache:
+    with cache_lock:
+        cache_stats["total_requests"] += 1
+        cache_stats["misses"] += 1
+        if cache_capacity <= 0:
+            return False, None, None
         try:
             cache_key = (
                 path,
@@ -314,56 +275,38 @@ def _check_read_cache_locked(
                 raw_scale,
                 mode,
             )
-        except TypeError:
-            cache_key = None
+            entry = file_cache.get(cache_key)
+        except TypeError:  # no names of columns, which the read itself says
+            return False, None, None
+        if entry is None:
+            return False, None, cache_key
 
-        if cache_key is not None:
-            if cache_key in file_cache:
-                cached_entry = file_cache.pop(cache_key)
-                cached_data, cached_header, cached_sig = cached_entry
+        # Entries carry the version of the file their bytes were read from (the read
+        # handle's descriptor), so compare with the exact version the path names now.
+        # Same rule as signature_cached_get (stored != current), and worse here: this
+        # cache hands back the *bytes* of a file that is no longer on disk.
+        data, header, signature = entry
+        if signature != (version or path_version(path)):
+            del file_cache[cache_key]
+            invalidate_path_caches(path)
+            return False, None, cache_key
+        file_cache.move_to_end(cache_key)
+        if data is None:  # read once, see store_cached_read
+            return False, None, cache_key
+        cache_stats["misses"] -= 1
+        cache_stats["hits"] += 1
 
-                # Entries carry the version of the file their bytes were read
-                # from (the read handle's descriptor, see read_fallback), so
-                # compare with the exact version the path names now. Same rule
-                # as signature_cached_get (stored != current), and worse here:
-                # this cache hands back the *bytes* of a file that is no
-                # longer on disk.
-                cur_sig = version or path_version(path)
-                stale_cache_entry = cached_sig != cur_sig
-                if stale_cache_entry:
-                    invalidate_path_caches(path)
-                    cache_stats["misses"] += 1
-                elif cached_data is None:  # read once, see store_cached_read
-                    file_cache[cache_key] = cached_entry
-                    cache_stats["misses"] += 1
-                else:
-                    cache_stats["hits"] += 1
-                    file_cache[cache_key] = (cached_data, cached_header, cached_sig)
-
-                    out_data: Any = cached_data
-                    if str(device) != "cpu":
-                        if isinstance(cached_data, torch.Tensor):
-                            out_data = to_device(cached_data, device)
-                        elif isinstance(cached_data, dict):
-                            out_data = move_table_columns(cached_data, device)
-                    else:
-                        # Hand out a private copy so callers mutating their
-                        # result cannot alias (and corrupt) the cached entry.
-                        out_data = _clone_read_value(cached_data)
-                    out_header = _clone_read_value(cached_header)
-                    return (
-                        True,
-                        ((out_data, out_header) if return_header else out_data),
-                        cache_key,
-                    )
-            else:
-                cache_stats["misses"] += 1
-        else:
-            cache_stats["misses"] += 1
-    else:
-        cache_stats["misses"] += 1
-
-    return False, None, cache_key
+        # Hand out a private copy, so that callers who change their result cannot
+        # change the entry. One on another device is a copy already.
+        if device == "cpu":
+            data = _clone_read_value(data)
+        elif is_tensor(data):
+            data = to_device(data, device)
+        elif isinstance(data, dict):
+            data = move_table_columns(data, device)
+        if return_header:
+            return True, (data, _clone_read_value(header)), cache_key
+        return True, data, cache_key
 
 
 # From about this size on, PyTorch gets new memory each time, and bolide uses it again.
@@ -379,17 +322,15 @@ def _clone_read_value(value: Any) -> Any:
     """
     if value is None:
         return None
-    from torchfits.hdu import Header
-
-    if isinstance(value, Header):
-        return Header(list(value.cards))
     if isinstance(value, tuple):
         return tuple(_clone_read_value(item) for item in value)
     if isinstance(value, dict):
+        if type(value) is not dict:  # a header
+            return value.copy()
         # One call for all columns, so that the threads share the work.
-        tensors = {name: column for name, column in value.items() if is_tensor(column)}
-        copies = dict(zip(tensors, _clone_tensors(list(tensors.values()))))
-        return {**value, **copies}
+        names = [name for name, column in value.items() if is_tensor(column)]
+        copies = zip(names, _clone_tensors([value[name] for name in names]))
+        return dict(copies) if len(names) == len(value) else {**value, **dict(copies)}
     return _clone_tensors([value])[0] if is_tensor(value) else value
 
 

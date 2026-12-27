@@ -340,15 +340,18 @@ def test_image_cache_keeps_host_tensor(tmp_path, monkeypatch):
     """P11: the device read path cached ``data.cpu()`` -- a synchronizing
     device-to-host copy of the tensor it had just uploaded."""
     path = str(tmp_path / "image.fits")
-    torchfits.write(path, torch.arange(6.0).reshape(2, 3))
+    # Only the pixels of compressed images are kept.
+    pixels = torch.arange(6, dtype=torch.int16).reshape(2, 3)
+    torchfits.write(path, pixels, compress="RICE_1")
     stored = []
     monkeypatch.setattr(_read_pipeline, "validate_device", lambda device: None)
+    monkeypatch.setattr(torchfits.io, "_validate_device", str)
     monkeypatch.setattr(
         _read_pipeline,
         "store_cached_read",
         lambda key, value, cap: stored.append(value),
     )
-    out, _ = torchfits.read(path, device="meta", return_header=True)
+    out, _ = torchfits.read(path, 1, device="meta", return_header=True)
     assert out.device.type == "meta"
     [(kept, _header, _version)] = stored
     assert kept.device.type == "cpu" and kept.tolist() == [[0, 1, 2], [3, 4, 5]]

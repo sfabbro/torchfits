@@ -35,6 +35,9 @@ class OpenFile:
         self._later: dict[int, Watch] = {}
         # The cards as they are in the file, whatever somebody does to the headers.
         self._cards = [header._cards for header in headers]
+        self.is_closed = False
+        # Whether the file had not changed yet when it was opened for its data.
+        self.has_first_version = True
 
     def get(self) -> Any:
         with self._lock:
@@ -42,10 +45,13 @@ class OpenFile:
                 self._handle = file = _native.FitsFile(self._path)
                 if self._watch is not None:
                     version = self._watch.version
-                    self._watch_of_handle = Watch(self._path, file.version, version)
+                    watch = Watch(self._path, file.version, version)
+                    self._watch_of_handle = watch
+                    self.has_first_version = not watch.has_changed()
             return self._handle
 
     def close(self) -> None:
+        self.is_closed = True
         self._watch = None
         with self._lock:
             handle, self._handle = self._handle, None

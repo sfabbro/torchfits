@@ -33,20 +33,26 @@ class _RewrittenAfterRead:
         data = self.file.read_image(*args, **kwargs)
         if not _RewrittenAfterRead.fired:
             _RewrittenAfterRead.fired = True
-            torchfits.write(self.path, torch.zeros(5, 5), overwrite=True)
+            _write(self.path, 5)
         return data
 
 
 _open = _native.FitsFile
 
 
+def _write(path, size):
+    # Only the pixels of compressed images are kept.
+    pixels = torch.full((size, size), size, dtype=torch.int16)
+    torchfits.write(path, pixels, compress="RICE_1", overwrite=True)
+
+
 def test_rewrite_during_read_is_not_pinned(tmp_path, monkeypatch):
     path = str(tmp_path / "r6.fits")
-    torchfits.write(path, torch.ones(4, 4))
+    _write(path, 4)
     monkeypatch.setattr(_native, "FitsFile", _RewrittenAfterRead)
-    old, header = torchfits.read(path, return_header=True)
+    old, header = torchfits.read(path, 1, return_header=True)
     assert _RewrittenAfterRead.fired and old.shape == (4, 4)
-    assert int(header["NAXIS1"]) == 4
+    assert header["ZNAXIS1"] == 4
     monkeypatch.undo()
-    new, header = torchfits.read(path, return_header=True)
-    assert new.shape == (5, 5) and int(header["NAXIS1"]) == 5
+    new, header = torchfits.read(path, 1, return_header=True)
+    assert new.shape == (5, 5) and header["ZNAXIS1"] == 5

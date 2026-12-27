@@ -15,6 +15,7 @@ from .open_file import OpenFile, read_of
 if TYPE_CHECKING:
     from torch import Tensor
 
+    from .card import Card
     from .table_hdu import TableHDU
 
 
@@ -75,10 +76,12 @@ class TableHDURef:
         self._row_slice = row_slice
         # The file of the list that has this HDU.
         self._opened: OpenFile | None = None
+        # The names of the columns, and the cards that say them.
+        self._names: tuple[tuple[Card, ...] | None, list[str]] = (None, [])
 
     def __getstate__(self) -> dict[str, Any]:
         # Another process does not have that list.
-        return {**self.__dict__, "_opened": None}
+        return {**self.__dict__, "_opened": None, "_names": (None, [])}
 
     def _of_same_header(self, work: Callable[[], Any]) -> Any:
         """What ``work()`` reads, as long as the file still has this header."""
@@ -154,11 +157,14 @@ class TableHDURef:
 
     def _file_columns(self) -> list[str]:
         """Every column of the HDU in file order, ignoring the projection."""
-        # Deliberately uncached: this is a metadata walk, and the old
-        # id()-keyed cache aliased stale names whenever a fresh Header landed
-        # on a replaced header's id (fresh Headers share _version == 0) (r6b).
+        header = self.header
+        # A tuple of cards never changes. The header gets others when somebody changes it.
+        cards = getattr(header, "_cards", None)
+        is_fixed = type(cards) is tuple
+        if is_fixed and cards is self._names[0]:
+            return list(self._names[1])
         try:
-            n = int(self.header.get("TFIELDS", 0))
+            n = int(header.get("TFIELDS", 0))
         except HDUNotFoundError:
             raise
         except (TypeError, ValueError):
@@ -166,10 +172,13 @@ class TableHDURef:
         from ..fits_schema import _reader_column_name
 
         seen: set[str] = set()
-        return [
-            _reader_column_name(self.header.get(f"TTYPE{i}"), i, seen)
+        names = [
+            _reader_column_name(header.get(f"TTYPE{i}"), i, seen)
             for i in range(1, n + 1)
         ]
+        if is_fixed:
+            self._names = (cards, list(names))
+        return names
 
     @property
     def string_columns(self) -> List[str]:

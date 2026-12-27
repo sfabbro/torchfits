@@ -100,14 +100,16 @@ def read_unified(
     mmap: bool | str,
     options: ReadOptions,
     return_header: bool,
+    is_no_image: bool = False,
 ) -> Any:
     """Read whatever ``path`` and ``hdu`` name.
 
     A failed read of one file is looked at once more: a missing local file
     raises ``FileNotFoundError`` and an absent HDU ``HDUNotFoundError``.
+    ``is_no_image`` says that the caller has found no image under this name.
     """
     try:
-        return _read(path, hdu, device, mmap, options, return_header)
+        return _read(path, hdu, device, mmap, options, return_header, is_no_image)
     except Exception as exc:
         path = coerce_fits_path(path)
         if isinstance(path, str):
@@ -134,6 +136,7 @@ def _read(
     mmap: bool | str,
     options: ReadOptions,
     return_header: bool,
+    is_no_image: bool,
 ) -> Any:
     if options.use_cache is not None:
         if not isinstance(options.use_cache, bool):
@@ -145,6 +148,7 @@ def _read(
             options.cache_capacity = 10
     device = str(device)
 
+    given = path
     path = coerce_fits_path(path)
     if not path:
         raise ValueError("Path must be a non-empty string")
@@ -179,6 +183,8 @@ def _read(
         return _read_hdus(path, hdu, device, mmap, options, return_header, force_table)
 
     is_plain_image = not (return_header or force_table or _selects_rows(options))
+    if is_no_image and path is given:
+        is_plain_image = False
     if is_plain_image and not (force_image and _is_auto(hdu)):
         image = _read_image(path, hdu, options, force_image)
         if image is not None:

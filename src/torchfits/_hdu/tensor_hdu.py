@@ -96,7 +96,8 @@ class TensorHDU:
 
     @property
     def data(self) -> DataView:
-        return self._ensure_data_view()
+        view = self._data_view
+        return self._ensure_data_view() if view is None else view
 
     @property
     def header(self) -> Header:

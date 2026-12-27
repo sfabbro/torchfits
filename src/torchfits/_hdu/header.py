@@ -173,7 +173,7 @@ class Header(dict[str, Any]):
     def _from_text(cls, text: str) -> "Header":
         """The Header of header text, as read_header gives it for a file."""
         new = cls.__new__(cls)
-        new._cards = _native.parse_header(text, Card, new)
+        new._cards = tuple(_native.parse_header(text, Card, new))
         return new
 
     @classmethod

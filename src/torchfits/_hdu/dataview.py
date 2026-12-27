@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Callable
-from functools import partial
+from functools import cache, partial
 from typing import TYPE_CHECKING, Any, Tuple, cast
 
 from ..header_parser import _parse_fits_number
@@ -42,6 +42,7 @@ _BITPIX_TO_KIND: dict[int, str] = {
 }
 
 
+@cache
 def _dtype(name: str) -> torch.dtype:
     """Resolve a torch dtype by name, importing torch on first use."""
     return cast("torch.dtype", getattr(_torch(), name))
@@ -259,18 +260,33 @@ class DataView:
         self._opened = opened
         self._index = hdu_index
         self._header = header
+        # What the header in the list says, which stays true for as long as the list is
+        # open. Without a list, the file says it each time.
+        self._shape: tuple[int, ...] | None = None
+        self._bitpix: int | None = None
+        # The handle has a quick way, as long as its file is the one that it opened.
+        self._is_first = opened is None or opened.has_first_version
 
     def _read(self, work: Callable[[], Any]) -> Any:
         return read_of(self._opened, self._index, work, by_name=False)
 
     @property
     def shape(self) -> Tuple[int, ...]:
-        return tuple(self._read(partial(self._handle.shape, self._index)))
+        opened = self._opened
+        shape = self._shape
+        if shape is None or opened is None or opened.is_closed:
+            shape = tuple(self._read(partial(self._handle.shape, self._index)))
+            self._shape = shape
+        return shape
 
     @property
     def dtype(self) -> torch.dtype:
-        bitpix = self._read(partial(self._handle.bitpix, self._index))
-        if bitpix_to_dtype(bitpix) is None:
+        opened = self._opened
+        bitpix = self._bitpix
+        if bitpix is None or opened is None or opened.is_closed:
+            bitpix = int(self._read(partial(self._handle.bitpix, self._index)))
+            self._bitpix = bitpix
+        if bitpix not in _BITPIX_TO_KIND:
             return _dtype("float32")
         return _dtype(decoded_kind(bitpix, self._header))
 
@@ -284,6 +300,10 @@ class DataView:
         correct; the kept axis is what makes one code path serve both. Use
         ``torchfits.read`` when numpy-style indexing semantics are wanted.
         """
+        if self._is_first:
+            window = self._handle.cut(self._index, slice_spec)
+            if window is not None:
+                return cast("Tensor", window)
         return cast("Tensor", self._read(partial(self._cut, slice_spec)))
 
     def _cut(self, slice_spec: Any) -> Tensor:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import atexit
 import os
 from collections.abc import Iterable, Mapping, Sequence
+from functools import cache
 from typing import TYPE_CHECKING, Any, Literal, overload
 
 if TYPE_CHECKING:
@@ -42,7 +43,7 @@ from ._io_engine.device import to_device as _to_device
 from ._io_engine.device import validate_device as _validate_device
 from ._io_engine.hdu_api import autodetect_hdu as _autodetect_hdu_impl
 from ._io_engine.hdu_api import get_header as _get_header_impl
-
+from ._io_engine.hdu_api import header_with_comments as _header_with_comments
 from ._io_engine.hdu_api import open_hdulist as _open_hdulist_impl
 from ._io_engine.hdu_api import read_colnames as _read_colnames_impl
 from ._io_engine.hdu_api import read_extname as _read_extname_impl
@@ -138,9 +139,10 @@ def read(
         return of_one_version(coerce_fits_path(path), read_rows)
     # Most calls want an image, without options. Whatever is not one or cannot be
     # read goes the long way, which also knows what is wrong.
+    is_no_image = False
     if (
         (mode == "auto" or mode == "image")
-        and not (return_header or fp16 or bf16 or raw_scale)
+        and not (fp16 or bf16 or raw_scale)
         and (mmap is True or mmap is False or mmap == "auto")
         and (use_cache is None or use_cache is True or use_cache is False)
         and columns is None
@@ -149,23 +151,30 @@ def read(
     ):
         if device != "cpu":
             device = _validate_device(device)
-        there = device if device.startswith("cuda") else None
-        image = _native.read_if_image(path, hdu, device=there)
+        there = None
+        if return_header:
+            both = _native.read_image_and_header(path, hdu, _header_with_comments)
+            image, header = both or (None, None)
+        else:
+            there = device if device.startswith("cuda") else None
+            image, header = _native.read_if_image(path, hdu, device=there), None
         if image is not None:
             with _cache_lock:
                 _cache_stats["total_requests"] += 1
                 _cache_stats["misses"] += 1
-            return image if device == "cpu" or there else _to_device(image, device)
+            if device != "cpu" and not there:
+                image = _to_device(image, device)
+            return (image, header) if return_header else image
+        is_no_image = mode == "auto" and not return_header
 
-    from ._io_engine._read_pipeline import read_unified
-    from ._io_engine.options import ReadOptions
-
-    return read_unified(
+    pipeline = _pipeline()
+    return pipeline.read_unified(
         path=path,
         hdu=hdu,
         device=device,
         mmap=mmap,
-        options=ReadOptions(
+        is_no_image=is_no_image,
+        options=pipeline.ReadOptions(
             fp16=fp16,
             bf16=bf16,
             raw_scale=raw_scale,
@@ -180,6 +189,14 @@ def read(
         ),
         return_header=return_header,
     )
+
+
+@cache
+def _pipeline() -> Any:
+    """What reads everything but a plain image. It imports torch."""
+    from ._io_engine import _read_pipeline
+
+    return _read_pipeline
 
 
 def _rows_of_slice(path: Any, hdu: Any, row_slice: Any) -> tuple[int, int]:

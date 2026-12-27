@@ -43,6 +43,37 @@ def test_plain_read_skips_full_dispatch(tmp_path, monkeypatch):
     assert torchfits.read(path)[0, 0] == 0.0
 
 
+def test_plain_read_with_its_header_skips_full_dispatch(tmp_path, monkeypatch):
+    path = str(tmp_path / "tiny.fits")
+    data = torch.arange(100, dtype=torch.int16).reshape(10, 10)
+    header = torchfits.Header(
+        [
+            ("OBJECT", "M31", "a galaxy"),
+            ("LONG", "a long text " * 12, "and what it is"),
+            ("HIERARCH ESO DET X", 3, "a long name"),
+            ("COMMENT", "one", ""),
+            ("COMMENT", "two", ""),
+            ("HISTORY", "made", ""),
+            ("NOTHING", None, ""),
+        ]
+    )
+    torchfits.write(path, data, header=header)
+    wanted = torchfits.read(path, return_header=True, raw_scale=True)[1]
+
+    _forbid_dispatch(monkeypatch)
+    for hdu in (0, None, "auto"):
+        first, got = torchfits.read(path, hdu, return_header=True)
+        assert torch.equal(first, data)
+        assert type(got) is torchfits.Header
+        assert dict(got) == dict(wanted) and got.cards == wanted.cards
+        assert got["OBJECT_COMMENT"] == "a galaxy" and got["COMMENT"] == "two"
+        # Whoever changes what it gets does not change what the next one gets.
+        first += 1
+        got["OBJECT"] = "M32"
+        got.append(("COMMENT", "three"))
+        del got["LONG"]
+
+
 def test_dataset_style_read_skips_full_dispatch(tmp_path, monkeypatch):
     path = str(tmp_path / "img.fits")
     data = torch.randn(16, 16)
