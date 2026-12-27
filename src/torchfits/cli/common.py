@@ -10,7 +10,7 @@ import sys
 import threading
 import unicodedata
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, TextIO, TypeVar
+from typing import Any, Callable, Iterable, Iterator, Sequence, TextIO, TypeVar
 
 from torchfits._fits_structure import BINARY_TABLE_XTENSIONS
 from torchfits._io_engine.one_version import Changed, Watch
@@ -27,6 +27,7 @@ EXIT_INTERRUPT = 130
 _REMOTE_PREFIXES = ("http://", "https://", "vos://", "vos:", "vault:")
 _EMIT_FORMATS = ("text", "json", "jsonl")
 _SPLIT_MODES = ("file", "hdu")
+_FILES_AHEAD = 64
 _JOBS_HELP = (
     "threads for PyTorch ops and for tile compression/decompression "
     "(default: 0 = CPU count). Use -J/--file-jobs for multi-file fan-out."
@@ -862,12 +863,26 @@ def emit_records(
     )
 
 
+def with_look_ahead(paths: Sequence[str]) -> Iterator[str]:
+    """These paths, for a command that opens one file after the other. The headers of
+    the next ones are read side by side before it asks for them: a slow disk brings
+    many of them in the time of one."""
+    from bolide import _native
+
+    for i, path in enumerate(paths):
+        if i % _FILES_AHEAD == 0:
+            ahead = paths[i : i + _FILES_AHEAD]
+            if len(ahead) > 1 and all(map(_native.is_plain, ahead)):
+                _native.look_ahead(ahead)
+        yield path
+
+
 def iter_file_hdu_pairs(
-    paths: Iterable[str], hdu: str | None, *, inherit: bool = False
+    paths: Sequence[str], hdu: str | None, *, inherit: bool = False
 ) -> Iterator[tuple[str, int, Any]]:
     import torchfits
 
-    for path in paths:
+    for path in with_look_ahead(paths):
         if is_remote_path(path):
             raise IoError(f"remote paths are not supported: {path}")
         try:

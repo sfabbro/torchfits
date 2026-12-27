@@ -7,6 +7,7 @@ and written files.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ import subprocess
 import numpy as np
 import pytest
 import torch
+from bolide import _native
 
 import torchfits
 import torchfits.table as tf_table
@@ -150,8 +152,6 @@ def test_cutout_box_uses_compressed_image_geometry(tmp_path):
 
 
 def test_info_compressed_shape_is_row_major_like_uncompressed(tmp_path, capsys):
-    import json
-
     packed, data = _compressed_wide_image(tmp_path)
     capsys.readouterr()
     assert main(["info", str(tmp_path / "wide.fits"), str(packed), "-f", "json"]) == 0
@@ -603,3 +603,33 @@ def test_header_text_quotes_strings_and_keeps_hierarch(tmp_path, capsys):
         "HIERARCH ESO DET DIT = 2.5",
     ):
         assert expected in lines, lines
+
+
+@pytest.mark.parametrize("command", ["info", "header", "table"])
+def test_the_headers_of_the_next_files_are_read_ahead(
+    tmp_path, monkeypatch, capsys, command
+):
+    """A slow disk brings many of them in the time of one. The output has the order of
+    the files, and an error names the file that is wrong."""
+    path = tmp_path / "0.fits"
+    torchfits.table.write(str(path), {"A": np.arange(3)})
+    paths = [str(path)]
+    for i in range(1, 70):
+        paths.append(str(tmp_path / f"{i}.fits"))
+        shutil.copyfile(path, paths[-1])
+    calls = []
+    ahead = _native.look_ahead
+    monkeypatch.setattr(
+        _native, "look_ahead", lambda names: calls.append(names) or ahead(names)
+    )
+    assert main([command, *paths, "-e", "1", "-f", "json"]) == 0
+    assert calls == [paths[:64], paths[64:]]
+    files = [record["file"] for record in json.loads(capsys.readouterr().out)]
+    assert sorted(set(files), key=files.index) == paths
+
+    calls.clear()
+    assert main([command, paths[0], "-e", "1"]) == 0
+    assert not calls
+    os.unlink(paths[40])
+    assert main([command, *paths, "-e", "1", "-f", "json"]) == 3
+    assert "40.fits" in capsys.readouterr().err

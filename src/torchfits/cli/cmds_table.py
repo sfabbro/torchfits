@@ -28,6 +28,7 @@ from .common import (
     resolve_emit_format,
     resolve_paths,
     selected_hdu_indices,
+    with_look_ahead,
 )
 
 
@@ -203,7 +204,7 @@ def run(args: argparse.Namespace) -> int:
             raise UsageError("--columns requires at least one column name")
     paths = resolve_paths(args.paths, use_stdin=args.stdin)
     records: list[dict[str, Any]] = []
-    for path in paths:
+    for path in with_look_ahead(paths):
         try:
             records += of_one_version(
                 path, _describe, path, args.hdu, args.preview, wanted

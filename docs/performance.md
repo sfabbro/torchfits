@@ -114,6 +114,8 @@ or a worker with one core does not wait for one file after the other. On CANFAR'
 a batch of 32 images of 20 MB takes 0.5 s like that when nobody has read them before, and
 2 to 5 s one by one. Labels from the headers (`label_key=`) come in the same way when a
 dataset is made: those of 500 new files take 1 s with one core, and 17 to 22 s one by one.
+So do the headers for `torchfits header`, `info` and `table`, which take 1.7 s for 500 new
+files instead of 14 to 25.
 
 **Large new files.** The page cache takes the bytes of one file from one thread at a time,
 so more threads do not write a plain image or table faster. On Linux, torchfits sends the
