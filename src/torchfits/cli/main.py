@@ -117,7 +117,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         argv = sys.argv[1:] if argv is None else list(argv)
-        command = _requested_command(argv)
+        # The answer to --version needs none of the commands.
+        is_simple = argv[:1] == ["--version"]
+        command = "" if is_simple else _requested_command(argv)
         # Tools (and tests) substitute a zero-argument build_parser: pass the
         # command only to a build_parser that takes it.
         code_obj = getattr(build_parser, "__code__", None)

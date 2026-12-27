@@ -483,18 +483,15 @@ def _walk(path: str) -> list[tuple[int, int, int, bytes]]:
     return out
 
 
-def _copy_range(src: Any, dst: Any, start: int, end: int) -> None:
-    src.seek(start)
-    left = end - start
-    while left > 0:
-        chunk = src.read(min(left, 8 << 20))
-        if not chunk:
-            break
-        dst.write(chunk)
-        left -= len(chunk)
-    pad = -dst.tell() % FITS_BLOCK
-    if pad:
-        dst.write(b"\0" * pad)
+def append_part(out: Any, path: str, start: int, end: int) -> None:
+    """Copy these bytes of the FITS file ``path`` to the end of the open file
+    ``out``, and fill its last block."""
+    from bolide import _native
+
+    out.flush()
+    _native.assemble_file(out.name, [(path, start, end)], at_end=True)
+    size = out.seek(0, os.SEEK_END)
+    out.write(b"\0" * (-size % FITS_BLOCK))
 
 
 def compressible(cards: Sequence[str]) -> bool:
@@ -536,71 +533,22 @@ def compress_file(
     ``hdus``: the HDU indices to compress (default: every binary table with
     rows); others are copied byte for byte. Returns the compressed indices.
     """
-    from bolide import _native
-
     if tile_rows is not None and (isinstance(tile_rows, bool) or int(tile_rows) < 1):
         raise ValueError("tile_rows must be a positive integer")
     wanted = None if hdus is None else {int(h) for h in hdus}
     done: list[int] = []
     restamp: list[int] = []
-    layout = _walk(src)
-    with open(src, "rb") as fin, open(dst, "wb") as fout:
-        for index, (hstart, _dstart, end, raw) in enumerate(layout):
+    with open(dst, "wb") as out:
+        for index, (start, _data, end, raw) in enumerate(_walk(src)):
             cards = _cards(raw)
             if (
                 index == 0
                 or (wanted is not None and index not in wanted)
                 or not compressible(cards)
             ):
-                _copy_range(fin, fout, hstart, end)
+                append_part(out, src, start, end)
                 continue
-            names, tforms = _column_names_tforms(cards)
-            codecs = resolve_codecs(names, tforms, compress)
-            naxis1 = _int_value(cards, "NAXIS1")
-            nrows = _int_value(cards, "NAXIS2")
-            rows = (
-                default_tile_rows(naxis1, nrows)
-                if tile_rows is None
-                else min(int(tile_rows), nrows)
-            )
-            ntiles = (nrows - 1) // rows + 1
-            # Placeholder values of the final widths: only PCOUNT and the
-            # TFORMn maxima change once the heap is written.
-            head = compressed_cards(
-                cards,
-                codecs=codecs,
-                tile_rows=rows,
-                ntiles=ntiles,
-                heap_size=0,
-                max_len=[0] * len(names),
-            )
-            hpos = fout.tell()
-            fout.write(header_block(head))
-            fout.flush()
-            data_offset = fout.tell()
-            ntiles, rows, heap_size, max_len, codecs = _native.pack_table(
-                src, index, dst, data_offset, codecs, rows
-            )
-            final = compressed_cards(
-                cards,
-                codecs=codecs,
-                tile_rows=rows,
-                ntiles=ntiles,
-                heap_size=heap_size,
-                max_len=max_len,
-            )
-            block = header_block(final)
-            if len(block) != data_offset - hpos:
-                raise RuntimeError("compressed table header changed size")
-            fout.seek(hpos)
-            fout.write(block)
-            end_data = data_offset + ntiles * len(names) * 16 + heap_size
-            fout.seek(0, os.SEEK_END)
-            if fout.tell() < end_data:
-                fout.truncate(end_data)
-            fout.seek(end_data)
-            pad = -end_data % FITS_BLOCK
-            fout.write(b"\0" * pad)
+            append_compressed(out, src, index, cards, compress, tile_rows)
             done.append(index)
             if _find(cards, "CHECKSUM") >= 0 or _find(cards, "DATASUM") >= 0:
                 restamp.append(index)
@@ -610,6 +558,65 @@ def compress_file(
         for index in restamp:
             torchfits.write_checksums(dst, index)
     return done
+
+
+def append_compressed(
+    out: Any,
+    src: str,
+    index: int,
+    cards: Sequence[str],
+    compress: Any = True,
+    tile_rows: Optional[int] = None,
+) -> None:
+    """Write the table in HDU ``index`` of ``src``, which has these ``cards``,
+    compressed to the end of the open file ``out``."""
+    from bolide import _native
+
+    names, tforms = _column_names_tforms(cards)
+    codecs = resolve_codecs(names, tforms, compress)
+    nrows = _int_value(cards, "NAXIS2")
+    rows = (
+        default_tile_rows(_int_value(cards, "NAXIS1"), nrows)
+        if tile_rows is None
+        else min(int(tile_rows), nrows)
+    )
+    # Placeholder values of the final widths: only PCOUNT and the TFORMn maxima
+    # change once the heap is written.
+    head = header_block(
+        compressed_cards(
+            cards,
+            codecs=codecs,
+            tile_rows=rows,
+            ntiles=(nrows - 1) // rows + 1,
+            heap_size=0,
+            max_len=[0] * len(names),
+        )
+    )
+    start = out.tell()
+    out.write(head)
+    out.flush()
+    data_start = start + len(head)
+    ntiles, rows, heap_size, max_len, codecs = _native.pack_table(
+        src, index, out.name, data_start, codecs, rows
+    )
+    final = header_block(
+        compressed_cards(
+            cards,
+            codecs=codecs,
+            tile_rows=rows,
+            ntiles=ntiles,
+            heap_size=heap_size,
+            max_len=max_len,
+        )
+    )
+    if len(final) != len(head):
+        raise RuntimeError("compressed table header changed size")
+    out.seek(start)
+    out.write(final)
+    end = data_start + ntiles * len(names) * 16 + heap_size
+    out.flush()
+    out.truncate(end + -end % FITS_BLOCK)
+    out.seek(0, os.SEEK_END)
 
 
 def append_plain(src: str, index: int, out: Any) -> None:
@@ -641,18 +648,17 @@ def decompress_file(
     """
     wanted = None if hdus is None else {int(h) for h in hdus}
     done: list[int] = []
-    layout = _walk(src)
-    with open(src, "rb") as fin, open(dst, "wb") as fout:
-        for index, (hstart, _dstart, end, raw) in enumerate(layout):
+    with open(dst, "wb") as out:
+        for index, (start, _data, end, raw) in enumerate(_walk(src)):
             if (
                 index > 0
                 and is_ztable_cards(_cards(raw))
                 and (wanted is None or index in wanted)
             ):
-                append_plain(src, index, fout)
+                append_plain(src, index, out)
                 done.append(index)
             else:
-                _copy_range(fin, fout, hstart, end)
+                append_part(out, src, start, end)
     return done
 
 

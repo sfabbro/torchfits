@@ -329,7 +329,6 @@ def _compress_file(
     tables = tables or {}
     mode = tables.get("mode")
     with staged_output(output_path) as temp_path:
-        stage = temp_path + ".stage.fits"
         plain = temp_path + ".plain.fits"
         try:
             if mode == "table-only":
@@ -337,21 +336,17 @@ def _compress_file(
                 ztable.compress_file(source, temp_path, tile_rows=tables.get("rows"))
                 return
             # Every table keeps its input bytes (a tile-compressed one stays
-            # compressed, as fpack copies it); --table then compresses every
-            # binary table.
-            if mode != "table":
-                _compress_to(
-                    input_path, temp_path, algorithm=algorithm, options=options
-                )
-                return
-            _compress_to(input_path, stage, algorithm=algorithm, options=options)
-            ztable.compress_file(stage, temp_path, tile_rows=tables.get("rows"))
+            # compressed, as fpack copies it), unless --table compresses it.
+            pack = None
+            if mode == "table":
+                input_path = _plain_fits(input_path, plain)
+                pack = {"tile_rows": tables.get("rows")}
+            _compress_to(
+                input_path, temp_path, algorithm=algorithm, options=options, pack=pack
+            )
         finally:
-            for leftover in (stage, plain):
-                try:
-                    os.unlink(leftover)
-                except OSError:
-                    pass
+            with contextlib.suppress(OSError):
+                os.unlink(plain)
 
 
 def _compressed_table_indices(path: str) -> list[int]:
@@ -384,10 +379,16 @@ def _plain_fits(path: str, scratch: str) -> str:
 
 
 def _compress_to(
-    input_path: str, output_path: str, *, algorithm: str, options: dict[str, Any]
+    input_path: str,
+    output_path: str,
+    *,
+    algorithm: str,
+    options: dict[str, Any],
+    pack: dict[str, Any] | None = None,
 ) -> bool:
-    """Compress the images of ``input_path``; True when the primary image
-    moved to HDU 1 (every later HDU then sits one index further)."""
+    """Compress the images of ``input_path``, and its tables if ``pack`` says
+    how; True when the primary image moved to HDU 1 (every later HDU then sits
+    one index further)."""
     with torchfits.open(input_path) as hdul:
         primary_image = len(hdul) > 0 and _naxis_has_data(hdul[0].header)
         sums = {
@@ -409,7 +410,8 @@ def _compress_to(
             **options,
         )
     moved = _mark_moved_primary(output_path) if primary_image else False
-    _interleave_tables(input_path, output_path, tables, head=(1, 1 + int(moved)))
+    head = (1, 1 + int(moved))
+    _interleave_tables(input_path, output_path, tables, head=head, pack=pack)
     _restamp_checksums(output_path, sums, shift=int(moved))
     return moved
 
@@ -427,7 +429,12 @@ def _table_hdus(hdul: Any) -> set[int]:
 
 
 def _interleave_tables(
-    input_path: str, output_path: str, tables: set[int], *, head: tuple[int, int]
+    input_path: str,
+    output_path: str,
+    tables: set[int],
+    *,
+    head: tuple[int, int],
+    pack: dict[str, Any] | None = None,
 ) -> None:
     """Put the input's table HDUs *tables* into *output_path* byte for byte,
     at their places among the HDUs the write produced.
@@ -438,11 +445,12 @@ def _interleave_tables(
     as fpack / funpack copy them (a tile-compressed one stays compressed).
     *head* is ``(input HDUs, written HDUs)`` before the first table can sit:
     ``(1, 2)`` when compress moved a primary image behind an empty primary,
-    ``(2, 1)`` when decompress put it back.
+    ``(2, 1)`` when decompress put it back. With *pack*, the options of
+    ``ztable.append_compressed``, binary tables are compressed on the way.
     """
     if not tables:
         return
-    from torchfits._io_engine._hdu_splice import _copy_range, open_fits_bytes, scan_hdus
+    from torchfits._io_engine._hdu_splice import scan_hdus
 
     source = scan_hdus(input_path)
     written = scan_hdus(output_path)
@@ -461,14 +469,15 @@ def _interleave_tables(
         )
     spliced = output_path + ".tables"
     try:
-        with (
-            open(spliced, "wb") as out,
-            open_fits_bytes(input_path) as fin,
-            open(output_path, "rb") as fout,
-        ):
+        with open(spliced, "wb") as out:
             for kind, index in plan:
-                start, _data, end, _raw = (source if kind == "in" else written)[index]
-                _copy_range(fin if kind == "in" else fout, out, start, end)
+                path = input_path if kind == "in" else output_path
+                start, _data, end, raw = (source if kind == "in" else written)[index]
+                cards = ztable._cards(raw)
+                if kind == "in" and pack and ztable.compressible(cards):
+                    ztable.append_compressed(out, path, index, cards, **pack)
+                else:
+                    ztable.append_part(out, path, start, end)
         os.replace(spliced, output_path)
     finally:
         if os.path.exists(spliced):

@@ -86,7 +86,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read on.
 - `torchfits stats` and `torchfits diff` take a tenth of the time and less for files in
   memory. They do not load NumPy, and `diff` looks at the values of an HDU only where the
-  bytes of two files differ. Every command starts in four fifths of the time.
+  bytes of two files differ. Every command starts in two thirds of the time.
+- The standard deviation of `torchfits stats` can differ from 1.4 in its last digits.
+- The empty primary HDU in front of a new table has `BITPIX = 8`, as CFITSIO and Astropy
+  write it, and not 16.
+- `torchfits compress --table` takes two fifths of the time, and writes no second file.
 - `table.write_csv` and `torchfits convert` to CSV and TSV take a fifth of the time, with the
   same text, and VOTables take a twentieth.
 - The transforms of images take a half to a fortieth of the time on the CPU, and turned or
