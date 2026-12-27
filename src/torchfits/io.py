@@ -124,12 +124,13 @@ def read(
     ):
         if device != "cpu":
             device = _validate_device(device)
-        image = _native.read_if_image(path, hdu)
+        there = device if device.startswith("cuda") else None
+        image = _native.read_if_image(path, hdu, device=there)
         if image is not None:
             with _cache_lock:
                 _cache_stats["total_requests"] += 1
                 _cache_stats["misses"] += 1
-            return image if device == "cpu" else _to_device(image, device)
+            return image if device == "cpu" or there else _to_device(image, device)
 
     from ._io_engine._read_pipeline import read_unified
     from ._io_engine.options import ReadOptions
@@ -320,9 +321,12 @@ def read_cutouts(
         # that way.
         if device != "cpu":
             device = _validate_device(device)
-        cutouts: Tensor | None = _native.cut_if_there(path, hdu, corners, size, threads)
+        there = device if device.startswith("cuda") else None
+        cutouts: Tensor | None = _native.cut_if_there(
+            path, hdu, corners, size, threads, there
+        )
         if cutouts is not None:
-            return cutouts if device == "cpu" else _to_device(cutouts, device)
+            return cutouts if device == "cpu" or there else _to_device(cutouts, device)
     from ._io_engine.subset import read_cutouts as _read_cutouts_impl
 
     return _read_cutouts_impl(

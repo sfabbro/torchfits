@@ -57,6 +57,12 @@ def read_batch(
             and hdu >= 0
             and not any(is_remote_read_url(p) for p in file_paths)
         ):
+            if str(device).startswith("cuda"):
+                there: list[Tensor] | None = _native.bring_images(
+                    list(file_paths), hdu, device
+                )
+                if there is not None:
+                    return there
             tensors: list[Tensor] = _native.read_images(list(file_paths), hdu)
             if str(device) != "cpu":
                 tensors = batch_to_device(tensors, device)

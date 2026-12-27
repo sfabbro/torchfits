@@ -93,7 +93,10 @@ def read_image(
         if return_header and fallback_get_header is None:
             images, headers = _read_images_and_headers(path, [hdu], raw_scale)
             return images[0], headers[0]
-        return _native.read_image(path, hdu, raw=raw_scale), None
+        there = (
+            device if str(device).startswith("cuda") and not (fp16 or bf16) else None
+        )
+        return _native.read_image(path, hdu, raw=raw_scale, device=there), None
 
     data, header = call_with_lookup(path, hdu, read, expect="image")
 

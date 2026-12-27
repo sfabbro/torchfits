@@ -215,6 +215,10 @@ def _read_files(
     is_plain = _is_plain(options, force_table) and not return_header
     if is_local and of_all is not None and is_plain:
         try:
+            if device.startswith("cuda"):
+                there = _native.bring_images(list(paths), of_all, device)
+                if there is not None:
+                    return there
             images: list[Any] = _native.read_images(list(paths), of_all)
             return images if device == "cpu" else batch_to_device(images, device)
         except _READ_ERRORS as exc:

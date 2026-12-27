@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from bolide import _native
+
 from .._warn import warn_caller
 from .._numpy import np
 
@@ -58,7 +60,25 @@ def to_device(
         elif tensor.dtype == torch.complex128:
             warn_caller(_MPS_C128_WARNING, UserWarning)
             tensor = tensor.to(torch.complex64)
+    if _is_sent(tensor, dev_str):
+        return _native.send(tensor, dev_str)
     return tensor.to(dev_str, non_blocking=non_blocking)
+
+
+def _is_sent(tensor: Tensor, device: str) -> bool:
+    """Whether many threads bring the numbers to a GPU, through pinned memory."""
+    import torch
+
+    return (
+        device.startswith("cuda")
+        and type(tensor) is torch.Tensor
+        and tensor.nbytes >= 1 << 20
+        and tensor.device.type == "cpu"
+        and tensor.layout == torch.strided
+        and tensor.is_contiguous()
+        and not (tensor.requires_grad or tensor.is_conj() or tensor.is_neg())
+        and not tensor.is_pinned()
+    )
 
 
 # Per-tensor size above which batch_to_device transfers tensors one by one
@@ -93,7 +113,7 @@ def batch_to_device(tensors: list[Tensor], device: str | torch.device) -> list[T
                 downcast.append(t)
         tensors = downcast
     if len(tensors) == 1:
-        return [tensors[0].to(device, non_blocking=True)]
+        return [to_device(tensors[0], device, non_blocking=True)]
 
     first = tensors[0]
     shape = first.shape
@@ -108,7 +128,7 @@ def batch_to_device(tensors: list[Tensor], device: str | torch.device) -> list[T
     # Large tensors move one by one: stacking first copies the whole batch on
     # the host, and unbind() views keep the whole stacked batch resident on
     # the device for as long as any one of them is alive.
-    return [t.to(device, non_blocking=True) for t in tensors]
+    return [to_device(t, device, non_blocking=True) for t in tensors]
 
 
 # Host bytes gathered into one transfer when moving a list of VLA row

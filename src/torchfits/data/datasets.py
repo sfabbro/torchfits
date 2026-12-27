@@ -15,11 +15,13 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence, TypeVar
 
 import torch
+from bolide import _native
 from torch.utils.data import Dataset, IterableDataset
 
 from .._errors import TruncatedFITSError
 from .._fits_structure import BINARY_TABLE_XTENSIONS
 from .._worker_threads import share_cpus_in_worker
+from .collate import room_for_batch
 from .remote import (
     _quiet_cached_path,
     cleanup_downloaded_file,
@@ -349,6 +351,17 @@ def _local_read_path(
     return resolve_local_path(path, cache_dir=cache_dir)
 
 
+def _are_all_local(dataset: Any) -> bool:
+    """Whether a map-style dataset has no remote file, an answer cached per
+    file list (identity and length)."""
+    files = dataset.files
+    cached = dataset.__dict__.get("_all_local_files")
+    if cached is None or cached[0] is not files or cached[1] != len(files):
+        cached = (files, len(files), not any(is_remote_url(f) for f in files))
+        dataset.__dict__["_all_local_files"] = cached
+    return cached[2]  # type: ignore[no-any-return]
+
+
 def _item_read_path(dataset: Any, idx: int, *, quiet: bool = False) -> str:
     """Local path of map-style item *idx*, prefetching the next remote files.
 
@@ -361,13 +374,8 @@ def _item_read_path(dataset: Any, idx: int, *, quiet: bool = False) -> str:
     """
     files = dataset.files
     path = files[idx]
-    if not is_remote_url(path):
-        cached = dataset.__dict__.get("_all_local_files")
-        if cached is None or cached[0] is not files or cached[1] != len(files):
-            cached = (files, len(files), not any(is_remote_url(f) for f in files))
-            dataset.__dict__["_all_local_files"] = cached
-        if cached[2]:
-            return path  # type: ignore[no-any-return]
+    if not is_remote_url(path) and _are_all_local(dataset):
+        return path  # type: ignore[no-any-return]
     # Sequential reads (the common DataLoader order) only add the files that
     # entered the look-ahead window since the previous item, instead of
     # re-checking the whole window on every item.
@@ -443,6 +451,21 @@ def _read_image(
             f"expected IMAGE tensor from {path} hdu={hdu!r}, got {type(tensor)}"
         )
     return tensor
+
+
+def _read_flux(
+    path: str, hdu: HduRef, *, device: str, mmap: bool | str
+) -> torch.Tensor:
+    """The flux of an item with one HDU, which has to have pixels."""
+    flux = _read_image(path, hdu, device=device, mmap=mmap)
+    if flux.shape == (0,):
+        from .._io_engine._hdu_lookup import no_image_error
+
+        # Batches of empty tensors would only fail inside of the model.
+        error = no_image_error(path, hdu, 1)
+        if error is not None:
+            raise error
+    return flux
 
 
 def _read_images(
@@ -1007,14 +1030,7 @@ def _load_image_payload(
     ):
         # One flux HDU, no companions (the common image dataset): the same
         # tensor the general path below builds, without its bookkeeping.
-        flux = _read_image(path, hdus[0], device=device, mmap=mmap)
-        if flux.shape == (0,):
-            from .._io_engine._hdu_lookup import no_image_error
-
-            # Batches of empty tensors would only fail inside of the model.
-            error = no_image_error(path, hdus[0], 1)
-            if error is not None:
-                raise error
+        flux = _read_flux(path, hdus[0], device=device, mmap=mmap)
         if add_channel_dim and flux.ndim == 2:
             flux = flux.unsqueeze(0)
         return flux
@@ -1187,53 +1203,43 @@ class FitsTensorDataset(Dataset[Any]):
     def __getitems__(self, indices: Sequence[int]) -> list[Any]:
         """``[self[i] for i in indices]``, for ``DataLoader``'s batched fetch.
 
-        The common case -- one flux HDU, no companions, no decoded cache
-        layout -- reads each item without the per-item dispatch of
-        ``__getitem__`` (layout, payload assembly); a remote item still
-        resolves its cached copy (and prefetches ahead) first. Every other
-        case, and a subclass that changes how an item is read, goes through
-        ``__getitem__``. The items are the same.
+        The common case -- flux HDUs, no companions, no decoded cache layout --
+        reads all items at once, straight into one tensor. The items are its
+        rows, so nothing has to be copied to collate them. That takes images of
+        one type and shape; otherwise each item of one flux HDU is read without
+        the per-item dispatch of ``__getitem__`` (layout, payload assembly); a
+        remote item still resolves its cached copy (and prefetches ahead)
+        first. Every other case, and a subclass that changes how an item is
+        read, goes through ``__getitem__``. The items are the same.
         """
         share_cpus_in_worker()
         if (
             self.__dict__.get("cache_layout") is not None
             or self.ivar_hdus is not None
             or self.mask_hdus is not None
-            or len(self.hdus) != 1
             or type(self).__getitem__ is not FitsTensorDataset.__getitem__
             or type(self)._load is not FitsTensorDataset._load
             or type(self)._finish is not FitsTensorDataset._finish
         ):
             return [self[i] for i in indices]
-        from torchfits import read
+        stack = self._read_stack(indices)
+        if stack is None and len(self.hdus) != 1:
+            return [self[i] for i in indices]
 
-        files = self.files
-        # Once every file is known local (recorded by _item_read_path), an
-        # item is read from its path without resolving it.
-        local = self.__dict__.get("_all_local_files")
-        all_local = (
-            local is not None
-            and local[0] is files
-            and local[1] == len(files)
-            and local[2]
-        )
+        files, all_local = self.files, _are_all_local(self)
         hdu, device, mmap = self.hdus[0], self.device, self.mmap
         add_channel_dim, transform = self.add_channel_dim, self.transform
         labels = self._labels if self._return_label else None
 
         def load(path: str) -> torch.Tensor:
-            flux = read(path, hdu=hdu, mode="image", device=device, mmap=mmap)
-            if not isinstance(flux, torch.Tensor):
-                raise TypeError(
-                    f"expected IMAGE tensor from {path} hdu={hdu!r}, got {type(flux)}"
-                )
-            return flux
+            return _read_flux(path, hdu, device=device, mmap=mmap)
 
         out: list[Any] = []
-        for i in indices:
-            path = files[i]
-            if all_local and not is_remote_url(path):
-                flux = load(path)
+        for at, i in enumerate(indices):
+            if stack is not None:
+                flux = stack[at]
+            elif all_local and not is_remote_url(files[i]):
+                flux = load(files[i])
             else:
                 flux = _read_item(self, i, load)
             if add_channel_dim and flux.ndim == 2:
@@ -1243,6 +1249,28 @@ class FitsTensorDataset(Dataset[Any]):
                 payload if labels is None else (payload, _label_tensor(labels[i]))
             )
         return out
+
+    def _read_stack(self, indices: Sequence[int]) -> torch.Tensor | None:
+        """The flux of these items as the rows of one tensor, or ``None`` if
+        they have to be read one by one."""
+        if (
+            len(indices) < 2
+            or self.device != "cpu"
+            or not (self.mmap is True or self.mmap is False or self.mmap == "auto")
+            or not all(type(hdu) is int or type(hdu) is str for hdu in self.hdus)
+        ):
+            return None
+        if _are_all_local(self):
+            paths = [self.files[i] for i in indices]
+        else:
+            paths = [_item_read_path(self, i, quiet=True) for i in indices]
+        # An entry can have been edited in place since all were local.
+        if any(type(path) is not str or is_remote_url(path) for path in paths):
+            return None
+        # What a transform returns mostly has memory of its own.
+        room = room_for_batch if self.transform is None else None
+        hdus = self.hdus[0] if len(self.hdus) == 1 else self.hdus
+        return _native.read_stack(paths, hdus, room)  # type: ignore[no-any-return]
 
     def __repr__(self) -> str:
         return (

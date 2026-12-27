@@ -23,6 +23,13 @@ _PIN_STACK: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 
+# Whether the last batch of this thread went into page-locked memory. The next
+# one is read before anybody asks for it, straight into the same kind.
+_PINNED_LAST: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "torchfits_pinned_last", default=False
+)
+
+
 def _pinned_empty(shape: tuple[int, ...], dtype: torch.dtype) -> torch.Tensor:
     return torch.empty(shape, dtype=dtype, pin_memory=True)
 
@@ -56,8 +63,57 @@ def _batch_empty(
     return None
 
 
+def room_for_batch(shape: tuple[int, ...], dtype: str) -> torch.Tensor | None:
+    """Where a batch goes whose samples are all read at once, before they are
+    collated: into the memory that :func:`_batch_empty` will want, or ``None``
+    for ordinary memory."""
+    of_type = getattr(torch, dtype)
+    if _PINNED_LAST.get():
+        return _pinned_empty(shape, of_type)
+    return _batch_empty(shape, of_type, torch.device("cpu"))
+
+
+def _stacked_already(values: list[torch.Tensor]) -> torch.Tensor | None:
+    """The tensor whose rows *values* are, if they are all of them and in order.
+
+    A batch that was read at once is such a tensor. What a transform has
+    replaced, cut or turned is not.
+    """
+    first = values[0]
+    whole = first._base if type(first) is torch.Tensor else None
+    if (
+        whole is None
+        or not whole.is_contiguous()
+        or whole.numel() != len(values) * first.numel()
+    ):
+        return None
+    start, size = whole.data_ptr(), first.numel() * first.element_size()
+    for i, value in enumerate(values):
+        if (
+            type(value) is not torch.Tensor
+            or value._base is not whole
+            or value.data_ptr() != start + i * size
+            or value.shape != first.shape
+            or value.dtype != whole.dtype
+            or not value.is_contiguous()
+            or value.requires_grad
+            or value.is_conj()
+            or value.is_neg()
+        ):
+            return None
+    return whole.view(len(values), *first.shape)
+
+
 def _stack(values: list[torch.Tensor]) -> torch.Tensor:
     """``torch.stack``, into the memory :func:`_batch_empty` picks."""
+    whole = _stacked_already(values)
+    if whole is not None:
+        pinned = _PIN_STACK.get()
+        _PINNED_LAST.set(pinned)
+        if whole.is_pinned() if pinned else whole.is_shared():
+            return whole
+        out = _batch_empty(tuple(whole.shape), whole.dtype, whole.device)
+        return whole if out is None else out.copy_(whole)
     first = values[0]
     if all(v.device == first.device and v.dtype == first.dtype for v in values) and all(
         v.shape == first.shape for v in values
