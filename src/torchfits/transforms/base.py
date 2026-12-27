@@ -5,11 +5,22 @@ import functools
 import warnings
 import weakref
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator, Sequence
+from typing import Any, Callable, Iterator, NamedTuple, Sequence
 
 import torch
+from bolide import _native
 
-from .helpers import _finite, _ThreadedAttr
+from .helpers import (
+    _all_finite,
+    _broadcast_shape,
+    _by_pixel,
+    _finite,
+    _goes_in_parts,
+    _is_plain,
+    _stats_upcast,
+    _ThreadedAttr,
+    _where,
+)
 from .state import (
     DataState,
     check_state,
@@ -72,11 +83,12 @@ def _blank_invalid(
     nan = torch.full((), float("nan"), dtype=flux.dtype, device=flux.device)
     if (
         inplace
+        and not _is_plain(flux, keep)
         and keep.shape == flux.shape
         and not (flux.requires_grad and torch.is_grad_enabled())
     ):
         return torch.where(keep, flux, nan, out=flux)
-    return torch.where(keep, flux, nan)
+    return _where(keep, flux, nan)
 
 
 def _to_input_dtype(t: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
@@ -105,6 +117,37 @@ def _blank_ivar(
     return torch.where(keep, ivar, torch.zeros_like(ivar))
 
 
+def _with_data(flux: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor | None:
+    """True where a pixel has data: *mask* and a finite number. ``None`` if
+    all have."""
+    if mask is None and (not flux.is_floating_point() or _all_finite(flux)):
+        return None
+    finite = _finite(flux)
+    return finite if mask is None else mask.to(torch.bool) & finite
+
+
+class _NotLooked(NamedTuple):
+    """Stands for :func:`_with_data` with this mask until somebody asks."""
+
+    mask: torch.Tensor | None
+
+
+class _Invalid:
+    """The field ``invalid`` of a :class:`PayloadView`, which looks at the
+    pixels when somebody asks for it."""
+
+    def __get__(self, view: Any, owner: Any = None) -> torch.Tensor | None:
+        if view is None:
+            return None  # the default of the field
+        value = view.__dict__["invalid"]
+        if type(value) is _NotLooked:
+            value = view.__dict__["invalid"] = _with_data(view.flux, value.mask)
+        return value  # type: ignore[no-any-return]
+
+    def __set__(self, view: Any, value: torch.Tensor | _NotLooked | None) -> None:
+        view.__dict__["invalid"] = value
+
+
 @dataclass
 class PayloadView:
     """A normalized view over a tensor / dict payload / :class:`Payload`.
@@ -120,7 +163,7 @@ class PayloadView:
     mask: torch.Tensor | None
     state: DataState | None
     meta: dict[str, Any]
-    invalid: torch.Tensor | None = None
+    invalid: _Invalid = _Invalid()
 
     @property
     def is_plain(self) -> bool:
@@ -155,17 +198,10 @@ class PayloadView:
         transform, so "a mask means no data" is one rule with one
         implementation instead of a convention every transform has to remember.
         """
-        new_ivar = self.ivar if ivar is _UNSET else ivar
         # Floating input keeps its dtype (integers promote to float: see
-        # _stats_upcast); same for a floating ivar companion.
+        # _stats_upcast).
         if self.flux.dtype.is_floating_point:
             flux = _to_input_dtype(flux, self.flux.dtype)
-        if (
-            new_ivar is not None
-            and self.ivar is not None
-            and self.ivar.dtype.is_floating_point
-        ):
-            new_ivar = _to_input_dtype(new_ivar, self.ivar.dtype)
         # A result that shares no memory with the input is the transform's
         # own: blank it in place rather than allocating another output.
         # (Not while torch.compile traces: storage pointers graph-break, and
@@ -175,7 +211,113 @@ class PayloadView:
             and flux.untyped_storage().data_ptr() not in self._input_storages()
         )
         flux = _blank_invalid(flux, self.invalid, inplace=fresh)
-        new_ivar = _blank_ivar(new_ivar, self.invalid)
+        return self._rebuild(flux, ivar, state)
+
+    def apply(
+        self,
+        f: Callable[..., torch.Tensor],
+        *others: Any,
+        ivar: Any = _UNSET,
+        state: Any = _UNSET,
+    ) -> Any:
+        """:meth:`replace` with ``f(flux, *others)``, where each pixel of the
+        answer only depends on the same pixel of these tensors.
+
+        A large image on the CPU is computed and blanked in parts, which takes
+        a fraction of the time (see :func:`~.helpers._by_pixel`).
+        """
+        looked = self.__dict__["invalid"]
+        mask = looked.mask if type(looked) is _NotLooked else looked
+        if not _goes_in_parts(self.flux, mask, *others):
+            return self.replace(f(self.flux, *others), ivar=ivar, state=state)
+
+        def blanked(
+            flux: torch.Tensor, mask: torch.Tensor | None, *others: Any
+        ) -> torch.Tensor:
+            out = f(flux, *others)
+            if flux.dtype.is_floating_point:
+                out = _to_input_dtype(out, flux.dtype)
+            return _blank_invalid(out, _with_data(flux, mask))
+
+        flux = _by_pixel(blanked, self.flux, mask, *others)
+        return self._rebuild(flux, ivar, state)
+
+    def scaled(
+        self,
+        offset: torch.Tensor | None = None,
+        scale: torch.Tensor | None = None,
+        *,
+        least: torch.Tensor | None = None,
+        most: torch.Tensor | None = None,
+        ivar: Any = _UNSET,
+    ) -> Any:
+        """:meth:`replace` with ``(flux - offset) / scale``, after the flux is
+        brought between *least* and *most*."""
+
+        def line(
+            flux: torch.Tensor,
+            offset: torch.Tensor | None,
+            scale: torch.Tensor | None,
+            least: torch.Tensor | None,
+            most: torch.Tensor | None,
+        ) -> torch.Tensor:
+            flux = _stats_upcast(flux)
+            if least is not None:
+                flux = torch.clamp(flux, least, most)
+            if offset is not None:
+                flux = flux - offset
+            return flux if scale is None else flux / scale
+
+        numbers = {"offset": offset, "scale": scale, "least": least, "most": most}
+        out = self._by_bolide(_native.scaled, **numbers)
+        if out is not None:
+            return self._rebuild(out, ivar, _UNSET)
+        return self.apply(line, *numbers.values(), ivar=ivar)
+
+    def stretched(
+        self,
+        f: Callable[[torch.Tensor], torch.Tensor],
+        curve: str,
+        *numbers: float,
+        ivar: Any = _UNSET,
+    ) -> Any:
+        """:meth:`apply` with *f*, which is this *curve* of bolide."""
+        out = self._by_bolide(_native.stretched, curve, *numbers)
+        if out is not None:
+            return self._rebuild(out, ivar, _UNSET)
+        return self.apply(f, ivar=ivar)
+
+    def _by_bolide(
+        self, f: Callable[..., Any], *numbers: Any, **tensors: torch.Tensor | None
+    ) -> torch.Tensor | None:
+        """``f(flux, *numbers, keep=..., **tensors)``, which blanks by itself.
+        ``None`` if bolide has nothing for this image: it is not in the memory
+        of the CPU, or its numbers have another type."""
+        looked = self.__dict__["invalid"]
+        keep = looked.mask if type(looked) is _NotLooked else looked
+        flux = self.flux
+        if not _is_plain(flux, keep, *tensors.values()):
+            return None
+        if not flux.dtype.is_floating_point and flux.dtype.itemsize <= 2:
+            flux = flux.to(torch.float32)
+        if keep is not None:
+            if _broadcast_shape(keep.shape, flux.shape) != flux.shape:
+                return None
+            keep = keep.to(torch.bool).expand(flux.shape).contiguous()
+        return f(flux.contiguous(), *numbers, keep=keep, **tensors)  # type: ignore
+
+    def _rebuild(self, flux: torch.Tensor, ivar: Any, state: Any) -> Any:
+        """The container of the caller with this flux, which is blanked."""
+        new_ivar = self.ivar if ivar is _UNSET else ivar
+        # A floating ivar keeps its dtype like the flux.
+        if (
+            new_ivar is not None
+            and self.ivar is not None
+            and self.ivar.dtype.is_floating_point
+        ):
+            new_ivar = _to_input_dtype(new_ivar, self.ivar.dtype)
+        if new_ivar is not None:
+            new_ivar = _blank_ivar(new_ivar, self.invalid)
         if self.is_plain:
             return flux
         if isinstance(self.original, dict):
@@ -480,11 +622,6 @@ class FITSTransform:
         )
         flux = get_flux(x)
         own = get_mask(x)
-        declared = mask if mask is not None else own
-        invalid = declared
-        if invalid is not None or flux.is_floating_point():
-            finite = _finite(flux)
-            invalid = finite if invalid is None else (invalid.to(torch.bool) & finite)
         return PayloadView(
             original=x,
             flux=flux,
@@ -492,7 +629,7 @@ class FITSTransform:
             mask=own,
             state=get_state(x) if state is None else state,
             meta=get_meta(x),
-            invalid=invalid,
+            invalid=_NotLooked(mask if mask is not None else own),
         )
 
     @staticmethod
@@ -526,10 +663,13 @@ class FITSTransform:
         """``op(ivar, factor**2)`` squared and applied in float64 (float32 on
         MPS), then narrowed back: float16 256 * 256 overflows to inf."""
         wide = cls._wide_dtype(ivar)
-        f = cls._as_factor(ivar, factor, dtype=wide)
-        if wide is None:
-            return op(ivar, f * f)
-        return op(ivar.to(wide), f * f).to(ivar.dtype)
+
+        def scaled(ivar: torch.Tensor, f: torch.Tensor) -> torch.Tensor:
+            if wide is None:
+                return op(ivar, f * f)
+            return op(ivar.to(wide), f * f).to(ivar.dtype)
+
+        return _by_pixel(scaled, ivar, cls._as_factor(ivar, factor, dtype=wide))
 
     @classmethod
     def scale_ivar(cls, ivar: torch.Tensor | None, factor: Any) -> torch.Tensor | None:

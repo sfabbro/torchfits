@@ -21,7 +21,7 @@ from typing import Any, Final, Sequence
 
 import torch
 
-from .helpers import _finite, _quantile, estimate_background
+from .helpers import _by_pixel, _finite, _quantile, estimate_background
 from .._numpy import np
 
 # Astropy's LuptonAsinhStretch softens extreme Q to keep asinh(frac*Q) tame:
@@ -118,17 +118,20 @@ def lupton_rgb(
         work_dtype = torch.float32
     else:
         work_dtype = torch.float64
-    red, green, blue = (
-        torch.as_tensor(band, dtype=work_dtype) - float(minimum) for band in sources
-    )
+    red, green, blue = (torch.as_tensor(band, dtype=work_dtype) for band in sources)
     if not red.shape == green.shape == blue.shape:
         # Broadcasting would copy a shorter band into every row.
         raise ValueError(
             "lupton_rgb bands must have the same shape, got "
             f"{tuple(red.shape)}, {tuple(green.shape)}, {tuple(blue.shape)}"
         )
-    out = _lupton_map(red, green, blue, q, float(stretch))
-    return out if dtype is None else out.to(dtype)
+
+    def colours(*bands: torch.Tensor) -> torch.Tensor:
+        r, g, b = (band - float(minimum) for band in bands)
+        out = _lupton_map(r, g, b, q, float(stretch))
+        return out if dtype is None else out.to(dtype)
+
+    return _by_pixel(colours, red, green, blue)
 
 
 def _lupton_map(
@@ -483,16 +486,22 @@ def rgb(
     black = torch.where(filled, p_lo, med - _RGB_BLACK_MAD * mad)
     stretch = torch.where(filled, stretch_filled, stretch_empty)
 
-    shifted = torch.clamp(mixed - black.unsqueeze(-1), min=0.0)
-    shifted = torch.nan_to_num(shifted, nan=0.0, posinf=0.0, neginf=0.0)
-    mapped = _lupton_map(
-        shifted[..., 0], shifted[..., 1], shifted[..., 2], _RGB_Q, stretch
-    )
-    mapped = _apply_saturation(mapped, float(saturation))
-    mapped = torch.clamp(mapped, 0.0, 1.0)
-    out = _srgb_oetf(mapped)
-    out = out if batched else out[0]
-    return out if dtype is None else out.to(dtype)
+    def shown(
+        red: torch.Tensor,
+        green: torch.Tensor,
+        blue: torch.Tensor,
+        black: torch.Tensor,
+        stretch: torch.Tensor,
+    ) -> torch.Tensor:
+        shifted = (torch.clamp(band - black, min=0.0) for band in (red, green, blue))
+        r, g, b = (torch.nan_to_num(s, nan=0.0, posinf=0.0) for s in shifted)
+        mapped = _lupton_map(r, g, b, _RGB_Q, stretch)
+        mapped = _apply_saturation(mapped, float(saturation))
+        out = _srgb_oetf(torch.clamp(mapped, 0.0, 1.0))
+        return out if dtype is None else out.to(dtype)
+
+    out = _by_pixel(shown, *mixed.unbind(-1), black, stretch)
+    return out if batched else out[0]
 
 
 def _png_chunk(tag: bytes, data: bytes) -> bytes:

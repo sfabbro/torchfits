@@ -3,17 +3,21 @@ from __future__ import annotations
 from typing import Any, Tuple
 
 import torch
+from bolide import _native
 
 from .base import FITSTransform
 from .helpers import (
-    _ThreadedAttr,
+    _by_pixel,
     _can_sync,
     _flatten_dims,
     _get_valid_mask,
+    _is_plain,
     _median,
     _normalize_dims,
     _stats_upcast,
+    _ThreadedAttr,
     _unflatten_result,
+    _where,
     estimate_background,
 )
 
@@ -135,57 +139,11 @@ class SigmaClip(FITSTransform):
             )
             if valid.shape != data.shape:
                 valid = valid.expand(data.shape)
-            # Work on every group's pixels along one trailing axis (views for
-            # the usual trailing dims), in buffers allocated once: each pass
-            # is a handful of in-place elementwise ops and float reductions.
-            x_flat = _flatten_dims(data, dims)
-            clean = torch.where(_flatten_dims(valid, dims), x_flat, 0.0)
-            # (own buffers: the loop writes into them, valid must survive)
-            keep = _flatten_dims(valid, dims).clone(
-                memory_format=torch.contiguous_format
+            # Every group's pixels along one trailing axis (views for the usual
+            # trailing dims).
+            keep, fill_mean = self._clip(
+                _flatten_dims(data, dims), _flatten_dims(valid, dims)
             )
-            spare = torch.empty_like(keep)
-            above = torch.empty_like(keep)
-            weight = keep.to(data.dtype)
-            dev = torch.empty_like(clean)
-            # Sum and sum of squares about a per-group point near the mean
-            # are well conditioned in one pass. The first pass returns the
-            # exact mean whatever that point is, so a group's lower median
-            # (nanmedian: half the cost of the interpolated one) serves;
-            # groups over 4096 pixels use a sampled median.
-            if 0 < x_flat.shape[-1] <= 4096:
-                center = (
-                    torch.where(keep, x_flat, float("nan"))
-                    .nanmedian(dim=-1, keepdim=True)
-                    .values
-                )
-            else:
-                center = _flatten_dims(
-                    _median(data, dims, mask=valid, max_samples=4096), dims
-                )
-            center = torch.where(torch.isfinite(center), center, 0.0)
-
-            def moments(c: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-                n = torch.clamp_min(weight.sum(dim=-1, keepdim=True), 1.0)
-                torch.sub(clean, c, out=dev).mul_(weight)
-                m1 = dev.sum(dim=-1, keepdim=True) / n
-                # Squared in place (dev is scratch): linalg.vector_norm over
-                # a strided axis, such as the frames of a (N, H, W) stack
-                # clipped over dim 0, ran 25x slower than square + sum.
-                m2 = dev.square_().sum(dim=-1, keepdim=True) / n
-                return c + m1, torch.clamp_min(m2 - m1 * m1, 0.0)
-
-            for _ in range(self.max_iter):
-                center, var = moments(center)
-                std = torch.sqrt(var)
-                torch.ge(x_flat, center - self.n_sigma * std, out=spare)
-                torch.le(x_flat, center + self.n_sigma * std, out=above)
-                spare.logical_and_(above).logical_and_(keep)
-                if _can_sync(data) and torch.equal(spare, keep):
-                    break
-                keep, spare = spare, keep
-                weight.copy_(keep)
-
             internal_mask = _unflatten_full(keep, data.shape, dims)
             self._last_mask = internal_mask
 
@@ -196,10 +154,6 @@ class SigmaClip(FITSTransform):
             elif self.fill == "mean":
                 # Fill clipped values with the per-group mean of kept pixels
                 # (0 for a group with none).
-                weight.copy_(keep)
-                fill_mean, _ = moments(center)
-                kept_any = weight.sum(dim=-1, keepdim=True) > 0
-                fill_mean = torch.where(kept_any, fill_mean, 0.0)
                 fill_val = _unflatten_result(fill_mean, data.shape, dims)
             else:
                 # Median fill over the same groups the thresholds used
@@ -212,7 +166,67 @@ class SigmaClip(FITSTransform):
                     torch.isfinite(fill_val), fill_val, torch.zeros_like(fill_val)
                 )
 
-        return view.replace(torch.where(internal_mask, data, fill_val))
+        return view.replace(_where(internal_mask, data, fill_val))
+
+    def _clip(
+        self, x_flat: torch.Tensor, valid: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Which of the *valid* pixels stay in their group, the last axis, and
+        their mean (0 for a group with none)."""
+        if _is_plain(x_flat, valid):
+            keep = valid.clone(memory_format=torch.contiguous_format)
+            mean = _native.clip_by_deviation(
+                x_flat.contiguous(), keep, self.n_sigma, self.max_iter
+            )
+            if mean is not None:
+                return keep, mean
+        # In buffers allocated once: each pass is a handful of in-place
+        # elementwise ops and float reductions.
+        clean = torch.where(valid, x_flat, 0.0)
+        # (own buffers: the loop writes into them, valid must survive)
+        keep = valid.clone(memory_format=torch.contiguous_format)
+        spare = torch.empty_like(keep)
+        above = torch.empty_like(keep)
+        weight = keep.to(x_flat.dtype)
+        dev = torch.empty_like(clean)
+        # Sum and sum of squares about a per-group point near the mean
+        # are well conditioned in one pass. The first pass returns the
+        # exact mean whatever that point is, so a group's lower median
+        # (nanmedian: half the cost of the interpolated one) serves;
+        # groups over 4096 pixels use a sampled median.
+        if 0 < x_flat.shape[-1] <= 4096:
+            center = (
+                torch.where(keep, x_flat, float("nan"))
+                .nanmedian(dim=-1, keepdim=True)
+                .values
+            )
+        else:
+            center = _median(x_flat, (-1,), mask=valid, max_samples=4096)
+        center = torch.where(torch.isfinite(center), center, 0.0)
+
+        def moments(c: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            n = torch.clamp_min(weight.sum(dim=-1, keepdim=True), 1.0)
+            torch.sub(clean, c, out=dev).mul_(weight)
+            m1 = dev.sum(dim=-1, keepdim=True) / n
+            # Squared in place (dev is scratch): linalg.vector_norm over
+            # a strided axis, such as the frames of a (N, H, W) stack
+            # clipped over dim 0, ran 25x slower than square + sum.
+            m2 = dev.square_().sum(dim=-1, keepdim=True) / n
+            return c + m1, torch.clamp_min(m2 - m1 * m1, 0.0)
+
+        for _ in range(self.max_iter):
+            center, var = moments(center)
+            std = torch.sqrt(var)
+            torch.ge(x_flat, center - self.n_sigma * std, out=spare)
+            torch.le(x_flat, center + self.n_sigma * std, out=above)
+            spare.logical_and_(above).logical_and_(keep)
+            if _can_sync(x_flat) and torch.equal(spare, keep):
+                break
+            keep, spare = spare, keep
+            weight.copy_(keep)
+        weight.copy_(keep)
+        mean, _ = moments(center)
+        return keep, torch.where(weight.sum(dim=-1, keepdim=True) > 0, mean, 0.0)
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         raise RuntimeError(
@@ -320,11 +334,16 @@ class AsymmetricSigmaClip(FITSTransform):
             )
             lower = med - self.n_low * std
             upper = med + self.n_high * std
-            clip_mask = (data >= lower) & (data <= upper)
+            clip_mask = _by_pixel(
+                lambda x, lower, upper: (x >= lower).logical_and_(x <= upper),
+                data,
+                lower,
+                upper,
+            )
             # True = kept pixel (same convention as SigmaClip._last_mask).
             self._last_mask = clip_mask
             fill_val = data.new_full((), float("nan")) if self.fill == "nan" else med
-        return view.replace(torch.where(clip_mask, data, fill_val))
+        return view.replace(_where(clip_mask, data, fill_val))
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         raise RuntimeError(

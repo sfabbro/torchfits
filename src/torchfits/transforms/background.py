@@ -14,12 +14,14 @@ from fractions import Fraction
 from typing import Any, Callable, Tuple
 
 import torch
+from bolide import _native
 
 from .base import FITSTransform
 from .helpers import (
     _ThreadedAttr,
     _broadcast_shape,
     _can_sync,
+    _is_plain,
     _sample_index,
     _stats_upcast,
     estimate_background,
@@ -78,6 +80,13 @@ def _clipped_center(
     passes (same result, no device synchronisation).
     """
     if not (weighted and ivar is not None):
+        if _is_plain(x, keep):
+            # The same steps for one row after the other.
+            median: torch.Tensor | None = _native.clipped_medians(
+                x.contiguous(), keep.contiguous(), n_sigma, max_iter
+            )
+            if median is not None:
+                return median
         return _sorted_clipped_median(x, keep, n_sigma=n_sigma, max_iter=max_iter)
     return _selection_clipped_center(
         x, keep, ivar, weighted=weighted, n_sigma=n_sigma, max_iter=max_iter
@@ -503,7 +512,7 @@ class MeshBackgroundSubtract(FITSTransform):
             align_corners=False,
         ).reshape(*grid.shape[:-2], height, width)
         self._last_bg = bg
-        return view.replace(flux - bg)
+        return view.apply(torch.sub, bg)
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         if self._last_bg is None:
@@ -511,7 +520,7 @@ class MeshBackgroundSubtract(FITSTransform):
                 "MeshBackgroundSubtract.inverse() requires a prior forward() pass."
             )
         view = self.view(x, mask=mask)
-        return view.replace(view.flux + self._last_bg)
+        return view.apply(torch.add, self._last_bg)
 
     def __repr__(self) -> str:
         return (

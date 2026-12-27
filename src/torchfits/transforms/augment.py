@@ -4,9 +4,9 @@ Random flips, quarter turns and the full dihedral group, random crops and
 cutouts, flux-conserving block rebinning and noise injection drawn from the
 inverse variance. Every augmentation:
 
-- runs on a whole ``(B, C, H, W)`` batch in a few tensor passes (one random
-  draw per sample, shared by its bands), on CPU, CUDA or MPS, with no
-  per-sample Python loop and no device-to-host read-back;
+- runs on a whole ``(B, C, H, W)`` batch at once (one random draw per sample,
+  shared by its bands), on CPU, CUDA or MPS, and there with no per-sample
+  Python loop and no device-to-host read-back;
 - moves the payload's per-pixel companions with the flux: ``ivar`` and
   ``mask`` of a dict payload or :class:`~torchfits.transforms.Payload`, a dict
   payload's ``dq`` bitfield, and any further dict keys named in
@@ -22,13 +22,23 @@ Pixels are pixels: the geometric augmentations know nothing about the WCS
 from __future__ import annotations
 
 import dataclasses
+import functools
 import math
 from typing import Any, Callable, Sequence
 
 import torch
+from bolide import _native
 
 from .base import FITSTransform, _to_input_dtype
-from .helpers import _ThreadedAttr, _finite
+from .helpers import (
+    _by_pixel,
+    _finite,
+    _get_valid_mask,
+    _is_plain,
+    _room,
+    _ThreadedAttr,
+    _where,
+)
 from .state import Payload, get_flux
 
 __all__ = [
@@ -245,6 +255,44 @@ def _dihedral_index(
     return (row * w + col).reshape(coef.shape[0], ho * wo), (ho, wo)
 
 
+#: Where a window begins in its image, and how far away the next row and the next
+#: pixel are: ``(first, by_row, by_column)``, in pixels.
+_Window = tuple[int, int, int]
+
+
+@functools.lru_cache(maxsize=64)
+def _dihedral_windows(h: int, w: int) -> tuple[_Window, ...]:
+    """The whole image as each code turns it."""
+    forms = [_dihedral_affine(code, h, w) for code in range(8)]
+    return tuple(
+        (r0 * w + c0, ri * w + ci, rj * w + cj) for ri, rj, r0, ci, cj, c0 in forms
+    )
+
+
+def _window_fields(
+    fields: dict[str, torch.Tensor],
+    windows: Callable[[], list[_Window]],
+    out_hw: tuple[int, int],
+    bshape: tuple[int, ...],
+    name: str,
+) -> dict[str, torch.Tensor] | None:
+    """Replace each image by the window of its sample. A gather reads one pixel
+    after another, and takes several times as long on the CPU. ``None`` if the
+    images are not there: an accelerator would need a read-back of the draws."""
+    if not _is_plain(*fields.values()):
+        return None
+    flux = fields["flux"]
+    out: dict[str, torch.Tensor] = {}
+    for key, t in fields.items():
+        flat = _flat(t, flux, bshape, key, name)
+        images = flat.reshape(*flat.shape[:2], *t.shape[-2:]).contiguous()
+        moved = _native.windows_of(images, windows(), out_hw)
+        if moved is None:
+            return None
+        out[key] = moved.reshape(*t.shape[:-2], *out_hw)
+    return out
+
+
 def _gather_fields(
     fields: dict[str, torch.Tensor],
     index: torch.Tensor,
@@ -282,6 +330,14 @@ class _Dihedral(_RandomAugment):
                 f"{name}: {codes.numel()} recorded draws do not match the "
                 f"{math.prod(bshape)} samples of shape {tuple(flux.shape)}"
             )
+
+        def windows() -> list[_Window]:
+            of_code = _dihedral_windows(h, w)
+            return [of_code[code] for code in codes.reshape(-1).tolist()]
+
+        moved = _window_fields(fields, windows, (h, w), bshape, name)
+        if moved is not None:
+            return _rebuild(x, moved)
         index, out_hw = _dihedral_index(codes, h, w, flux.device)
         return _rebuild(x, _gather_fields(fields, index, out_hw, bshape, name))
 
@@ -447,6 +503,13 @@ class RandomCrop(_RandomAugment):
         bshape = _batch_shape(flux, name)
         w = flux.shape[-1]
         ch, cw = self.size
+
+        def windows() -> list[_Window]:
+            return [(row * w + col, w, 1) for row, col in offsets.tolist()]
+
+        moved = _window_fields(fields, windows, (ch, cw), bshape, name)
+        if moved is not None:
+            return _rebuild(x, moved)
         device = flux.device
         offsets = offsets.to(device)
         rows = offsets[:, 0].view(-1, 1, 1) + torch.arange(ch, device=device).view(
@@ -513,36 +576,75 @@ class RandomCutout(_RandomAugment):
         self.p = float(p)
         self.fill = float(fill)
 
-    def _regions(
+    def _corners(
         self, shape: tuple[int, ...], hw: tuple[int, int], device: torch.device
-    ) -> torch.Tensor:
-        """``(N, H, W)`` boolean: True inside a cutout."""
-        (h, w), (ch, cw) = hw, self.size
-        ch, cw = min(ch, h), min(cw, w)
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """The first row and column of each cutout, both ``(N, count)``, and
+        which samples are cut."""
+        (h, w), (ch, cw) = hw, self._size_in(hw)
         n = math.prod(shape)
         rows = self._draw(torch.randint, 0, h - ch + 1, (n, self.count), device=device)
         cols = self._draw(torch.randint, 0, w - cw + 1, (n, self.count), device=device)
         cut = self._draw(torch.rand, (n,), device=device) < self.p
+        return rows, cols, cut
+
+    def _size_in(self, hw: tuple[int, int]) -> tuple[int, int]:
+        return min(self.size[0], hw[0]), min(self.size[1], hw[1])
+
+    def _regions(
+        self, shape: tuple[int, ...], hw: tuple[int, int], device: torch.device
+    ) -> torch.Tensor:
+        """``(N, H, W)`` boolean: True inside a cutout."""
+        (h, w), (ch, cw) = hw, self._size_in(hw)
+        rows, cols, cut = self._corners(shape, hw, device)
         r = torch.arange(h, device=device).view(1, 1, h, 1)
         c = torch.arange(w, device=device).view(1, 1, 1, w)
         r0, c0 = rows[..., None, None], cols[..., None, None]
         inside = (r >= r0) & (r < r0 + ch) & (c >= c0) & (c < c0 + cw)
-        return inside.any(dim=1) & cut.view(n, 1, 1)
+        return inside.any(dim=1) & cut.view(-1, 1, 1)
 
     def _apply(self, x: Any, regions: torch.Tensor) -> Any:
-        name = type(self).__name__
         fields = _fields(x, ())
         flux = fields["flux"]
-        bshape = _batch_shape(flux, name)
-        n = regions.shape[0]
         regions = regions.to(flux.device)
 
-        def _where(t: torch.Tensor, key: str, value: Any) -> torch.Tensor:
-            flat = _flat(t, flux, bshape, key, name)
-            hw = flat.shape[-1]
-            r = regions.reshape(n, 1, hw)
-            fill = torch.full((), value, dtype=t.dtype, device=t.device)
-            return torch.where(r, fill, flat).reshape(t.shape)
+        def put(flat: torch.Tensor, value: torch.Tensor) -> torch.Tensor:
+            return torch.where(regions.reshape(len(regions), 1, -1), value, flat)
+
+        return self._put(x, fields, put)
+
+    def _apply_at(self, x: Any, *corners: torch.Tensor) -> Any:
+        """:meth:`_apply` without a look at the pixels that stay, on the CPU."""
+        fields = _fields(x, ())
+        h, w = fields["flux"].shape[-2:]
+        ch, cw = self._size_in((h, w))
+        rows, cols, cut = (t.tolist() for t in corners)
+
+        def put(flat: torch.Tensor, value: torch.Tensor) -> torch.Tensor:
+            out = _room(flat, flat.shape, flat.dtype).copy_(flat)
+            images = out.view(*out.shape[:2], h, w)
+            for image, first_rows, first_cols, is_cut in zip(images, rows, cols, cut):
+                for row, col in zip(first_rows, first_cols) if is_cut else ():
+                    image[:, row : row + ch, col : col + cw] = value
+            return out
+
+        return self._put(x, fields, put)
+
+    def _put(
+        self,
+        x: Any,
+        fields: dict[str, torch.Tensor],
+        put: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+    ) -> Any:
+        """*x* after ``put(pixels, value)`` of each field, whose axes are the
+        samples, their planes and the pixels."""
+        name = type(self).__name__
+        flux = fields["flux"]
+        bshape = _batch_shape(flux, name)
+
+        def cut(t: torch.Tensor, key: str, value: Any) -> torch.Tensor:
+            filler = torch.full((), value, dtype=t.dtype, device=t.device)
+            return put(_flat(t, flux, bshape, key, name), filler).reshape(t.shape)
 
         out = dict(fields)
         flux_value = flux
@@ -550,20 +652,22 @@ class RandomCutout(_RandomAugment):
             math.isfinite(self.fill) and self.fill.is_integer()
         ):
             flux_value = flux.to(_float_dtype(flux))
-        out["flux"] = _where(flux_value, "flux", self.fill)
+        out["flux"] = cut(flux_value, "flux", self.fill)
         if "ivar" in fields:
-            out["ivar"] = _where(fields["ivar"], "ivar", 0)
+            out["ivar"] = cut(fields["ivar"], "ivar", 0)
         if "mask" in fields:
-            out["mask"] = _where(fields["mask"].to(torch.bool), "mask", False)
+            out["mask"] = cut(fields["mask"].to(torch.bool), "mask", False)
         elif not torch.is_tensor(x):
             keep = torch.ones(flux.shape, dtype=torch.bool, device=flux.device)
-            out["mask"] = _where(keep, "mask", False)
+            out["mask"] = cut(keep, "mask", False)
         return _rebuild(x, out)
 
     def forward(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         flux = get_flux(x)
         bshape = _batch_shape(flux, type(self).__name__)
         h, w = flux.shape[-2:]
+        if _is_plain(*_fields(x, ()).values()):
+            return self._apply_at(x, *self._corners(bshape, (h, w), flux.device))
         return self._apply(x, self._regions(bshape, (h, w), flux.device))
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
@@ -666,42 +770,14 @@ class Rebin(FITSTransform):
         fields = _fields(x, self.extra_keys)
         flux = fields["flux"]
         self._check(flux)
-        n = self.factor[0] * self.factor[1]
-        work = flux.to(_float_dtype(flux))
-        valid = _finite(work)
-        if "mask" in fields:
-            valid = valid & self._aligned(fields["mask"], flux, "mask").to(torch.bool)
-        n_valid = self._blocks(valid).sum(dim=(-3, -1))
-        total = self._blocks(torch.where(valid, work, torch.zeros_like(work))).sum(
-            dim=(-3, -1)
-        )
-        if self.partial == "invalid":
-            ok = n_valid == n
-            scale: Any = 1.0
-        else:
-            ok = n_valid > 0
-            scale = n / n_valid.clamp_min(1).to(work.dtype)
-        value = total * scale
-        if self.reduce == "mean":
-            value = value / n
-        nan = torch.full((), float("nan"), dtype=work.dtype, device=work.device)
-        out: dict[str, torch.Tensor] = {
-            "flux": _to_input_dtype(torch.where(ok, value, nan), _output_dtype(flux))
-        }
-        if "ivar" in fields:
-            ivar = self._aligned(fields["ivar"], flux, "ivar")
-            iw = ivar.to(_float_dtype(ivar))
-            # ivar <= 0 or NaN: infinite variance; +inf ivar: zero variance.
-            var = torch.where(iw > 0, 1.0 / iw, torch.full_like(iw, float("inf")))
-            var = torch.where(valid, var, torch.zeros_like(var))
-            vsum = self._blocks(var).sum(dim=(-3, -1))
-            vsum = vsum * (scale * scale if torch.is_tensor(scale) else 1.0)
-            if self.reduce == "mean":
-                vsum = vsum / (n * n)
-            ivar_out = torch.where(ok, 1.0 / vsum, torch.zeros_like(vsum))
-            out["ivar"] = _to_input_dtype(ivar_out, _output_dtype(ivar))
-        if "mask" in fields:
-            out["mask"] = ok
+        companions = [
+            self._aligned(fields[key], flux, key) if key in fields else None
+            for key in ("ivar", "mask")
+        ]
+        out: dict[str, torch.Tensor] = {}
+        for key, t in zip(("flux", "ivar", "mask"), self._rebinned(flux, *companions)):
+            if key in fields and t is not None:
+                out[key] = t
         if "dq" in fields:
             out["dq"] = self._or_blocks(self._aligned(fields["dq"], flux, "dq"))
         for key in self.extra_keys:
@@ -709,9 +785,58 @@ class Rebin(FITSTransform):
                 t = fields[key]
                 s = self._blocks(t.to(_float_dtype(t))).sum(dim=(-3, -1))
                 if self.reduce == "mean":
-                    s = s / n
+                    s = s / (self.factor[0] * self.factor[1])
                 out[key] = _to_input_dtype(s, _output_dtype(t))
         return _rebuild(x, out)
+
+    def _sums(
+        self, x: torch.Tensor, keep: torch.Tensor | None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The sum of each block without what is not finite or not to *keep*,
+        and how many pixels that leaves."""
+        if _is_plain(x, keep):
+            keep = None if keep is None else keep.to(torch.bool).contiguous()
+            found = _native.block_sums(x.contiguous(), self.factor, keep)
+            if found is not None:
+                return found
+        valid = _get_valid_mask(x, keep)
+        total = self._blocks(torch.where(valid, x, torch.zeros_like(x)))
+        return total.sum(dim=(-3, -1)), self._blocks(valid).sum(dim=(-3, -1))
+
+    def _rebinned(
+        self,
+        flux: torch.Tensor,
+        ivar: torch.Tensor | None,
+        mask: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor]:
+        """The flux, the ivar and the validity of all blocks."""
+        n = self.factor[0] * self.factor[1]
+        work = flux.to(_float_dtype(flux))
+        value, n_valid = self._sums(work, mask)
+        scale: Any = 1.0
+        if self.partial == "invalid":
+            ok = n_valid == n
+        else:
+            ok = n_valid > 0
+            scale = n / n_valid.clamp_min(1).to(work.dtype)
+            value = value * scale
+        if self.reduce == "mean":
+            value = value / n
+        nan = torch.full((), float("nan"), dtype=work.dtype, device=work.device)
+        value = _to_input_dtype(_where(ok, value, nan), _output_dtype(flux))
+        if ivar is None:
+            return value, None, ok
+        iw = ivar.to(_float_dtype(ivar))
+        # ivar <= 0 or NaN: infinite variance; +inf ivar: zero variance.
+        infinite = torch.full((), float("inf"), dtype=iw.dtype, device=iw.device)
+        var = _by_pixel(lambda iw: torch.where(iw > 0, 1.0 / iw, infinite), iw)
+        vsum, n_known = self._sums(var, _get_valid_mask(work, mask))
+        vsum = torch.where(n_known == n_valid, vsum, infinite)
+        vsum = vsum * (scale * scale if torch.is_tensor(scale) else 1.0)
+        if self.reduce == "mean":
+            vsum = vsum / (n * n)
+        ivar_out = torch.where(ok, 1.0 / vsum, torch.zeros_like(vsum))
+        return value, _to_input_dtype(ivar_out, _output_dtype(ivar)), ok
 
     def _or_blocks(self, dq: torch.Tensor) -> torch.Tensor:
         blocks = self._blocks(dq)

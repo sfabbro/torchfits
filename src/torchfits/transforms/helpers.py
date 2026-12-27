@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import itertools
+import math
 import threading
 import weakref
+from collections.abc import Iterator
 from typing import Any, Callable, Sequence, Tuple
 
 import torch
+from bolide import _native
+from torch.autograd import forward_ad
 
 
 class _ThreadedAttr:
@@ -64,6 +69,108 @@ def _can_sync(t: torch.Tensor) -> bool:
         and t.device.type == "cpu"
         and not torch.compiler.is_compiling()
     )
+
+
+def _is_plain(*values: Any) -> bool:
+    """Whether these are tensors in the memory of the CPU, and nobody follows
+    what happens to them: no gradients, no compiler and no ``torch.func``."""
+    tensors = [v for v in values if v is not None]
+    return (
+        all(type(t) is torch.Tensor and _can_sync(t) for t in tensors)
+        and not any(t.requires_grad for t in tensors)
+        and forward_ad._current_level < 0
+        and not torch._C._are_functorch_transforms_active()
+    )
+
+
+#: So many pixels go through all steps of a formula before the next ones do.
+#: They fit into the caches of a processor, and each step still has enough of
+#: them for several threads.
+_PART = 1 << 18
+
+
+def _parts(shape: Sequence[int]) -> Iterator[tuple[slice, ...]]:
+    """Slices that cut an image of this shape into parts of about ``_PART``
+    pixels, or of one row if that has more."""
+    axis, size = len(shape), 1
+    while axis > 0 and size * shape[axis - 1] <= _PART:
+        axis -= 1
+        size *= shape[axis]
+    axis = max(axis - 1, 0)
+    step = max(1, _PART // max(1, math.prod(shape[axis + 1 :])))
+    before = (range(n) for n in shape[:axis])
+    for lead in itertools.product(*before):
+        for start in range(0, shape[axis], step):
+            yield (*(slice(i, i + 1) for i in lead), slice(start, start + step))
+
+
+def _cut(value: Any, part: tuple[slice, ...], ndim: int) -> Any:
+    """This part of an image out of what is broadcast to it."""
+    if not isinstance(value, torch.Tensor):
+        return value
+    skipped = ndim - value.ndim
+    wanted = part[skipped:]
+    return value[
+        tuple(s if n > 1 else slice(None) for s, n in zip(wanted, value.shape))
+    ]
+
+
+def _goes_in_parts(flux: torch.Tensor, *others: Any) -> bool:
+    """Whether :func:`_by_pixel` cuts this image into parts."""
+    if flux.numel() <= _PART:
+        return False
+    tensors = [v for v in (flux, *others) if isinstance(v, torch.Tensor)]
+    return _is_plain(*tensors) and (
+        _broadcast_shape(*(t.shape for t in tensors)) == flux.shape
+    )
+
+
+def _room(like: torch.Tensor, shape: Sequence[int], dtype: torch.dtype) -> torch.Tensor:
+    """A new tensor whose numbers can be anything, in the order of the axes that
+    *like* has in memory, if they have the same shape."""
+    if like.shape == shape and not like.is_contiguous():
+        return torch.empty_like(like, dtype=dtype)
+    # The system takes longer to give new memory than most formulas take.
+    room = _native.room(shape, str(dtype).removeprefix("torch."))
+    return torch.empty(shape, dtype=dtype) if room is None else room
+
+
+def _by_pixel(
+    f: Callable[..., torch.Tensor], flux: torch.Tensor, *others: Any
+) -> torch.Tensor:
+    """``f(flux, *others)``, where each pixel of the answer only depends on the
+    same pixel of these tensors. It may be several numbers, on a last axis.
+
+    On the CPU, a large image goes through *f* in parts, so that the steps of a
+    formula find their numbers in the caches. The answer is the same.
+    """
+    if not _goes_in_parts(flux, *others):
+        return f(flux, *others)
+    out: torch.Tensor | None = None
+    for part in _parts(flux.shape):
+        done = f(flux[part], *(_cut(v, part, flux.ndim) for v in others))
+        if out is None:
+            shape = (*flux.shape, *done.shape[flux.ndim :])
+            out = _room(flux, shape, done.dtype)
+        out[part] = done
+    assert out is not None
+    return out
+
+
+def _where(keep: torch.Tensor, x: torch.Tensor, fill: torch.Tensor) -> torch.Tensor:
+    """``torch.where(keep, x, fill)``, which takes ten times as long on the CPU."""
+    if _is_plain(keep, x, fill) and keep.shape == x.shape:
+        like_x = fill.reshape((1,) * x.ndim) if fill.ndim == 0 else fill
+        out = _native.kept_or(x, keep, like_x)
+        if out is not None:
+            return out  # type: ignore[no-any-return]
+    return torch.where(keep, x, fill)
+
+
+def _all_finite(x: torch.Tensor) -> bool:
+    """Whether a quick look says so. It does not if it could be otherwise."""
+    # A NaN or an infinity is still there in the sum.
+    return _is_plain(x) and math.isfinite(x.sum())
 
 
 def _normalize_dims(ndim: int, dim: Tuple[int, ...]) -> Tuple[int, ...]:
@@ -132,7 +239,7 @@ def _finite(x: torch.Tensor) -> torch.Tensor:
     """
     if not (x.dtype.is_floating_point or x.dtype.is_complex):
         return torch.ones_like(x, dtype=torch.bool)
-    return x.abs() < float("inf")
+    return _by_pixel(lambda part: part.abs() < float("inf"), x)
 
 
 def _get_valid_mask(x: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor:
@@ -272,6 +379,43 @@ def _broadcast_shape(*shapes: Any) -> torch.Size:
     return torch.broadcast_shapes(*shapes)  # type: ignore[no-untyped-call,no-any-return]
 
 
+def _groups(
+    x: torch.Tensor, dim: Tuple[int, ...], mask: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor | None, list[int]]:
+    """*x* and *mask* with the reduced *dim* as one trailing axis, and the
+    keepdim shape of a result."""
+    if mask is not None:
+        shape = _broadcast_shape(x.shape, mask.shape)
+        x = x.expand(shape)
+        mask = mask.to(torch.bool).expand(shape)
+    dims = _normalize_dims(x.ndim, dim)
+    shape_out = [1 if d in dims else int(s) for d, s in enumerate(x.shape)]
+    mflat = None if mask is None else _flatten_dims(mask, dims)
+    return _flatten_dims(x, dims), mflat, shape_out
+
+
+def _of_groups(
+    f: Callable[..., Any],
+    x: torch.Tensor,
+    dim: Tuple[int, ...],
+    mask: torch.Tensor | None,
+    *numbers: Any,
+    most: float = math.inf,
+) -> tuple[Any, list[int]] | None:
+    """``f(pixels, *numbers, keep)``, a function of bolide for the rows of a
+    tensor, which skips non-finite pixels by itself, and the keepdim shape of
+    a result. ``None`` if it is not for these pixels: they are not in the
+    memory of the CPU, or a group has none or more than *most* of them."""
+    if not _is_plain(x, mask):
+        return None
+    flat, keep, shape_out = _groups(x, dim, mask)
+    if flat.numel() == 0 or flat.shape[-1] > most:
+        return None
+    keep = None if keep is None else keep.contiguous()
+    found = f(_stats_upcast(flat).contiguous(), *numbers, keep)
+    return None if found is None else (found, shape_out)
+
+
 def _group_values(
     x: torch.Tensor,
     dim: Tuple[int, ...],
@@ -295,45 +439,46 @@ def _group_values(
     sampled from its valid elements (:func:`_valid_sample`), which reads it
     all (on CUDA/MPS every group's is built, to avoid a host read-back).
     """
-    if mask is not None:
-        shape = _broadcast_shape(x.shape, mask.shape)
-        x = x.expand(shape)
-        mask = mask.to(torch.bool).expand(shape)
-    dims = _normalize_dims(x.ndim, dim)
-    shape_out = [1 if d in dims else int(s) for d, s in enumerate(x.shape)]
-    flat = _flatten_dims(x, dims)
-    mflat = None if mask is None else _flatten_dims(mask, dims)
+    flat, mflat, shape_out = _groups(x, dim, mask)
     n = int(flat.shape[-1])
     if max_samples is None or n <= max_samples:
         return _valid_or_nan(flat, mflat), shape_out
     idx = _sample_index(n, max_samples, flat.device)
-    values = _valid_or_nan(
-        flat.index_select(-1, idx),
-        None if mflat is None else mflat.index_select(-1, idx),
-    )
+    floor = _sample_floor(max_samples)
+    found = None
+    if _is_plain(flat, mflat) and all(
+        t is None or t.is_contiguous() for t in (flat, mflat)
+    ):
+        found = _native.picked(flat, idx, mflat)
     # The fixed positions ignore validity: a mostly masked frame can have
     # few or no valid pixels among them (all-NaN statistics where exact=True
     # is finite). Such a group is summarised from its valid pixels instead.
-    sparse = (~torch.isnan(values)).sum(dim=-1, keepdim=True) < _sample_floor(
-        max_samples
-    )
-    if _can_sync(values):
-        rows = sparse.reshape(-1).nonzero().squeeze(1)
-        if rows.numel() == 0:
-            return values, shape_out
-        lead = values.shape[:-1]
-        values = values.reshape(-1, max_samples).clone()
-        values[rows] = _valid_sample(
-            flat.reshape(-1, n).index_select(0, rows),
-            None if mflat is None else mflat.reshape(-1, n).index_select(0, rows),
-            max_samples,
+    if found is not None:
+        values, counts = found
+        rows = torch.tensor([row for row, count in enumerate(counts) if count < floor])
+    else:
+        values = _valid_or_nan(
+            flat.index_select(-1, idx),
+            None if mflat is None else mflat.index_select(-1, idx),
         )
-        return values.reshape(*lead, max_samples), shape_out
-    # Accelerators: no host read-back, so every group's valid-pixel sample is
-    # built and the sparse groups take it (same values as the CPU branch).
-    return torch.where(sparse, _valid_sample(flat, mflat, max_samples), values), (
-        shape_out
+        sparse = (~torch.isnan(values)).sum(dim=-1, keepdim=True) < floor
+        if not _can_sync(values):
+            # Accelerators: no host read-back, so every group's valid-pixel
+            # sample is built and the sparse groups take it.
+            return torch.where(
+                sparse, _valid_sample(flat, mflat, max_samples), values
+            ), shape_out
+        rows = sparse.reshape(-1).nonzero().squeeze(1)
+    if rows.numel() == 0:
+        return values, shape_out
+    lead = values.shape[:-1]
+    values = values.reshape(-1, max_samples).clone()
+    values[rows] = _valid_sample(
+        flat.reshape(-1, n).index_select(0, rows),
+        None if mflat is None else mflat.reshape(-1, n).index_select(0, rows),
+        max_samples,
     )
+    return values.reshape(*lead, max_samples), shape_out
 
 
 def _sample_floor(max_samples: int) -> int:
@@ -398,22 +543,37 @@ def _valid_sample(
     return torch.where(present, picked, _mask_fill(picked, "nan"))
 
 
-def _nanquantile_last(values: torch.Tensor, q: Any) -> torch.Tensor:
+#: Rank indices up to this are exact in float32.
+_FLOAT32_RANKS = 2**24
+
+
+def _nanquantile_last(
+    values: torch.Tensor, q: float | tuple[float, ...]
+) -> torch.Tensor:
     """``nanquantile`` over the last dim (keepdim); NaN for empty groups.
 
-    *q* is a float or a 1-D tensor (one leading output row per quantile:
+    *q* is a float or a tuple (one leading output row per quantile:
     several quantiles of one group cost one selection, not one each).
     """
     if values.shape[-1] == 0 or values.numel() == 0:
         shape = list(values.shape)
         shape[-1] = 1
-        if torch.is_tensor(q):
-            shape = [int(q.numel()), *shape]
+        if isinstance(q, tuple):
+            shape = [len(q), *shape]
         return torch.full(shape, float("nan"), dtype=values.dtype, device=values.device)
-    # Old torch refused float32 quantiles over > 2**24 elements (rank indices
-    # are not exact in float32); promote only in that case.
-    if values.dtype == torch.float32 and values.shape[-1] > 2**24:
+    # Old torch refused float32 quantiles over more elements; promote only in
+    # that case.
+    if values.dtype == torch.float32 and values.shape[-1] > _FLOAT32_RANKS:
         values = values.to(torch.float64)
+    if _is_plain(values) and values.is_contiguous():
+        # The numbers that torch.nanquantile finds, without sorting all others.
+        found = _native.quantile_neighbours(values, q if isinstance(q, tuple) else [q])
+        if found is not None:
+            out = torch.lerp(*found)
+            return out if isinstance(q, tuple) else out[0]
+    if isinstance(q, tuple):
+        of_type = _const_tensor(q, values.dtype, values.device)
+        return torch.nanquantile(values, of_type, dim=-1, keepdim=True)
     return torch.nanquantile(values, q, dim=-1, keepdim=True)
 
 
@@ -432,8 +592,7 @@ def _median(
     values (NaN and ±inf) are excluded; an all-masked or empty group yields
     NaN. ``max_samples`` subsamples larger groups (see :func:`_group_values`).
     """
-    values, shape_out = _group_values(x, dim, mask, max_samples=max_samples)
-    return _nanquantile_last(values, 0.5).reshape(shape_out)
+    return _quantile(x, 0.5, dim, mask, max_samples=max_samples)
 
 
 def _quantile(
@@ -451,29 +610,33 @@ def _quantile(
     a new leading dim, from one selection. ``max_samples`` subsamples larger
     groups (see :func:`_group_values`).
     """
-    values, shape_out = _group_values(x, dim, mask, max_samples=max_samples)
-    if isinstance(q, (int, float)):
-        return _nanquantile_last(values, float(q)).reshape(shape_out)
-    qt = _const_tensor(tuple(float(v) for v in q), values.dtype, values.device)
-    return _nanquantile_last(values, qt).reshape(len(qt), *shape_out)
+    is_one = isinstance(q, (int, float))
+    wanted = (float(q),) if is_one else tuple(float(v) for v in q)  # type: ignore
+    most = min(max_samples or _FLOAT32_RANKS, _FLOAT32_RANKS)
+    of_cpu = _of_groups(_native.quantile_neighbours, x, dim, mask, wanted, most=most)
+    if of_cpu is not None:
+        neighbours, shape_out = of_cpu
+        out = torch.lerp(*neighbours)
+    else:
+        values, shape_out = _group_values(x, dim, mask, max_samples=max_samples)
+        out = _nanquantile_last(values, wanted)
+    return out.reshape(shape_out if is_one else [len(wanted), *shape_out])
 
 
 def _amin_amax(
-    x: torch.Tensor,
-    dim: Tuple[int, ...],
-    mask: torch.Tensor | None = None,
-    *,
-    valid: torch.Tensor | None = None,
+    x: torch.Tensor, dim: Tuple[int, ...], mask: torch.Tensor | None = None
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Exact mask-aware ``(amin, amax)`` over tuple dim, one validity pass.
 
     All-masked and empty groups yield ``(+inf, -inf)`` (the masked-fill
-    sentinels), which callers treat as "no valid pixels". *valid*, when the
-    caller already has it, must already exclude non-finite values.
+    sentinels), which callers treat as "no valid pixels".
     """
+    of_cpu = _of_groups(_native.extremes, x, dim, mask)
+    if of_cpu is not None:
+        (lo, hi), shape_out = of_cpu
+        return lo.reshape(shape_out), hi.reshape(shape_out)
     x = _stats_upcast(x)
-    if valid is None:
-        valid = _get_valid_mask(x, mask)
+    valid = _get_valid_mask(x, mask)
     lo = _reduce_keepdim(
         torch.where(valid, x, _mask_fill(x, "amin")),
         dim,
@@ -688,9 +851,10 @@ def safe_arcsinh(x: torch.Tensor, scale: float = 1.0) -> torch.Tensor:
     Matches the LSST/SDSS asinh convention across large dynamic ranges
     without hidden dtype changes.
     """
-    orig_dtype = _stretch_dtype(x)
-    out = torch.arcsinh(_upcast_for_precision(x) * scale)
-    return out.to(orig_dtype)
+    dtype = _stretch_dtype(x)
+    return _by_pixel(
+        lambda part: torch.arcsinh(_upcast_for_precision(part) * scale).to(dtype), x
+    )
 
 
 def safe_log(x: torch.Tensor, eps: float = 1e-9) -> torch.Tensor:
@@ -699,9 +863,12 @@ def safe_log(x: torch.Tensor, eps: float = 1e-9) -> torch.Tensor:
     Upcasts per :func:`_upcast_for_precision` (see ``precision=`` there).
     Integer inputs return float32.
     """
-    orig_dtype = _stretch_dtype(x)
-    out = torch.log(torch.clamp_min(_upcast_for_precision(x), eps))
-    return out.to(orig_dtype)
+    dtype = _stretch_dtype(x)
+
+    def log(part: torch.Tensor) -> torch.Tensor:
+        return torch.log(torch.clamp_min(_upcast_for_precision(part), eps)).to(dtype)
+
+    return _by_pixel(log, x)
 
 
 def estimate_background(
@@ -760,7 +927,19 @@ def estimate_background(
             return med, std_approx
         # One flattening (and, for large groups, one subsample) serves both
         # selections: the MAD is taken over the same values as the median.
-        values, shape_out = _group_values(x, dim, mask, max_samples=_max_samples(exact))
+        max_samples = _max_samples(exact)
+        most = min(max_samples or _FLOAT32_RANKS, _FLOAT32_RANKS)
+        both = _native.median_and_deviation
+        of_cpu = _of_groups(both, x, dim, mask, most=most)
+        if of_cpu is not None:
+            (med, std_approx), shape_out = of_cpu
+            return med.reshape(shape_out), std_approx.reshape(shape_out)
+        values, shape_out = _group_values(x, dim, mask, max_samples=max_samples)
+        if _is_plain(values) and 0 < values.shape[-1] <= most:
+            found = both(values)
+            if found is not None:
+                med, std_approx = found
+                return med.reshape(shape_out), std_approx.reshape(shape_out)
         med = _nanquantile_last(values, 0.5)
         mad = _nanquantile_last((values - med.to(values.dtype)).abs_(), 0.5)
         std_approx = mad.mul_(1.4826)
