@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import glob as _glob
 import os
 import random
@@ -12,7 +13,7 @@ import threading
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, Iterator, Sequence, TypeVar
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Sequence, TypeVar
 
 import torch
 from bolide import _native
@@ -22,7 +23,7 @@ from .._errors import TruncatedFITSError
 from .._fits_structure import BINARY_TABLE_XTENSIONS
 from .._worker_threads import share_cpus_in_worker
 from ._made import Ask, MadeBatch, asked_for_batch, asked_for_items
-from .collate import room_for_batch
+from .collate import is_zero, room_for_batch
 from .remote import (
     _quiet_cached_path,
     cleanup_downloaded_file,
@@ -228,8 +229,8 @@ class _EpochStream:
 
     Each ``__iter__`` is one epoch boundary: it draws the epoch seed (see
     :class:`_EpochSeed`) that every stochastic stream in ``_generate`` reads
-    from ``self._epoch``, so one pass is internally consistent, then applies
-    the optional reservoir shuffle buffer to the stream (``_items`` of it).
+    from ``self._epoch``, so one pass is internally consistent. ``_stream``
+    then applies the optional reservoir shuffle buffer to ``_items`` of it.
     """
 
     shuffle_buffer_size: int | None
@@ -247,14 +248,101 @@ class _EpochStream:
     def _buffered(self) -> bool:
         return self.shuffle_buffer_size is not None and self.shuffle_buffer_size > 1
 
-    def __iter__(self) -> Iterator[Any]:
-        share_cpus_in_worker()
-        self._epoch = self._epoch_seed.next()
+    def _stream(self) -> Iterator[Any]:
+        """The items of this epoch as they leave the shuffle buffer."""
         stream = self._items(self._generate())
         size = self.shuffle_buffer_size
         if size is not None and size > 1:
             stream = _buffered_shuffle(stream, buffer_size=size, seed=self._epoch)
         return stream
+
+    def __iter__(self) -> Iterator[Any]:
+        share_cpus_in_worker()
+        self._epoch = self._epoch_seed.next()
+        return self._stream()
+
+
+def _is_as_in(dataset: Any, owner: type, *names: str) -> bool:
+    """Whether no subclass of *owner* has methods of its own with these names,
+    so that a shortcut around them does the same."""
+    return all(getattr(type(dataset), name) is getattr(owner, name) for name in names)
+
+
+def _each_file(
+    dataset: Any,
+    read: Callable[[str, Callable[[], str]], Any],
+    read_some: Callable[[list[str], Ask | None], Any] | None,
+    finish: Callable[[Any], Any] | None,
+    buffer: int | None = None,
+) -> Iterator[Any]:
+    """The items of an iterable dataset that makes one of each file.
+
+    ``read(item, find)`` gives the payload of one file, whose local path is
+    ``find()``, and ``finish`` makes the item of it. Without ``finish``, the
+    payload is the item.
+
+    A ``DataLoader`` with our own collate function tells how many items its batch
+    still takes. ``read_some(paths, ask)`` reads the files for these together, as
+    :func:`_payloads_at_once` does: straight into the batch, if nothing is left
+    to finish.
+
+    A shuffle ``buffer`` holds the numbers of the files, whose order does not
+    depend on what is in them, and not what was read from them.
+    """
+    files, indices, _, rank, world_size = _shard_work_plan(
+        dataset.files, dataset.rank, dataset.world_size, dataset._epoch, dataset.shuffle
+    )
+    if buffer is not None and buffer > 1:
+        indices = list(_buffered_shuffle(iter(indices), buffer, dataset._epoch))
+    # Positional shard of the label list (same split as the files) so a label
+    # follows its file through rank/worker sharding and shuffling.
+    labels = dataset.labels
+    if labels is not None:
+        labels = _shard_sequence(labels, rank, world_size)
+
+    mark = 0  # look-ahead positions already handed to prefetch
+
+    def local(i: int) -> Callable[[], str]:
+        """Finds the local path of item *i*, whenever that is needed."""
+        nonlocal mark
+        end = min(i + 1 + prefetch_window(), len(indices))
+        ahead = [files[indices[j]] for j in range(max(i + 1, mark), end)]
+        mark = max(mark, end)
+        item = files[indices[i]]
+        return lambda: _local_read_path(
+            item, prefetch_ahead=ahead, cache_dir=dataset.cache_dir
+        )
+
+    def item_of(idx: int, payload: Any) -> Any:
+        if finish is not None:
+            payload = finish(payload)
+        return payload if labels is None else (payload, _label_tensor(labels[idx]))
+
+    alone = 0  # the items before this one are read one by one
+    i = 0
+    while i < len(indices):
+        ask = None
+        if read_some is not None and i >= alone:
+            ask = asked_for_items(pads=True)
+        if ask is not None and read_some is not None:
+            part = indices[i : i + ask.wanted]
+            paths = [local(j)() for j in range(i, i + len(part))]
+            made = read_some(paths, ask if finish is None else None)
+            if made is None:
+                alone = i + len(part)
+            else:
+                i += len(part)
+                if finish is None:
+                    batch = MadeBatch(made, _labels_of(labels, part))
+                    for _ in part:
+                        yield batch
+                    continue
+                for idx, payload in zip(part, made):
+                    yield item_of(idx, payload)
+                continue
+        idx, find = indices[i], local(i)
+        i += 1
+        yield item_of(idx, read(files[idx], find))
 
 
 def _resolve_paths(paths: str | list[str]) -> list[str]:
@@ -1122,54 +1210,177 @@ def _finish_payload(
     return _pack_payload(flux, ivar, mask)
 
 
-def _reads_at_once(dataset: Any) -> bool:
-    """Whether the options of an image dataset leave its items to a read of
-    many files at once: plain reads for the CPU, of HDUs by number or name."""
-    roles = (dataset.hdus, dataset.ivar_hdus, dataset.mask_hdus)
+def _reads_at_once(dataset: Any, *hdus: Sequence[Any] | None) -> bool:
+    """Whether the options of a dataset leave its items to a read of many files
+    at once: plain reads for the CPU, of HDUs by number or name."""
     return (
         dataset.__dict__.get("cache_layout") is None
         and dataset.device == "cpu"
         and (dataset.mmap is True or dataset.mmap is False or dataset.mmap == "auto")
-        and all(type(hdu) in (int, str) for role in roles for hdu in role or ())
+        and all(type(hdu) in (int, str) for role in hdus for hdu in role or ())
     )
 
 
+class _Fields(NamedTuple):
+    """The fields of a payload for some files, such as its flux and its ivar."""
+
+    values: dict[str, Any]
+    """For a batch, each is one tensor with one more axis in front. Otherwise it
+    is a list with a tensor for each file, and each has memory of its own."""
+    valid: torch.Tensor | None = None
+    """With padding, what is no padding in the mask, or in the flux if there is
+    no mask."""
+    shapes: dict[str, list[tuple[int, ...]]] | None = None
+    """With padding, the shape of each file's part of a field."""
+
+
+def _fields_at_once(
+    paths: list[str],
+    hdus: Mapping[str, HduRef | list[HduRef]],
+    ask: Ask | None,
+    rows: Mapping[str, tuple[int, int]] | None = None,
+) -> _Fields | None:
+    """The images in these HDUs of some local files, read together.
+
+    For an *ask*, they go straight into the memory of the batch. With *rows*,
+    only these come of the first axis of a field. ``None`` if the files have to
+    be read one by one, because their images are not alike, or because something
+    is wrong with one of them. The read of that one says what.
+    """
+    # An entry of a file list can be anything, and can have been edited.
+    if any(type(path) is not str or is_remote_url(path) for path in paths):
+        return None
+    room = None if ask is None else room_for_batch(ask.pin)
+    pad = None if ask is None else ask.pad
+    values: dict[str, Any] = {}
+    if pad is None:
+        for field, hdu in hdus.items():
+            tensors = _native.read_stack(
+                paths,
+                hdu,
+                # What becomes a mask is no part of the batch yet.
+                None if field == "mask" else room,
+                apart=ask is None,
+                rows=None if rows is None else rows.get(field),
+            )
+            if tensors is None:
+                return None
+            values[field] = tensors
+        return _Fields(values)
+    if rows:
+        return None
+    marks: dict[str, torch.Tensor] = {}
+    shapes: dict[str, list[tuple[int, ...]]] = {}
+    for field, hdu in hdus.items():
+        wants_marks = field == "mask" or (
+            field == "flux" and (not is_zero(pad) or "mask" not in hdus)
+        )
+        padded = _native.read_padded(
+            paths, hdu, None if field == "mask" else room, marks=wants_marks
+        )
+        if padded is None:
+            return None
+        values[field], marked, shapes[field] = padded
+        if marked is not None:
+            marks[field] = marked
+    if not is_zero(pad):
+        flux = values["flux"]
+        if not flux.is_floating_point():
+            return None
+        flux.masked_fill_(~marks["flux"], pad)
+    return _Fields(values, marks.get("mask", marks.get("flux")), shapes)
+
+
+def _mark_padding(payload: Any, valid: torch.Tensor | None) -> Any:
+    """What ``fits_collate_fn(pad=True)`` makes of a padded batch: a dict whose
+    ``mask`` says what is no padding."""
+    if valid is None:
+        return payload
+    if not isinstance(payload, dict):
+        payload = {"flux": payload}
+    mask = payload.get("mask")
+    if mask is None:
+        payload["mask"] = valid.reshape(payload["flux"].shape)
+    else:
+        payload["mask"] = mask.logical_and_(valid.reshape(mask.shape))
+    return payload
+
+
+def _planes_of_fields(
+    path: str,
+    hdus: Mapping[str, HduRef | list[HduRef]],
+    planes: tuple[int, int],
+    add_channel_dim: bool,
+) -> dict[str, tuple[int, int]] | None:
+    """Which rows to read of each field for these planes of a cube, if the first
+    file says that this gives the same as to cut the whole cubes: a companion is
+    like the flux, or it is one image for all of its planes, which stays whole.
+    """
+    rows: dict[str, tuple[int, int]] = {}
+    of_flux: tuple[int, ...] = ()
+    for field, hdu in hdus.items():
+        first = hdu[0] if isinstance(hdu, list) else hdu
+        try:
+            shape = _native.read_shape(path, first)[1]
+        except Exception:  # the read of the whole cube says what is wrong
+            return None
+        if add_channel_dim and len(shape) == 2:
+            return None
+        if field == "flux":
+            of_flux = shape
+        if shape == of_flux:
+            rows[field] = planes
+        elif isinstance(hdu, list) or shape != of_flux[1:]:
+            return None
+    return rows
+
+
 def _payloads_at_once(
-    dataset: Any, paths: list[str], ask: Ask | None
+    dataset: Any,
+    paths: list[str],
+    ask: Ask | None,
+    *,
+    index: int | None = None,
+    window: tuple[int, int] | None = None,
 ) -> Any | list[Any] | None:
     """The payloads of an image dataset for these local files, read together.
 
     For an *ask* they are one payload, whose tensors have one more axis in
     front: the batch itself. Without one, they are a list, and every tensor in
-    it has memory of its own. ``None`` if the files have to be read one by one,
-    because their images do not have the same type and shape, or because
-    something is wrong with one of them. The read of that one says what.
-    """
-    # An entry of the file list can be anything, and can have been edited.
-    if any(type(path) is not str or is_remote_url(path) for path in paths):
-        return None
-    room = None if ask is None else room_for_batch(ask.pin)
-    # What becomes a mask is no part of the batch yet.
-    roles = ((dataset.hdus, room), (dataset.ivar_hdus, room), (dataset.mask_hdus, None))
-    read: list[Any] = []
-    for hdus, place in roles:
-        if hdus is None:
-            read.append(None)
-            continue
-        hdu = hdus[0] if len(hdus) == 1 else hdus
-        if ask is None:
-            tensors = _native.read_stack(paths, hdu, apart=True)
-        else:
-            tensors = _native.read_stack(paths, hdu, place)
-        if tensors is None:
-            return None
-        read.append(tensors)
+    it has memory of its own. ``None`` as in :func:`_fields_at_once`.
 
-    def finish(flux: Any, ivar: Any, mask: Any, path: str, lead: int) -> Any:
-        return _finish_payload(
-            flux,
-            ivar,
-            mask,
+    With *index* or *window*, only these planes of each cube are read, and the
+    payloads are what :func:`_slice_leading` makes of whole cubes.
+    """
+    hdus = {
+        field: of_field[0] if len(of_field) == 1 else of_field
+        for field, of_field in (
+            ("flux", dataset.hdus),
+            ("ivar", dataset.ivar_hdus),
+            ("mask", dataset.mask_hdus),
+        )
+        if of_field is not None
+    }
+    planes = window if index is None else (index, index + 1)
+    rows = None
+    if planes is not None:
+        if type(paths[0]) is not str:
+            return None
+        rows = _planes_of_fields(paths[0], hdus, planes, dataset.add_channel_dim)
+        if rows is None:
+            return None
+    fields = _fields_at_once(paths, hdus, ask, rows)
+    if fields is None:
+        return None
+    shapes = fields.shapes
+    if shapes is not None and any(of != shapes["flux"] for of in shapes.values()):
+        return None
+
+    def finish(values: dict[str, Any], path: str, lead: int) -> Any:
+        payload = _finish_payload(
+            values["flux"],
+            values.get("ivar"),
+            values.get("mask"),
             ivar_hdus=dataset.ivar_hdus,
             mask_hdus=dataset.mask_hdus,
             path=path,
@@ -1178,16 +1389,45 @@ def _payloads_at_once(
             bad_bits=dataset.bad_bits,
             lead=lead,
         )
+        if index is None:
+            return payload
+        axis = lead + (1 if len(dataset.hdus) > 1 else 0)
+        return _slice_leading(payload, index=0, window=None, axis=axis)
 
     try:
         if ask is not None:
-            flux, ivar, mask = read
-            return finish(flux, ivar, mask, paths[0], 1)
-        none = [None] * len(paths)
-        items = zip(*(none if tensors is None else tensors for tensors in read), paths)
-        return [finish(flux, ivar, mask, path, 0) for flux, ivar, mask, path in items]
+            return _mark_padding(finish(fields.values, paths[0], 1), fields.valid)
+        items = zip(paths, *fields.values.values())
+        return [finish(dict(zip(hdus, item)), path, 0) for path, *item in items]
     except ValueError:
         return None
+
+
+def _items_at_once(
+    dataset: Any,
+    indices: Sequence[int],
+    ask: Ask | None,
+    labels: Sequence[int] | None,
+    read_some: Callable[[list[str], Ask | None], Any],
+) -> list[Any] | None:
+    """The items of a map-style dataset that ``read_some(paths, ask)`` reads
+    together. For an *ask*, they are one :class:`MadeBatch` in place of each."""
+    if not indices or (ask is None and len(indices) < 2):
+        return None
+    if _are_all_local(dataset):
+        paths = [dataset.files[i] for i in indices]
+    else:
+        paths = [_item_read_path(dataset, i, quiet=True) for i in indices]
+    made = read_some(paths, ask)
+    if made is None:
+        return None
+    if ask is not None:
+        return [MadeBatch(made, _labels_of(labels, indices))] * len(indices)
+    if dataset.transform is not None:
+        made = map(dataset.transform, made)
+    if labels is None:
+        return list(made)
+    return [(payload, _label_tensor(labels[i])) for payload, i in zip(made, indices)]
 
 
 class FitsTensorDataset(Dataset[Any]):
@@ -1295,6 +1535,9 @@ class FitsTensorDataset(Dataset[Any]):
         """The item from its read payload: ``transform`` applied, if any."""
         return payload if self.transform is None else self.transform(payload)
 
+    def _reads_at_once(self) -> bool:
+        return _reads_at_once(self, self.hdus, self.ivar_hdus, self.mask_hdus)
+
     def __getitem__(self, idx: int) -> Any:
         share_cpus_in_worker()
         decoded = _decoded_item(
@@ -1315,8 +1558,8 @@ class FitsTensorDataset(Dataset[Any]):
     def __getitems__(self, indices: Sequence[int]) -> list[Any]:
         """``[self[i] for i in indices]``, for ``DataLoader``'s batched fetch.
 
-        All files are read together, which takes images of one type and shape.
-        Without a ``transform``, for a ``DataLoader`` that collates with
+        All files are read together. Without a ``transform``, and if their images
+        have one type and shape, for a ``DataLoader`` that collates with
         :func:`~torchfits.data.fits_collate_fn`, they are read straight into
         the batch, and the list has that batch in place of every item (see
         :mod:`torchfits.data._made`). Everybody else gets the items.
@@ -1325,27 +1568,19 @@ class FitsTensorDataset(Dataset[Any]):
         everything in a subclass that changes how an item is read.
         """
         share_cpus_in_worker()
-        if (
-            type(self).__getitem__ is not FitsTensorDataset.__getitem__
-            or type(self)._load is not FitsTensorDataset._load
-            or type(self)._finish is not FitsTensorDataset._finish
-            or not _reads_at_once(self)
+        if not (
+            _is_as_in(self, FitsTensorDataset, "__getitem__", "_load", "_finish")
+            and self._reads_at_once()
         ):
             return [self[i] for i in indices]
         labels = self._labels if self._return_label else None
-        ask = asked_for_batch(len(indices)) if self.transform is None else None
-        if ask is not None or len(indices) > 1:
-            payloads = _payloads_at_once(self, self._paths_of(indices), ask)
-            if payloads is not None and ask is not None:
-                return [MadeBatch(payloads, _labels_of(labels, indices))] * len(indices)
-            if payloads is not None:
-                payloads = map(self._finish, payloads)
-                if labels is None:
-                    return list(payloads)
-                return [
-                    (payload, _label_tensor(labels[i]))
-                    for payload, i in zip(payloads, indices)
-                ]
+        ask = None
+        if self.transform is None:
+            ask = asked_for_batch(len(indices), pads=True)
+        read_some = functools.partial(_payloads_at_once, self)
+        items = _items_at_once(self, indices, ask, labels, read_some)
+        if items is not None:
+            return items
         if len(self.hdus) != 1 or self.ivar_hdus or self.mask_hdus:
             return [self[i] for i in indices]
 
@@ -1369,12 +1604,6 @@ class FitsTensorDataset(Dataset[Any]):
                 payload if labels is None else (payload, _label_tensor(labels[i]))
             )
         return out
-
-    def _paths_of(self, indices: Sequence[int]) -> list[str]:
-        """Where these items are on this machine."""
-        if _are_all_local(self):
-            return [self.files[i] for i in indices]
-        return [_item_read_path(self, i, quiet=True) for i in indices]
 
     def __repr__(self) -> str:
         return (
@@ -1536,16 +1765,35 @@ def _own_storage(payload: Any) -> Any:
     return _own(payload) if torch.is_tensor(payload) else payload
 
 
-def _finish_cube_item(dataset: Any, payload: Any) -> Any:
-    """A cube dataset's item: the channel or window selected from the whole
-    cube first, so ``transform`` sees the item the dataset returns."""
-    sliced = _slice_leading(
+def _select_from_cube(dataset: Any, payload: Any) -> Any:
+    """The channel or window of a whole cube that a cube dataset is about."""
+    return _slice_leading(
         payload,
         index=dataset.slice_index,
         window=dataset.spectral_slice,
         axis=1 if len(dataset.hdus) > 1 else 0,
     )
+
+
+def _finish_cube_item(dataset: Any, payload: Any) -> Any:
+    """A cube dataset's item: the channel or window selected from the whole
+    cube first, so ``transform`` sees the item the dataset returns."""
+    sliced = _select_from_cube(dataset, payload)
     return sliced if dataset.transform is None else dataset.transform(sliced)
+
+
+def _read_planes(
+    dataset: Any, paths: list[str], ask: Ask | None
+) -> Any | list[Any] | None:
+    """:func:`_payloads_at_once` for a cube dataset, which only reads the planes
+    that it is about."""
+    return _payloads_at_once(
+        dataset, paths, ask, index=dataset.slice_index, window=dataset.spectral_slice
+    )
+
+
+def _is_part_of_cube(dataset: Any) -> bool:
+    return dataset.slice_index is not None or dataset.spectral_slice is not None
 
 
 class FitsCubeDataset(FitsTensorDataset):
@@ -1555,7 +1803,8 @@ class FitsCubeDataset(FitsTensorDataset):
     channel with ``slice_index=`` or a contiguous band/IFU window with
     ``spectral_slice=(start, stop)`` — the latter is what most IFU pipelines
     want (e.g. a rest-wavelength range instead of the full cube). The two are
-    mutually exclusive.
+    mutually exclusive. Only these planes are read from an uncompressed cube,
+    and of a compressed one the tiles that they lie in.
     """
 
     def __init__(
@@ -1579,10 +1828,41 @@ class FitsCubeDataset(FitsTensorDataset):
         return payload
 
     def __getitem__(self, idx: int) -> Any:
+        if _is_part_of_cube(self) and self._reads_planes():
+            share_cpus_in_worker()
+            path = _item_read_path(self, idx, quiet=True)
+            payloads = _read_planes(self, [path], None)
+            if payloads is not None:
+                payload = payloads[0]
+                if self.transform is not None:
+                    payload = self.transform(payload)
+                if not self._return_label:
+                    return payload
+                return payload, _label_tensor(self._labels[idx])
         item = super().__getitem__(idx)
         payload, label = item if self._return_label else (item, None)
         finished = _finish_cube_item(self, payload)
         return (finished, label) if self._return_label else finished
+
+    def _reads_planes(self) -> bool:
+        """Whether nobody else has to see the whole cube."""
+        as_ours = _is_as_in(self, FitsCubeDataset, "__getitem__", "_load", "_finish")
+        return as_ours and self._reads_at_once()
+
+    def __getitems__(self, indices: Sequence[int]) -> list[Any]:
+        """``[self[i] for i in indices]``, read together as in
+        :class:`FitsTensorDataset`."""
+        share_cpus_in_worker()
+        if self._reads_planes():
+            labels = self._labels if self._return_label else None
+            ask = None
+            if self.transform is None:
+                ask = asked_for_batch(len(indices), pads=True)
+            read_some = functools.partial(_read_planes, self)
+            items = _items_at_once(self, indices, ask, labels, read_some)
+            if items is not None:
+                return items
+        return [self[i] for i in indices]
 
     def __repr__(self) -> str:
         return (
@@ -1657,87 +1937,42 @@ class FitsTensorIterableDataset(_EpochStream, IterableDataset[Any]):
         """The item from its read payload: ``transform`` applied, if any."""
         return payload if self.transform is None else self.transform(payload)
 
-    def _generate(self) -> Iterator[Any]:
-        sharded_files, indices, worker_seed, rank, world_size = _shard_work_plan(
-            self.files, self.rank, self.world_size, self._epoch, self.shuffle
-        )
-        # Positional shard of the label list (same split as the files) so a
-        # label follows its file through rank/worker sharding and shuffling.
-        sharded_labels = (
-            _shard_sequence(self.labels, rank, world_size)
-            if self.labels is not None
-            else None
+    def _read(self, item: str, find: Callable[[], str]) -> Any:
+        """The payload of a file, whose local path is ``find()``."""
+        decoded = _decoded_item(self, item, lambda _item: find())
+        return _load_image_payload(
+            decoded[0] if decoded is not None else find(),
+            layout=decoded[1] if decoded is not None else None,
+            fallback=find if decoded is not None else None,
+            hdus=self.hdus,
+            ivar_hdus=self.ivar_hdus,
+            mask_hdus=self.mask_hdus,
+            device=self.device,
+            mmap=self.mmap,
+            add_channel_dim=self.add_channel_dim,
+            mask_is_dq=self.mask_is_dq,
+            bad_bits=self.bad_bits,
         )
 
-        mark = 0  # look-ahead positions already handed to prefetch
+    def _reads_at_once(self) -> bool:
+        return _reads_at_once(self, self.hdus, self.ivar_hdus, self.mask_hdus)
 
-        def local(i: int) -> Callable[[], str]:
-            """Finds the local path of item *i*, whenever that is needed."""
-            nonlocal mark
-            end = min(i + 1 + prefetch_window(), len(indices))
-            ahead = [sharded_files[indices[j]] for j in range(max(i + 1, mark), end)]
-            mark = max(mark, end)
-            item = sharded_files[indices[i]]
-            return lambda: _local_read_path(
-                item, prefetch_ahead=ahead, cache_dir=self.cache_dir
-            )
-
-        # A ``DataLoader`` with our own collate function tells how many items its
-        # batch still takes. These are read together, and straight into the batch
-        # if no transform has to see them.
-        at_once = _reads_at_once(self)
-        is_plain = (
-            self.transform is None
-            and type(self)._finish is FitsTensorIterableDataset._finish
+    def _generate(self, buffer: int | None = None) -> Iterator[Any]:
+        is_plain = _is_as_in(self, FitsTensorIterableDataset, "_finish")
+        return _each_file(
+            self,
+            self._read,
+            functools.partial(_payloads_at_once, self)
+            if self._reads_at_once()
+            else None,
+            self.transform if is_plain else self._finish,
+            buffer,
         )
-        alone = 0  # the items before this one are read one by one
-        i = 0
-        while i < len(indices):
-            ask = asked_for_items() if at_once and i >= alone else None
-            if ask is not None:
-                part = indices[i : i + ask.wanted]
-                payloads = _payloads_at_once(
-                    self,
-                    [local(j)() for j in range(i, i + len(part))],
-                    ask if is_plain else None,
-                )
-                if payloads is not None:
-                    i += len(part)
-                    if is_plain:
-                        batch = MadeBatch(payloads, _labels_of(sharded_labels, part))
-                        for _ in part:
-                            yield batch
-                        continue
-                    for idx, payload in zip(part, payloads):
-                        payload = self._finish(payload)
-                        if sharded_labels is None:
-                            yield payload
-                        else:
-                            yield payload, _label_tensor(sharded_labels[idx])
-                    continue
-                alone = i + len(part)
-            idx = indices[i]
-            find = local(i)
-            i += 1
-            decoded = _decoded_item(self, sharded_files[idx], lambda _item: find())
-            payload = _load_image_payload(
-                decoded[0] if decoded is not None else find(),
-                layout=decoded[1] if decoded is not None else None,
-                fallback=find if decoded is not None else None,
-                hdus=self.hdus,
-                ivar_hdus=self.ivar_hdus,
-                mask_hdus=self.mask_hdus,
-                device=self.device,
-                mmap=self.mmap,
-                add_channel_dim=self.add_channel_dim,
-                mask_is_dq=self.mask_is_dq,
-                bad_bits=self.bad_bits,
-            )
-            payload = self._finish(payload)
-            if sharded_labels is None:
-                yield payload
-            else:
-                yield payload, _label_tensor(sharded_labels[idx])
+
+    def _stream(self) -> Iterator[Any]:
+        if _is_as_in(self, FitsTensorIterableDataset, "_generate", "_items"):
+            return self._generate(self.shuffle_buffer_size)
+        return super()._stream()
 
     def __repr__(self) -> str:
         return (
@@ -1793,6 +2028,28 @@ class FitsCubeIterableDataset(FitsTensorIterableDataset):
         # ``_generate`` (or a subclass's override of it) yields whole cubes;
         # _items selects from each, then applies ``transform``.
         return payload
+
+    def _stream(self) -> Iterator[Any]:
+        if not _is_as_in(
+            self, FitsCubeIterableDataset, "_generate", "_items", "_finish"
+        ):
+            return super()._stream()
+        # Nobody has to see the whole cubes.
+        read_some = None
+        if self._reads_at_once():
+            read_some = functools.partial(_read_planes, self)
+
+        def read(item: str, find: Callable[[], str]) -> Any:
+            if read_some is not None and _is_part_of_cube(self):
+                path = find()
+                payloads = read_some([path], None)
+                if payloads is not None:
+                    return payloads[0]
+                return _select_from_cube(self, self._read(item, lambda: path))
+            return _select_from_cube(self, self._read(item, find))
+
+        size = self.shuffle_buffer_size
+        return _each_file(self, read, read_some, self.transform, size)
 
     def _items(self, stream: Iterator[Any]) -> Iterator[Any]:
         # Before the shuffle buffer, which held whole cubes when this ran
@@ -1995,6 +2252,110 @@ class FitsSpectrumDataset(Dataset[Any]):
             arms[i][field] = value
         return arms
 
+    def _as_1d(self, tensor: torch.Tensor, lead: int, is_row: bool) -> torch.Tensor:
+        """:meth:`_to_1d` for a tensor with so many more axes in front, of which
+        only the wanted row was read, or which has none."""
+        if is_row:
+            tensor = tensor.select(lead, 0)
+        axes = 2 if self.row is None else 1
+        return tensor.flatten(lead) if tensor.ndim - lead > axes else tensor
+
+    def _rows_of(
+        self, path: str, hdus: Mapping[str, HduRef | list[HduRef]]
+    ) -> dict[str, tuple[int, int]] | None:
+        """Where the wanted row is in each field, if the first file has it."""
+        rows: dict[str, tuple[int, int]] = {}
+        if self.row is None:
+            return rows
+        if type(self.row) is not int:
+            return None
+        for field, hdu in hdus.items():
+            try:
+                shape = _native.read_shape(
+                    path, hdu[0] if isinstance(hdu, list) else hdu
+                )[1]
+            except Exception:  # the read of the whole image says what is wrong
+                return None
+            if field == "wavelength" and len(shape) == 1:
+                continue  # one grid for every row
+            row = self.row + shape[0] if self.row < 0 else self.row
+            if len(shape) < 2 or not 0 <= row < shape[0]:
+                return None
+            rows[field] = (row, row + 1)
+        return rows
+
+    def _read_some(self, paths: list[str], ask: Ask | None) -> Any | list[Any] | None:
+        """The payloads for these local files, read together: see
+        :func:`_payloads_at_once`. Only the wanted row comes from each image."""
+        roles = (self.hdus, self.ivar_hdus, self.mask_hdus, self.wavelength_hdus)
+        own = ("_read_image_arms", "_layout_arms", "_to_1d")
+        if (
+            self.column is not None
+            or not _is_as_in(self, FitsSpectrumDataset, *own)
+            or not _reads_at_once(self, *roles)
+            or type(paths[0]) is not str
+        ):
+            return None
+        count = len(self.hdus)
+        hdus = {
+            field: [_pick_hdu(role, i) for i in range(count)]
+            for field, role in zip(("flux", "ivar", "mask", "wavelength"), roles)
+            if role is not None
+        }
+        # The arms of a stack are one array, and the others have one for each.
+        is_stack = self.layout == "stack"
+        arms: list[Any] = []
+        for i in range(1 if is_stack else count):
+            of_arm: dict[str, HduRef | list[HduRef]] = {
+                field: of_field if is_stack else of_field[i]
+                for field, of_field in hdus.items()
+            }
+            arm = self._read_arm(paths, of_arm, ask, 1 if is_stack else 0)
+            if arm is None:
+                return None
+            arms.append(arm)
+        if is_stack or (count == 1 and self.layout == "concat"):
+            return arms[0]
+        if ask is None:
+            return [self._layout_arms(list(of_item)) for of_item in zip(*arms)]
+        if ask.pad is not None and self.layout == "concat":
+            return None  # padding comes behind the last arm
+        return self._layout_arms(arms)
+
+    def _read_arm(
+        self,
+        paths: list[str],
+        hdus: Mapping[str, HduRef | list[HduRef]],
+        ask: Ask | None,
+        lead: int,
+    ) -> Any | list[Any] | None:
+        """One arm of these files, or all of them with one more axis (*lead*):
+        a dict for the batch, or else a list with one for each file."""
+        rows = self._rows_of(paths[0], hdus)
+        fields = None if rows is None else _fields_at_once(paths, hdus, ask, rows)
+        if fields is None or rows is None:
+            return None
+
+        def finish(values: Mapping[str, torch.Tensor], lead: int) -> Any:
+            arm: dict[str, torch.Tensor] = {}
+            for field, tensor in values.items():
+                value = self._as_1d(tensor, lead, field in rows)
+                if field == "mask":
+                    value = _as_validity_mask(
+                        value, is_dq=self.mask_is_dq, bad_bits=self.bad_bits
+                    )
+                arm[field] = value
+            return arm
+
+        if ask is None:
+            items = zip(*fields.values.values())
+            return [finish(dict(zip(hdus, item)), lead) for item in items]
+        if fields.shapes is not None and any(
+            len(shape) > lead + 2 for of in fields.shapes.values() for shape in of
+        ):
+            return None  # these are flattened first, and then padded
+        return _mark_padding(finish(fields.values, lead + 1), fields.valid)
+
     def _layout_arms(self, arms: list[dict[str, torch.Tensor]]) -> Any:
         if self.layout == "dict":
             if len(arms) == 1:
@@ -2023,15 +2384,32 @@ class FitsSpectrumDataset(Dataset[Any]):
                 out[field] = torch.cat([arm[field] for arm in arms], dim=-1)
         return out
 
+    def _read(self, path: str) -> Any:
+        """The payload of one local file."""
+        if self.column is not None:
+            return self._read_table_arm(path)
+        if self.row is not None:
+            payloads = self._read_some([path], None)
+            if payloads is not None:
+                return payloads[0]
+        return self._layout_arms(self._read_image_arms(path))
+
+    def __getitems__(self, indices: Sequence[int]) -> list[Any]:
+        """``[self[i] for i in indices]``, read together as in
+        :class:`FitsTensorDataset`."""
+        share_cpus_in_worker()
+        if _is_as_in(self, FitsSpectrumDataset, "__getitem__", "_read"):
+            ask = None
+            if self.transform is None:
+                ask = asked_for_batch(len(indices), pads=True)
+            items = _items_at_once(self, indices, ask, self.labels, self._read_some)
+            if items is not None:
+                return items
+        return [self[i] for i in indices]
+
     def __getitem__(self, idx: int) -> Any:
         share_cpus_in_worker()
-
-        def load(path: str) -> Any:
-            if self.column is not None:
-                return self._read_table_arm(path)
-            return self._layout_arms(self._read_image_arms(path))
-
-        payload = _read_item(self, idx, load)
+        payload = _read_item(self, idx, self._read)
         if self.transform is not None:
             payload = self.transform(payload)
         if self.labels is None:
@@ -2125,38 +2503,20 @@ class FitsSpectrumIterableDataset(_EpochStream, IterableDataset[Any]):
             bad_bits=bad_bits,
         )
 
-    def _generate(self) -> Iterator[Any]:
-        sharded_files, indices, worker_seed, rank, world_size = _shard_work_plan(
-            self.files, self.rank, self.world_size, self._epoch, self.shuffle
-        )
-        # Positional shard of the label list (same split as the files) so
-        # duplicate paths keep their own labels.
-        sharded_labels = (
-            _shard_sequence(self.labels, rank, world_size)
-            if self.labels is not None
-            else None
+    def _generate(self, buffer: int | None = None) -> Iterator[Any]:
+        reader = self._spec_reader
+        return _each_file(
+            self,
+            lambda _item, find: reader._read(find()),
+            reader._read_some if self.column is None else None,
+            self.transform,
+            buffer,
         )
 
-        mark = 0  # look-ahead positions already handed to prefetch
-        for i, idx in enumerate(indices):
-            end = min(i + 1 + prefetch_window(), len(indices))
-            ahead = [sharded_files[indices[j]] for j in range(max(i + 1, mark), end)]
-            mark = max(mark, end)
-            path = _local_read_path(
-                sharded_files[idx], prefetch_ahead=ahead, cache_dir=self.cache_dir
-            )
-            if self.column is not None:
-                payload = self._spec_reader._read_table_arm(path)
-            else:
-                payload = self._spec_reader._layout_arms(
-                    self._spec_reader._read_image_arms(path)
-                )
-            if self.transform is not None:
-                payload = self.transform(payload)
-            if sharded_labels is None:
-                yield payload
-            else:
-                yield payload, _label_tensor(sharded_labels[idx])
+    def _stream(self) -> Iterator[Any]:
+        if _is_as_in(self, FitsSpectrumIterableDataset, "_generate", "_items"):
+            return self._generate(self.shuffle_buffer_size)
+        return super()._stream()
 
     def __repr__(self) -> str:
         return (

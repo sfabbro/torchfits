@@ -51,6 +51,8 @@ class Ask(NamedTuple):
     """How many items are still missing."""
     pin: bool
     """Whether the batch goes into page-locked memory."""
+    pad: float | None = None
+    """With ``pad=True``, the ``pad_value``."""
 
 
 def _code_of(owner: Any, name: str) -> CodeType | None:
@@ -62,26 +64,28 @@ _FETCH_STREAM = _code_of(getattr(_fetch, "_IterableDatasetFetcher", None), "fetc
 _SUBSET = _code_of(Subset, "__getitems__")
 
 
-def _ask(collate_fn: Any, count: int) -> Ask | None:
-    """What ``collate_fn`` makes of so many items, if it is ours and does not
-    need to look at each of them, as it does to pad them."""
+def _ask(collate_fn: Any, count: int, pads: bool) -> Ask | None:
+    """What ``collate_fn`` makes of so many items, if it is ours. If it also pads
+    them, that is only for a dataset that *pads*, and so can do the same."""
     from .collate import fits_collate_fn
 
-    pin = False
+    pin, pad = False, None
     while collate_fn is not fits_collate_fn:
         if type(collate_fn) is PackingCollate:
             collate_fn = collate_fn.collate_fn
         elif type(collate_fn) is functools.partial and not collate_fn.args:
             if collate_fn.keywords.get("pad"):
-                return None
+                if not pads:
+                    return None
+                pad = collate_fn.keywords.get("pad_value", 0.0)
             pin = pin or bool(collate_fn.keywords.get("pin_memory"))
             collate_fn = collate_fn.func
         else:
             return None
-    return Ask(count, pin and torch.cuda.is_available())
+    return Ask(count, pin and torch.cuda.is_available(), pad)
 
 
-def asked_for_batch(count: int) -> Ask | None:
+def asked_for_batch(count: int, *, pads: bool = False) -> Ask | None:
     """For a function ``__getitems__`` with so many indices: what the
     ``DataLoader`` that called it wants, also through a ``Subset``."""
     caller = sys._getframe(1).f_back
@@ -89,10 +93,10 @@ def asked_for_batch(count: int) -> Ask | None:
         caller = caller.f_back
     if caller is None or caller.f_code is not _FETCH_ITEMS:
         return None
-    return _ask(caller.f_locals["self"].collate_fn, count)
+    return _ask(caller.f_locals["self"].collate_fn, count, pads)
 
 
-def asked_for_items() -> Ask | None:
+def asked_for_items(*, pads: bool = False) -> Ask | None:
     """For a generator that is the iterator of a dataset: what the
     ``DataLoader`` that asks it for the next item wants."""
     stream: FrameType = sys._getframe(1)
@@ -107,4 +111,4 @@ def asked_for_items() -> Ask | None:
     if not fetcher.auto_collation:
         return None
     missing = len(names["possibly_batched_index"]) - len(names["data"])
-    return _ask(fetcher.collate_fn, missing) if missing > 0 else None
+    return _ask(fetcher.collate_fn, missing, pads) if missing > 0 else None

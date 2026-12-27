@@ -7,7 +7,8 @@ channel, or the window) got the full cube: a per-channel normalisation
 used every channel's statistics, and a shape-dependent one failed. A
 companion with no spectral axis (an ivar or mask image every plane shares)
 is returned whole. The streamed dataset selects before its shuffle buffer,
-which holds the selected channels, not the cubes they came from.
+which holds the selected channels, not the cubes they came from. Without a
+stream of somebody's own, it holds nothing but the numbers of the files.
 """
 
 from __future__ import annotations
@@ -149,9 +150,15 @@ def test_a_subclass_post_processing_the_cube_sees_the_whole_cube(cube):
     assert torch.allclose(dataset[0], expected)
 
 
+class _HasItsOwnStream(FitsCubeIterableDataset):
+    def _generate(self):
+        yield from super()._generate()
+
+
+@pytest.mark.parametrize("cls", [FitsCubeIterableDataset, _HasItsOwnStream])
 @pytest.mark.parametrize("transform", [None, Recorder()], ids=["none", "transform"])
 def test_the_shuffle_buffer_holds_only_the_selected_channel(
-    tmp_path, monkeypatch, transform
+    tmp_path, monkeypatch, transform, cls
 ):
     # The selection ran after the shuffle buffer, which then held whole
     # cubes; and a selected channel is a view that kept its cube alive there.
@@ -173,12 +180,13 @@ def test_the_shuffle_buffer_holds_only_the_selected_channel(
         return real(tap(), buffer_size=buffer_size, seed=seed)
 
     monkeypatch.setattr(datasets, "_buffered_shuffle", spy)
-    dataset = FitsCubeIterableDataset(
-        paths, slice_index=2, shuffle_buffer_size=4, transform=transform
-    )
+    dataset = cls(paths, slice_index=2, shuffle_buffer_size=4, transform=transform)
     items = list(dataset)
     channel = CUBE[2].numel() * CUBE.element_size()
-    assert [t.untyped_storage().nbytes() for t in held] == [channel] * 4
+    if cls is FitsCubeIterableDataset:
+        assert held == [0, 1, 2, 3]
+    else:
+        assert [t.untyped_storage().nbytes() for t in held] == [channel] * 4
     scale = 1 if transform is None else 2
     assert sorted(float(t[0, 0]) for t in items) == [
         (float(CUBE[2, 0, 0]) + i) * scale for i in range(4)

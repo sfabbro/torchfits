@@ -21,8 +21,12 @@ import torchfits
 from torchfits import HDUList, TensorHDU
 from torchfits import data as tf_data
 from torchfits.data import (
+    FitsCubeDataset,
+    FitsCubeIterableDataset,
     FitsImageDataset,
     FitsImageIterableDataset,
+    FitsSpectrumDataset,
+    FitsSpectrumIterableDataset,
     FitsTableDataset,
     FitsTableIterableDataset,
     FitsTensorDataset,
@@ -142,7 +146,7 @@ def _check(ds: Any, seen: list[bool], *, at_once: bool = True) -> None:
     _same(items, [ds[i] for i in order])
     for item in items:
         for tensor in item if isinstance(item, tuple) else (item,):
-            if torch.is_tensor(tensor) and ds.transform is None:
+            if torch.is_tensor(tensor) and ds.transform is None and at_once:
                 assert tensor.untyped_storage().nbytes() == tensor.nbytes
     seen.clear()
     _same(_batches(ds), _one_by_one([ds[i] for i in range(COUNT)]))
@@ -541,8 +545,408 @@ def test_streams_of_images(
                 want.pop()
             seen.clear()
             _same(_batches(ds, size, drop_last=drop_last), want)
-            is_made = not {"transform", "shuffle_buffer_size"} & options.keys()
-            assert seen == [is_made] * len(want)
+            assert seen == ["transform" not in options] * len(want)
+
+
+@pytest.mark.parametrize("transform", [None, _double])
+@pytest.mark.parametrize("size", [2, 3, 5, 6, 100])
+def test_a_shuffle_buffer_holds_only_the_numbers_of_the_files(
+    tmp_path: Path, seen: list[bool], size: int, transform: Any
+) -> None:
+    paths = _files(tmp_path)
+    options = {"labels": list(range(COUNT)), "transform": transform}
+    ds = FitsImageIterableDataset(paths, shuffle_buffer_size=size, seed=5, **options)
+    seeds = datasets._EpochSeed(5)
+    for _ in range(3):
+        items = list(FitsImageIterableDataset(paths, **options))
+        order = datasets._buffered_shuffle(iter(items), size, seeds.next())
+        seen.clear()
+        _same(_batches(ds), _one_by_one(list(order)))
+        assert seen == [transform is None] * 3
+
+    class Reversed(FitsImageIterableDataset):
+        def _generate(self) -> Iterator[Any]:
+            yield from reversed(list(super()._generate()))
+
+    changed = Reversed(paths, shuffle_buffer_size=size, seed=5, **options)
+    order = datasets._buffered_shuffle(
+        reversed(items), size, datasets._EpochSeed(5).next()
+    )
+    _same(list(changed), list(order))
+
+
+CUBE = (6, 4, 5)
+
+
+def _cubes(folder: Path, **options: Any) -> list[str]:
+    """Two cubes, an ivar and a data quality value for each pixel of the first
+    one, and an image of either kind for all of its planes."""
+    paths = [str(folder / f"{i}.fits") for i in range(COUNT)]
+    for i, path in enumerate(paths):
+        parts = [
+            _pixels(i, torch.float32, CUBE),
+            _pixels(i + 100, torch.float32, CUBE),
+            _pixels(i + 200, torch.float32, CUBE),
+            _pixels(i, torch.int16, CUBE),
+            _pixels(i + 300, torch.float32, CUBE[1:]),
+            _pixels(i, torch.int16, CUBE[1:]),
+        ]
+        torchfits.write(path, parts, **options)
+    return paths
+
+
+class _WholeCubes(FitsCubeDataset):
+    """Reads whole cubes one by one, because it has a method of its own."""
+
+    def _load(self, path: str, **options: Any) -> Any:
+        return super()._load(path, **options)
+
+
+class _WholeCubeStream(FitsCubeIterableDataset):
+    def _items(self, stream: Iterator[Any]) -> Iterator[Any]:
+        return super()._items(stream)
+
+
+@pytest.mark.parametrize(
+    "planes",
+    [
+        {},
+        {"slice_index": 0},
+        {"slice_index": 5},
+        {"spectral_slice": (1, 4)},
+        {"spectral_slice": (4, 99)},
+        {"spectral_slice": (50, 60)},
+    ],
+)
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"hdu": [0, 1]},
+        {"ivar_hdu": 2},
+        {"ivar_hdu": 4},
+        {"mask_hdu": 3, "mask_is_dq": True, "bad_bits": [1]},
+        {"ivar_hdu": 2, "mask_hdu": 5},
+        {"hdu": [0, 1], "ivar_hdu": [1, 2], "labels": list(range(COUNT))},
+        {"ivar_hdu": 2, "add_channel_dim": True},
+        {"hdu": 4, "ivar_hdu": 4},
+    ],
+)
+def test_planes_of_cubes(
+    tmp_path: Path,
+    seen: list[bool],
+    monkeypatch: pytest.MonkeyPatch,
+    options: dict[str, Any],
+    planes: dict[str, Any],
+) -> None:
+    paths = _cubes(tmp_path)
+    if options.get("hdu") == 4 and planes.get("slice_index", 0) >= CUBE[1]:
+        planes = {"slice_index": CUBE[1] - 1}
+    of_items = options if "labels" in options else {**options, "return_label": False}
+    ds = FitsCubeDataset(paths, **of_items, **planes)
+    whole = _WholeCubes(paths, **of_items, **planes)
+    want = [whole[i] for i in range(COUNT)]
+    _same([ds[i] for i in range(COUNT)], want)
+    depth = CUBE[1] if options.get("hdu") == 4 else CUBE[0]
+    is_there = planes.get("spectral_slice", (0,))[0] < depth
+    _check(ds, seen, at_once=is_there)
+
+    stream = FitsCubeIterableDataset(paths, **options, **planes)
+    _same(list(stream), want)
+    seen.clear()
+    _same(_batches(stream), _one_by_one(want))
+    assert seen == [is_there] * 3
+    options = {**options, **planes, "shuffle_buffer_size": 3, "seed": 7}
+    shuffled = FitsCubeIterableDataset(paths, **options, transform=_first_double)
+    expected = _WholeCubeStream(paths, **options, transform=_first_double)
+    _same(_batches(shuffled), _one_by_one(list(expected)))
+
+    # The file system does not see the other planes.
+    calls: list[Any] = []
+    read_stack = datasets._native.read_stack
+
+    def spy(*args: Any, rows: Any = None, **options: Any) -> Any:
+        calls.append(rows)
+        return read_stack(*args, rows=rows, **options)
+
+    monkeypatch.setattr(datasets._native, "read_stack", spy)
+    ds[2], _batches(ds), list(stream)
+    if planes and is_there:
+        index = planes.get("slice_index", 0)
+        assert set(calls) - {None} == {planes.get("spectral_slice", (index, index + 1))}
+        assert (None in calls) == (
+            options.get("hdu", 0) == 0
+            and (options.get("ivar_hdu") == 4 or options.get("mask_hdu") == 5)
+        )
+
+
+def _first_double(payload: Any) -> Any:
+    if isinstance(payload, dict):
+        return {**payload, "flux": payload["flux"] * 2}
+    return payload * 2
+
+
+@pytest.mark.parametrize("compress", ["RICE_1", "GZIP_2", "HCOMPRESS_1"])
+def test_planes_of_compressed_cubes(
+    tmp_path: Path, seen: list[bool], compress: str
+) -> None:
+    cubes = [_pixels(i, torch.int16, (5, 40, 30)) for i in range(COUNT)]
+    paths = [str(tmp_path / f"{i}.fits") for i in range(COUNT)]
+    for path, cube in zip(paths, cubes):
+        torchfits.write(path, cube, compress=compress)
+    ds = FitsCubeDataset(paths, hdu=1, slice_index=3, return_label=False)
+    _check(ds, seen)
+    _same([ds[i] for i in range(COUNT)], [cube[3] for cube in cubes])
+
+
+@pytest.mark.parametrize("cls", [FitsCubeDataset, FitsCubeIterableDataset])
+def test_mistakes_with_planes_are_those_of_whole_cubes(
+    tmp_path: Path, cls: Any
+) -> None:
+    paths = _cubes(tmp_path)
+    with pytest.raises(IndexError):
+        _batches(cls(paths, slice_index=6))
+    with pytest.raises(ValueError, match="pixel-aligned"):
+        torchfits.write(paths[0], [torch.rand(CUBE), torch.rand(3, 5)], overwrite=True)
+        _batches(cls(paths, ivar_hdu=1, slice_index=0))
+    Path(paths[1]).unlink()
+    with pytest.raises(FileNotFoundError):
+        _batches(cls(paths, slice_index=0))
+
+
+def _spectra(folder: Path) -> list[str]:
+    """Two arms with flux, ivar, mask and wavelengths, once as one spectrum and
+    once as eight rows, for which the wavelengths are the same."""
+    paths = [str(folder / f"{i}.fits") for i in range(COUNT)]
+    for i, path in enumerate(paths):
+        parts = []
+        for shape in ((11,), (8, 11)):
+            for arm in range(2):
+                parts += [
+                    _pixels(i + 100 * arm, torch.float32, shape),
+                    _pixels(i + 200 * arm, torch.float32, shape),
+                    _pixels(i + arm, torch.int16, shape),
+                    _pixels(300 * arm, torch.float64, (11,)),
+                ]
+        parts += [_pixels(i, torch.float32, (8, 2, 3))]
+        torchfits.write(path, parts)
+    return paths
+
+
+class _WholeSpectra(FitsSpectrumDataset):
+    """Reads whole images one by one, because it has a method of its own."""
+
+    def _read_image_arms(self, path: str) -> Any:
+        return super()._read_image_arms(path)
+
+
+SPECTRA: list[dict[str, Any]] = [
+    {"hdu": 0},
+    {"hdu": 0, "ivar_hdu": 1, "mask_hdu": 2, "wavelength_hdu": 3},
+    {"hdu": 0, "mask_hdu": 2, "mask_is_dq": True, "bad_bits": [0]},
+    {"hdu": [0, 4], "ivar_hdu": [1, 5], "wavelength_hdu": 3},
+    {"hdu": [0, 4], "ivar_hdu": [1, 5], "mask_hdu": 2, "wavelength_hdu": [3, 7]},
+    {"hdu": 8, "ivar_hdu": 9, "wavelength_hdu": 11},
+    {"hdu": 8, "ivar_hdu": 9, "mask_hdu": 10, "wavelength_hdu": 11, "row": 3},
+    {"hdu": 8, "row": -1},
+    {"hdu": [8, 12], "ivar_hdu": [9, 13], "wavelength_hdu": [11, 15], "row": 0},
+    {"hdu": 16},
+    {"hdu": 16, "row": 2},
+]
+
+
+@pytest.mark.parametrize("layout", ["dict", "stack", "concat"])
+@pytest.mark.parametrize("options", SPECTRA)
+def test_spectra(
+    tmp_path: Path, seen: list[bool], options: dict[str, Any], layout: str
+) -> None:
+    paths = _spectra(tmp_path)
+    for more in ({}, {"labels": list(range(COUNT))}, {"transform": _first_double}):
+        if "transform" in more and layout == "dict" and type(options["hdu"]) is list:
+            continue  # a dict of arms has no flux
+        given = {**options, **more, "layout": layout}
+        whole = _WholeSpectra(paths, **given)
+        want = [whole[i] for i in range(COUNT)]
+        ds = FitsSpectrumDataset(paths, **given)
+        _same([ds[i] for i in range(COUNT)], want)
+        _same(ds.__getitems__([5, 0]), [want[5], want[0]])
+        stream = FitsSpectrumIterableDataset(paths, **given)
+        _same(list(stream), want)
+        for source in (ds, stream):
+            seen.clear()
+            _same(_batches(source), _one_by_one(want))
+            assert seen == ["transform" not in more] * 3
+        shuffled = FitsSpectrumIterableDataset(paths, **given, shuffle_buffer_size=3)
+        order = datasets._buffered_shuffle(iter(want), 3, datasets._EpochSeed(0).next())
+        _same(_batches(shuffled), _one_by_one(list(order)))
+
+
+@pytest.mark.parametrize("cls", [FitsSpectrumDataset, FitsSpectrumIterableDataset])
+def test_mistakes_with_rows_of_spectra(tmp_path: Path, cls: Any) -> None:
+    paths = _spectra(tmp_path)
+    with pytest.raises(IndexError):
+        _batches(cls(paths, hdu=8, row=8))
+    with pytest.raises(ValueError, match="needs a multi-row"):
+        _batches(cls(paths, hdu=0, row=0))
+    with pytest.raises(ValueError, match="requires equal nwave"):
+        _batches(cls(paths, hdu=[0, 16], layout="stack"))
+
+
+SIZES = [(12, 9), (7, 9), (12, 5), (1, 1), (13, 2), (12, 9), (3, 11)]
+
+
+def _of_sizes(folder: Path, dtype: torch.dtype = torch.float32) -> list[str]:
+    """Three bands, an ivar and a data quality image, and a spectrum. Each file
+    has a size of its own."""
+    paths = [str(folder / f"{i}.fits") for i in range(COUNT)]
+    for i, (path, size) in enumerate(zip(paths, SIZES)):
+        parts = [_pixels(i + 100 * b, dtype, size) for b in range(4)]
+        parts += [_pixels(i, torch.int16, size), _pixels(i, dtype, (size[1],))]
+        torchfits.write(path, parts)
+    return paths
+
+
+@pytest.mark.parametrize("fill", [0.0, -1.5, float("nan")])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.int16])
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"hdu": 0},
+        {"hdu": 0, "add_channel_dim": True, "labels": list(range(COUNT))},
+        {"hdu": [0, 1, 2]},
+        {"hdu": 0, "ivar_hdu": 3},
+        {"hdu": 0, "ivar_hdu": 3, "mask_hdu": 4},
+        {"hdu": 0, "mask_hdu": 4, "mask_is_dq": True, "add_channel_dim": True},
+        {"hdu": 5},
+    ],
+)
+def test_padded_batches(
+    tmp_path: Path,
+    seen: list[bool],
+    options: dict[str, Any],
+    dtype: torch.dtype,
+    fill: float,
+) -> None:
+    if dtype is torch.int16 and fill != 0:
+        return  # that is an error, or rounded, one by one as well
+    paths = _of_sizes(tmp_path, dtype)
+    collates = functools.partial(collate.fits_collate_fn, pad=True, pad_value=fill)
+    of_items = options if "labels" in options else {**options, "return_label": False}
+    ds = FitsTensorDataset(paths, **of_items)
+    items = [ds[i] for i in range(COUNT)]
+    for source in (ds, FitsTensorIterableDataset(paths, **options)):
+        for size in (1, 3, COUNT):
+            want = [
+                fits_collate_fn(items[i : i + size], pad=True, pad_value=fill)
+                for i in range(0, COUNT, size)
+            ]
+            seen.clear()
+            got = _batches(source, size, collate_fn=collates)
+            _same_with_nan(got, want)
+            assert seen == [True] * len(want)
+
+
+def _same_with_nan(a: Any, b: Any) -> None:
+    def filled(made: Any) -> Any:
+        if isinstance(made, (tuple, list)):
+            return type(made)(filled(one) for one in made)
+        if isinstance(made, dict):
+            return {key: filled(one) for key, one in made.items()}
+        return made.nan_to_num(-12345.0) if made.is_floating_point() else made
+
+    _same(filled(a), filled(b))
+
+
+@pytest.mark.parametrize("fill", [0.0, -0.0, 1.0, float("nan"), float("-inf"), True])
+@pytest.mark.parametrize(
+    "dtype",
+    [torch.bool, torch.uint8, torch.int16, torch.int64, torch.float16, torch.float32]
+    + [torch.float64],
+)
+def test_tensors_are_padded_as_pytorch_does_it(
+    monkeypatch: pytest.MonkeyPatch, dtype: torch.dtype, fill: float
+) -> None:
+    if not (dtype.is_floating_point or fill in (0, 1)):
+        return  # that is an error, or undefined, for PyTorch as well
+    draw = torch.Generator().manual_seed(4)
+    whole = torch.randint(0, 2, (COUNT, 3, 50, 60), generator=draw).to(dtype)
+    ways = {
+        "smaller": [one[:, : 50 - i, 2 * i :] for i, one in enumerate(whole)],
+        "copies": [one[:, i:, : 60 - i].clone() for i, one in enumerate(whole)],
+        "turned": [one[: 1 + i % 3].permute(2, 0, 1) for i, one in enumerate(whole)],
+        "rows": [one[0, 0, i:] for i, one in enumerate(whole)],
+        "empty": [one[:, : i % 2] for i, one in enumerate(whole)],
+        "one size": list(whole),
+    }
+    for tensors in ways.values():
+        made, sizes = collate._pad_stack(tensors, fill, "flux")
+        batch = fits_collate_fn(tensors, pad=True, pad_value=fill)
+        with monkeypatch.context() as patch:
+            patch.setattr(collate._native, "pad_tensors", lambda *_: None)
+            want, of_pytorch = collate._pad_stack(tensors, fill, "flux")
+        assert sizes == of_pytorch and made.dtype == want.dtype
+        assert torch.equal(
+            made.reshape(-1).view(torch.uint8), want.reshape(-1).view(torch.uint8)
+        )
+        mask = torch.zeros(want.shape, dtype=torch.bool)
+        for marks, tensor in zip(mask, tensors, strict=True):
+            marks[tuple(slice(side) for side in tensor.shape)] = True
+        _same_with_nan(batch["flux"], want)
+        assert torch.equal(batch["mask"], mask)
+
+
+@pytest.mark.parametrize("layout", ["dict", "stack", "concat"])
+def test_padded_spectra(tmp_path: Path, seen: list[bool], layout: str) -> None:
+    paths = _of_sizes(tmp_path)
+    pads = functools.partial(collate.fits_collate_fn, pad=True, pad_value=2.0)
+    for options in (
+        {"hdu": 5, "wavelength_hdu": 5},
+        {"hdu": 0, "ivar_hdu": 3, "mask_hdu": 4, "wavelength_hdu": 5},
+        {"hdu": [0, 1], "mask_hdu": 4, "mask_is_dq": True},
+    ):
+        ds = FitsSpectrumDataset(paths, layout=layout, **options)
+        items = [ds[i] for i in range(COUNT)]
+        want = [
+            fits_collate_fn(items[i : i + 3], pad=True, pad_value=2.0)
+            for i in range(0, COUNT, 3)
+        ]
+        seen.clear()
+        _same(_batches(ds, collate_fn=pads), want)
+        assert seen == [layout != "concat" or options["hdu"] != [0, 1]] * 3
+        stream = FitsSpectrumIterableDataset(paths, layout=layout, **options)
+        _same(_batches(stream, collate_fn=pads), want)
+
+
+def test_what_cannot_be_padded_at_once(tmp_path: Path, seen: list[bool]) -> None:
+    pads = functools.partial(collate.fits_collate_fn, pad=True)
+    paths = _of_sizes(tmp_path)
+    # Types that are not the same, which become one that holds all numbers.
+    torchfits.write(paths[1], torch.ones(2, 3, dtype=torch.int16), overwrite=True)
+    ds = FitsTensorDataset(paths, return_label=False)
+    items = [ds[i] for i in range(3)]
+    seen.clear()
+    _same(_batches(Subset(ds, range(3)), collate_fn=pads)[0], pads(items))
+    assert seen[0] is False
+    # Another number of axes, and pixels that are not aligned.
+    torchfits.write(paths[1], torch.ones(3), overwrite=True)
+    with pytest.raises(ValueError, match="different ranks"):
+        _batches(ds, collate_fn=pads)
+    for size, other in (((4, 6), (6, 4)), ((6, 4), (4, 6))):
+        i = int(size == (6, 4))
+        torchfits.write(paths[i], [torch.ones(size), torch.ones(other)], overwrite=True)
+    ds = FitsTensorDataset(paths[:2], ivar_hdu=1)
+    with pytest.raises(ValueError, match="pixel-aligned"):
+        _batches(ds, collate_fn=pads)
+
+
+def test_a_table_with_padding_is_asked_for_its_rows(tmp_path: Path) -> None:
+    path = str(tmp_path / "table.fits")
+    torchfits.table.write(path, {"FLUX": torch.rand(9, 4), "ID": torch.arange(9)})
+    pads = functools.partial(fits_collate_fn, pad=True)
+    ds = FitsTableDataset(path)
+    want = [pads([ds[i] for i in range(k, k + 3)]) for k in (0, 3, 6)]
+    _same(_batches(ds, collate_fn=pads), want)
+    assert "FLUX_mask" in want[0][0]
 
 
 def test_the_shuffled_order_is_that_of_pytorch() -> None:

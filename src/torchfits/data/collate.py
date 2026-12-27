@@ -117,6 +117,11 @@ def _is_payload_dict(sample: Any) -> bool:
     return isinstance(sample, Mapping) and torch.is_tensor(sample.get("flux"))
 
 
+def is_zero(fill: float | bool) -> bool:
+    """Whether every byte of this number is zero."""
+    return fill == 0 and math.copysign(1.0, fill) > 0
+
+
 def _pad_stack(
     values: list[torch.Tensor], fill: float | bool, name: str
 ) -> tuple[torch.Tensor, list[tuple[int, ...]] | None]:
@@ -134,6 +139,13 @@ def _pad_stack(
             f"cannot pad {name!r}: samples have different ranks "
             f"{sorted({tuple(v.shape) for v in values})}"
         )
+    sizes = [tuple(v.shape) for v in values]
+    if type(values) is list:
+        # In memory that is used again, and only the padding is filled.
+        gap = None if is_zero(fill) else torch.full((1,), fill, dtype=first.dtype)
+        padded: torch.Tensor | None = _native.pad_tensors(values, gap, _room_for_stack)
+        if padded is not None:
+            return padded, sizes
     max_shape = [max(v.shape[d] for v in values) for d in range(first.ndim)]
     batch_shape = (len(values), *max_shape)
     # The dtype torch.stack would give: the first sample's would wrap an
@@ -149,12 +161,15 @@ def _pad_stack(
     for i, v in enumerate(values):
         index: tuple[Any, ...] = (i, *(slice(0, s) for s in v.shape))
         out[index] = v
-    return out, [tuple(v.shape) for v in values]
+    return out, sizes
 
 
 def _region_mask(
     sizes: list[tuple[int, ...]], max_shape: Sequence[int], device: torch.device
 ) -> torch.Tensor:
+    if device.type == "cpu":
+        marked: torch.Tensor = _native.mark_sizes(sizes, max_shape, _room_for_stack)
+        return marked
     mask = torch.zeros((len(sizes), *max_shape), dtype=torch.bool, device=device)
     for i, s in enumerate(sizes):
         index: tuple[Any, ...] = (i, *(slice(0, n) for n in s))
