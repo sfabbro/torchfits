@@ -6,7 +6,10 @@ import contextlib
 import os
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from itertools import chain
 from typing import Any, Optional
+
+from bolide import _native
 
 # -- helpers shared with table.py ------------------------------------------------
 
@@ -257,48 +260,41 @@ def write_csv(
         _reject_detached_kwargs("write_csv", kwargs)
         data = _column_dict_to_arrow(data)
 
-    if not stream:
-        table = _materialize_arrow_table(data)
-        with _atomic_output(dest) as out:
-            pacsv.write_csv(table, out, write_options=write_options)
-        return
-
-    with _atomic_output(dest) as out:
-        _stream_csv(out, data, pacsv, write_options)
-
-
-def _stream_csv(dest: Any, data: Any, pacsv: Any, write_options: Any) -> None:
+    batches = iter(_as_batch_iter(data))
     # The schema comes from the original input (a Table and a RecordBatch both
-    # expose one) so an empty source still produces a valid file, while the
-    # loop below iterates normalized record batches rather than columns.
+    # expose one) so an empty source still produces a valid file.
     schema = getattr(data, "schema", None)
-    data_iter: Any = _as_batch_iter(data)
-    writer = None
-    if schema is not None:
-        # Eager writer so empty sources still produce a valid file.
-        writer = pacsv.CSVWriter(dest, schema, write_options=write_options)
-    try:
-        if hasattr(data_iter, "read_next_batch"):
-            while True:
-                try:
-                    batch = data_iter.read_next_batch()
-                except StopIteration:
-                    break
-                if writer is None:
-                    writer = pacsv.CSVWriter(
-                        dest, batch.schema, write_options=write_options
-                    )
-                writer.write(batch)
-        else:
-            for batch in data_iter:
-                if writer is None:
-                    writer = pacsv.CSVWriter(
-                        dest, batch.schema, write_options=write_options
-                    )
-                writer.write(batch)
-    finally:
-        if writer is not None:
-            writer.close()
+    with _atomic_output(dest) as out:
+        if schema is None:
+            first = next(batches, None)
+            if first is None:
+                return
+            schema, batches = first.schema, chain((first,), batches)
+        if out is dest or not _write_lines(out, schema, batches, delimiter):
+            with pacsv.CSVWriter(out, schema, write_options=write_options) as writer:
+                for batch in batches:
+                    writer.write(batch)
+
+
+def _write_lines(
+    path: str, schema: Any, batches: Iterable[Any], delimiter: str
+) -> bool:
+    """Let bolide write the text that ``pyarrow.csv`` would write, on all threads.
+
+    ``False`` if a column has a type that it does not know, before anything
+    is written.
+    """
+    pa = _require_pyarrow()
+    nothing = pa.RecordBatch.from_arrays(
+        [pa.array([], field.type) for field in schema], schema=schema
+    )
+    if not _native.append_csv(path, nothing, delimiter=delimiter, names=True):
+        return False
+    for batch in batches:
+        if not batch.schema.equals(schema):
+            raise ValueError("the batches of a CSV file need the same columns")
+        _native.append_csv(path, batch, delimiter=delimiter)
+    return True
 
 
 _FEATHER_CODECS = ("lz4", "zstd", "uncompressed")
@@ -373,8 +369,8 @@ def write_votable(
     if has_url_scheme(out_target):
         raise ValueError("write_votable writes a local path or a text file object")
     with _atomic_output(dest) as temp_path:
-        with open(temp_path, "w", encoding="utf-8", newline="\n") as out:
-            votable.write_batches(out, schema, batches, name=name)
+        with open(temp_path, "a", encoding="utf-8", newline="\n") as out:
+            votable.write_batches(out, schema, batches, name=name, path=temp_path)
 
 
 def _extname_of(path: str, hdu: Any) -> Optional[str]:

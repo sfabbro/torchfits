@@ -92,12 +92,12 @@ def test_a_scheme_inside_a_local_path_is_published_atomically(tmp_path):
 
 
 def test_write_csv_failure_keeps_destination(tmp_path, monkeypatch):
-    import pyarrow.csv as pacsv
+    from torchfits._table import interop
 
     dest = tmp_path / "out.csv"
     _seed(dest)
     monkeypatch.setattr(
-        pacsv, "write_csv", lambda table, where, **kw: _partial_then_fail(where)
+        interop, "_write_lines", lambda path, *args: _partial_then_fail(path)
     )
     with pytest.raises(_Boom):
         torchfits.table.write_csv(str(dest), _table())

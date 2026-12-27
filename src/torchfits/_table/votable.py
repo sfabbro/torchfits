@@ -12,19 +12,14 @@ from __future__ import annotations
 
 import re
 from typing import Any, Iterable, Optional, TextIO
-from xml.sax.saxutils import escape, quoteattr
-from .._numpy import arrow_array, np
+from xml.sax.saxutils import quoteattr
+
+from bolide import _native
 
 VOTABLE_NS = "http://www.ivoa.net/xml/VOTable/v1.3"
 
 # XML 1.0 cannot carry these characters at all, escaped or not.
 _XML_INVALID = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
-
-
-def _xml_text(value: str) -> str:
-    # A raw CR would read back as LF (XML end-of-line handling): a character
-    # reference keeps it.
-    return escape(_XML_INVALID.sub("\ufffd", value), {"\r": "&#13;"})
 
 
 def _xml_attr(value: str) -> str:
@@ -47,7 +42,7 @@ def _scalar_datatype(pa: Any, typ: Any, name: str) -> str:
         return "long"
     if t.is_uint64(typ):
         # VOTable has no unsigned 64-bit type; values past 2**63 - 1 are
-        # refused when they occur (see _cell).
+        # refused when they occur.
         return "long"
     if t.is_float16(typ) or t.is_float32(typ):
         return "float"
@@ -82,7 +77,6 @@ class _Field:
         self.datatype = _scalar_datatype(pa, typ, self.name)
         self.time = pa.types.is_timestamp(typ) or pa.types.is_date(typ)
         self.text = self.datatype == "char"  # 'unicodeChar' below is text too
-        self.uint64 = pa.types.is_uint64(typ)
         # Arrow nests the outermost axis first; VOTable lists the fastest
         # (innermost) axis first, as FITS TDIM does.
         sizes = list(reversed(dims))
@@ -159,124 +153,30 @@ class _Field:
             return f'<FIELD {" ".join(attrs)}><VALUES null="{self.null}"/></FIELD>'
         return f"<FIELD {' '.join(attrs)}/>"
 
-    def _too_large(self, value: Any) -> ValueError:
-        return ValueError(
-            f"column {self.name!r}: {value} does not fit VOTable's 64-bit signed 'long'"
-        )
+    def null_text(self) -> Optional[str]:
+        """How a null array element is written, or ``None`` if it has no form."""
+        if self.datatype in ("float", "double"):
+            return "NaN"
+        if self.datatype == "boolean":
+            return "?"
+        return self.null
 
-    def cell(self, value: Any) -> str:
-        """One text or time cell."""
-        if value is None:
-            return "<TD/>"
-        if self.time:
+    def times_as_text(self, pa: Any, column: Any) -> Any:
+        """A column of times as ISO 8601 text, and any other one as it is."""
+        if not self.time:
+            return column
+
+        def text(value: Any) -> Optional[str]:
+            if value is None:
+                return None
             if getattr(value, "tzinfo", None) is not None:
                 # xtype="timestamp" (DALI) is UTC with no zone designator.
                 import datetime
 
                 value = value.astimezone(datetime.timezone.utc).replace(tzinfo=None)
-            text = value.isoformat() if hasattr(value, "isoformat") else str(value)
-            return f"<TD>{_xml_text(text)}</TD>"
-        return f"<TD>{_xml_text(str(value))}</TD>"
+            return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
-    # -- whole-column formatting ------------------------------------------
-
-    def column_cells(self, pa: Any, column: Any) -> list[str]:
-        """The ``<TD>`` cells of one Arrow column, one string per row.
-
-        Numeric and boolean columns -- scalar, fixed-size or variable-length
-        arrays -- are formatted a column at a time; strings and times go
-        through :meth:`cell` value by value.
-        """
-        if isinstance(column, pa.ChunkedArray):
-            column = column.combine_chunks()
-        if self.text:
-            return [self.cell(v) for v in column.to_pylist()]
-        if pa.types.is_list(column.type) or pa.types.is_large_list(column.type):
-            return self._variable_cells(pa, column)
-        from ._cell_shape import flat_slots
-
-        rows = len(column)
-        cell_null = np.asarray(arrow_array(column.is_null()))
-        # A null cell's slots are unspecified: they become nulls too.
-        values, elem_null = flat_slots(pa, column)
-        width = len(values) // rows if rows else 1
-        text = self._formatted(pa, values, elem_null).reshape(rows, width)
-        cells = ["<TD>" + " ".join(row) + "</TD>" for row in text.tolist()]
-        if width == 1 and cell_null.any():
-            for i in np.flatnonzero(cell_null):
-                cells[i] = "<TD/>"
-        return cells
-
-    def _variable_cells(self, pa: Any, column: Any) -> list[str]:
-        """Cells of a variable-length list column (of numbers, booleans or
-        fixed-size arrays of them): the values are formatted at once and
-        each row joins its span (a null cell is empty)."""
-        from ._cell_shape import flat_slots
-
-        cell_null = np.asarray(arrow_array(column.is_null()))
-        offsets = np.asarray(arrow_array(column.offsets), dtype=np.int64)
-        first, last = int(offsets[0]), int(offsets[-1])
-        child = column.values.slice(first, last - first)
-        # Null inner cells keep their slots: a (2, *) cell [[1, 2], null]
-        # writes 4 elements, not 3.
-        leaves, missing = flat_slots(pa, child)
-        inner = len(leaves) // len(child) if len(child) else 1
-        text = self._formatted(pa, leaves, missing)
-        bounds = (offsets - first) * inner
-        return [
-            "<TD/>"
-            if cell_null[i]
-            else "<TD>" + " ".join(text[bounds[i] : bounds[i + 1]]) + "</TD>"
-            for i in range(len(column))
-        ]
-
-    def _formatted(self, pa: Any, values: Any, missing: Any) -> Any:
-        """Object array of the VOTable text of flat *values* (numbers or
-        booleans), *missing* ones spelled as nulls."""
-        if pa.types.is_boolean(values.type):
-            raw = np.asarray(arrow_array(values.fill_null(False)))
-            text = np.where(raw, "T", "F").astype(object)
-        else:
-            text = self._numbers(pa, values.fill_null(0))
-        if missing.any():
-            text[missing] = self._null_text()
-        return text
-
-    def _numbers(self, pa: Any, values: Any) -> Any:
-        """Arrow numbers *values* as an object array of VOTable number text.
-
-        Arrow prints each value's shortest form at its own precision (float32
-        cells are not padded to 17 digits), several times faster than numpy.
-        """
-        import pyarrow.compute as pc
-
-        if self.uint64 and len(values):
-            top = pc.max(values).as_py()
-            if top is not None and top > 2**63 - 1:
-                raise self._too_large(top)
-        text = np.asarray(arrow_array(pc.cast(values, pa.string())), dtype=object)
-        if pa.types.is_floating(values.type):
-            raw = np.asarray(arrow_array(values))
-            text[np.isnan(raw)] = "NaN"
-            text[raw == np.inf] = "+Inf"
-            text[raw == -np.inf] = "-Inf"
-        return text
-
-    def _null_text(self) -> str:
-        """How a null array element (or null scalar number) is written."""
-        if self.datatype in ("float", "double"):
-            return "NaN"
-        if self.datatype == "boolean":
-            return "?"
-        if self.null is not None:
-            return self.null
-        if not self.array:
-            return ""  # a scalar null: the cell is emptied by column_cells
-        raise ValueError(
-            f"column {self.name!r}: a null array element of an integer "
-            "column has no VOTable form without a TNULL sentinel; fill it "
-            "or select other columns"
-        )
+        return pa.array([text(value) for value in column.to_pylist()], pa.string())
 
 
 def write_batches(
@@ -285,10 +185,12 @@ def write_batches(
     batches: Iterable[Any],
     *,
     name: Optional[str] = None,
+    path: Optional[str] = None,
 ) -> None:
     """Write a VOTable of *schema* holding *batches* to *out*.
 
-    Every column is checked (a type VOTable cannot hold raises) before the
+    If *out* is a file open for appending, bolide writes the rows straight to
+    its *path*. Every column is checked (a type VOTable cannot hold raises) before the
     first byte is written.
     """
     import pyarrow as pa
@@ -302,9 +204,20 @@ def write_batches(
     for field in fields:
         out.write(field.declaration() + "\n")
     out.write("<DATA><TABLEDATA>\n")
+    nulls = [field.null_text() for field in fields]
     for batch in batches:
-        columns = [
-            field.column_cells(pa, batch.column(i)) for i, field in enumerate(fields)
-        ]
-        out.write("".join(f"<TR>{''.join(row)}</TR>\n" for row in zip(*columns)))
+        rows = batch
+        if any(field.time for field in fields):
+            rows = pa.RecordBatch.from_arrays(
+                [
+                    field.times_as_text(pa, column)
+                    for field, column in zip(fields, batch.columns)
+                ],
+                names=[field.name for field in fields],
+            )
+        if path is None:
+            out.write(_native.votable_rows(rows, nulls).decode())
+        else:
+            out.flush()
+            _native.append_votable_rows(path, rows, nulls)
     out.write("</TABLEDATA></DATA>\n</TABLE>\n</RESOURCE>\n</VOTABLE>\n")

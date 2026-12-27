@@ -277,3 +277,12 @@ def test_a_scheme_inside_a_local_path_is_a_local_destination(tmp_path):
     folder.mkdir(parents=True)
     torchfits.table.write_votable(f"{tmp_path}/d/http://t.vot", pa.table({"a": [1]}))
     assert _parse((folder / "t.vot").read_text())[3] == [["1"]]
+
+
+def test_a_missing_cell_with_one_integer_is_empty():
+    # It needs no TNULL: only a missing element next to others has no form.
+    cells = pa.array([[1], None, [3]], pa.list_(pa.int32(), 1))
+    out = io.StringIO()
+    torchfits.table.write_votable(out, pa.table({"A": cells}))
+    rows = out.getvalue().split("<TABLEDATA>\n")[1].split("</TABLEDATA>")[0]
+    assert rows == ("<TR><TD>1</TD></TR>\n<TR><TD/></TR>\n<TR><TD>3</TD></TR>\n")

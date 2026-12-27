@@ -87,6 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `torchfits stats` and `torchfits diff` take a tenth of the time and less for files in
   memory. They do not load NumPy, and `diff` looks at the values of an HDU only where the
   bytes of two files differ. Every command starts in four fifths of the time.
+- `table.write_csv` and `torchfits convert` to CSV and TSV take a fifth of the time, with the
+  same text, and VOTables take a twentieth.
 - The transforms of images take a half to a fortieth of the time on the CPU, and turned or
   mirrored images even less. For a sky of 2048 x 2048 pixels, `ZScaleNormalize` takes
   1.2 ms instead of 9, `RobustNormalize` 1 ms instead of 6.6, `ArcsinhStretch` 3 ms
