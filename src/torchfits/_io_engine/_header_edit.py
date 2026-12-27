@@ -14,6 +14,7 @@ Torch-free: only header metadata and the native card writers are used.
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import re
@@ -23,8 +24,14 @@ from typing import Any, Iterable, Mapping, Sequence
 from bolide import _native
 
 from .._compression import sniff
+from .._errors import FITSFileNotFoundError
 from .._hdu.card import written_key_name
+from .._hdu.header import Header, _normalize_header_value
 from ._file_ops import one_change_at_a_time
+from ._hdu_lookup import is_local_fits_path
+from ._header_space import cards_needed, edit_header_safely
+from .checksum_api import _validate_hdu
+from .paths import edit_path, guard_fits_path
 
 # Cards that define the HDU's data layout. CFITSIO maintains them; an edit
 # would either be dropped silently or corrupt the file, so they are refused.
@@ -71,6 +78,11 @@ def normalize_keyword(raw: Any) -> str:
     """
     if not isinstance(raw, str):
         raise TypeError(f"a header keyword must be a str, got {type(raw).__name__}")
+    return _normalized(raw)
+
+
+@functools.lru_cache(maxsize=4096)
+def _normalized(raw: str) -> str:
     if not (raw.isascii() and raw.isprintable()):
         _refuse_unprintable_keyword(raw)
     key = raw.strip()
@@ -108,6 +120,7 @@ def normalize_keyword(raw: Any) -> str:
     return f"HIERARCH {bare}"
 
 
+@functools.lru_cache(maxsize=4096)
 def reject_structural(key: str, *, compressed: bool = False, where: str = "") -> None:
     """Refuse a card that describes the HDU's layout (``ValueError``)."""
     name = key.upper()
@@ -125,8 +138,6 @@ def check_value(key: str, value: Any) -> Any:
     Checked before any card is written, so a bad value in a batch never
     leaves the earlier cards of that batch applied.
     """
-    from .._hdu.header import _normalize_header_value
-
     value = _normalize_header_value(value)
     if value is None or isinstance(value, (bool, int)):
         return value
@@ -249,12 +260,13 @@ def prepare_edit(
                 raise TypeError(f"{key}: a card comment must be a str")
             _check_text(key, comment)
         set_cards.append((key, check_value(key, value), comment or None))
-    named = {*del_keys, *(k for pair in rename_pairs for k in pair)}
-    named |= HeaderEdit(ordered=ordered_ops).named_keys()
-    if stamp and (named | {k for k, _v, _c in set_cards}) & CHECKSUM_KEYS:
-        raise ValueError(
-            f"{stamp_option} computes CHECKSUM/DATASUM; do not also edit them"
-        )
+    if stamp:
+        named = {*del_keys, *(k for pair in rename_pairs for k in pair)}
+        named |= HeaderEdit(ordered=ordered_ops).named_keys()
+        if (named | {k for k, _v, _c in set_cards}) & CHECKSUM_KEYS:
+            raise ValueError(
+                f"{stamp_option} computes CHECKSUM/DATASUM; do not also edit them"
+            )
     for key in (*del_keys, *(k for pair in rename_pairs for k in pair)):
         reject_structural(key)
         if key.upper() in CHECKSUM_KEYS:
@@ -325,8 +337,6 @@ def plan_edit(path: str, hdus: Sequence[int], edit: HeaderEdit) -> list[HduPlan]
     rename onto an existing keyword) or :class:`KeywordNotFoundError` (a
     deleted or renamed keyword the HDU lacks), naming the file and HDU.
     """
-    from .._hdu.header import Header
-    from ._header_space import cards_needed
     from .hdu_api import autodetect_hdu, get_header
 
     plans: list[HduPlan] = []
@@ -345,10 +355,12 @@ def plan_edit(path: str, hdus: Sequence[int], edit: HeaderEdit) -> list[HduPlan]
             for key in edit.named_keys():
                 reject_structural(key, compressed=True, where=where)
         ops: list[tuple[Any, ...]] = []
+        wanted = edit.all_ops()
         # One op at a time against the header as the earlier ops leave it:
         # a template's "FOO = 3" then "-FOO" deletes FOO, and "OLD = 5" then
-        # "-OLD NEW" renames the 5.
-        for op in edit.all_ops():
+        # "-OLD NEW" renames the 5. Nothing else asks for what a card became.
+        asks = any(op[0] in ("delete", "rename") for op in wanted)
+        for op in wanted:
             kind = op[0]
             if kind == "delete":
                 present = _header_key(header, op[1])
@@ -375,8 +387,9 @@ def plan_edit(path: str, hdus: Sequence[int], edit: HeaderEdit) -> list[HduPlan]
                 del header[present]
             elif kind == "set":
                 ops.append(op)
-                # Keep the comment too: a later rename carries the card.
-                header[op[1]] = (op[2], op[3]) if op[3] else op[2]
+                if asks:
+                    # Keep the comment too: a later rename carries the card.
+                    header[op[1]] = (op[2], op[3]) if op[3] else op[2]
             else:  # history, comment, blank
                 ops.append(op)
         if edit.stamp:
@@ -403,7 +416,6 @@ def apply_plan(path: str, plans: Sequence[HduPlan]) -> bool:
     one that needs another 2880-byte block would shift the rest
     of the file inside it, so it runs on a copy published atomically instead.
     """
-    from ._header_space import edit_header_safely
 
     def edit(target: str) -> None:
         for plan in plans:
@@ -417,27 +429,23 @@ def apply_plan(path: str, plans: Sequence[HduPlan]) -> bool:
             lambda target: _write_ops(target, plans[0], is_alone=True),
             lambda target: _complete(target, plans[0]),
         )
-    in_place = edit_header_safely(path, needs, edit, in_steps=in_steps)
-    from .caches import invalidate_path_caches
-
-    invalidate_path_caches(path)
-    return in_place
+    # Whoever writes to the file empties the caches of what was read from it.
+    return edit_header_safely(path, needs, edit, in_steps=in_steps)
 
 
 def _write_ops(path: str, plan: HduPlan, *, is_alone: bool = False) -> None:
     """Make the changes of *plan*, to a file that ends with this header if it
     *is_alone*."""
     from .. import io as _io
-    from .._hdu.header import Header
 
-    cards = Header()
+    cards: list[tuple[str, Any, str]] = []
     for op in plan.ops:
         kind = op[0]
         if kind == "delete":
             _io._write_header_cards_if_supported(
                 path, plan.hdu, cards, is_alone=is_alone
             )
-            cards = Header()
+            cards = []
             _io._delete_header_key_if_supported(
                 path, plan.hdu, op[1], is_alone=is_alone
             )
@@ -445,11 +453,11 @@ def _write_ops(path: str, plan: HduPlan, *, is_alone: bool = False) -> None:
             _, key, value, comment = op
             cards.append((key, value, comment or ""))
         elif kind == "history":
-            cards.append(("HISTORY", op[1]))
+            cards.append(("HISTORY", op[1], ""))
         elif kind == "comment":
-            cards.append(("COMMENT", op[1]))
+            cards.append(("COMMENT", op[1], ""))
         elif kind == "blank":
-            cards.append(("", op[1]))
+            cards.append(("", op[1], ""))
     # Consecutive card writes go through one open of the file.
     _io._write_header_cards_if_supported(path, plan.hdu, cards, is_alone=is_alone)
 
@@ -476,10 +484,6 @@ def require_editable_file(path: str, *, writable: bool = True) -> None:
     file this process cannot write). The file checked is the one that
     an edit opens (:func:`~.paths.edit_path`): ``"!x.fits"`` is a file of
     that name."""
-    from .._errors import FITSFileNotFoundError
-    from ._hdu_lookup import is_local_fits_path
-    from .paths import edit_path
-
     if not is_local_fits_path(path):
         raise ValueError(
             f"{path}: a header can only be edited in a local file; download it "
@@ -558,9 +562,6 @@ def update_header(
     checksum: str = "keep",
 ) -> None:
     """Implementation of :func:`torchfits.update_header`."""
-    from .checksum_api import _validate_hdu
-    from .paths import edit_path, guard_fits_path
-
     if checksum not in ("keep", "write"):
         raise ValueError(f"checksum must be 'keep' or 'write', got {checksum!r}")
     path = edit_path(path)

@@ -276,7 +276,6 @@ def _write_single_table(
         # This branch does not pass through write()'s temp-file-and-rename
         # wrapper, so it has its own: a refused overwrite leaves the old file.
         from .._io_engine._write_helpers import (
-            _header_mapping,
             _replay_cards,
             _without_unfit_column_cards,
             _write_boundary_header,
@@ -297,7 +296,6 @@ def _write_single_table(
             _native.write_table(
                 write_path,
                 data,
-                _header_mapping(header_obj),
                 schema=schema or None,
                 ascii=table_kind == "ascii",
                 cards=_replay_cards(header_obj),

@@ -429,14 +429,16 @@ def _strip_compression_cards(header: Header) -> Header:
 
 # Cards that describe how the original pixels were stored (scaling, null
 # code, value range, checksums), stale once the data is replaced.
-_STORAGE_CARDS = (
-    "BSCALE",
-    "BZERO",
-    "BLANK",
-    "DATAMIN",
-    "DATAMAX",
-    "DATASUM",
-    "CHECKSUM",
+_STORAGE_CARDS = frozenset(
+    {
+        "BSCALE",
+        "BZERO",
+        "BLANK",
+        "DATAMIN",
+        "DATAMAX",
+        "DATASUM",
+        "CHECKSUM",
+    }
 )
 
 
@@ -446,11 +448,9 @@ def without_storage_cards(header: Any) -> Header:
     For a header kept over new data: e.g. an unsigned-convention BZERO=32768
     replayed over different pixels makes every reader misinterpret them.
     """
-    preserved = Header(header)
-    for key in _STORAGE_CARDS:
-        if key in preserved:
-            del preserved[key]
-    return _strip_compression_cards(preserved)
+    source = header if isinstance(header, Header) else Header(header)
+    kept = [card for card in source.cards if card[0] not in _STORAGE_CARDS]
+    return _strip_compression_cards(Header._from_cards(kept))
 
 
 def _reject_64bit_integer_tile_compression(data: Any, algorithm: str, idx: int) -> None:

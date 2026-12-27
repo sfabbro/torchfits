@@ -699,7 +699,7 @@ def read_table_info(path: str, hdu: Any = 1) -> dict[str, Any]:
 def _write_header_cards_if_supported(
     path: str,
     hdu: int,
-    header: dict[str, Any] | Header | None,
+    header: dict[str, Any] | list[tuple[str, Any, str]] | Header | None,
     *,
     invalidate: bool = True,
     is_alone: bool = False,

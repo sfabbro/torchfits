@@ -56,3 +56,32 @@ def test_read_header_values_write_back(tmp_path, kind):
     back = torchfits.read_header(again, hdu)
     for key, value in VALUES.items():
         assert back[key] == value, key
+
+
+@pytest.mark.parametrize("kind", ["image", "compressed", "mef", "table"])
+@pytest.mark.parametrize("name", ["KEY", "ESO D", "ESO INS SOMETHING LONGER NAME "])
+@pytest.mark.parametrize("unit", ["x", "it's ", "''", "a &"])
+def test_texts_of_any_length_come_back_whole(tmp_path, kind, name, unit):
+    """A quote takes two characters in a card, and HIERARCH takes its own. CFITSIO cut
+    off what had no room for that, and wrote a text that ends with ``&`` twice."""
+    texts = {f"{name}{i}": (unit * i)[:i].rstrip() for i in range(150)}
+    path = str(tmp_path / "texts.fits")
+    _write(kind, path, torchfits.Header(texts))
+    hdu = 0 if kind == "image" else 1
+    got = torchfits.read_header(path, hdu)
+    assert {key: got[key] for key in texts} == texts
+
+    _write(kind, path, {})
+    torchfits.update_header(path, texts, hdu=hdu)
+    got = torchfits.read_header(path, hdu)
+    assert {key: got[key] for key in texts} == texts
+
+
+def test_a_name_that_leaves_no_room_for_a_text_is_an_error(tmp_path):
+    path = tmp_path / "texts.fits"
+    name = "N" * 60
+    torchfits.write(path, torch.zeros(2), header={name: "short"})
+    assert torchfits.read_header(path)[name] == "short"
+    with pytest.raises(ValueError, match="no room for a text of 20 characters"):
+        torchfits.write(path, torch.zeros(2), header={name: "x" * 20}, overwrite=True)
+    assert torchfits.read_header(path)[name] == "short"

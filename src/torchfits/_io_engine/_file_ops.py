@@ -35,11 +35,14 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_files_in_change.clear)
 
 
-@contextlib.contextmanager
-def no_change_of(path: Any) -> Iterator[str]:
+def no_change_of(path: Any) -> contextlib.AbstractContextManager[str]:
     """Wait until no thread of this process changes the file, and let none begin. This
     gives the file without the links to it."""
-    name = os.path.realpath(path)
+    return _no_change_of(os.path.realpath(path))
+
+
+@contextlib.contextmanager
+def _no_change_of(name: str) -> Iterator[str]:
     with _files_lock:
         entry = _files_in_change.setdefault(name, [threading.RLock(), 0])
         entry[1] += 1
@@ -68,10 +71,10 @@ def one_change_at_a_time(change: _Change, *, moves_rows: bool = False) -> _Chang
     @functools.wraps(change)
     def wait_and_change(path: Any, *args: Any, **kwargs: Any) -> Any:
         try:
-            os.path.realpath(path)
+            name = os.path.realpath(path)
         except (TypeError, ValueError):
             return change(path, *args, **kwargs)  # which says what is wrong
-        with no_change_of(path) as name:
+        with _no_change_of(name):
             before = before_own_change(name)
             try:
                 made = change(path, *args, **kwargs)

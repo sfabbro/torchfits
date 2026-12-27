@@ -48,7 +48,7 @@ def wrapper_of(head: bytes) -> Optional[str]:
 
 def sniff(path: Union[str, "os.PathLike[str]"]) -> Optional[str]:
     """:func:`wrapper_of` the file at *path* (``OSError`` propagates)."""
-    with open(path, "rb") as handle:
+    with open(path, "rb", buffering=0) as handle:
         return wrapper_of(handle.read(MAGIC_BYTES))
 
 

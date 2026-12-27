@@ -184,8 +184,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - io: Read a list with tables from one version of a file
 - io: Read an image with its header on macOS
 - io: Move more than 2 GiB at once on macOS
+- header: Keep the end of a text that has no room in one card because of its quotes, which
+  take two characters each, or because of a `HIERARCH` name. It was lost without a word.
+  Where a name leaves no room for its text at all, that is a `ValueError`
 
 ### Performance
+- Write each keyword of a new header once, and look at the cards of a header together. A
+  small image with a header of 150 cards takes a sixth of the time, and a table a quarter
+- Change a card of a header in half the time
+- Copy an HDU to a new file past the page cache with `torchfits copy`, in a third of the
+  time where the disk is fast
 - Read a cutout from an open image without a second look at the file
 - Keep the rows of an open compressed image unpacked that small cutouts want often. One
   cutout after the other can then be as fast as from a plain image

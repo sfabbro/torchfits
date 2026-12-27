@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import shutil
+from typing import Any
 
 from torchfits._io_engine.paths import (
     cfitsio_base_path,
@@ -93,11 +94,11 @@ def _empty_primary() -> bytes:
 
 def _copy_hdus(src: str, output_path: str, wanted: list[int]) -> None:
     """Write the HDUs ``wanted`` of local ``src`` (in that order) to output."""
+    from bolide import _native
+
     from torchfits._io_engine._hdu_splice import (
-        _copy_range,
         header_has_card,
         image_extension_as_primary,
-        open_fits_bytes,
         primary_as_image_extension,
         scan_hdus,
         xtension_of,
@@ -127,10 +128,10 @@ def _copy_hdus(src: str, output_path: str, wanted: list[int]) -> None:
             restamp.append(len(pieces))
         pieces.append((header, data_start, end))
     with staged_output(output_path) as temp_path:
-        with open(temp_path, "wb") as dst, open_fits_bytes(src) as fh:
-            for header, data_start, end in pieces:
-                dst.write(header)
-                _copy_range(fh, dst, data_start, end)
+        parts: list[Any] = []
+        for header, data_start, end in pieces:
+            parts += [header, (src, data_start, end)]
+        _native.assemble_file(temp_path, parts)
         inputs.check()
         for index in restamp:
             write_checksums(temp_path, hdu=index)

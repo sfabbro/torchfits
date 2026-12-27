@@ -121,6 +121,14 @@ def edit_header_safely(
     one changes the header of a file that ends with it, and the second one does
     the rest when everything behind it is there.
     """
+    short = [
+        space
+        for hdu, need in needs.items()
+        if need > 0 and (space := _measure(path, hdu)) and need > space.free
+    ]
+    if not short:
+        edit(path)
+        return True
     from bolide import _native
 
     from ._file_ops import (
@@ -130,14 +138,6 @@ def edit_header_safely(
     )
     from .caches import invalidate_path_caches
 
-    short = [
-        space
-        for hdu, need in needs.items()
-        if need > 0 and (space := _measure(path, hdu)) and need > space.free
-    ]
-    if not short:
-        edit(path)
-        return True
     split = None
     if in_steps is not None:
         (space,) = short

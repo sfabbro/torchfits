@@ -98,8 +98,7 @@ class Header(dict[str, Any]):
                 self._cards = cards._cards
                 dict.update(self, cards)
             elif isinstance(cards, Header):
-                for card in cards.cards:
-                    self._append_card(card, update_mapping=True, bump=False)
+                self._take(list(cards._cards))
             elif isinstance(cards, dict) and all(
                 type(k) is str and type(v) in _PLAIN and k not in _COMMENTARY_KEYS
                 for k, v in cards.items()
@@ -185,21 +184,23 @@ class Header(dict[str, Any]):
         instead of 35). *cards* becomes the header's card list.
         """
         new = cls.__new__(cls)
-        new._cards = cards
+        new._take(cards)
+        return new
+
+    def _take(self, cards: list[Card]) -> None:
+        """Make *cards*, as :meth:`_from_cards` has them, those of this empty
+        header."""
+        self._cards = cards
         pairs = itemgetter(0, 1)
         # As __init__ maps them, in the order of their first cards: a value
         # keyword to its first card's value, HISTORY and COMMENT to their
         # latest line.
         latest = dict(map(pairs, cards))
-        first = dict(map(pairs, reversed(cards)))
-        dict.update(
-            new,
-            {
-                key: value if key in _COMMENTARY_KEYS else first[key]
-                for key, value in latest.items()
-            },
-        )
-        return new
+        if len(latest) != len(cards):
+            text = [(key, latest[key]) for key in _COMMENTARY_KEYS if key in latest]
+            latest.update(map(pairs, reversed(cards)))
+            latest.update(text)
+        dict.update(self, latest)
 
     def __deepcopy__(self, memo: dict[int, Any]) -> "Header":
         import copy as _copy

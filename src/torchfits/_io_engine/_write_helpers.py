@@ -9,7 +9,6 @@ import math
 import numbers
 import re
 import sys
-from operator import itemgetter
 from typing import (
     Any,
     Dict,
@@ -199,17 +198,34 @@ def _filter_header_cards(
     so did ``"HIERARCH TSCAL1"``, which the writers write as ``TSCAL1``.
     """
     source = header if isinstance(header, Header) else Header(header or {})
-    cards = source.cards
-    # One verdict per distinct key (a 100k-card HISTORY block has one).
-    dropped = set()
-    for key in set(map(itemgetter(0), cards)):
-        name = written_key_name(key)
-        if name in drop_keys or _is_indexed_header_key(name, drop_prefixes):
-            dropped.add(key)
-    kept = [card for card in cards if card[0] not in dropped]
+    drops = _dropped(drop_keys, drop_prefixes)
+    kept = [card for card in source.cards if not drops[card[0]]]
     # One bulk Header build of the cards of a Header: appending card by card
     # cost ~3 us per card, parsing each again ~0.4 us.
     return Header._from_cards(kept)
+
+
+class _Dropped(Dict[Any, bool]):
+    """Whether :func:`_filter_header_cards` drops the cards of a key, for every
+    key it has met. Most headers have the same ones."""
+
+    MOST = 4096
+
+    def __init__(self, keys: frozenset[str], prefixes: tuple[str, ...]) -> None:
+        super().__init__()
+        self._names = keys
+        self._prefixes = prefixes
+
+    def __missing__(self, key: Any) -> bool:
+        name = written_key_name(key)
+        is_one = name in self._names or _is_indexed_header_key(name, self._prefixes)
+        if len(self) >= self.MOST:
+            self.clear()
+        self[key] = is_one
+        return is_one
+
+
+_dropped = functools.lru_cache(maxsize=16)(_Dropped)
 
 
 def _is_indexed_header_key(key: str, prefixes: tuple[str, ...]) -> bool:
@@ -247,8 +263,8 @@ def _write_boundary_header(header: Any) -> Header:
         card.key == "" and not isinstance(card.value, str) for card in kept.cards
     ):
         raise ValueError("a header keyword is empty and has no commentary text")
-    for key in {str(card.key) for card in kept.cards}:
-        _check_keyword_name(key)
+    for key in kept:
+        _check_keyword_name(str(key))
     return kept
 
 
@@ -730,6 +746,7 @@ def _numeric_cell_size(value: Any, meta: Any) -> Optional[int]:
     return math.prod(int(n) for n in value.shape[1:])
 
 
+@functools.lru_cache(maxsize=4096)
 def _check_keyword_name(key: str) -> None:
     """Refuse a ``header=`` keyword CFITSIO would rewrite (``BAD=K`` -> ``BADK``).
 
@@ -1863,10 +1880,9 @@ _STORAGE_BITPIX = {
 def _without_cards(header: Any, names: tuple[str, ...]) -> Header:
     """A copy of *header* without the cards *names* (any key spelling the
     writer would upper-case to one of them)."""
-    out = Header(header)
-    for key in written_keys(out, frozenset(names)):
-        del out[key]
-    return out
+    source = header if isinstance(header, Header) else Header(header)
+    dropped = set(written_keys(source, frozenset(names)))
+    return Header._from_cards([card for card in source.cards if card[0] not in dropped])
 
 
 def _without_float_blank(header: Any) -> Any:
@@ -2031,16 +2047,19 @@ def _image_hdu_dict_for_fits_write(
         extra_header = dict(_UNSIGNED_OFFSET_CARDS.get(dtype_name(data), {}))
     else:
         data, extra_header = _unsigned_image_storage_for_fits_write(tensor)
-    full = _merge_fits_write_header(_write_boundary_header(header), extra_header)
+    full = _write_boundary_header(header)
+    if extra_header:
+        full = _merge_fits_write_header(full, extra_header)
     hdu_dict: Dict[str, Any] = {"data": data}
-    if full.cards:
-        # native writers see the mapping (no HISTORY/COMMENT); the full
-        # card list goes after it, faithfully (``_cards`` in-handle, or the
-        # caller's replay of ``_replay``).
-        hdu_dict["header"] = _header_mapping(full)
+    if full:
         hdu_dict["_replay"] = full
+        # The uncompressed writer takes all from the card list, first the
+        # values and then the text. The others see the mapping (no
+        # HISTORY/COMMENT), and their caller replays ``_replay`` after it.
         if native:
             hdu_dict["_cards"] = _replay_cards(full)
+        else:
+            hdu_dict["header"] = _header_mapping(full)
     return hdu_dict
 
 
@@ -2085,11 +2104,12 @@ def _header_only_hdu_dict(header: Any, *, native: bool = False) -> Dict[str, Any
     """The payload dict for an image HDU with no data (``NAXIS = 0``)."""
     full = _write_boundary_header(header or {})
     hdu_dict: Dict[str, Any] = {}
-    if full.cards:
-        hdu_dict["header"] = _header_mapping(full)
+    if full:
         hdu_dict["_replay"] = full
         if native:
             hdu_dict["_cards"] = _replay_cards(full)
+        else:
+            hdu_dict["header"] = _header_mapping(full)
     return hdu_dict
 
 
@@ -2211,6 +2231,19 @@ def _replay_cards(header: Optional[Dict[str, Any]]) -> Optional[List[Any]]:
     if not header:
         return None
     header_obj = header if isinstance(header, Header) else Header(header)
+    given = header_obj.cards
+    names = [written_key_name(card[0]) for card in given]
+    valued = [name for name in names if name not in _NOT_UPDATED_KEYS]
+    if len(set(valued)) == len(valued):
+        # Each keyword has one card, as usual. What follows gives the same.
+        if "COMMENT" not in names:
+            return list(given) or None
+        standard = _CFITSIO_STANDARD_COMMENTS
+        return [
+            card
+            for card, name in zip(given, names)
+            if name != "COMMENT" or str(card[1]).strip() not in standard
+        ] or None
     # One card per keyword, as the writer leaves it (written_cards): a repeat
     # keeps the first card, read_header's value, where the in-place replay
     # kept the last; a later spelling gives the first card its value (and
@@ -2226,10 +2259,9 @@ def _replay_cards(header: Optional[Dict[str, Any]]) -> Optional[List[Any]]:
     append = cards.append
     first: Dict[str, int] = {}  # keyword -> the place of its card in cards
     later: Dict[str, set[Any]] = {}  # keyword -> its later spellings (rare)
-    for card in header_obj.cards:
+    for card, name in zip(given, names):
         key = card[0]
-        name = written_key_name(key)
-        if name in _COMMENTARY_HEADER_KEYS or name == "CONTINUE":
+        if name in _NOT_UPDATED_KEYS:
             if name == "COMMENT" and (
                 str(card[1]).strip() in _CFITSIO_STANDARD_COMMENTS
             ):
@@ -4953,6 +4985,15 @@ _NAMING_KEY_PARTS = ("TTYPE", "TFORM", "TDIM", "TFIELDS")
 _NAMING_CARD_RE = re.compile(r"(TTYPE|TFORM|TDIM)([0-9]{1,3})\Z")
 
 
+@functools.lru_cache(maxsize=4096)
+def _column_card(key: str) -> tuple[Optional[int], bool]:
+    """The column that a card of this name is about, and whether the name has
+    one of ``_NAMING_KEY_PARTS`` in it."""
+    match = _COLUMN_CARD_RE.match(written_key_name(key))
+    number = None if match is None else int(match.group(2))
+    return number, any(part in key.upper() for part in _NAMING_KEY_PARTS)
+
+
 def _header_column_positions(
     header: Any, columns: List[str]
 ) -> Optional[tuple[Dict[int, int], Dict[int, Any], set[int]]]:
@@ -4989,10 +5030,10 @@ def _header_column_positions(
     named: List[Any] = []
     carded: set[int] = set()
     for key in keys:
-        match = _COLUMN_CARD_RE.match(written_key_name(key))
-        if match is not None:
-            carded.add(int(match.group(2)))
-        if any(part in key.upper() for part in _NAMING_KEY_PARTS):
+        number, is_naming = _column_card(key)
+        if number is not None:
+            carded.add(number)
+        if is_naming:
             named.append(Card(key, header[key], ""))
     naming = Header(written_cards(named))
     ttypes: Dict[int, Any] = {}
@@ -5063,6 +5104,11 @@ _ALIGNED_CARD_RE = re.compile(
 )
 
 
+@functools.lru_cache(maxsize=4096)
+def _is_aligned_card(key: str) -> bool:
+    return _ALIGNED_CARD_RE.match(written_key_name(key)) is not None
+
+
 def _aligned_table_header(header: Any, columns: List[Any]) -> Any:
     """*header* with each column card on the written column it annotates.
 
@@ -5108,9 +5154,7 @@ def _aligned_table_header(header: Any, columns: List[Any]) -> Any:
     # writers to write as they write a header returned above. Rebuilding
     # the whole header cost about 80 ms for 100k HISTORY cards.
     column_keys = {
-        key
-        for key in source
-        if isinstance(key, str) and _ALIGNED_CARD_RE.match(written_key_name(key))
+        key for key in source if isinstance(key, str) and _is_aligned_card(key)
     }
     slots = [at for at, card in enumerate(cards) if card[0] in column_keys]
     # Of two spellings of TUNIT1, the later gives its value to the first
