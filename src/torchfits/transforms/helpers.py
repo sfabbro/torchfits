@@ -217,6 +217,12 @@ def _stats_upcast(x: torch.Tensor) -> torch.Tensor:
     return x.float() if x.dtype != torch.int64 else x.double()
 
 
+def _half_up(x: torch.Tensor) -> torch.Tensor:
+    """float16/bfloat16 -> float32 for the arithmetic (returned in the input
+    dtype by ``PayloadView.replace``); anything else unchanged."""
+    return x.float() if x.dtype in (torch.float16, torch.bfloat16) else x
+
+
 def _mask_fill(x: torch.Tensor, mode: str) -> torch.Tensor:
     """Dtype-safe fill for masked positions in stats reductions."""
     if x.dtype.is_floating_point:
@@ -230,16 +236,25 @@ def _mask_fill(x: torch.Tensor, mode: str) -> torch.Tensor:
     )
 
 
-def _finite(x: torch.Tensor) -> torch.Tensor:
-    """``torch.isfinite`` in two elementwise passes instead of four.
-
-    ``|x| < inf`` is False for NaN and for +-inf, True otherwise -- the same
-    mask as ``torch.isfinite`` (which ATen composes from ``x == x`` and
-    ``|x| != inf``). Non-float tensors are all finite.
-    """
+def _finite(
+    x: torch.Tensor, mask: torch.Tensor | None = None, *, above: float | None = None
+) -> torch.Tensor:
+    """Where *x* is finite, greater than *above*, and *mask* does not say
+    otherwise."""
+    if _is_plain(x, mask) and (mask is None or mask.shape == x.shape):
+        keep = None if mask is None else mask.to(torch.bool).contiguous()
+        found: torch.Tensor | None = _native.valid(x.contiguous(), above, keep=keep)
+        if found is not None:
+            return found
     if not (x.dtype.is_floating_point or x.dtype.is_complex):
-        return torch.ones_like(x, dtype=torch.bool)
-    return _by_pixel(lambda part: part.abs() < float("inf"), x)
+        good = torch.ones_like(x, dtype=torch.bool)
+    else:
+        # ``torch.isfinite`` in two elementwise passes instead of four: this
+        # is False for NaN and for +-inf, True otherwise.
+        good = x.abs() < float("inf")
+    if above is not None:
+        good = good & (x > above)
+    return good if mask is None else good & mask.to(torch.bool)
 
 
 def _get_valid_mask(x: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor:
@@ -251,10 +266,7 @@ def _get_valid_mask(x: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor:
     poisons mean/std into wiping the frame (and matches the ``isfinite``
     convention already used by the weighted stats and IRAF zscale paths).
     """
-    valid = _finite(x)
-    if mask is not None:
-        valid = valid & mask.to(torch.bool)
-    return valid
+    return _finite(x, mask)
 
 
 def _flatten_dims(x: torch.Tensor, dims: Tuple[int, ...]) -> torch.Tensor:
@@ -405,14 +417,25 @@ def _of_groups(
     """``f(pixels, *numbers, keep)``, a function of bolide for the rows of a
     tensor, which skips non-finite pixels by itself, and the keepdim shape of
     a result. ``None`` if it is not for these pixels: they are not in the
-    memory of the CPU, or a group has none or more than *most* of them."""
-    if not _is_plain(x, mask):
+    memory of the CPU, or a group has none or more than *most* of them.
+
+    Tensors among the *numbers* have a number for each pixel, such as a
+    weight, and go to *f* as rows, too."""
+    others = [v for v in numbers if isinstance(v, torch.Tensor)]
+    if not _is_plain(x, mask, *others):
         return None
     flat, keep, shape_out = _groups(x, dim, mask)
     if flat.numel() == 0 or flat.shape[-1] > most:
         return None
+
+    def rows(value: Any) -> Any:
+        if not isinstance(value, torch.Tensor):
+            return value
+        flat, _, _ = _groups(value.expand(x.shape), dim, mask)
+        return _stats_upcast(flat).contiguous()
+
     keep = None if keep is None else keep.contiguous()
-    found = f(_stats_upcast(flat).contiguous(), *numbers, keep)
+    found = f(_stats_upcast(flat).contiguous(), *map(rows, numbers), keep)
     return None if found is None else (found, shape_out)
 
 
@@ -720,12 +743,13 @@ def _weight_flat(
 
 def _weighted_quantile(
     x: torch.Tensor,
-    q: float,
+    q: float | Sequence[float],
     dim: Tuple[int, ...],
     mask: torch.Tensor | None = None,
     ivar: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Inverse-variance weighted quantile over tuple *dim*.
+    """Inverse-variance weighted quantile over tuple *dim*. A sequence *q*
+    returns the quantiles stacked on a new leading dim.
 
     Uses the weighted inverted-CDF definition: the value at the first index
     where the cumulative weight reaches ``q * total_weight``. With uniform
@@ -737,6 +761,14 @@ def _weighted_quantile(
     weight; a group with zero total weight — all invalid, all zero-weight, or
     empty — yields NaN.
     """
+    is_one = isinstance(q, (int, float))
+    wanted = [float(q)] if is_one else [float(v) for v in q]  # type: ignore
+    of_cpu = _of_groups(_native.weighted_quantiles, x, dim, mask, ivar, wanted)
+    if of_cpu is not None:
+        found, shape_out = of_cpu
+        return found.reshape(shape_out if is_one else [len(wanted), *shape_out])  # type: ignore
+    if not is_one:
+        return torch.stack([_weighted_quantile(x, v, dim, mask, ivar) for v in wanted])
     xf = _stats_upcast(x)
     dims = _normalize_dims(xf.ndim, dim)
     flat = _flatten_dims(xf, dims)
@@ -759,7 +791,7 @@ def _weighted_quantile(
     sorted_w = torch.gather(w, -1, order)
     cumulative = torch.cumsum(sorted_w, dim=-1)
     total = cumulative[..., -1:]
-    target = float(q) * total
+    target = wanted[0] * total
     reached = cumulative >= target
     # argmax returns the first True; all-False (empty group) falls back to 0
     # and is overwritten with NaN below.
@@ -784,6 +816,17 @@ def _weighted_dispersion(
     """
     xf = _stats_upcast(x)
     dims = _normalize_dims(xf.ndim, dim)
+    if _is_plain(center):
+
+        def deviations(
+            flat: torch.Tensor, weights: torch.Tensor | None, keep: torch.Tensor | None
+        ) -> Any:
+            rows = center.to(flat.dtype).reshape(*flat.shape[:-1], 1).contiguous()
+            return _native.weighted_deviations(flat, weights, rows, keep)
+
+        of_cpu = _of_groups(deviations, xf, dims, mask, ivar)
+        if of_cpu is not None:
+            return of_cpu[0].reshape(of_cpu[1])  # type: ignore[no-any-return]
     flat = _flatten_dims(xf, dims)
     valid = torch.isfinite(flat)
     if mask is not None:
@@ -851,6 +894,11 @@ def safe_arcsinh(x: torch.Tensor, scale: float = 1.0) -> torch.Tensor:
     Matches the LSST/SDSS asinh convention across large dynamic ranges
     without hidden dtype changes.
     """
+    if _is_plain(x):
+        out: torch.Tensor | None = _native.stretched(x.contiguous(), "arcsinh", scale)
+        # (Infinity becomes NaN there, and stays infinity here.)
+        if out is not None and _all_finite(out):
+            return out
     dtype = _stretch_dtype(x)
     return _by_pixel(
         lambda part: torch.arcsinh(_upcast_for_precision(part) * scale).to(dtype), x
@@ -864,11 +912,13 @@ def safe_log(x: torch.Tensor, eps: float = 1e-9) -> torch.Tensor:
     Integer inputs return float32.
     """
     dtype = _stretch_dtype(x)
-
-    def log(part: torch.Tensor) -> torch.Tensor:
-        return torch.log(torch.clamp_min(_upcast_for_precision(part), eps)).to(dtype)
-
-    return _by_pixel(log, x)
+    if x.dtype == dtype and dtype.itemsize >= 4 and _is_plain(x):
+        # In place, and in parts that fit into the caches.
+        out = _room(x, x.shape, dtype)
+        for part in _parts(x.shape):
+            torch.clamp_min(x[part], eps, out=out[part]).log_()
+        return out
+    return torch.log(torch.clamp_min(_upcast_for_precision(x), eps)).to(dtype)
 
 
 def estimate_background(
@@ -1149,6 +1199,17 @@ def zscale_limits(
     return z1, z2
 
 
+def _screen_range(
+    z1: torch.Tensor, z2: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Two limits that differ, also for a group without any valid pixel."""
+    vmin, vmax = torch.nan_to_num(z1, nan=0.0), torch.nan_to_num(z2, nan=0.0)
+    eps = torch.maximum(
+        torch.full((), 1e-6, device=z1.device, dtype=z1.dtype), vmin.abs() * 1e-6
+    )
+    return vmin, torch.where(vmax <= vmin, vmin + eps, vmax)
+
+
 def _zscale_iraf(
     x: torch.Tensor,
     *,
@@ -1163,6 +1224,15 @@ def _zscale_iraf(
     with torch.no_grad():
         xf = _stats_upcast(x)
         dims = _normalize_dims(xf.ndim, dim)
+        if weighted and ivar is not None:
+            keep = _finite(_stats_upcast(ivar.expand_as(xf)), above=0.0)
+            mask = keep if mask is None else keep & mask.to(torch.bool)
+        number = float(contrast), int(n_samples)
+        of_cpu = _of_groups(_native.zscale, xf, dims, mask, *number)
+        if of_cpu is not None:
+            (z1, z2), shape_out = of_cpu
+            vmin, vmax = _screen_range(z1, z2)
+            return vmin.reshape(shape_out), vmax.reshape(shape_out)
         flat = _flatten_dims(xf, dims)
         n = int(flat.shape[-1])
         groups = 1
@@ -1174,11 +1244,6 @@ def _zscale_iraf(
             valid = valid & _flatten_dims(
                 mask.to(torch.bool).expand_as(xf), dims
             ).reshape(groups, n)
-        if weighted and ivar is not None:
-            w = _weight_flat(sample, dims=dims, ivar=ivar.expand_as(xf)).reshape(
-                groups, n
-            )
-            valid = valid & torch.isfinite(w) & (w > 0)
         # astropy drops non-finite values first, then strides the remaining
         # values in their *original* order by ``n_finite / n_samples`` and
         # only then sorts (striding the sorted array would sample quantiles).
@@ -1223,13 +1288,7 @@ def _zscale_iraf(
             krej=2.5,
             max_iterations=5,
         )
-        vmin = torch.nan_to_num(z1, nan=0.0)
-        vmax = torch.nan_to_num(z2, nan=0.0)
-        eps = torch.maximum(
-            torch.full((), 1e-6, device=xf.device, dtype=xf.dtype),
-            vmin.abs() * 1e-6,
-        )
-        vmax = torch.where(vmax <= vmin, vmin + eps, vmax)
+        vmin, vmax = _screen_range(z1, z2)
         return (
             _unflatten_result(vmin.unsqueeze(-1), xf.shape, dims),
             _unflatten_result(vmax.unsqueeze(-1), xf.shape, dims),

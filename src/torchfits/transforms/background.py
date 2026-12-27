@@ -10,6 +10,7 @@ recipe in torch and is mask/IVAR aware per tile.
 
 from __future__ import annotations
 
+import functools
 from fractions import Fraction
 from typing import Any, Callable, Tuple
 
@@ -21,6 +22,7 @@ from .helpers import (
     _ThreadedAttr,
     _broadcast_shape,
     _can_sync,
+    _half_up,
     _is_plain,
     _sample_index,
     _stats_upcast,
@@ -88,6 +90,13 @@ def _clipped_center(
             if median is not None:
                 return median
         return _sorted_clipped_median(x, keep, n_sigma=n_sigma, max_iter=max_iter)
+    if _is_plain(x, keep, ivar):
+        weights = _stats_upcast(ivar).contiguous()
+        of_rows: torch.Tensor | None = _native.weighted_clipped_medians(
+            x.contiguous(), weights, n_sigma, max_iter, keep.contiguous()
+        )
+        if of_rows is not None:
+            return of_rows
     return _selection_clipped_center(
         x, keep, ivar, weighted=weighted, n_sigma=n_sigma, max_iter=max_iter
     )
@@ -255,13 +264,14 @@ def _sorted_clipped_median(
     return med
 
 
-def _tile_edges(size: int, tiles: int) -> list[int]:
+@functools.lru_cache(maxsize=64)
+def _tile_edges(size: int, tiles: int) -> tuple[int, ...]:
     """Tile boundaries ``round(i * size / tiles)`` (round half to even).
 
     Exact rational arithmetic, so no host round-trip through a tensor; the
     values equal ``torch.linspace(0, size, tiles + 1).round()``.
     """
-    return [round(Fraction(i * size, tiles)) for i in range(tiles + 1)]
+    return tuple(round(Fraction(i * size, tiles)) for i in range(tiles + 1))
 
 
 _TILE_INDEX_CACHE: dict[tuple[Any, ...], tuple[torch.Tensor, ...]] = {}
@@ -425,42 +435,18 @@ class MeshBackgroundSubtract(FITSTransform):
         mask: torch.Tensor | None,
         ivar: torch.Tensor | None,
     ) -> torch.Tensor:
-        height, width = int(flux.shape[-2]), int(flux.shape[-1])
-        gh = min(self.mesh[0], height)
-        gw = min(self.mesh[1], width)
-        rows, cols, pad_valid, tile_pixels = _tile_index(
-            height,
-            width,
-            gh,
-            gw,
-            None if self.exact else MESH_TILE_SAMPLES,
-            flux.device,
-        )
-        # (..., gh, gw, P): every tile of every image along the last dim, in
-        # the stats dtype (NaN must be representable for integer flux).
-        values = _stats_upcast(flux[..., rows, cols])
-        valid = pad_valid & torch.isfinite(values)
-        if mask is not None:
-            full = mask.to(torch.bool).expand(_broadcast_shape(mask.shape, flux.shape))
-            valid = valid & full[..., rows, cols]
-        tile_ivar = None
-        if ivar is not None:
-            tile_ivar = ivar.expand(_broadcast_shape(ivar.shape, flux.shape))[
-                ..., rows, cols
-            ]
-        grid = self._clip(values, valid, tile_ivar).squeeze(-1)
-        # min_tile_pixels is a floor on the tile's own evidence: a tile with
-        # fewer valid pixels than this cannot pin its background (one
-        # garbage pixel would become the sky level), so it falls back to the
-        # frame level below. Sampled tiles scale their valid count by the
-        # fraction of the tile the sample covers (integer arithmetic: exact
-        # when every pixel is read).
-        n_valid = valid.sum(dim=-1)
-        covered = pad_valid.sum(dim=-1)
-        enough = n_valid * tile_pixels >= self.min_tile_pixels * covered
-        grid = torch.where(enough, grid, torch.full_like(grid, float("nan")))
+        """The background of each tile, ``(..., gh, gw)``.
 
-        if self.filter_mesh and gh > 1 and gw > 1:
+        A tile with fewer than ``min_tile_pixels`` valid pixels cannot pin its
+        background (one garbage pixel would become the sky level), so it falls
+        back to the frame level."""
+        if self.weighted and ivar is not None:
+            tiles = None
+        else:
+            ivar = None
+            tiles = self._tiles_by_bolide(flux, mask)
+        grid, of_frame = tiles or self._tiles(flux, mask, ivar)
+        if self.filter_mesh and grid.shape[-2] > 1 and grid.shape[-1] > 1:
             grid = _median_filter_3x3(grid)
 
         # Tiles with too few valid pixels (or a fully masked tile) are NaN:
@@ -472,15 +458,99 @@ class MeshBackgroundSubtract(FITSTransform):
         # (On CPU, where checking is free, skip it when no tile needs it.)
         if _can_sync(grid) and bool(torch.isfinite(grid).all()):
             return grid
-        frame_med = self._clip(
-            values.flatten(-3),
-            valid.flatten(-3),
-            None if tile_ivar is None else tile_ivar.flatten(-3),
+        grid = torch.where(torch.isfinite(grid), grid, of_frame())
+        return torch.where(torch.isfinite(grid), grid, torch.zeros_like(grid))
+
+    def _tiles_by_bolide(
+        self, flux: torch.Tensor, mask: torch.Tensor | None
+    ) -> tuple[torch.Tensor, Callable[[], torch.Tensor]] | None:
+        """:meth:`_tiles` without weights, of frames in the memory of the CPU.
+        ``None`` for others."""
+        if not _is_plain(flux, mask):
+            return None
+        keep = None
+        if mask is not None:
+            if _broadcast_shape(mask.shape, flux.shape) != flux.shape:
+                return None
+            keep = mask.to(torch.bool).expand(flux.shape).contiguous()
+        edges, places = self._layout(flux)
+        x, clip = _half_up(flux).contiguous(), (self.n_sigma, self.max_iter)
+
+        def medians(together: bool) -> Any:
+            least = self.min_tile_pixels
+            return _native.tile_medians(
+                x, *edges, places, *clip, least, keep=keep, together=together
+            )
+
+        grid = medians(together=False)
+        return None if grid is None else (grid, lambda: medians(together=True))
+
+    def _layout(
+        self, flux: torch.Tensor
+    ) -> tuple[tuple[tuple[int, ...], tuple[int, ...]], torch.Tensor | None]:
+        """Where the tiles begin and end along ``(H, W)``, and at which places
+        of the largest one a pixel counts (``None``: everywhere)."""
+        rows, columns = (
+            _tile_edges(size, min(tiles, size))
+            for size, tiles in zip(map(int, flux.shape[-2:]), self.mesh)
         )
-        frame_grid = frame_med.unsqueeze(-1)
-        grid = torch.where(torch.isfinite(grid), grid, frame_grid)
-        grid = torch.where(torch.isfinite(grid), grid, torch.zeros_like(grid))
-        return grid
+        tallest, widest = (
+            max(end - start for start, end in zip(edges, edges[1:]))
+            for edges in (rows, columns)
+        )
+        places = None
+        if not self.exact and tallest * widest > MESH_TILE_SAMPLES:
+            places = _sample_index(
+                tallest * widest, MESH_TILE_SAMPLES, torch.device("cpu")
+            )
+        return (rows, columns), places
+
+    def _tiles(
+        self,
+        flux: torch.Tensor,
+        mask: torch.Tensor | None,
+        ivar: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, Callable[[], torch.Tensor]]:
+        """The clipped median of each tile, NaN where it has too few valid
+        pixels, and a function for that of all tiles of a frame together."""
+        height, width = int(flux.shape[-2]), int(flux.shape[-1])
+        rows, cols, pad_valid, tile_pixels = _tile_index(
+            height,
+            width,
+            min(self.mesh[0], height),
+            min(self.mesh[1], width),
+            None if self.exact else MESH_TILE_SAMPLES,
+            flux.device,
+        )
+        # (..., gh, gw, P): every tile of every image along the last dim, in
+        # the stats dtype (NaN must be representable for integer flux).
+        values = _stats_upcast(flux[..., rows, cols])
+        valid = pad_valid & torch.isfinite(values)
+        if mask is not None:
+            full = mask.to(torch.bool).expand(_broadcast_shape(mask.shape, flux.shape))
+            valid = valid & full[..., rows, cols]
+            values = values.expand_as(valid)
+        tile_ivar = None
+        if ivar is not None:
+            tile_ivar = ivar.expand(_broadcast_shape(ivar.shape, flux.shape))[
+                ..., rows, cols
+            ].expand_as(valid)
+        grid = self._clip(values, valid, tile_ivar).squeeze(-1)
+        # Sampled tiles scale their valid count by the fraction of the tile the
+        # sample covers (integer arithmetic: exact when every pixel is read).
+        n_valid = valid.sum(dim=-1)
+        covered = pad_valid.sum(dim=-1)
+        enough = n_valid * tile_pixels >= self.min_tile_pixels * covered
+        grid = torch.where(enough, grid, torch.full_like(grid, float("nan")))
+
+        def of_frame() -> torch.Tensor:
+            return self._clip(
+                values.flatten(-3),
+                valid.flatten(-3),
+                None if tile_ivar is None else tile_ivar.flatten(-3),
+            ).unsqueeze(-1)
+
+        return grid, of_frame
 
     def forward(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         view = self.view(x, mask=mask)

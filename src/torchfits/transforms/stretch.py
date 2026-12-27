@@ -52,18 +52,22 @@ class ArcsinhStretch(FITSTransform):
             out = torch.arcsinh(wide * self.a).div_(self._norm)
             return out.to(_stretch_dtype(flux))
 
-        curve = ("arcsinh", self.a, self._norm)
-        if view.ivar is None:
-            return cast(torch.Tensor, view.stretched(stretched, *curve))
-        if not self.propagate_ivar:
+        def slope(flux: torch.Tensor) -> torch.Tensor:
+            # d/dx [asinh(a x) / asinh(a)] = a / (sqrt(1 + (a x)^2) asinh(a))
+            ax = _upcast_for_precision(flux) * self.a
+            return self.a / (torch.sqrt(1.0 + ax * ax) * self._norm)
+
+        if view.ivar is not None and not self.propagate_ivar:
             self._warn_ivar_not_propagated()
-            return cast(torch.Tensor, view.stretched(stretched, *curve))
-        # d/dx [asinh(a x) / asinh(a)] = a / (sqrt(1 + (a x)^2) asinh(a))
-        ax = _upcast_for_precision(view.flux) * self.a
-        slope = self.a / (torch.sqrt(1.0 + ax * ax) * self._norm)
         return cast(
             torch.Tensor,
-            view.stretched(stretched, *curve, ivar=self.delta_ivar(view.ivar, slope)),
+            view.stretched(
+                stretched,
+                "arcsinh",
+                self.a,
+                self._norm,
+                slope=slope if self.propagate_ivar else None,
+            ),
         )
 
     def inverse(
@@ -73,7 +77,8 @@ class ArcsinhStretch(FITSTransform):
             wide = _upcast_for_precision(flux) * self._norm
             return torch.sinh(wide).div_(self.a).to(_stretch_dtype(flux))
 
-        return cast(torch.Tensor, self.view(x, mask=mask).apply(restored))
+        view = self.view(x, mask=mask)
+        return cast(torch.Tensor, view.stretched(restored, "sinh", self.a, self._norm))
 
     def __repr__(self) -> str:
         return f"ArcsinhStretch(a={self.a})"
@@ -124,7 +129,6 @@ class LogStretch(FITSTransform):
         self, x: torch.Tensor, mask: torch.Tensor | None = None
     ) -> torch.Tensor:
         view = self.view(x, mask=mask)
-        flux = view.flux
 
         def positive(flux: torch.Tensor) -> torch.Tensor:
             # Upcast to float64 BEFORE 1 + a*x: a*x overflows float32 for
@@ -136,23 +140,25 @@ class LogStretch(FITSTransform):
             inner = torch.clamp_min(1.0 + self.a * positive(flux), self.eps)
             return torch.log10(inner).div_(self._norm).to(_stretch_dtype(flux))
 
-        curve = ("log", self.a, self._norm, self.eps)
-        if view.ivar is None:
-            return cast(torch.Tensor, view.stretched(stretched, *curve))
-        if not self.propagate_ivar:
+        def slope(flux: torch.Tensor) -> torch.Tensor:
+            # d/dx [log10(1 + a x) / log10(1 + a)] = a / ((1 + a x) ln(1 + a)).
+            # x < 0 is clamped flat, so its slope — and its information — is zero.
+            xu = positive(flux)
+            rising = self.a / ((1.0 + self.a * xu) * math.log1p(self.a))
+            return torch.where(flux > 0, rising, torch.zeros_like(xu))
+
+        if view.ivar is not None and not self.propagate_ivar:
             self._warn_ivar_not_propagated()
-            return cast(torch.Tensor, view.stretched(stretched, *curve))
-        # d/dx [log10(1 + a x) / log10(1 + a)] = a / ((1 + a x) ln(1 + a)).
-        # x < 0 is clamped flat, so its slope — and its information — is zero.
-        xu = positive(flux)
-        slope = torch.where(
-            flux > 0,
-            self.a / ((1.0 + self.a * xu) * math.log1p(self.a)),
-            torch.zeros_like(xu),
-        )
         return cast(
             torch.Tensor,
-            view.stretched(stretched, *curve, ivar=self.delta_ivar(view.ivar, slope)),
+            view.stretched(
+                stretched,
+                "log",
+                self.a,
+                self._norm,
+                self.eps,
+                slope=slope if self.propagate_ivar else None,
+            ),
         )
 
     def inverse(
@@ -169,7 +175,8 @@ class LogStretch(FITSTransform):
             val = torch.pow(10.0, exponent).sub_(1.0).div_(self.a)
             return val.clamp_max(torch.finfo(orig_dtype).max).to(orig_dtype)
 
-        return cast(torch.Tensor, self.view(x, mask=mask).apply(restored))
+        view = self.view(x, mask=mask)
+        return cast(torch.Tensor, view.stretched(restored, "power", self.a, self._norm))
 
     def __repr__(self) -> str:
         return f"LogStretch(a={self.a}, eps={self.eps})"
@@ -208,26 +215,26 @@ class SqrtStretch(FITSTransform):
         self, x: torch.Tensor, mask: torch.Tensor | None = None
     ) -> torch.Tensor:
         view = self.view(x, mask=mask)
-        flux = view.flux
 
         def stretched(flux: torch.Tensor) -> torch.Tensor:
             positive = torch.clamp_min(_upcast_for_precision(flux), 0.0)
             return torch.sqrt(positive).to(_stretch_dtype(flux))
 
-        curve = ("root",)
-        if view.ivar is None:
-            return cast(torch.Tensor, view.stretched(stretched, *curve))
-        if not self.propagate_ivar:
+        def slope(flux: torch.Tensor) -> torch.Tensor:
+            # d/dx sqrt(x) = 1 / (2 sqrt(x)). The clamp makes x <= 0 flat; keep
+            # the denominator off zero so a clamped pixel cannot emit inf/NaN
+            # slopes.
+            xu = torch.clamp_min(_upcast_for_precision(flux), 0.0)
+            denom = torch.sqrt(torch.clamp_min(xu, torch.finfo(xu.dtype).tiny))
+            return torch.where(flux > 0, 0.5 / denom, torch.zeros_like(xu))
+
+        if view.ivar is not None and not self.propagate_ivar:
             self._warn_ivar_not_propagated()
-            return cast(torch.Tensor, view.stretched(stretched, *curve))
-        # d/dx sqrt(x) = 1 / (2 sqrt(x)). The clamp makes x <= 0 flat; keep the
-        # denominator off zero so a clamped pixel cannot emit inf/NaN slopes.
-        xu = torch.clamp_min(_upcast_for_precision(flux), 0.0)
-        denom = torch.sqrt(torch.clamp_min(xu, torch.finfo(xu.dtype).tiny))
-        slope = torch.where(flux > 0, 0.5 / denom, torch.zeros_like(xu))
         return cast(
             torch.Tensor,
-            view.stretched(stretched, *curve, ivar=self.delta_ivar(view.ivar, slope)),
+            view.stretched(
+                stretched, "root", slope=slope if self.propagate_ivar else None
+            ),
         )
 
     def inverse(

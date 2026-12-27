@@ -933,17 +933,28 @@ class IvarNoise(_RandomAugment):
         ivar_b = Rebin._aligned(ivar, flux, "ivar")
         work = flux.to(_float_dtype(flux))
         iw = ivar_b.to(work.dtype)
-        usable = (iw > 0) & _finite(iw) & _finite(work)
+        noise = noise.to(device=work.device, dtype=work.dtype)
+        keep = None
         for m in (fields.get("mask"), mask):
             if m is not None:
-                usable = usable & Rebin._aligned(m, flux, "mask").to(torch.bool)
-        sigma = torch.rsqrt(torch.where(usable, iw, torch.ones_like(iw)))
-        sigma = torch.where(usable, sigma * self.scale, torch.zeros_like(sigma))
+                valid = Rebin._aligned(m, flux, "mask").to(torch.bool)
+                keep = valid if keep is None else keep & valid
+        noisy = None
+        if _is_plain(work, iw, noise, keep):
+            noisy = _native.with_noise(
+                work.contiguous(),
+                iw.contiguous(),
+                noise.contiguous(),
+                self.scale,
+                keep=None if keep is None else keep.contiguous(),
+            )
+        if noisy is None:
+            usable = _finite(iw, keep, above=0.0) & _finite(work)
+            sigma = torch.rsqrt(torch.where(usable, iw, torch.ones_like(iw)))
+            sigma = torch.where(usable, sigma * self.scale, torch.zeros_like(sigma))
+            noisy = work + noise * sigma
         out = dict(fields)
-        out["flux"] = _to_input_dtype(
-            work + noise.to(device=work.device, dtype=work.dtype) * sigma,
-            _output_dtype(flux),
-        )
+        out["flux"] = _to_input_dtype(noisy, _output_dtype(flux))
         if self.propagate_ivar:
             out["ivar"] = ivar / (1.0 + self.scale * self.scale)
         return _rebuild(x, out)

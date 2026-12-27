@@ -5,9 +5,10 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 import torch
+from bolide import _native
 
-from .base import FITSTransform, _to_input_dtype
-from .helpers import _amin_amax, _ThreadedAttr
+from .base import FITSTransform, PayloadView
+from .helpers import _amin_amax, _by_pixel, _is_plain, _ThreadedAttr
 from .state import (
     SCALABLE,
     DataState,
@@ -18,33 +19,17 @@ from .state import (
 )
 
 
-def _linear_apply(x: torch.Tensor, scale: float, zero: float) -> torch.Tensor:
-    """Compute ``scale * x + zero`` at FITS-appropriate precision.
-
-    float64/int64 compute in float64, everything else in float32;
-    float16/bfloat16 compute in float32 and are cast back.  Integer inputs
-    are promoted to float and **stay** float: squeezing physical values back
-    into the storage dtype wraps around (BZERO=32768 on int16 overflows to
-    negative) and truncates fractional BSCALE.
-    """
-    dtype = x.dtype
-    if dtype.is_floating_point:
-        if dtype in (torch.float16, torch.bfloat16):
-            return _to_input_dtype(x.float() * scale + zero, dtype)
-        return x * scale + zero
-    up = x.double() if dtype == torch.int64 else x.float()
-    return up * scale + zero
-
-
-def _linear_remove(x: torch.Tensor, scale: float, zero: float) -> torch.Tensor:
-    """Compute ``(x - zero) / scale`` — inverse of :func:`_linear_apply`."""
-    dtype = x.dtype
-    if dtype.is_floating_point:
-        if dtype in (torch.float16, torch.bfloat16):
-            return _to_input_dtype((x.float() - zero) / scale, dtype)
-        return (x - zero) / scale
-    up = x.double() if dtype == torch.int64 else x.float()
-    return (up - zero) / scale
+def _in_float64(
+    x: torch.Tensor, scale: float, zero: float, tnull: int | None = None
+) -> torch.Tensor | None:
+    """``x.double() * scale + zero`` for a column in the memory of the CPU, and
+    NaN where it is *tnull*. ``None`` for any other column."""
+    if not _is_plain(x) or x.dtype == torch.uint64:
+        return None
+    out: torch.Tensor | None = _native.scaled_back(
+        x.contiguous(), scale, zero, none=tnull, is_strict=False, wide=True
+    )
+    return out
 
 
 def _table_linear_apply(x: torch.Tensor, scale: float, zero: float) -> torch.Tensor:
@@ -52,16 +37,17 @@ def _table_linear_apply(x: torch.Tensor, scale: float, zero: float) -> torch.Ten
 
     ``table.read_torch`` delivers TSCAL/TZERO columns computed in **float64**
     (integer codes above 2**24 stay exact); hand-built column dicts must replay
-    that bit-for-bit or they disagree with reader output. Image scaling stays
-    float32 per :func:`_linear_apply` — the two readers' conventions really do
-    differ.
+    that bit-for-bit or they disagree with reader output. The scaling of an
+    image stays in float32 (:class:`FITSHeaderScale`) — the two readers'
+    conventions really do differ.
     """
-    return x.double() * scale + zero
+    out = _in_float64(x, scale, zero)
+    return x.double() * scale + zero if out is None else out
 
 
 def _table_linear_remove(x: torch.Tensor, scale: float, zero: float) -> torch.Tensor:
     """Compute ``(x - zero) / TSCAL`` — inverse of :func:`_table_linear_apply`."""
-    return (x.double() - zero) / scale
+    return _by_pixel(lambda part: (part.double() - zero) / scale, x)
 
 
 def _require_columns(x: Any, who: str) -> Any:
@@ -235,14 +221,8 @@ class FITSHeaderScale(FITSTransform):
             return stamp_state(x, self.produces)
         # Bare tensors take the same path: a mask (or a non-finite value)
         # means no data whatever the container.
-        view = self.view(x, mask=mask, state=self.state)
-        return stamp_state(
-            view.replace(
-                _linear_apply(view.flux, self.bscale, self.bzero),
-                ivar=self.scale_ivar(view.ivar, self.bscale),
-            ),
-            self.produces,
-        )
+        view = self._wide(self.view(x, mask=mask, state=self.state))
+        return stamp_state(view.scaled_back(self.bscale, self.bzero), self.produces)
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         # No state= prior here: the prior describes forward() inputs, while an
@@ -251,14 +231,19 @@ class FITSHeaderScale(FITSTransform):
         identity = self.bscale == 1.0 and self.bzero == 0.0
         if identity:
             return stamp_state(x, DataState.STORED)
-        view = self.view(x, mask=mask, expects=None)
-        return stamp_state(
-            view.replace(
-                _linear_remove(view.flux, self.bscale, self.bzero),
-                ivar=self.scale_ivar(view.ivar, 1.0 / self.bscale),
-            ),
-            DataState.STORED,
-        )
+        view = self._wide(self.view(x, mask=mask, expects=None))
+        return stamp_state(view.scaled(self.bzero, self.bscale), DataState.STORED)
+
+    @staticmethod
+    def _wide(view: PayloadView) -> PayloadView:
+        """float64/int64 compute in float64, everything else in float32;
+        float16/bfloat16 are cast back. Integers become float and **stay**
+        float: squeezing physical values back into the storage dtype wraps
+        around (BZERO=32768 on int16 overflows to negative) and truncates
+        fractional BSCALE."""
+        if view.flux.dtype == torch.int64:
+            view.flux = view.flux.double()
+        return view
 
     def __repr__(self) -> str:
         state = self.state.value if self.state is not None else None
@@ -374,8 +359,8 @@ class FITSScaleColumns(FITSTransform):
         return f"FITSScaleColumns({{{items}}})"
 
 
-def _integer_sentinel_mask(val: torch.Tensor, tnull: Any) -> torch.Tensor:
-    """Cells of integer *val* equal to *tnull*, compared exactly.
+def _integer_sentinel(dtype: torch.dtype, tnull: Any) -> int | None:
+    """The integer of this *dtype* that *tnull* means.
 
     A sentinel that is not an integer, or lies outside the dtype's range,
     matches no cell: comparing it in the column's dtype would wrap it onto a
@@ -386,14 +371,12 @@ def _integer_sentinel_mask(val: torch.Tensor, tnull: Any) -> torch.Tensor:
     else:
         number = float(tnull)
         if not math.isfinite(number) or number != int(number):
-            return torch.zeros_like(val, dtype=torch.bool)
+            return None
         code = int(number)
-    if val.dtype == torch.bool:
-        return val.eq(code)
-    info = torch.iinfo(val.dtype)
-    if not info.min <= code <= info.max:
-        return torch.zeros_like(val, dtype=torch.bool)
-    return val.eq(code)
+    if dtype == torch.bool:
+        return code
+    info = torch.iinfo(dtype)
+    return code if info.min <= code <= info.max else None
 
 
 class TNullToNan(FITSTransform):
@@ -465,17 +448,21 @@ class TNullToNan(FITSTransform):
             # 24-bit mantissa) and would NaN valid rows that round onto the
             # sentinel — or miss the sentinel itself.
             if val.dtype.is_floating_point or val.dtype.is_complex:
-                null_mask = val.eq(float(tnull))
+                is_null = val.eq(float(tnull))
             else:
-                null_mask = _integer_sentinel_mask(val, tnull)
                 # Reader convention: NaN-carrying table columns are float64,
                 # keeping integer codes exact up to 2**53.
+                code = _integer_sentinel(val.dtype, tnull)
+                clean = _in_float64(val, 1.0, 0.0, code)
+                if clean is not None:
+                    out[name] = clean
+                    continue
+                is_null = torch.zeros_like(val, dtype=torch.bool)
+                if code is not None:
+                    is_null = val.eq(code)
                 val = val.double()
-            out[name] = torch.where(
-                null_mask,
-                torch.full((), float("nan"), dtype=val.dtype, device=val.device),
-                val,
-            )
+            nan = torch.full((), float("nan"), dtype=val.dtype, device=val.device)
+            out[name] = torch.where(is_null, nan, val)
         return out
 
     def inverse(

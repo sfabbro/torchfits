@@ -116,11 +116,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The transforms of images take a half to a fortieth of the time on the CPU, and turned or
   mirrored images even less. For a sky of 2048 x 2048 pixels, `ZScaleNormalize` takes
   1.2 ms instead of 9, `RobustNormalize` 1 ms instead of 6.6, `ArcsinhStretch` 3 ms
-  instead of 22, and `RandomDihedral` 0.3 ms instead of 22.
+  instead of 22, and `RandomDihedral` 0.3 ms instead of 22. The background of a mesh takes
+  a quarter of the time, images with colours a quarter to a tenth, the way back from a
+  stretch a half to a thirteenth, and statistics with weights less than a tenth.
 - `SqrtStretch`, the sums of `Rebin` and the means that `SigmaClip` fills in are the exact
   numbers, rounded once, on the CPU. 1.4 could be off in the last digits there. For
-  `Rebin` that was more where pixels of both signs nearly cancel. All other results of the
-  transforms are the same as before, bit for bit.
+  `Rebin` that was more where pixels of both signs nearly cancel. Images with colours,
+  statistics with weights and an `ivar` that follows a stretch can also differ from 1.4 in
+  the last digits. All other results of the transforms are the same as before, bit for bit.
+- `LogStretch` and `SqrtStretch` with `propagate_ivar=True` take `uint16` images.
+- `lupton_rgb` gives the right colours for bands whose sum has no room in `float32`. They
+  were NaN before.
 - `.fits.gz` files are written about 15 times as fast, and are up to 12 % larger.
 - New keywords that need more room than a header has take 40 % of the time. The data
   behind the header are copied once instead of twice.

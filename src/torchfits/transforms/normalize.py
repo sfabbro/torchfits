@@ -5,7 +5,7 @@ from typing import Any, Optional, Tuple
 
 import torch
 
-from .base import FITSTransform
+from .base import FITSTransform, PayloadView
 from .helpers import (
     _ThreadedAttr,
     _amax,
@@ -22,21 +22,9 @@ from .helpers import (
 from .state import SCALABLE, DataState
 
 
-def _half_up(x: torch.Tensor) -> torch.Tensor:
-    """float16/bfloat16 -> float32 for the arithmetic (returned in the input
-    dtype by ``PayloadView.replace``); anything else unchanged."""
-    return x.float() if x.dtype in (torch.float16, torch.bfloat16) else x
-
-
 def _nan_like(reference: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
     """A scalar NaN broadcastable against *reference*."""
     return torch.full((), float("nan"), dtype=dtype, device=reference.device)
-
-
-def _back(flux: torch.Tensor, offset: Any, scale: torch.Tensor) -> torch.Tensor:
-    # Functional: inverses never mutate their input.
-    out: torch.Tensor = flux * scale
-    return out if offset is None else out + offset
 
 
 class AffineTransform(FITSTransform):
@@ -63,18 +51,17 @@ class AffineTransform(FITSTransform):
         self.offset = float(offset)
 
     def forward(self, x: Any, mask: torch.Tensor | None = None) -> Any:
-        view = self.view(x, mask=mask)
-        return view.apply(
-            lambda flux: _half_up(flux) * self.scale + self.offset,
-            ivar=self.scale_ivar(view.ivar, self.scale),
-        )
+        return self._view(x, mask).scaled_back(self.scale, self.offset)
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
+        return self._view(x, mask).scaled(self.offset, self.scale)
+
+    def _view(self, x: Any, mask: torch.Tensor | None) -> PayloadView:
         view = self.view(x, mask=mask)
-        return view.apply(
-            lambda flux: (_half_up(flux) - self.offset) / self.scale,
-            ivar=self.scale_ivar(view.ivar, 1.0 / self.scale),
-        )
+        if not (view.flux.is_floating_point() or view.flux.is_complex()):
+            # What PyTorch makes of an integer and a number of Python.
+            view.flux = view.flux.to(torch.get_default_dtype())
+        return view
 
     def __repr__(self) -> str:
         return f"AffineTransform(scale={self.scale}, offset={self.offset})"
@@ -140,8 +127,7 @@ class ZScaleNormalize(FITSTransform):
             exact=self.exact,
         )
         self._last_state = (z1, z2)
-        span = z2 - z1
-        return view.scaled(z1, span, ivar=self.divide_ivar(view.ivar, span))
+        return view.scaled(z1, z2 - z1)
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         if self._last_state is None:
@@ -149,11 +135,8 @@ class ZScaleNormalize(FITSTransform):
                 "ZScaleNormalize.inverse() requires a prior forward() pass "
                 "to capture the per-image limits."
             )
-        view = self.view(x, mask=mask)
         z1, z2 = self._last_state
-        span = z2 - z1
-        ivar = self.divide_ivar(view.ivar, 1.0 / span)
-        return view.apply(_back, z1, span, ivar=ivar)
+        return self.view(x, mask=mask).scaled_back(z2 - z1, z1)
 
     def __repr__(self) -> str:
         return (
@@ -212,19 +195,15 @@ class RobustNormalize(FITSTransform):
         )
         self._last_med = med
         self._last_std = std
-        safe_std = torch.clamp_min(std, 1e-9)
-        ivar = self.divide_ivar(view.ivar, safe_std)
-        return view.scaled(med, safe_std, ivar=ivar)
+        return view.scaled(med, torch.clamp_min(std, 1e-9))
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         if self._last_med is None or self._last_std is None:
             raise RuntimeError(
                 "RobustNormalize.inverse() requires a prior forward() pass."
             )
-        view = self.view(x, mask=mask)
         safe_std = torch.clamp_min(self._last_std, 1e-9)
-        ivar = self.divide_ivar(view.ivar, 1.0 / safe_std)
-        return view.apply(_back, self._last_med, safe_std, ivar=ivar)
+        return self.view(x, mask=mask).scaled_back(safe_std, self._last_med)
 
     def __repr__(self) -> str:
         return (
@@ -285,8 +264,7 @@ class BackgroundSubtract(FITSTransform):
             raise RuntimeError(
                 "BackgroundSubtract.inverse() requires a prior forward() pass."
             )
-        view = self.view(x, mask=mask)
-        return view.apply(torch.add, self._last_bg)
+        return self.view(x, mask=mask).scaled_back(offset=self._last_bg)
 
     def __repr__(self) -> str:
         return (
@@ -364,11 +342,12 @@ class PercentileClipNormalize(FITSTransform):
         effective = view.effective_mask(mask)
         with torch.no_grad():
             if self.weighted and view.ivar is not None:
-                lower = _weighted_quantile(
-                    flux, self.lower_pct, self.dim, mask=effective, ivar=view.ivar
-                )
-                upper = _weighted_quantile(
-                    flux, self.upper_pct, self.dim, mask=effective, ivar=view.ivar
+                lower, upper = _weighted_quantile(
+                    flux,
+                    (self.lower_pct, self.upper_pct),
+                    self.dim,
+                    mask=effective,
+                    ivar=view.ivar,
                 )
             else:
                 lower, upper = _quantile(
@@ -381,16 +360,16 @@ class PercentileClipNormalize(FITSTransform):
 
         self._last_state = (lower, upper)
         denom = torch.where(upper == lower, torch.ones_like(upper), upper - lower)
-        return view.scaled(lower, denom, least=lower, most=upper)
+        return view.scaled(lower, denom, least=lower, most=upper, propagate_ivar=False)
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         if self._last_state is None:
             raise RuntimeError(
                 "PercentileClipNormalize.inverse() requires a prior forward() pass."
             )
-        view = self.view(x, mask=mask)
         lower, upper = self._last_state
-        return view.apply(_back, lower, upper - lower)
+        view = self.view(x, mask=mask)
+        return view.scaled_back(upper - lower, lower, propagate_ivar=False)
 
     def __repr__(self) -> str:
         return (
@@ -439,18 +418,15 @@ class MinMaxNormalize(FITSTransform):
         self._last_span = span
         # A group without any valid pixel has no range.
         offset = torch.where(invalid, _nan_like(vmin, vmin.dtype), vmin)
-        return view.scaled(offset, span, ivar=self.divide_ivar(view.ivar, span))
+        return view.scaled(offset, span)
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         if self._last_state is None or self._last_span is None:
             raise RuntimeError(
                 "MinMaxNormalize.inverse() requires a prior forward() pass."
             )
-        view = self.view(x, mask=mask)
         vmin = self._last_state[0]
-        span = self._last_span
-        ivar = self.divide_ivar(view.ivar, 1.0 / span)
-        return view.apply(_back, vmin, span, ivar=ivar)
+        return self.view(x, mask=mask).scaled_back(self._last_span, vmin)
 
     def __repr__(self) -> str:
         return f"MinMaxNormalize(dim={self.dim})"
@@ -567,17 +543,14 @@ class GlobalScalarNorm(FITSTransform):
             )
         # Cache the divisor actually used so inverse() round-trips exactly.
         self._scalar = divisor
-        ivar = self.divide_ivar(view.ivar, divisor)
-        return view.scaled(scale=divisor, ivar=ivar)
+        return view.scaled(scale=divisor)
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         if self._scalar is None:
             raise RuntimeError(
                 "GlobalScalarNorm.inverse() requires a prior forward() pass."
             )
-        view = self.view(x, mask=mask)
-        ivar = self.divide_ivar(view.ivar, 1.0 / self._scalar)
-        return view.apply(torch.mul, self._scalar, ivar=ivar)
+        return self.view(x, mask=mask).scaled_back(self._scalar)
 
     def __repr__(self) -> str:
         return (
@@ -666,8 +639,7 @@ class SigmaNormalize(FITSTransform):
         offset = None if self.zero_preserving else med
         self._last_scale = scale
         self._last_offset = offset
-        ivar = self.divide_ivar(view.ivar, scale)
-        return view.scaled(offset, scale, ivar=ivar)
+        return view.scaled(offset, scale)
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         if self._last_scale is None:
@@ -679,8 +651,7 @@ class SigmaNormalize(FITSTransform):
         scale = self._last_scale.to(dtype=flux.dtype, device=flux.device)
         if offset is not None:
             offset = offset.to(dtype=flux.dtype, device=flux.device)
-        ivar = self.divide_ivar(view.ivar, 1.0 / scale)
-        return view.apply(_back, offset, scale, ivar=ivar)
+        return view.scaled_back(scale, offset)
 
     def __repr__(self) -> str:
         return (
@@ -771,25 +742,19 @@ class InterquantileScale(FITSTransform):
         xf = _stats_upcast(flux)
         dim = self.dim if self.dim is not None else tuple(range(xf.ndim))
         with torch.no_grad():
+            # One selection for every quantile the transform needs.
+            qs: tuple[float, ...] = (self.q_low, self.q_high)
+            if not self.zero_preserving:
+                qs = (*qs, 0.5)
             if self.weighted and ivar is not None:
-                q_lo = _weighted_quantile(xf, self.q_low, dim, mask=mask, ivar=ivar)
-                q_hi = _weighted_quantile(xf, self.q_high, dim, mask=mask, ivar=ivar)
                 # The weighted center, like the weighted limits.
-                median = (
-                    None
-                    if self.zero_preserving
-                    else _weighted_quantile(xf, 0.5, dim, mask=mask, ivar=ivar)
-                )
+                stats = _weighted_quantile(xf, qs, dim, mask=mask, ivar=ivar)
             else:
-                # One selection for every quantile the transform needs.
-                qs: tuple[float, ...] = (self.q_low, self.q_high)
-                if not self.zero_preserving:
-                    qs = (*qs, 0.5)
                 stats = _quantile(
                     xf, qs, dim, mask=mask, max_samples=_max_samples(self.exact)
                 )
-                q_lo, q_hi = stats[0], stats[1]
-                median = None if self.zero_preserving else stats[2].to(xf.dtype)
+            q_lo, q_hi = stats[0], stats[1]
+            median = None if self.zero_preserving else stats[2].to(xf.dtype)
             eps = max(self.eps, torch.finfo(xf.dtype).tiny)
             scale = torch.clamp_min(q_hi - q_lo, eps).to(xf.dtype)
             offset = median
@@ -810,8 +775,7 @@ class InterquantileScale(FITSTransform):
         )
         self._last_scale = scale
         self._last_offset = offset
-        ivar = self.divide_ivar(view.ivar, scale)
-        return view.scaled(offset, scale, ivar=ivar)
+        return view.scaled(offset, scale)
 
     def inverse(self, x: Any, mask: torch.Tensor | None = None) -> Any:
         if self._last_scale is None:
@@ -823,8 +787,7 @@ class InterquantileScale(FITSTransform):
         scale = self._last_scale.to(dtype=flux.dtype, device=flux.device)
         if offset is not None:
             offset = offset.to(dtype=flux.dtype, device=flux.device)
-        ivar = self.divide_ivar(view.ivar, 1.0 / scale)
-        return view.apply(_back, offset, scale, ivar=ivar)
+        return view.scaled_back(scale, offset)
 
     def __repr__(self) -> str:
         return (

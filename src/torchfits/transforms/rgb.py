@@ -17,11 +17,12 @@ import math
 import os
 import struct
 import zlib
-from typing import Any, Final, Sequence
+from typing import Any, Final, NamedTuple, Sequence
 
 import torch
+from bolide import _native
 
-from .helpers import _by_pixel, _finite, _quantile, estimate_background
+from .helpers import _by_pixel, _finite, _is_plain, _quantile, estimate_background
 from .._numpy import np
 
 # Astropy's LuptonAsinhStretch softens extreme Q to keep asinh(frac*Q) tame:
@@ -126,6 +127,18 @@ def lupton_rgb(
             f"{tuple(red.shape)}, {tuple(green.shape)}, {tuple(blue.shape)}"
         )
 
+    if _is_plain(red, green, blue):
+        done = _native.lupton_rgb(
+            red.contiguous(),
+            green.contiguous(),
+            blue.contiguous(),
+            q,
+            float(stretch),
+            float(minimum),
+        )
+        if done is not None:
+            return done if dtype is None else done.to(dtype)  # type: ignore
+
     def colours(*bands: torch.Tensor) -> torch.Tensor:
         r, g, b = (band - float(minimum) for band in bands)
         out = _lupton_map(r, g, b, q, float(stretch))
@@ -216,31 +229,22 @@ _RGB_NMGY_ZP: Final = 22.5
 _MAD_SCALE: Final = 1.4826  # estimate_background returns MAD × this
 
 
-def _work_dtype(device: torch.device) -> torch.dtype:
-    # Display RGB ends as 8-bit; float32 halves memory and is ~2x faster on
-    # full survey tiles (10k x 10k x 4 bands). Statistics use subsamples.
-    return torch.float32
-
-
-def _as_band_stack(*bands: Any) -> tuple[torch.Tensor, bool]:
-    """Return a ``(B, C, H, W)`` float stack (C in 1..7) and whether the
-    input was batched. Shortest-λ first."""
+def _as_bands(*bands: Any) -> tuple[list[torch.Tensor], bool]:
+    """The bands (1 to 7), shortest-λ first, and whether the input was batched:
+    either one ``(B, C, H, W)`` tensor, or ``(B, H, W)`` for each band."""
     if not bands:
         raise ValueError("rgb() needs at least one band")
     batched = False
     if len(bands) == 1:
         tensor = torch.as_tensor(_native_band(bands[0]))
-        if tensor.ndim == 2:
-            stack = tensor.unsqueeze(0)
-        elif tensor.ndim == 3:
-            stack = tensor
-        elif tensor.ndim == 4:
-            stack, batched = tensor, True
-        else:
+        if tensor.ndim not in (2, 3, 4):
             raise ValueError(
                 "single-argument rgb() expects (H, W), (C, H, W) or "
                 f"(B, C, H, W), got {tuple(tensor.shape)}"
             )
+        batched = tensor.ndim == 4
+        tensors = [tensor.reshape((1,) * (4 - tensor.ndim) + tuple(tensor.shape))]
+        channels = int(tensors[0].shape[1])
     else:
         tensors = [torch.as_tensor(_native_band(band)) for band in bands]
         if any(item.ndim not in (2, 3) for item in tensors):
@@ -251,14 +255,19 @@ def _as_band_stack(*bands: Any) -> tuple[torch.Tensor, bool]:
         if any(tuple(item.shape) != shape for item in tensors):
             raise ValueError("rgb() bands must share the same spatial shape")
         batched = tensors[0].ndim == 3
-        stack = torch.stack(tensors, dim=-3)
-    channels = int(stack.shape[-3])
+        if not batched:
+            tensors = [item.unsqueeze(0) for item in tensors]
+        channels = len(tensors)
     if not 1 <= channels <= 7:
         raise ValueError(f"rgb() supports 1–7 bands, got C={channels}")
-    if not batched:
-        stack = stack.unsqueeze(0)
-    dtype = _work_dtype(stack.device)
-    return stack.to(dtype=dtype), batched
+    # Display RGB ends as 8-bit; float32 halves memory and is ~2x faster on
+    # full survey tiles (10k x 10k x 4 bands). Statistics use subsamples.
+    return [item.to(torch.float32) for item in tensors], batched
+
+
+def _joined(bands: Sequence[torch.Tensor]) -> torch.Tensor:
+    """What :func:`_as_bands` gives as one ``(B, C, H, W)`` tensor."""
+    return bands[0] if bands[0].ndim == 4 else torch.stack(tuple(bands), dim=1)
 
 
 def _subsample(image: torch.Tensor) -> torch.Tensor:
@@ -270,7 +279,7 @@ def _subsample(image: torch.Tensor) -> torch.Tensor:
 
 
 def _image_stats(
-    image: torch.Tensor,
+    sample: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Median, raw MAD, p0.5, p99.5 per ``(..., H, W)`` image (NaNs ignored).
 
@@ -279,11 +288,6 @@ def _image_stats(
     median, p99.5 one above p0.5) -- with tensor ``where``s, never a
     read-back, so a batch is one pass.
     """
-    sample = _subsample(image)
-    lead = (*image.shape[:-2], 1, 1)
-    if sample.numel() == 0:
-        zero = image.new_zeros(lead)
-        return zero, zero, zero, zero + 1.0
     med, std = estimate_background(sample, dim=(-2, -1), exact=True)
     lo, hi = _quantile(sample, (0.005, 0.995), (-2, -1))
     mad = std / _MAD_SCALE
@@ -294,36 +298,109 @@ def _image_stats(
     return med, mad, lo, hi
 
 
-def _equalize_bands(stack: torch.Tensor) -> torch.Tensor:
-    """Sky-subtract and divide by MAD so ADU scale / pedestal do not paint colour."""
-    med, mad, _lo, _hi = _image_stats(stack)
-    band = stack - med
-    return torch.where(mad > 0.0, band / torch.where(mad > 0.0, mad, 1.0), band)
+class _Mix(NamedTuple):
+    """How ``(B, C, H, W)`` bands become linear red, green and blue."""
+
+    #: Rows R, G, B: the weights of the bands.
+    matrix: Any
+    #: One factor per band first, such as that of its zero point.
+    gains: list[float] | None
+    #: Then the sky is subtracted, and the band divided by its noise, both
+    #: ``(B, C, 1, 1)``, so that ADU scale and pedestal do not paint colour.
+    sky: torch.Tensor | None = None
+    noise: torch.Tensor | None = None
+
+    def scaled(self, stack: torch.Tensor) -> torch.Tensor:
+        """The bands before their colours are mixed."""
+        # Keep NaN through stats / equalize so mosaic holes are not a fake sky
+        # floor (zero-fill made HiPS footprints look filled and washed-out).
+        # Out of place: never mutate a caller's tensor that came through as-is.
+        stack = torch.where(_finite(stack), stack, float("nan"))
+        if self.gains is not None:
+            # One Python-float scale per band (no host-to-device copy).
+            planes = [stack[:, c] * gain for c, gain in enumerate(self.gains)]
+            stack = torch.stack(planes, dim=1)
+        if self.sky is not None:
+            stack = stack - self.sky
+        return stack if self.noise is None else stack / self.noise
+
+    def linear(self, stack: torch.Tensor) -> torch.Tensor:
+        """``(B, H, W, 3)`` linear RGB."""
+        stack = self.scaled(stack)
+        # An explicit sum over the (<= 7) bands rather than a matmul: the
+        # accumulation order then never depends on the batch size, so an image
+        # mixes bit-identically alone or inside a batch.
+        rows = []
+        for r in range(3):
+            acc = stack[:, 0] * self.matrix[r][0]
+            for c in range(1, int(stack.shape[1])):
+                acc = acc + stack[:, c] * self.matrix[r][c]
+            rows.append(acc)
+        return torch.stack(rows, dim=-1)
+
+    def shown(
+        self,
+        bands: list[torch.Tensor],
+        black: torch.Tensor,
+        stretch: torch.Tensor,
+        saturation: float,
+    ) -> torch.Tensor | None:
+        """:func:`_shown` of all pixels, in one pass of bolide. ``None`` if the
+        bands are not in the memory of the CPU."""
+        if not _is_plain(*bands, black, stretch, self.sky, self.noise):
+            return None
+        rows = [[float(weight) for weight in row] for row in self.matrix]
+        images = range(int(black.numel()))
+        ones = [[1.0] * len(rows[0]) for _ in images]
+        noise = ones if self.noise is None else self.noise.flatten(1).tolist()
+        zeros = [[0.0] * len(rows[0]) for _ in images]
+        sky = zeros if self.sky is None else self.sky.flatten(1).tolist()
+        gains = self.gains or ones[0]
+        factors, offsets = [], []
+        for i, dark in enumerate(black.flatten().tolist()):
+            for row in rows:
+                weights = [weight / n for weight, n in zip(row, noise[i])]
+                factors += [weight * gain for weight, gain in zip(weights, gains)]
+                skies = (weight * level for weight, level in zip(weights, sky[i]))
+                offsets.append(-sum(skies) - dark)
+        planes = [band.contiguous() for band in bands]
+        stretches = stretch.flatten().tolist()
+        return _native.mixed_rgb(
+            planes, factors, offsets, stretches, _RGB_Q, saturation
+        )
 
 
-def _mix_to_rgb(stack: torch.Tensor, weights: Any | None) -> torch.Tensor:
-    """``(B, C, H, W)`` bands -> ``(B, H, W, 3)`` linear RGB."""
-    channels = int(stack.shape[-3])
+def _mix_for(
+    sample: torch.Tensor,
+    weights: Any | None,
+    zeropoints: Sequence[float] | None,
+    calibrated: bool,
+) -> _Mix:
+    """The mix for the bands with this *sample* ``(B, C, h, w)`` of pixels."""
+    channels = int(sample.shape[1])
+    gains = None
+    if zeropoints is not None:
+        zps = [float(z) for z in zeropoints]
+        if len(zps) != channels:
+            raise ValueError(
+                f"zeropoints length must equal number of bands ({channels}), got {len(zps)}"
+            )
+        gains = [10.0 ** (-0.4 * (zp - _RGB_NMGY_ZP)) for zp in zps]
     matrix: Any
     if weights is None:
         # Python floats: no host-to-device copy of the default mix.
         matrix = _SCARLET_MAPS[channels]
     else:
-        matrix = torch.as_tensor(weights, dtype=stack.dtype, device=stack.device)
+        matrix = torch.as_tensor(weights, dtype=sample.dtype, device=sample.device)
         if tuple(matrix.shape) != (3, channels):
             raise ValueError(
                 f"weights must have shape (3, {channels}), got {tuple(matrix.shape)}"
             )
-    # An explicit sum over the (<= 7) bands rather than a matmul: the
-    # accumulation order then never depends on the batch size, so an image
-    # mixes bit-identically alone or inside a batch.
-    rows = []
-    for r in range(3):
-        acc = stack[:, 0] * matrix[r][0]
-        for c in range(1, channels):
-            acc = acc + stack[:, c] * matrix[r][c]
-        rows.append(acc)
-    return torch.stack(rows, dim=-1)
+    mix = _Mix(matrix, gains)
+    if calibrated or sample.numel() == 0:
+        return mix
+    med, mad, _lo, _hi = _image_stats(mix.scaled(sample))
+    return mix._replace(sky=med, noise=torch.where(mad > 0.0, mad, 1.0))
 
 
 def _stretch_for_target(i_ref: torch.Tensor, target: float, q: float) -> torch.Tensor:
@@ -420,43 +497,23 @@ def rgb(
         raise ValueError(f"scene must be 'auto', 'empty', or 'filled', got {scene!r}")
     _require_float_dtype(dtype)
 
-    stack, batched = _as_band_stack(*bands)
-    # Keep NaN through stats / equalize so mosaic holes are not a fake sky
-    # floor (zero-fill made HiPS footprints look filled and washed-out).
-    # Out of place: never mutate a caller's tensor that came through as-is.
-    stack = torch.where(_finite(stack), stack, float("nan"))
-    n_band = int(stack.shape[-3])
+    planes, batched = _as_bands(*bands)
+    # All statistics come from a sample of the pixels.
+    sample = _joined([_subsample(plane) for plane in planes])
     use_calibrated = bool(calibrated) or zeropoints is not None
-    if zeropoints is not None:
-        zps = [float(z) for z in zeropoints]
-        if len(zps) != n_band:
-            raise ValueError(
-                f"zeropoints length must equal number of bands ({n_band}), got {len(zps)}"
-            )
-        # One Python-float scale per band (no host-to-device copy).
-        stack = torch.stack(
-            [
-                stack[:, c] * (10.0 ** (-0.4 * (zp - _RGB_NMGY_ZP)))
-                for c, zp in enumerate(zps)
-            ],
-            dim=1,
-        )
-
-    if not use_calibrated:
-        stack = _equalize_bands(stack)
-
-    mixed = _mix_to_rgb(stack, weights)  # (B, H, W, 3)
-    if mixed.numel() == 0:
-        out = mixed.clamp(0.0, 1.0)
+    mix = _mix_for(sample, weights, zeropoints, use_calibrated)
+    if sample.numel() == 0:
+        images, height, width = int(sample.shape[0]), *planes[0].shape[-2:]
+        out = sample.new_zeros((images, int(height), int(width), 3))
         out = out if batched else out[0]
         return out if dtype is None else out.to(dtype)
 
-    luma = mixed.mean(dim=-1)
+    luma = mix.linear(sample).mean(dim=-1)
     med, mad, p_lo, p_hi = _image_stats(luma)  # (B, 1, 1) each
     span = p_hi - p_lo
     frac = torch.where(span > 0.0, (med - p_lo) / span, torch.ones_like(span))
 
-    p90 = _quantile(_subsample(luma), 0.90, (-2, -1))
+    p90 = _quantile(luma, 0.90, (-2, -1))
     p90_sigma = torch.where(torch.isfinite(p90), p90, torch.zeros_like(p90))
     object_span_sigmas = torch.where(
         mad > 0.0, (p90_sigma - med) / torch.where(mad > 0.0, mad, 1.0), 0.0
@@ -486,22 +543,27 @@ def rgb(
     black = torch.where(filled, p_lo, med - _RGB_BLACK_MAD * mad)
     stretch = torch.where(filled, stretch_filled, stretch_empty)
 
-    def shown(
-        red: torch.Tensor,
-        green: torch.Tensor,
-        blue: torch.Tensor,
-        black: torch.Tensor,
-        stretch: torch.Tensor,
-    ) -> torch.Tensor:
-        shifted = (torch.clamp(band - black, min=0.0) for band in (red, green, blue))
-        r, g, b = (torch.nan_to_num(s, nan=0.0, posinf=0.0) for s in shifted)
-        mapped = _lupton_map(r, g, b, _RGB_Q, stretch)
-        mapped = _apply_saturation(mapped, float(saturation))
-        out = _srgb_oetf(torch.clamp(mapped, 0.0, 1.0))
-        return out if dtype is None else out.to(dtype)
+    done = mix.shown(planes, black, stretch, float(saturation))
+    if done is None:
+        linear = mix.linear(_joined(planes)).unbind(-1)
+        done = _by_pixel(_shown, *linear, black, stretch, float(saturation))
+    out = done if batched else done[0]
+    return out if dtype is None else out.to(dtype)
 
-    out = _by_pixel(shown, *mixed.unbind(-1), black, stretch)
-    return out if batched else out[0]
+
+def _shown(
+    red: torch.Tensor,
+    green: torch.Tensor,
+    blue: torch.Tensor,
+    black: torch.Tensor,
+    stretch: torch.Tensor,
+    saturation: float,
+) -> torch.Tensor:
+    """Linear channels as a screen shows them: ``(..., 3)`` in ``[0, 1]``."""
+    shifted = (torch.clamp(band - black, min=0.0) for band in (red, green, blue))
+    r, g, b = (torch.nan_to_num(s, nan=0.0, posinf=0.0) for s in shifted)
+    mapped = _apply_saturation(_lupton_map(r, g, b, _RGB_Q, stretch), saturation)
+    return _srgb_oetf(torch.clamp(mapped, 0.0, 1.0))
 
 
 def _png_chunk(tag: bytes, data: bytes) -> bytes:

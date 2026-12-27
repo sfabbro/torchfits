@@ -16,8 +16,9 @@ from __future__ import annotations
 from typing import Iterable
 
 import torch
+from bolide import _native
 
-from .helpers import _finite
+from .helpers import _finite, _is_plain, _where
 
 __all__ = [
     "mask_from_dq",
@@ -61,6 +62,11 @@ def _bit_mask(bits: int | Iterable[int]) -> int:
     for bit in bits:
         total |= _bit_mask(bit)
     return total
+
+
+def _as_int64(bits: int) -> int:
+    """The number of ``int64`` that has these 64 bits."""
+    return bits - (1 << 64) if bits >> 63 else bits
 
 
 def mask_from_dq(
@@ -113,20 +119,24 @@ def mask_from_dq(
             f"DQ extensions must be integer-typed, got {dq.dtype}. "
             "Read the extension with its native dtype."
         )
-    wide = dq.to(torch.int64)
-    if dq.dtype.is_signed and dq.element_size() < 8:
-        # Test the bits of the stored width: sign extension would set every
-        # bit above it for a negative code (int16 -1 has no bit 16).
-        wide = wide & ((1 << (8 * dq.element_size())) - 1)
-    if bad_bits is None:
+    if bad_bits is not None:
+        bad = _bit_mask(bad_bits)
+    else:
         # No defect list: the default is "zero is good", except when the
         # caller opts into an explicit science-good flag instead.
-        valid = torch.ones_like(wide, dtype=torch.bool) if require_good else wide == 0
-    else:
-        valid = (wide & _bit_mask(bad_bits)) == 0
-    if require_good and good_bits is not None:
-        good = _bit_mask(good_bits)
-        valid = valid & ((wide & good) == good)
+        bad = 0 if require_good else (1 << 64) - 1
+    good = _bit_mask(good_bits) if require_good and good_bits is not None else 0
+    if _is_plain(dq):
+        found: torch.Tensor | None = _native.without_flags(dq.contiguous(), bad, good)
+        if found is not None:
+            return found
+    # The bits of the stored width: sign extension would set every bit above
+    # it for a negative code (int16 -1 has no bit 16).
+    stored = (1 << 8 * dq.element_size()) - 1
+    wide = dq.to(torch.int64)
+    valid = (wide & _as_int64(bad & stored)) == 0
+    if good:
+        valid = valid & ((wide & _as_int64(good & stored)) == _as_int64(good))
     return valid
 
 
@@ -152,7 +162,7 @@ def mask_from_ivar(
         (zero-variance) valid; NaN stays invalid either way.
     """
     if require_finite:
-        return torch.isfinite(ivar) & (ivar > float(min_ivar))
+        return _finite(ivar, above=float(min_ivar))
     return ivar > float(min_ivar)
 
 
@@ -168,6 +178,12 @@ def ivar_from(x: torch.Tensor, kind: str) -> torch.Tensor:
     _check_kind(kind)
     if kind == "ivar":
         return x
+    if _is_plain(x):
+        ivar: torch.Tensor | None = _native.inverse_variances(
+            x.contiguous(), kind == "sigma"
+        )
+        if ivar is not None:
+            return ivar
     var = x * x if kind == "sigma" else x
     good = torch.isfinite(var) & (var > 0)
     safe = torch.where(good, var, torch.ones_like(var))
@@ -188,6 +204,10 @@ def sigma_from(x: torch.Tensor, kind: str) -> torch.Tensor:
     _check_kind(kind)
     if kind == "sigma":
         return x
+    if _is_plain(x):
+        sigma: torch.Tensor | None = _native.sigmas(x.contiguous(), kind == "ivar")
+        if sigma is not None:
+            return sigma
     good = torch.isfinite(x) & (x > 0)
     root = torch.sqrt(torch.where(good, x, torch.ones_like(x)))
     out = root if kind == "variance" else 1.0 / root
@@ -236,4 +256,4 @@ def apply_mask(
             else torch.float64
         )
     value = torch.full((), fill, dtype=x.dtype, device=x.device)
-    return torch.where(mask.to(torch.bool), x, value)
+    return _where(mask.to(torch.bool), x, value)

@@ -5,6 +5,7 @@ import functools
 import warnings
 import weakref
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Callable, Iterator, NamedTuple, Sequence
 
 import torch
@@ -16,6 +17,7 @@ from .helpers import (
     _by_pixel,
     _finite,
     _goes_in_parts,
+    _half_up,
     _is_plain,
     _stats_upcast,
     _ThreadedAttr,
@@ -114,7 +116,7 @@ def _blank_ivar(
     if ivar is None or invalid is None:
         return ivar
     keep = invalid.to(device=ivar.device, dtype=torch.bool)
-    return torch.where(keep, ivar, torch.zeros_like(ivar))
+    return _where(keep, ivar, torch.zeros((), dtype=ivar.dtype, device=ivar.device))
 
 
 def _with_data(flux: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor | None:
@@ -122,8 +124,14 @@ def _with_data(flux: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor | 
     all have."""
     if mask is None and (not flux.is_floating_point() or _all_finite(flux)):
         return None
-    finite = _finite(flux)
-    return finite if mask is None else mask.to(torch.bool) & finite
+    return _finite(flux, mask)
+
+
+def _square(factor: Any) -> Any:
+    """The square of a number, or of the numbers of a tensor, in ``float64``."""
+    if isinstance(factor, torch.Tensor):
+        factor = factor.to(torch.float64)
+    return factor * factor
 
 
 class _NotLooked(NamedTuple):
@@ -244,20 +252,20 @@ class PayloadView:
 
     def scaled(
         self,
-        offset: torch.Tensor | None = None,
-        scale: torch.Tensor | None = None,
+        offset: torch.Tensor | float | None = None,
+        scale: torch.Tensor | float | None = None,
         *,
         least: torch.Tensor | None = None,
         most: torch.Tensor | None = None,
-        ivar: Any = _UNSET,
+        propagate_ivar: bool = True,
     ) -> Any:
         """:meth:`replace` with ``(flux - offset) / scale``, after the flux is
-        brought between *least* and *most*."""
+        brought between *least* and *most*, and ``ivar * scale**2``."""
 
         def line(
             flux: torch.Tensor,
-            offset: torch.Tensor | None,
-            scale: torch.Tensor | None,
+            offset: torch.Tensor | float | None,
+            scale: torch.Tensor | float | None,
             least: torch.Tensor | None,
             most: torch.Tensor | None,
         ) -> torch.Tensor:
@@ -268,46 +276,139 @@ class PayloadView:
                 flux = flux - offset
             return flux if scale is None else flux / scale
 
+        def by_bolide(flux: torch.Tensor, keep: torch.Tensor | None) -> Any:
+            tensors = {
+                name: torch.tensor(v, dtype=flux.dtype) if isinstance(v, float) else v
+                for name, v in numbers.items()
+            }
+            return _native.scaled(flux, keep=keep, **tensors)
+
         numbers = {"offset": offset, "scale": scale, "least": least, "most": most}
-        out = self._by_bolide(_native.scaled, **numbers)
-        if out is not None:
-            return self._rebuild(out, ivar, _UNSET)
+        factor = scale if propagate_ivar else None
+        square = 1.0 if factor is None else _square(factor)
+        of_ivar = partial(_native.scaled_ivar, square=square)
+        done = self._by_bolide(_stats_upcast, by_bolide, of_ivar, *numbers.values())
+        if done is not None:
+            return done
+        ivar = _UNSET
+        if self.ivar is not None and factor is not None:
+            ivar = FITSTransform.divide_ivar(self.ivar, factor)
         return self.apply(line, *numbers.values(), ivar=ivar)
+
+    def scaled_back(
+        self,
+        scale: torch.Tensor | float = 1.0,
+        offset: torch.Tensor | float | None = None,
+        *,
+        propagate_ivar: bool = True,
+    ) -> Any:
+        """:meth:`replace` with ``flux * scale + offset``, the way back from
+        :meth:`scaled`, and ``ivar / scale**2``."""
+
+        def line(
+            flux: torch.Tensor,
+            scale: torch.Tensor | float,
+            offset: torch.Tensor | float | None,
+        ) -> torch.Tensor:
+            flux = _half_up(flux) * scale
+            return flux if offset is None else flux + offset
+
+        def by_bolide(flux: torch.Tensor, keep: torch.Tensor | None) -> Any:
+            given = [v for v in (scale, offset) if isinstance(v, torch.Tensor)]
+            if any(tensor.dtype != flux.dtype for tensor in given):
+                return None  # PyTorch computes in the wider type
+            by = 0.0 if offset is None else offset
+            return _native.scaled_back(flux, scale, by, keep=keep)
+
+        factor = 1.0 / scale if propagate_ivar else 1.0
+        of_ivar = partial(_native.scaled_ivar, square=_square(factor))
+        done = self._by_bolide(_half_up, by_bolide, of_ivar, scale, offset)
+        if done is not None:
+            return done
+        ivar = _UNSET
+        if self.ivar is not None and propagate_ivar:
+            ivar = FITSTransform.divide_ivar(self.ivar, factor)
+        return self.apply(line, scale, offset, ivar=ivar)
 
     def stretched(
         self,
         f: Callable[[torch.Tensor], torch.Tensor],
         curve: str,
         *numbers: float,
-        ivar: Any = _UNSET,
+        slope: Callable[[torch.Tensor], torch.Tensor] | None = None,
     ) -> Any:
-        """:meth:`apply` with *f*, which is this *curve* of bolide."""
-        out = self._by_bolide(_native.stretched, curve, *numbers)
-        if out is not None:
-            return self._rebuild(out, ivar, _UNSET)
+        """:meth:`apply` with *f*, which is this *curve* of bolide. With its
+        *slope*, the ivar follows (see :meth:`FITSTransform.delta_ivar`)."""
+
+        def upcast(flux: torch.Tensor) -> torch.Tensor:
+            is_small = not flux.dtype.is_floating_point and flux.dtype.itemsize <= 2
+            return flux.to(torch.float32) if is_small else flux
+
+        def by_bolide(flux: torch.Tensor, keep: torch.Tensor | None) -> Any:
+            return _native.stretched(flux, curve, *numbers, keep=keep)
+
+        def of_ivar(
+            flux: torch.Tensor, ivar: torch.Tensor, keep: torch.Tensor | None
+        ) -> Any:
+            if slope is None:
+                return _native.scaled_ivar(flux, ivar, 1.0, keep=keep)
+            return _native.stretched_ivar(flux, ivar, curve, *numbers, keep=keep)
+
+        done = self._by_bolide(upcast, by_bolide, of_ivar)
+        if done is not None:
+            return done
+        ivar = _UNSET
+        if self.ivar is not None and slope is not None:
+            ivar = FITSTransform.delta_ivar(self.ivar, slope(self.flux))
         return self.apply(f, ivar=ivar)
 
     def _by_bolide(
-        self, f: Callable[..., Any], *numbers: Any, **tensors: torch.Tensor | None
-    ) -> torch.Tensor | None:
-        """``f(flux, *numbers, keep=..., **tensors)``, which blanks by itself.
-        ``None`` if bolide has nothing for this image: it is not in the memory
-        of the CPU, or its numbers have another type."""
+        self,
+        upcast: Callable[[torch.Tensor], torch.Tensor],
+        f: Callable[..., torch.Tensor | None],
+        of_ivar: Callable[..., torch.Tensor | None],
+        *others: Any,
+    ) -> Any | None:
+        """:meth:`replace` with ``f(flux, keep=keep)`` for the *upcast* flux,
+        and ``of_ivar(flux, ivar, keep=keep)``. Both are functions of bolide,
+        which blank by themselves.
+
+        ``None`` if they have nothing for this image: it is not in the memory
+        of the CPU, as the tensors among the *others*, or its numbers have
+        another type."""
         looked = self.__dict__["invalid"]
         keep = looked.mask if type(looked) is _NotLooked else looked
-        flux = self.flux
-        if not _is_plain(flux, keep, *tensors.values()):
+        tensors = [v for v in others if isinstance(v, torch.Tensor)]
+        if not _is_plain(self.flux, self.ivar, keep, *tensors):
             return None
-        if not flux.dtype.is_floating_point and flux.dtype.itemsize <= 2:
-            flux = flux.to(torch.float32)
         if keep is not None:
-            if _broadcast_shape(keep.shape, flux.shape) != flux.shape:
+            if _broadcast_shape(keep.shape, self.flux.shape) != self.flux.shape:
                 return None
-            keep = keep.to(torch.bool).expand(flux.shape).contiguous()
-        return f(flux.contiguous(), *numbers, keep=keep, **tensors)  # type: ignore
+            keep = keep.to(torch.bool).expand(self.flux.shape).contiguous()
+        flux = upcast(self.flux).contiguous()
+        out, ivar = f(flux, keep=keep), self.ivar
+        if out is None:
+            return None
+        if ivar is not None:
+            # (No integer is without data.)
+            seen = flux if flux.is_floating_point() else flux.to(torch.float32)
+            ivar = of_ivar(seen, ivar.contiguous(), keep=keep)
+            if ivar is None:
+                return None
+        if self.flux.dtype.is_floating_point:
+            out = _to_input_dtype(out, self.flux.dtype)
+        return self._rebuild(out, _UNSET if ivar is None else ivar, is_blank=True)
 
-    def _rebuild(self, flux: torch.Tensor, ivar: Any, state: Any) -> Any:
-        """The container of the caller with this flux, which is blanked."""
+    def _rebuild(
+        self,
+        flux: torch.Tensor,
+        ivar: Any,
+        state: Any = _UNSET,
+        *,
+        is_blank: bool = False,
+    ) -> Any:
+        """The container of the caller with this flux, which is blanked, and
+        this ivar, which may be so."""
         new_ivar = self.ivar if ivar is _UNSET else ivar
         # A floating ivar keeps its dtype like the flux.
         if (
@@ -316,7 +417,7 @@ class PayloadView:
             and self.ivar.dtype.is_floating_point
         ):
             new_ivar = _to_input_dtype(new_ivar, self.ivar.dtype)
-        if new_ivar is not None:
+        if new_ivar is not None and not is_blank:
             new_ivar = _blank_ivar(new_ivar, self.invalid)
         if self.is_plain:
             return flux
