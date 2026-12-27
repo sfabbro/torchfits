@@ -229,10 +229,21 @@ two versions:
 - The number of a table that is asked for by name is looked up before the table is
   read.
 
-A program that changes a file in place, instead of replacing it, can be seen
-halfway. If it makes the file shorter while this process copies from a mapping of
-it, the read raises an error. (A mapping of your own, such as `numpy.memmap`, ends the
-process with SIGBUS then.) Plain images and tables are mapped as described above.
+A program can also change a file in place, instead of replacing it. A read that notices
+it is done again until it has one version of the file as a whole, and raises an error if
+what it reads keeps changing for two seconds. The exceptions above can join two versions
+here too. The times of the file tell what has changed, and two ways of writing
+do not always show there, so nobody can notice them:
+
+- changes in memory to which a program has mapped the file, such as `mode="update"` of
+  Astropy with `memmap`;
+- writes with `O_DIRECT` over old bytes.
+
+A program that changes files in one of these ways while others read them has to write a
+new file and give it the old name, as torchfits does with `overwrite=True`.
+
+A mapping of your own, such as `numpy.memmap`, ends the process with SIGBUS if another
+program makes the file shorter. torchfits reads the file again then, or raises an error.
 
 ---
 

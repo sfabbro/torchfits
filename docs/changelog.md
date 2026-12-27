@@ -150,6 +150,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   types of the other, an image the header of the other, and an HDU that was asked
   for by its name could be another one. The HDUs of one call, such as
   `read(path, hdu=[1, 2])`, are of one version too.
+- A read is done again if another program writes into the file meanwhile, and raises an
+  error if what it reads keeps changing for two seconds. Before, it could return a mix of
+  old and new bytes.
   [Files that stay open](architecture.md#files-that-stay-open) lists the exceptions.
 - Threads that change one file wait for each other. Before, changes could get lost.
 - Children of a process that has read files can read after `os.fork()`, also when
