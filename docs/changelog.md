@@ -88,6 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - cache: Keep pinned and offline entries in cleanup_downloaded_file
+- cache: Remove the older of two entries first when both were made within one step of
+  the clock of the file system
 - A read returns one version of a file when another program replaces the file at
   that moment. Before, a table could have the rows of one version and the length or
   types of the other, an image the header of the other, and an HDU that was asked
@@ -112,6 +114,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 - Read a cutout from an open image without a second look at the file
+- Read an image or cutouts for a GPU by the short way that an image on the CPU takes
 - Move the data of a file once instead of twice when its checksums need another
   block of the header
 - Keep the checksums of an HDU up to date from the bytes that a change replaces,

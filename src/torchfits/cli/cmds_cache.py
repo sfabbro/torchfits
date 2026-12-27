@@ -229,7 +229,7 @@ def _entry_json(info: Any) -> dict[str, Any]:
 
 
 def run_ls(args: argparse.Namespace) -> int:
-    entries = sorted(_entries(args), key=lambda e: e.last_used, reverse=True)
+    entries = sorted(_entries(args), key=lambda e: e.age_key, reverse=True)
     if args.json:
         print(json.dumps([_entry_json(e) for e in entries], indent=2))
         return EXIT_OK

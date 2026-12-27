@@ -39,6 +39,8 @@ from ._io_engine.caches import (
 )
 from ._io_engine.checksum_api import verify_checksums as _verify_checksums_impl
 from ._io_engine.checksum_api import write_checksums as _write_checksums_impl
+from ._io_engine.device import to_device as _to_device
+from ._io_engine.device import validate_device as _validate_device
 from ._io_engine.hdu_api import autodetect_hdu as _autodetect_hdu_impl
 from ._io_engine.hdu_api import get_header as _get_header_impl
 
@@ -109,11 +111,10 @@ def read(
                 "read() takes row_slice= or start_row=/num_rows=, not both"
             )
         start_row, num_rows = _rows_of_slice(path, hdu, row_slice)
-    # Most calls want an image on the CPU, without options. Whatever is not one
-    # or cannot be read goes the long way, which also knows what is wrong.
+    # Most calls want an image, without options. Whatever is not one or cannot be
+    # read goes the long way, which also knows what is wrong.
     if (
-        device == "cpu"
-        and (mode == "auto" or mode == "image")
+        (mode == "auto" or mode == "image")
         and not (return_header or fp16 or bf16 or raw_scale)
         and (mmap is True or mmap is False or mmap == "auto")
         and (use_cache is None or use_cache is True or use_cache is False)
@@ -121,12 +122,14 @@ def read(
         and start_row == 1
         and num_rows == -1
     ):
+        if device != "cpu":
+            device = _validate_device(device)
         image = _native.read_if_image(path, hdu)
         if image is not None:
             with _cache_lock:
                 _cache_stats["total_requests"] += 1
                 _cache_stats["misses"] += 1
-            return image
+            return image if device == "cpu" else _to_device(image, device)
 
     from ._io_engine._read_pipeline import read_unified
     from ._io_engine.options import ReadOptions
@@ -311,13 +314,15 @@ def read_cutouts(
     :func:`torchfits.get_num_threads` says.
     """
     share_cpus_in_worker()
-    if out is None and fill is None and device == "cpu":
+    if out is None and fill is None:
         # A list of corners in a file on disk. In a new file, the way through Python
         # would take a third of the time. Anything else, and whatever goes wrong, takes
         # that way.
+        if device != "cpu":
+            device = _validate_device(device)
         cutouts: Tensor | None = _native.cut_if_there(path, hdu, corners, size, threads)
         if cutouts is not None:
-            return cutouts
+            return cutouts if device == "cpu" else _to_device(cutouts, device)
     from ._io_engine.subset import read_cutouts as _read_cutouts_impl
 
     return _read_cutouts_impl(

@@ -344,6 +344,22 @@ def test_derived_entries_count_in_the_budget(shared, tmp_path, monkeypatch):
     assert pinned.exists()
 
 
+def test_the_older_of_two_entries_goes_first_within_one_step_of_the_clock(
+    shared, tmp_path
+):
+    """The time of a file moves in steps of some milliseconds, or even seconds."""
+    entries = []
+    for i in range(6):
+        p = tmp_path / f"s{i}.fits"
+        torchfits.write(str(p), torch.full((64, 64), float(i)), compress="RICE_1")
+        entries.append(_derive(p, "blocks"))
+    for entry in entries:
+        os.utime(store.sidecar_path(entry), (1e9, 1e9))
+    tier = store.tiers()[0]
+    size = entries[0].stat().st_size
+    assert store.evict(tier, target_bytes=2 * size + 100) == entries[:4]
+
+
 # ------------------------------------------------------ integrity / errors
 
 

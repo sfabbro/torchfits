@@ -1076,6 +1076,14 @@ class EntryInfo:
     fetched: float | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def age_key(self) -> tuple[float, float]:
+        """Sorts entries from the least recently used one to the newest. A file system
+        moves its clock in steps of some milliseconds, or even seconds. The time that
+        the sidecar names tells apart entries that were made within one step."""
+        made = self.extra.get("derived", self.fetched)
+        return self.last_used, made if isinstance(made, (int, float)) else 0.0
+
 
 def list_entries(tier: Tier) -> list[EntryInfo]:
     out: list[EntryInfo] = []
@@ -1174,7 +1182,7 @@ def evict(
     *free_bytes* were released. Pinned entries, *keep*, and entries whose lock
     is held (being fetched) are never removed.
     """
-    entries = sorted(list_entries(tier), key=lambda e: e.last_used)
+    entries = sorted(list_entries(tier), key=lambda e: e.age_key)
     usage = tier_usage(tier)
     freed = 0
     removed: list[Path] = []

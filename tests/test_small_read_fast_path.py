@@ -73,6 +73,26 @@ def test_device_read_is_a_host_read_and_a_transfer(tmp_path, monkeypatch):
     assert torch.equal(image.cpu(), data)
 
 
+def test_only_the_transfer_is_added_for_a_device(tmp_path, monkeypatch):
+    """The same without a GPU: somebody else makes the transfer."""
+    path = str(tmp_path / "dev.fits")
+    data = torch.arange(64, dtype=torch.int16).reshape(8, 8)
+    _write(path, data)
+    _forbid_dispatch(monkeypatch)
+    assert torch.equal(torchfits.read(path, device=torch.device("cpu")), data)
+    moved = []
+
+    def transfer(tensor, device):
+        moved.append(device)
+        return tensor + 1
+
+    monkeypatch.setattr(torchfits.io, "_to_device", transfer)
+    assert torch.equal(torchfits.read(path, device="cuda:1"), data + 1)
+    boxes = torchfits.read_cutouts(path, 0, [(2, 3)], 4, device=torch.device("mps"))
+    assert torch.equal(boxes[0], data[3:7, 2:6] + 1)
+    assert moved == ["cuda:1", "mps"]
+
+
 def test_invalid_device_raises_for_a_plain_image(tmp_path):
     path = str(tmp_path / "img.fits")
     _write(path, torch.zeros(4, 4))
@@ -81,6 +101,8 @@ def test_invalid_device_raises_for_a_plain_image(tmp_path):
         torchfits.read(path, device="gpu")
     with pytest.raises(ValueError, match="device must be"):
         torchfits.read(path, device="cuda:x")
+    with pytest.raises(ValueError, match="device must be"):
+        torchfits.read_cutouts(path, 0, [(0, 0)], 2, device="gpu")
     assert torch.equal(torchfits.read(path), torch.zeros(4, 4))
 
 
