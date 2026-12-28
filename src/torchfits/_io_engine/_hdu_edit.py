@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
-from typing import Any, List, Tuple, Union
+from typing import List, Tuple, Union
+
+from torchfits import _native
 
 from .._errors import HDUNotFoundError
 from ..hdu import Header
@@ -25,6 +27,7 @@ from ._hdu_splice import (
 )
 from .hdu_api import open_hdulist
 from .paths import edit_path
+from .which_hdu import NamedHDU
 
 
 _CHECKSUM_KEYS = ("CHECKSUM", "DATASUM")
@@ -51,28 +54,18 @@ def _file_hdus(path: str) -> List[Tuple[int, int, int, bytes]]:
         raise
 
 
-def _extname_matches(header: Any, name: str) -> bool:
-    """Name lookup as read() does it (CFITSIO fits_movnam_hdu): EXTNAME or
-    HDUNAME, trimmed and case-insensitive."""
-    wanted = name.strip().upper()
-    for keyword in ("EXTNAME", "HDUNAME"):
-        value = header.get(keyword)
-        if value is not None and str(value).strip().upper() == wanted:
-            return True
-    return False
-
-
-def _resolve_target(path: str, count: int, hdu: Union[int, str]) -> int:
+def _resolve_target(path: str, count: int, hdu: int | str | tuple[str, int]) -> int:
     if isinstance(hdu, bool) or not isinstance(hdu, (int, str)):
         raise TypeError("hdu must be an int index or EXTNAME string")
     if isinstance(hdu, int):
         if hdu < 0 or hdu >= count:
             raise HDUNotFoundError.for_request(path, hdu, count)
         return hdu
-    for index in range(count):
-        if _extname_matches(_file_header(path, index), hdu):
-            return index
-    raise HDUNotFoundError.for_request(path, hdu, count)
+    try:
+        name = hdu if isinstance(hdu, NamedHDU) else hdu.strip()
+        return int(_native.find_hdu(path, name))
+    except RuntimeError as exc:
+        raise HDUNotFoundError.for_request(path, hdu, count) from exc
 
 
 def _has_checksums(hdus: List[Tuple[int, int, int, bytes]]) -> bool:
@@ -95,7 +88,7 @@ def _nonempty(pieces: List[Piece]) -> List[Piece]:
 @in_a_copy
 def delete_hdu(
     path: str,
-    hdu: Union[int, str],
+    hdu: int | str | tuple[str, int],
     compress: Union[bool, str] = False,
 ) -> None:
     """Delete an HDU by index or EXTNAME.

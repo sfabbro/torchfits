@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
-from typing import Any, Callable, TypeVar, Union, TypeGuard
+from typing import Any, Callable, TypeVar, TypeGuard
 
 from torchfits import _native
 
@@ -30,6 +30,7 @@ from .paths import (
     guard_fits_path,
     local_read_path,
 )
+from .which_hdu import is_auto, which_hdu, whole_file
 
 # Whether a name is the path of a local file and nothing else. The functions
 # below ask for what they need at once then, and go the long way for all other
@@ -91,8 +92,7 @@ def autodetect_hdu(path: str) -> int:
 
 def open_hdulist(path: str, mode: str = "r", *, inherit: bool = False) -> HDUList:
     """Open a FITS file for reading/writing."""
-    path = coerce_fits_path(path)
-    path = guard_fits_path(path)
+    path = guard_fits_path(whole_file(coerce_fits_path(path), "open"))
     if mode == "r":
         # An HDUList reads its HDUs through one open file handle, so it cannot
         # fetch byte ranges on demand.
@@ -116,14 +116,14 @@ def open_hdulist(path: str, mode: str = "r", *, inherit: bool = False) -> HDULis
 
 def _resolve_hdu_index(
     path: str,
-    hdu: Union[int, str, None],
+    hdu: int | str | tuple[str, int] | None,
     *,
     autodetect_hdu: Callable[[str], int],
 ) -> int:
     """Resolve ``hdu`` to a 0-based index (supports ``None`` / ``\"auto\"`` / EXTNAME)."""
     path = coerce_fits_path(path)
     guard_fits_path(path)
-    if hdu is None or (isinstance(hdu, str) and hdu.strip().lower() == "auto"):
+    if is_auto(hdu):
         return int(call_with_lookup(path, None, autodetect_hdu, path))
     if isinstance(hdu, int):
         # A negative index is never valid: say so up front, with the same
@@ -143,10 +143,10 @@ def _resolve_hdu_index(
     raise HDUNotFoundError.for_request(path, hdu, n_hdus)
 
 
-def _ask(path: Any, hdu: int | str | None, ask: Callable[[str, int], _T]) -> _T:
+def _ask(path: Any, hdu: Any, ask: Callable[[str, int], _T], usual: int = 0) -> _T:
     """``ask(path, index)`` for the HDU with this name or number, in the version of the
-    file in which it has this index."""
-    path = coerce_fits_path(path)
+    file in which it has this index. *usual* is the default of the caller's ``hdu=``."""
+    path, hdu = which_hdu(coerce_fits_path(path), hdu, usual)
     path, hdu = localize_metadata(path, hdu)
 
     def find_and_ask() -> _T:
@@ -155,7 +155,7 @@ def _ask(path: Any, hdu: int | str | None, ask: Callable[[str, int], _T]) -> _T:
     return of_one_version(path, find_and_ask)
 
 
-def read_nrows(path: str, hdu: Union[int, str, None] = 1) -> int:
+def read_nrows(path: str, hdu: int | str | tuple[str, int] | None = 1) -> int:
     """Return table row count (no full header).
 
     Default ``hdu=1`` (first extension). Raises if the HDU is not a table.
@@ -170,13 +170,13 @@ def read_nrows(path: str, hdu: Union[int, str, None] = 1) -> int:
         read = _core_api.read_nrows
         return call_with_lookup(path, index, read, path, index, expect="table")
 
-    return _ask(path, hdu, ask)
+    return _ask(path, hdu, ask, usual=1)
 
 
 def read_keys(
     path: str,
     keys: list[str] | tuple[str, ...],
-    hdu: Union[int, str, None] = 0,
+    hdu: int | str | tuple[str, int] | None = 0,
 ) -> dict[str, Any]:
     """Read named header keywords as read_header gives them (no full parse).
 
@@ -246,7 +246,7 @@ def _missing_keywords_error(
 
 
 def read_shape(
-    path: str, hdu: Union[int, str, None] = 0
+    path: str, hdu: int | str | tuple[str, int] | None = 0
 ) -> tuple[int, tuple[int, ...]]:
     """Return ``(bitpix, shape)`` (no full header).
 
@@ -275,7 +275,7 @@ def _shape_of(path: str, index: int) -> tuple[int, tuple[int, ...]]:
     return geometry.bitpix, geometry.shape
 
 
-def read_hdu_type(path: str, hdu: Union[int, str, None] = 0) -> str:
+def read_hdu_type(path: str, hdu: int | str | tuple[str, int] | None = 0) -> str:
     """Return HDU type string (``IMAGE`` / ``BINARY_TABLE`` / …) without full header.
 
     A random-groups primary (``GROUPS = T``, ``NAXIS1 = 0``) is
@@ -306,7 +306,7 @@ def read_num_hdus(path: str) -> int:
     return call_with_lookup(path, None, _core_api.read_num_hdus, path)
 
 
-def read_colnames(path: str, hdu: Union[int, str, None] = 1) -> list[str]:
+def read_colnames(path: str, hdu: int | str | tuple[str, int] | None = 1) -> list[str]:
     """Return table column names (TTYPEn) without materializing the full header."""
     if is_plain(path) and _is_exact(hdu):
         try:
@@ -318,10 +318,10 @@ def read_colnames(path: str, hdu: Union[int, str, None] = 1) -> list[str]:
         read = _core_api.read_colnames
         return call_with_lookup(path, index, read, path, index, expect="table")
 
-    return _ask(path, hdu, ask)
+    return _ask(path, hdu, ask, usual=1)
 
 
-def read_extname(path: str, hdu: Union[int, str, None] = 0) -> str | None:
+def read_extname(path: str, hdu: int | str | tuple[str, int] | None = 0) -> str | None:
     """Return EXTNAME for an HDU, or None if absent."""
     if is_plain(path) and _is_exact(hdu):
         try:
@@ -340,7 +340,9 @@ def read_extname(path: str, hdu: Union[int, str, None] = 0) -> str | None:
     return _ask(path, hdu, ask)
 
 
-def read_table_info(path: str, hdu: Union[int, str, None] = 1) -> dict[str, Any]:
+def read_table_info(
+    path: str, hdu: int | str | tuple[str, int] | None = 1
+) -> dict[str, Any]:
     """One-open table metadata: ``nrows``, ``colnames``, ``tforms``."""
     if is_plain(path) and _is_exact(hdu):
         try:
@@ -352,12 +354,12 @@ def read_table_info(path: str, hdu: Union[int, str, None] = 1) -> dict[str, Any]
         read = _core_api.read_table_info
         return call_with_lookup(path, index, read, path, index, expect="table")
 
-    return _ask(path, hdu, ask)
+    return _ask(path, hdu, ask, usual=1)
 
 
 def get_header(
     path: str,
-    hdu: Union[int, str, None] = None,
+    hdu: int | str | tuple[str, int] | None = None,
     *,
     autodetect_hdu: Callable[[str], int],
 ) -> Header:
@@ -368,7 +370,7 @@ def get_header(
             return header
         except Exception:
             pass  # the long way says what is wrong
-    path = coerce_fits_path(path)
+    path, hdu = which_hdu(coerce_fits_path(path), hdu)
     path, hdu = localize_metadata(path, hdu)
 
     def read(path: str, index: int) -> Header:

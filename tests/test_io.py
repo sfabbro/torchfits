@@ -61,7 +61,7 @@ class TestIORead:
     def test_read_batch_path_invalid_hdu(self):
         """Test read with batch paths and invalid hdu raises ValueError."""
         with pytest.raises(
-            ValueError, match="Batch read requires a single integer HDU"
+            ValueError, match="many files are read with one HDU, and not with several"
         ):
             io.read(["file1.fits", "file2.fits"], hdu=[0, 1])
 

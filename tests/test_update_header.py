@@ -315,7 +315,7 @@ def test_compressed_remote_and_filtered_paths_are_refused(tmp_path):
     with pytest.raises(ValueError, match="local file"):
         torchfits.update_header("https://example.org/img.fits", {"OBJECT": "x"})
     with pytest.raises(ValueError, match="hdu="):
-        torchfits.update_header(path + "[0]", {"OBJECT": "x"})
+        torchfits.update_header(path + "[1:2,1:2]", {"OBJECT": "x"})
     with pytest.raises(FileNotFoundError):
         torchfits.update_header(str(tmp_path / "missing.fits"), {"OBJECT": "x"})
 

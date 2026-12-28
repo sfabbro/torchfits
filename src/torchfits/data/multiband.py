@@ -23,6 +23,7 @@ from torch.utils.data import Dataset
 
 from .._errors import HDUNotFoundError
 from .._io_engine.one_version import of_one_version, version_of
+from .._io_engine.which_hdu import NamedHDU, as_hdu
 from .datasets import (
     _decoded_item,
     _item_read_path,
@@ -50,15 +51,24 @@ class Ext:
 
     ``hdu`` is an index or an ``EXTNAME``; ``ver`` selects the ``EXTVER``
     among HDUs sharing that name (``None``: the first one, as ``read()``
-    does). ``file`` names the sample's file when a sample is a mapping of
+    does). ``hdu=("SCI", 2)`` is the same as ``hdu="SCI", ver=2``. ``file`` names the sample's file when a sample is a mapping of
     several files (``None``: the band's ``file``, or the sample's only file).
     """
 
-    hdu: int | str = 0
+    hdu: int | str | tuple[str, int] = 0
     ver: int | None = None
     file: str | None = None
 
     def __post_init__(self) -> None:
+        named = as_hdu(self.hdu)
+        if isinstance(named, NamedHDU):
+            name, version = named.name_and_version
+            if self.ver not in (None, version):
+                raise ValueError(
+                    f"Ext.hdu={self.hdu!r} has another EXTVER than ver={self.ver}"
+                )
+            object.__setattr__(self, "hdu", name)
+            object.__setattr__(self, "ver", version)
         if isinstance(self.hdu, bool) or not isinstance(self.hdu, (int, str)):
             raise TypeError(f"Ext.hdu must be an int or an EXTNAME, got {self.hdu!r}")
         if isinstance(self.hdu, int) and self.hdu < 0:
@@ -396,7 +406,7 @@ class FitsMultiBandDataset(Dataset[Any]):
         band: Band,
         plane: str,
         ext: Ext,
-    ) -> int | str:
+    ) -> int | str | tuple[str, int]:
         if ext.ver is None:
             return ext.hdu
         found = directory()

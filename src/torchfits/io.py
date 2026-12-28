@@ -68,7 +68,7 @@ def _invalidate_path_caches(path: str) -> None:
 
 def read(
     path: Any,
-    hdu: Any = 0,
+    hdu: Any = None,
     device: str = "cpu",
     mmap: bool | str = "auto",
     mode: str = "auto",
@@ -96,8 +96,9 @@ def read(
     ``start_row`` (1-based) / ``num_rows`` pair selects the same rows; pass
     one form or the other.
 
-    Default ``hdu=0`` (primary). Pass ``hdu=None`` or ``hdu="auto"`` to
-    autodetect the first image/table payload HDU.
+    ``hdu`` is a number counted from 0, a name, a name and its ``EXTVER`` as in
+    ``("SCI", 2)``, or a list of those for several HDUs. By default, it is the first
+    HDU with an image that has pixels, or else the first table.
 
     For dataframe workflows (Arrow / ``where=`` / Polars), prefer
     :func:`torchfits.table.read` or :func:`torchfits.table.read_polars`.
@@ -110,10 +111,16 @@ def read(
                 "read() takes row_slice= or start_row=/num_rows=, not both"
             )
 
+        from ._io_engine.paths import coerce_fits_path
+        from ._io_engine.which_hdu import which_hdu
+
+        file: Any
+        file, hdu = which_hdu(coerce_fits_path(path), hdu)
+
         def read_rows() -> Any:
-            first, count = _rows_of_slice(path, hdu, row_slice)
+            first, count = _rows_of_slice(file, hdu, row_slice)
             return read(
-                path,
+                file,
                 hdu,
                 device,
                 mmap,
@@ -131,12 +138,11 @@ def read(
                 fast_header=fast_header,
             )
 
-        if not isinstance(path, (str, os.PathLike)):
+        if not isinstance(file, str):
             return read_rows()
         from ._io_engine.one_version import of_one_version
-        from ._io_engine.paths import coerce_fits_path
 
-        return of_one_version(coerce_fits_path(path), read_rows)
+        return of_one_version(file, read_rows)
     # Most calls want an image, without options. Whatever is not one or cannot be
     # read goes the long way, which also knows what is wrong.
     is_no_image = False
@@ -205,10 +211,12 @@ def _rows_of_slice(path: Any, hdu: Any, row_slice: Any) -> tuple[int, int]:
     end selects no row); an image HDU or a list of HDUs is refused."""
     from ._table.utils import _normalize_row_slice
 
+    from ._io_engine.which_hdu import is_auto
+
     if isinstance(hdu, (list, tuple)):
         raise ValueError("row_slice= selects the rows of one table HDU, not a list")
     start_row, num_rows = _normalize_row_slice(row_slice)
-    if hdu is None or (isinstance(hdu, str) and hdu.strip().lower() == "auto"):
+    if is_auto(hdu):
         from ._io_engine.paths import is_remote_read_url
 
         if not isinstance(path, str) or is_remote_read_url(path):
@@ -228,7 +236,7 @@ def _rows_of_slice(path: Any, hdu: Any, row_slice: Any) -> tuple[int, int]:
 @overload
 def read_tensor(
     path: str,
-    hdu: int | str = ...,
+    hdu: int | str | tuple[str, int] = ...,
     device: str = ...,
     mmap: bool = ...,
     fp16: bool = ...,
@@ -242,7 +250,7 @@ def read_tensor(
 @overload
 def read_tensor(
     path: str,
-    hdu: int | str = ...,
+    hdu: int | str | tuple[str, int] = ...,
     device: str = ...,
     mmap: bool = ...,
     fp16: bool = ...,
@@ -256,7 +264,7 @@ def read_tensor(
 
 def read_tensor(
     path: str,
-    hdu: int | str = 0,
+    hdu: int | str | tuple[str, int] = 0,
     device: str = "cpu",
     mmap: bool = True,
     fp16: bool = False,
@@ -284,7 +292,7 @@ def read_tensor(
 
 def read_hdus(
     path: str,
-    hdus: list[int | str] | tuple[int | str, ...],
+    hdus: Sequence[int | str | tuple[str, int]],
     *,
     device: str = "cpu",
     mmap: bool | str = "auto",
@@ -309,7 +317,7 @@ def read_hdus(
 
 def read_subset(
     path: str,
-    hdu: int | str,
+    hdu: int | str | tuple[str, int],
     x1: int,
     y1: int,
     x2: int,
@@ -324,7 +332,7 @@ def read_subset(
 
 def read_cutouts(
     path: str,
-    hdu: int | str,
+    hdu: int | str | tuple[str, int],
     corners: Any,
     size: int | Sequence[int],
     *,
@@ -380,7 +388,7 @@ def write_subset(
     path: str | os.PathLike[str],
     data: Any,
     start: Sequence[int],
-    hdu: int | str = 0,
+    hdu: int | str | tuple[str, int] = 0,
     *,
     atomic: bool = False,
 ) -> None:
@@ -402,7 +410,7 @@ def write_subset(
 
 
 def open_subset_reader(
-    path: str, hdu: int | str = 0, device: str = "cpu"
+    path: str, hdu: int | str | tuple[str, int] = 0, device: str = "cpu"
 ) -> SubsetReader:
     """Open a reusable subset reader for repeated cutout access on an image HDU."""
     share_cpus_in_worker()
@@ -411,7 +419,9 @@ def open_subset_reader(
     return _open_subset_reader_impl(path, hdu=hdu, device=device)
 
 
-def open_table_reader(path: str, hdu: int | str = 1) -> TableReaderHandle:
+def open_table_reader(
+    path: str, hdu: int | str | tuple[str, int] = 1
+) -> TableReaderHandle:
     """Open a reusable table reader for repeated column/row access on one HDU.
 
     Filtered reads (``where=``) are not supported on the persistent reader;
@@ -579,7 +589,7 @@ def insert_hdu(
 
 def replace_hdu(
     path: str,
-    hdu: int | str,
+    hdu: int | str | tuple[str, int],
     data: Any,
     header: dict[str, Any] | None = None,
     compress: bool | str = False,
@@ -613,7 +623,7 @@ def replace_hdu(
 
 def delete_hdu(
     path: str,
-    hdu: int | str,
+    hdu: int | str | tuple[str, int],
     compress: bool | str = False,
 ) -> None:
     """Delete an HDU from a FITS file by index or name."""
@@ -832,7 +842,9 @@ def clear_cache_subsystem(name: str) -> None:
 atexit.register(_clear_file_cache_impl)
 
 
-def write_checksums(path: str, hdu: int | str = 0, *, atomic: bool = False) -> None:
+def write_checksums(
+    path: str, hdu: int | str | tuple[str, int] = 0, *, atomic: bool = False
+) -> None:
     """Write DATASUM and CHECKSUM keywords for the given HDU (index or EXTNAME).
 
     With ``atomic=True``, that happens in a copy, which then replaces the file.
@@ -840,7 +852,7 @@ def write_checksums(path: str, hdu: int | str = 0, *, atomic: bool = False) -> N
     return _write_checksums_impl(path, hdu=hdu, atomic=atomic)
 
 
-def verify_checksums(path: str, hdu: int | str = 0) -> dict[str, Any]:
+def verify_checksums(path: str, hdu: int | str | tuple[str, int] = 0) -> dict[str, Any]:
     """Verify DATASUM and CHECKSUM for the given HDU (index or EXTNAME).
 
     Returns a dict of status.
@@ -852,7 +864,7 @@ def update_header(
     path: str | os.PathLike[str],
     updates: Mapping[str, Any] | None = None,
     *,
-    hdu: int | str = 0,
+    hdu: int | str | tuple[str, int] = 0,
     delete: str | Iterable[str] = (),
     rename: Mapping[str, str] | None = None,
     history: str | Iterable[str] = (),

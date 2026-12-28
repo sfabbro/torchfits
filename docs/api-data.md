@@ -101,7 +101,7 @@ loader = make_loader(ds, batch_size=32, num_workers=4)
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `paths` | `str` or `list[str]` | *(required)* | File paths, glob, or HTTP(S) URLs |
-| `hdu` | `int` or `str` or `sequence` | `0` | Flux HDU(s); multi → channel stack |
+| `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | Flux HDU(s); multi → channel stack |
 | `ivar_hdu` / `mask_hdu` | same arity as `hdu` | `None` | Companion HDUs (not flux channels) |
 | `label_key` | `str` or `None` | `None` | Header keyword for classification labels |
 | `labels` | `list[int]` or `None` | `None` | Explicit per-file labels (overrides `label_key`) |
@@ -163,7 +163,7 @@ cubes = FitsCubeDataset("cubes/*.fits", hdu=0, slice_index=None)
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `paths` | `str` or `list[str]` | *(required)* | File paths, glob, or HTTP(S) URLs; must select at least one file |
-| `hdu` | `int` or `str` or `sequence` | `0` | Flux HDU(s); multi → channel stack; must be non-empty |
+| `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | Flux HDU(s); multi → channel stack; must be non-empty |
 | `add_channel_dim` | `bool` | `True` (Image) / `False` (Cube) | Prepend channel dim for rank-2 payloads |
 | `slice_index` | `int` or `None` | `None` (`Cube` only) | Index the leading (spectral) axis after read; must be `>= 0` |
 | `spectral_slice` | `(int, int)` or `None` | `None` (`Cube` only) | Half-open spectral/channel window `(start, stop)` on the leading axis, `0 <= start < stop`; mutually exclusive with `slice_index` |
@@ -319,7 +319,8 @@ Every parameter after `bands` is keyword-only.
 
 **`Band(name, sci, *, ivar=None, variance=None, sigma=None, mask=None,
 dq=None, file=None, bad_bits=None)`.** Each plane is an HDU index, an
-`EXTNAME`, an `(EXTNAME, EXTVER)` tuple or an `Ext`. Give the uncertainty as
+`EXTNAME`, an `(EXTNAME, EXTVER)` tuple
+([Which HDU](api-core-io.md#which-hdu)) or an `Ext`. Give the uncertainty as
 **one** of `ivar` (inverse variance), `variance` (Rubin `VARIANCE`) or
 `sigma` (HST/JWST `ERR`, Euclid `RMS`); the payload always carries `ivar`
 (`0` where the variance is not positive and finite). `mask` is a validity
@@ -377,7 +378,7 @@ ds = FitsSpectrumDataset(
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `paths` | `str` or `list[str]` | *(required)* | File paths, glob, or HTTP(S) URLs |
-| `hdu` | `int` or `str` or `sequence` | `0` | IMAGE flux HDU(s), one per arm |
+| `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | IMAGE flux HDU(s), one per arm |
 | `ivar_hdu` | same arity as `hdu` (one entry per arm) | `None` | Companion inverse-variance IMAGE HDUs; a single shared HDU raises `ValueError` |
 | `mask_hdu` | same arity as `hdu`, or one shared HDU | `None` | Companion mask IMAGE HDUs per arm |
 | `column` | `str` or `None` | `None` | Table flux column, read from the table HDU `hdu` (then one integer index, e.g. `hdu=1`; the default `0` is the primary HDU). Companions then come from the `*_column` parameters; an `*_hdu` companion raises `ValueError` |
@@ -418,7 +419,7 @@ ds = FitsSpectrumIterableDataset(
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `paths` | `str` or `list[str]` | *(required)* | File paths or URLs |
-| `hdu` | `int` or `str` or `sequence` | `0` | Primary spectrum HDU(s) |
+| `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | Primary spectrum HDU(s) |
 | `ivar_hdu` | `int` or `str` or `sequence` or `None` | `None` | Companion inverse variance HDU(s) |
 | `mask_hdu` | `int` or `str` or `sequence` or `None` | `None` | Companion mask HDU(s) |
 | `column` | `str` or `None` | `None` | Table column name for binary table spectra |
@@ -457,7 +458,7 @@ ds = FitsTensorIterableDataset(
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `paths` | `str` or `list[str]` | *(required)* | File paths, glob, or HTTP(S) URLs |
-| `hdu` | `int` or `str` or `sequence` | `0` | Flux HDU(s) |
+| `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | Flux HDU(s) |
 | `ivar_hdu` / `mask_hdu` | same arity as `hdu` | `None` | Companion HDUs (not flux channels) |
 | `transform` | `callable` or `None` | `None` | Applied to each payload |
 | `device` | `str` | `"cpu"` | Torch device |
@@ -532,7 +533,7 @@ ds = FitsTableDataset(
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | *(required)* | FITS file path |
-| `hdu` | `int` or `str` | `1` | Table HDU index or EXTNAME |
+| `hdu` | `int`, `str` or `(str, int)` | `1` | [Which HDU](api-core-io.md#which-hdu) |
 | `columns` | `list[str]` or `None` | `None` | Column names (None = all) |
 | `where` | `str` or `None` | `None` | SQL-like predicate for row filtering |
 | `labels` | `list[int]` or `None` | `None` | Per-row integer labels (default 0 when omitted); one per row that `row_slice=` and `where=` keep, else `ValueError` |
@@ -632,7 +633,7 @@ ds = FitsTableIterableDataset(
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | *(required)* | FITS file path |
-| `hdu` | `int` or `str` | `1` | Table HDU index or EXTNAME |
+| `hdu` | `int`, `str` or `(str, int)` | `1` | [Which HDU](api-core-io.md#which-hdu) |
 | `columns` | `list[str]` or `None` | `None` | Column projection |
 | `where` | `str` or `None` | `None` | SQL-like predicate |
 | `batch_size` | `int` | `65536` | Rows per internal scan batch |
@@ -997,7 +998,7 @@ ds = FitsStagedCutoutIterableDataset(
 | `paths` | `str` or `list[str]` | *(required)* | Mosaic file paths or remote URLs |
 | `cutouts_per_file` | `int` | `100` | Number of cutouts to sample per mosaic; must be `>= 1` |
 | `cutout_size` | `int` or `tuple[int, int]` | `128` | Output cutout dimensions `(H, W)`; positive |
-| `hdu` | `int` or `str` or `sequence` | `0` | Primary/flux HDU(s); sequence stacks channels |
+| `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | Primary/flux HDU(s); sequence stacks channels |
 | `ivar_hdu` | `int` or `str` or `sequence` or `None` | `None` | Companion inverse variance HDU(s) |
 | `mask_hdu` | `int` or `str` or `sequence` or `None` | `None` | Companion mask HDU(s) |
 | `mask_is_dq` / `bad_bits` | `bool` / sequence or `None` | `False` / `None` | Interpret the mask source as a `DQ` bitfield |

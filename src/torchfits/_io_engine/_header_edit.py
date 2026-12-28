@@ -555,7 +555,7 @@ def update_header(
     path: Any,
     updates: Mapping[str, Any] | None = None,
     *,
-    hdu: int | str = 0,
+    hdu: int | str | tuple[str, int] = 0,
     delete: str | Iterable[str] = (),
     rename: Mapping[str, str] | None = None,
     history: str | Iterable[str] = (),

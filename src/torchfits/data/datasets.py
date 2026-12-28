@@ -27,6 +27,7 @@ from .._io_engine.one_version import (
     read_together,
     until_same,
 )
+from .._io_engine.which_hdu import PLAIN_HDUS, as_hdu
 from .._worker_threads import share_cpus_in_worker
 from ._made import Ask, MadeBatch, asked_for_batch, asked_for_items
 from .collate import is_zero, room_for_batch
@@ -43,7 +44,7 @@ from .remote import (
 )
 from .._numpy import array_tensor, np, tensor_array
 
-HduRef = int | str
+HduRef = int | str | tuple[str, int]
 HduSpec = HduRef | Sequence[HduRef]
 
 
@@ -374,9 +375,10 @@ def _resolve_paths(paths: str | list[str]) -> list[str]:
 
 
 def _as_hdu_list(hdu: HduSpec) -> list[HduRef]:
+    hdu = as_hdu(hdu)
     if isinstance(hdu, (int, str)):
         return [hdu]
-    out = list(hdu)
+    out = [as_hdu(one) for one in hdu]
     if not out:
         raise ValueError("hdu sequence must be non-empty")
     return out
@@ -1234,7 +1236,7 @@ def _reads_at_once(dataset: Any, *hdus: Sequence[Any] | None) -> bool:
         dataset.__dict__.get("cache_layout") is None
         and dataset.device == "cpu"
         and (dataset.mmap is True or dataset.mmap is False or dataset.mmap == "auto")
-        and all(type(hdu) in (int, str) for role in hdus for hdu in role or ())
+        and all(type(hdu) in PLAIN_HDUS for role in hdus for hdu in role or ())
     )
 
 
@@ -2232,8 +2234,6 @@ class FitsSpectrumDataset(Dataset[Any]):
         if self.column is None:
             raise ValueError("table spectrum path requires column=")
         hdu = self.hdus[0]
-        if not isinstance(hdu, int):
-            raise ValueError("table spectrum path requires integer hdu index")
         names = [self.column]
         for extra in (
             self.ivar_column,

@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TORCHFITS_UNPACKED_CACHE_BYTES` limits what stays unpacked in memory of the compressed
   images and tables that are open. It is 256 MiB by default.
 - `FileChangedError` says that another program has changed a file that torchfits reads.
+- `hdu=("SCI", 2)` means the HDU with `EXTNAME = 'SCI'` and `EXTVER = 2` in every
+  function that takes `hdu=`, and in `torchfits.open(path)["SCI", 2]`.
+  [Which HDU](api-core-io.md#which-hdu) has the one rule for all of them.
 - Every build reads `.fits.bz2` files, and reads and writes `BZIP2_1` tiles.
 - table: Accept the equals sign of SQL in where=
 - `atomic=True` makes any change of rows, columns, a header or checksums in a copy of the
@@ -37,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** io: Open only files by name, and fetch every URL with torchfits' own sources
 
 ### Changed
+- `read(path)` without `hdu=` returns the first image that has pixels, or else the
+  first table. It took HDU 0, which gave an empty tensor for a file from `fpack`.
+- An extension in the name of a file (`cat.fits[1]`, `mef.fits[SCI,2]`) works in every
+  function, those for tables and those that change files included. A call that names
+  another HDU besides raises `ValueError`.
+- The error for a name that no HDU has lists the names that there are.
 - torchfits does not contain CFITSIO any more: code of its own, written in Rust, reads
   and writes all files. [Upgrading to 2.0](migrate-2.0.md) lists the file names
   and URLs that are refused now.

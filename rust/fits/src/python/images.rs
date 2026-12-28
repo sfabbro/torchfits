@@ -171,11 +171,10 @@ fn bring<'py>(gpu: &mut Gpu<'py>, image: &Image, raw: bool) -> PyResult<bolide_b
 #[pyfunction]
 fn bring_images<'py>(
     paths: Vec<String>,
-    hdu: Option<i64>,
+    hdu: Option<Which>,
     device: &Bound<'py, PyAny>,
 ) -> PyResult<Option<Objects<'py>>> {
-    let (py, hdu) = (device.py(), hdu.map(Which::Number));
-    let hdu = hdu.as_ref();
+    let (py, hdu) = (device.py(), hdu.as_ref());
     let open = |path: &str| images::open_or_first(path, hdu);
     let wrong = |path: &str, error: Error| raised(images::in_file(path, error));
     let Some(first) = paths.first() else {
@@ -312,9 +311,15 @@ fn which_or_first(hdu: &Bound<'_, PyAny>) -> Option<Option<Which>> {
     }
 }
 
-/// The HDU that an object names, if it is nothing but a number or a string.
+/// The HDU that an object names, if it is nothing but a number, a string, or one of each.
 fn which(hdu: &Bound<'_, PyAny>) -> Option<Which> {
-    let is_usual = hdu.is_exact_instance_of::<PyInt>() || hdu.is_exact_instance_of::<PyString>();
+    let is_number = |object: &Bound<'_, PyAny>| object.is_exact_instance_of::<PyInt>();
+    let is_text = |object: &Bound<'_, PyAny>| object.is_exact_instance_of::<PyString>();
+    let is_pair = |pair: &Bound<'_, PyTuple>| {
+        let (name, version) = (pair.get_item(0), pair.get_item(1));
+        pair.len() == 2 && name.is_ok_and(|name| is_text(&name)) && version.is_ok_and(|version| is_number(&version))
+    };
+    let is_usual = is_number(hdu) || is_text(hdu) || hdu.cast_exact().is_ok_and(is_pair);
     is_usual.then(|| hdu.extract().ok()).flatten()
 }
 
@@ -585,8 +590,7 @@ fn cut_if_there<'py>(
 
 /// The images in the same HDU of many files, or with None the one with data in each, as `first_with_data` finds it.
 #[pyfunction]
-fn read_images(py: Python<'_>, paths: Vec<String>, hdu: Option<i64>) -> PyResult<Vec<Bound<'_, PyAny>>> {
-    let hdu = hdu.map(Which::Number);
+fn read_images(py: Python<'_>, paths: Vec<String>, hdu: Option<Which>) -> PyResult<Vec<Bound<'_, PyAny>>> {
     let arrays = away(py, || stacks::read_files(&paths, hdu.as_ref()))?;
     give_all(py, arrays)
 }

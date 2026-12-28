@@ -15,8 +15,8 @@ tile.
 
 **`No such file or directory`** Relative names count from the folder in which Python
 runs. `open_image` takes no URL. Download the file first, for example with
-[`stage()`](api-remote.md#stage), or use `read_cutouts()`, which takes one. It also
-takes no brackets as in `image.fits[1]`: say `hdu=1`. Only a shell knows `~`, and in
+[`stage()`](api-remote.md#stage), or use `read_cutouts()`, which takes one. An extension
+in the name (`image.fits[1]` or `image.fits[SCI,2]`) is the same as `hdu=`. Only a shell knows `~`, and in
 Python `os.path.expanduser`.
 
 **`there is no FITS header at byte 0`** The file is something else, such as a web page

@@ -23,6 +23,7 @@ from .._errors import (
 )
 from .._fits_structure import BINARY_TABLE_XTENSIONS
 from .._io_engine.one_version import Watch, until_same
+from .._io_engine.which_hdu import as_hdu, whole_file
 from ._repr import render_html_table
 from .header import Header, merge_inherited
 from .open_file import OpenFile
@@ -120,7 +121,7 @@ class HDUList:
                 "modified HDUs with hdul.write(path, overwrite=True)."
             )
 
-        path = fetch_whole(guard_fits_path(path))
+        path = fetch_whole(guard_fits_path(whole_file(path, "open")))
         if not os.path.exists(local_read_path(path)):
             raise FITSFileNotFoundError(f"FITS file not found: {path}")
 
@@ -192,7 +193,8 @@ class HDUList:
         return iter(list(self._hdus))
 
     def _index_of_name(self, name: str) -> Optional[int]:
-        """First HDU whose EXTNAME (else HDUNAME) matches *name*, like CFITSIO.
+        """First HDU whose EXTNAME (else HDUNAME) matches *name*, like CFITSIO, and
+        whose EXTVER is that of a ``NamedHDU``.
 
         Same rule as ``read(path, hdu=name)`` (``fits_movnam_hdu``): the match
         is case-insensitive and surrounding blanks are ignored. Scanned
@@ -200,8 +202,11 @@ class HDUList:
         stale as soon as a caller renamed EXTNAME on a live header, and HDU
         counts are tiny.
         """
+        name, version = getattr(name, "name_and_version", (name, None))
         wanted = name.strip().upper()
         for i, hdu in enumerate(self._hdus):
+            if version is not None and hdu.header.get("EXTVER", 1) != version:
+                continue
             for keyword in ("EXTNAME", "HDUNAME"):
                 value = hdu.header.get(keyword)
                 if isinstance(value, str) and value.strip().upper() == wanted:
@@ -209,13 +214,15 @@ class HDUList:
         return None
 
     def __contains__(self, key: object) -> bool:
+        key = as_hdu(key)
         if isinstance(key, str):
             return self._index_of_name(key) is not None
         return any(key is hdu for hdu in self._hdus)
 
     def __getitem__(
-        self, key: Union[int, str]
+        self, key: Union[int, str, tuple[str, int]]
     ) -> Union[TensorHDU, TableHDU, TableHDURef]:
+        key = as_hdu(key)
         if isinstance(key, str):
             index = self._index_of_name(key)
             if index is None:
@@ -226,7 +233,8 @@ class HDUList:
             position = operator.index(key)
         except TypeError:
             raise TypeError(
-                f"HDUList indices must be int or EXTNAME str; got {type(key).__name__}"
+                "HDUList indices must be int, EXTNAME str or both, as in "
+                f"hdul['SCI', 2]; got {type(key).__name__}"
             ) from None
         try:
             # Negative indices count from the end, as for any Python sequence.

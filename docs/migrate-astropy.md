@@ -8,6 +8,7 @@ both. This page lists what changes besides the calls.
 |---|---|
 | `fits.open(path)`, `hdul.info()` | `torchfits.open(path)`, `print(hdul)` |
 | `fits.getdata(path, header=True)` | `torchfits.read(path, return_header=True)` |
+| `hdul["SCI", 2].data`, `fits.getdata(path, ("SCI", 2))` | `torchfits.read(path, hdu=("SCI", 2))`, or `hdul["SCI", 2].data[...]` of an open file ([Which HDU](api-core-io.md#which-hdu)) |
 | `fits.getheader(path, ext)` | `torchfits.read_header(path, hdu)` |
 | `hdul[0].section[y1:y2, x1:x2]` | `torchfits.read_subset(path, hdu, x1, y1, x2, y2)` |
 | `Cutout2D(data, position, size)` for many positions | `torchfits.read_cutouts(path, hdu, corners, (ny, nx))`, see [Cut out sky positions](cookbook.md#cut-out-sky-positions) |

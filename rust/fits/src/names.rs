@@ -5,6 +5,9 @@
 //! `file.fits[SCI,1]` and `file.fits[2][1:100,1:200]`. For all else, the error says what does the same.
 
 use bolide_base::{Error, Result};
+use torchfits_compat::names::{Existing, Extension};
+
+use crate::Which;
 
 /// What a name asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -102,6 +105,25 @@ pub fn parse(name: &str) -> Result<Name<'_>> {
         name,
         "a file name takes one extension and one section of an image, as in file.fits[2][1:100,1:200]",
     )
+}
+
+/// The path of a file, or its URL, and the extension behind it, as in `file.fits[SCI,2]`. None if the name has none, if
+/// it asks for more, such as a type or a section, or if something is wrong with it.
+pub fn split(name: &str) -> Option<(String, Which)> {
+    let scheme = if has_scheme(name) { name.find("://")? + 3 } else { 0 };
+    let (scheme, local) = name.split_at(scheme);
+    let parts = parse(local).ok()?;
+    if parts.rest.is_empty() || parts.has_section {
+        return None;
+    }
+    let parts = Existing::parse(local.as_bytes()).ok()?;
+    let which = match parts.extension? {
+        Extension::Number(number) => Which::Number(number.into()),
+        Extension::Name { kind: 0.., .. } => return None,
+        Extension::Name { name, version: 0, .. } => Which::Name(String::from_utf8(name).ok()?),
+        Extension::Name { name, version, .. } => Which::Version(String::from_utf8(name).ok()?, version.into()),
+    };
+    Some((format!("{scheme}{}", String::from_utf8(parts.path).ok()?), which))
 }
 
 pub(crate) fn refuse<T>(name: &str, reason: &str) -> Result<T> {
@@ -257,6 +279,33 @@ mod tests {
                 }),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn an_extension_can_be_taken_from_a_name() {
+        for (name, path, which) in [
+            ("f.fits[1]", "f.fits", "1"),
+            (" /a[b]c/f.fits[ 2 ] ", "/a[b]c/f.fits", ""),
+            (" /a/f.fits[ 2 ] ", "/a/f.fits", "2"),
+            ("f.fits[SCI]", "f.fits", "'SCI'"),
+            ("f.fits[sci x , 3]", "f.fits", "('sci x', 3)"),
+            ("f.fits[SCI:3]", "f.fits", "('SCI', 3)"),
+            ("f.fits[PRIMARY]", "f.fits", "0"),
+            ("https://a.org/b/f.fits[SCI,2]", "https://a.org/b/f.fits", "('SCI', 2)"),
+            ("s3://f.fits[2]", "s3://f.fits", "2"),
+            ("f.fits", "", ""),
+            ("https://a.org/b/f.fits", "", ""),
+            ("f.fits[1:2,1:2]", "", ""),
+            ("f.fits[1][1:2,1:2]", "", ""),
+            ("f.fits[SCI,2,B]", "", ""),
+            ("f.fits[1][2]", "", ""),
+            ("f.fits[X > 1]", "", ""),
+            ("f.fits[SCI,x]", "", ""),
+        ] {
+            let found = split(name).map(|(path, which)| (path, which.to_string()));
+            let right = (!which.is_empty()).then(|| (path.to_owned(), which.to_owned()));
+            assert_eq!(found, right, "{name}");
         }
     }
 

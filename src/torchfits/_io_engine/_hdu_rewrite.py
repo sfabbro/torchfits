@@ -828,7 +828,7 @@ def insert_hdu(
 @in_a_copy
 def replace_hdu(
     path: str,
-    hdu: Union[int, str],
+    hdu: int | str | tuple[str, int],
     data: Any,
     header: Optional[Dict[str, Any]] = None,
     compress: Union[bool, str] = False,

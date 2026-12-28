@@ -34,10 +34,11 @@ from .paths import (
     guard_fits_path,
     is_remote_read_url,
 )
+from .which_hdu import is_auto, which_hdu
 
 
 def validate_read_image_args(
-    path: str, hdu: int | str, mmap: bool, device: str
+    path: str, hdu: int | str | tuple[str, int], mmap: bool, device: str
 ) -> None:
     """Validate arguments for low-level read_image."""
     if not isinstance(path, str) or not path:
@@ -46,7 +47,7 @@ def validate_read_image_args(
         raise ValueError("hdu must be an integer or string")
     if isinstance(hdu, int) and hdu < 0:
         raise_hdu_index_error(path, hdu)
-    if isinstance(hdu, str) and hdu.strip().lower() == "auto":
+    if is_auto(hdu):
         # "auto" is the autodetect sentinel accepted by read()/read_header();
         # read_image()/read_tensor() require an explicit HDU index or name.
         raise ValueError(
@@ -59,7 +60,7 @@ def validate_read_image_args(
 
 
 def _read_images_and_headers(
-    path: str, hdus: Sequence[int | str], raw_scale: bool = False
+    path: str, hdus: Sequence[Any], raw_scale: bool = False
 ) -> tuple[list[Tensor], list[Header]]:
     """The images in some HDUs, and their headers as ``read_header`` gives them.
 
@@ -72,7 +73,7 @@ def _read_images_and_headers(
 
 def read_image(
     path: str,
-    hdu: int | str = 0,
+    hdu: int | str | tuple[str, int] = 0,
     device: str = "cpu",
     mmap: bool = True,
     fp16: bool = False,
@@ -82,7 +83,7 @@ def read_image(
     fallback_get_header: Callable[[str, Any], Header] | None = None,
 ) -> Union[Tensor, Tuple[Tensor, Header]]:
     """Read image data through a direct low-level path."""
-    path = coerce_fits_path(path)
+    path, hdu = which_hdu(coerce_fits_path(path), hdu)
     validate_read_image_args(path, hdu, mmap, device)
     guard_fits_path(path)
     if is_remote_read_url(path):
@@ -123,7 +124,7 @@ def read_image(
 
 def read_hdus(
     path: str,
-    hdus: Sequence[Union[int, str]],
+    hdus: Sequence[int | str | tuple[str, int]],
     *,
     device: str = "cpu",
     mmap: bool | str = "auto",
@@ -136,6 +137,8 @@ def read_hdus(
     guard_fits_path(path)
     if not isinstance(hdus, (list, tuple)) or len(hdus) == 0:
         raise ValueError("hdus must be a non-empty list/tuple of HDU indices or names")
+    places = [which_hdu(path, hdu) for hdu in hdus]
+    path, hdus = places[0][0], [hdu for _, hdu in places]
     validate_device(device)
     if not isinstance(mmap, bool) and not (
         isinstance(mmap, str) and mmap.strip().lower() == "auto"
@@ -160,7 +163,7 @@ def read_hdus(
         if return_header:
             data, headers = _read_images_and_headers(path, hdus)
         else:
-            data = _native.read_hdus(path, list(hdus))
+            data = _native.read_hdus(path, hdus)
     except Exception as exc:
         raise_lookup_failures(path, hdus, exc)
         raise

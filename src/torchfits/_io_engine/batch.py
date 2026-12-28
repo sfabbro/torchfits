@@ -42,21 +42,18 @@ def read_batch(
     validate_device(device)
 
     from .paths import guard_fits_path
+    from .which_hdu import as_hdu, is_auto, names_no_hdu, which_hdu
 
     # A path that is refused fails before any file is read.
     for path in file_paths:
         guard_fits_path(path)
-
-    from .paths import is_remote_read_url
-
+        which_hdu(path, hdu)
+    hdu = as_hdu(hdu)
+    names_one = hdu >= 0 if isinstance(hdu, int) else isinstance(hdu, str)
     try:
         # URLs are read one by one below, each partially (headers and the
         # HDU's bytes only) instead of downloaded whole.
-        if (
-            isinstance(hdu, int)
-            and hdu >= 0
-            and not any(is_remote_read_url(p) for p in file_paths)
-        ):
+        if names_one and not is_auto(hdu) and all(map(names_no_hdu, file_paths)):
             if str(device).startswith("cuda"):
                 there: list[Tensor] | None = _native.bring_images(
                     list(file_paths), hdu, device

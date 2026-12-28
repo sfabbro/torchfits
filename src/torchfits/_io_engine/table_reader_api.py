@@ -17,11 +17,12 @@ class TableReaderHandle:
     :func:`torchfits.table.read_torch` spends for each call.
     """
 
-    def __init__(self, path: str, hdu: int | str = 1):
+    def __init__(self, path: str, hdu: int | str | tuple[str, int] = 1):
         from .._table.rows import open_table
         from .paths import coerce_fits_path, fetch_whole, guard_fits_path
+        from .which_hdu import which_hdu
 
-        path = coerce_fits_path(path)
+        path, hdu = which_hdu(coerce_fits_path(path), hdu, usual=1)
         if not isinstance(path, str):
             raise ValueError("path must be a string")
         guard_fits_path(path)
@@ -65,6 +66,8 @@ class TableReaderHandle:
         return self._ensure_open().tensors(columns, start, stop, device=device)
 
 
-def open_table_reader(path: str, hdu: int | str = 1) -> TableReaderHandle:
+def open_table_reader(
+    path: str, hdu: int | str | tuple[str, int] = 1
+) -> TableReaderHandle:
     """Open a reusable table reader for repeated column/row access on one HDU."""
     return TableReaderHandle(path, hdu=hdu)

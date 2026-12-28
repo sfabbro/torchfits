@@ -108,9 +108,19 @@ impl PyFile {
         self.with(py, about::first_with_data)
     }
 
-    /// The number of the first HDU with this name.
-    fn find(&self, py: Python<'_>, name: &str) -> PyResult<i64> {
-        self.with(py, |fits| fits.find(name))
+    /// The number of the first table, or None if there is none.
+    fn first_table(&self, py: Python<'_>) -> PyResult<Option<i64>> {
+        self.with(py, Fits::first_table)
+    }
+
+    /// The number of the first HDU with this name, and with this version if there is one.
+    fn find(&self, py: Python<'_>, name: Which) -> PyResult<i64> {
+        self.with(py, |fits| fits.number(&name))
+    }
+
+    /// The same for a table. Images that have the same name do not count.
+    fn find_table(&self, py: Python<'_>, name: Which) -> PyResult<i64> {
+        self.with(py, |fits| fits.number_of_table(&name))
     }
 
     /// The pixels of an image, or with `raw` the numbers in the file, without BSCALE and BZERO.

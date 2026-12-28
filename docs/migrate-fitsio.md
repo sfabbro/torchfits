@@ -15,7 +15,9 @@ on its own: no handle to manage, safe in DataLoader workers.
 ## What else changes
 
 - **No handle.** `torchfits.read(path, hdu="SCI")` replaces
-  `fitsio.FITS(path)["SCI"].read()`. Many cutouts of one
+  `fitsio.FITS(path)["SCI"].read()`, and `hdu=("SCI", 2)` is `["SCI", 2]`.
+  Names such as `"mef.fits[SCI,2]"` work in every call
+  ([Which HDU](api-core-io.md#which-hdu)). Many cutouts of one
   file are one call of `torchfits.read_cutouts()`, and files that were read
   last stay open, so nothing has to be closed.
 - **Cutout boxes are `(x1, y1, x2, y2)`.** `read_subset()` takes the column
@@ -61,7 +63,7 @@ The C and C++ calls and the torchfits call that does the same job:
 | CFITSIO (C) | CCfits (C++) | torchfits |
 |---|---|---|
 | `fits_open_file` + `fits_get_num_hdus` + `fits_get_hdu_type` | `FITS f(path)`; `f.extension()` | `torchfits.open(path)`, `read_num_hdus()`, `read_hdu_type()` |
-| `fits_movnam_hdu(f, ANY_HDU, "SCI", 0, ...)` | `f.extension("SCI")` | `hdu="SCI"` on every call |
+| `fits_movnam_hdu(f, ANY_HDU, "SCI", 2, ...)` | `f.extension("SCI", 2)` | `hdu=("SCI", 2)` on every call, and `hdu="SCI"` for any version |
 | `fits_read_img` / `fits_read_pix` | `f.pHDU().read(array)` | `torchfits.read(path)` / `read_tensor()` |
 | `fits_read_subset` | `ExtHDU::read(array, first, last, stride)` | `torchfits.read_subset(path, hdu, x1, y1, x2, y2)` |
 | `fits_read_col` (per column) | `Column::read` | `torchfits.table.read_torch(path, columns=[...])` |

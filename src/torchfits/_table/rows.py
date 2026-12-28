@@ -12,9 +12,10 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from torchfits import _native
 
-from .._errors import FileChangedError, UnknownColumnError
+from .._errors import FileChangedError, HDUTypeError, UnknownColumnError
 from .._io_engine._hdu_lookup import call_with_lookup
 from .._io_engine.one_version import Changed, ScanWatch, Watch, until_same
+from .._io_engine.which_hdu import is_auto, which_hdu
 from .._string_decode import column_decode_context, decode_errors_of
 from .._where import parse_where_expression, where_columns_from_ast
 from .utils import _normalize_row_slice
@@ -260,9 +261,17 @@ class OpenTable:
                 )
 
 
-def open_table(path: str, hdu: int | str = 1) -> OpenTable:
-    """Open the table with this number or name, compressed or not."""
-    table = call_with_lookup(path, hdu, _native.Table, path, hdu, expect="table")
+def open_table(path: str, hdu: Any = 1) -> OpenTable:
+    """Open the table with this number or name, compressed or not. With None or
+    ``"auto"``, that is the first table of the file."""
+    path, hdu = which_hdu(path, hdu, usual=1)
+    hdu = None if is_auto(hdu) else hdu
+    try:
+        table = call_with_lookup(path, hdu, _native.Table, path, hdu, expect="table")
+    except RuntimeError as error:
+        if hdu is None and str(error).endswith("the file has no table"):
+            raise HDUTypeError.without_tables(path) from None
+        raise
     return OpenTable(table, path)
 
 
@@ -278,7 +287,7 @@ class Scan:
     def __init__(
         self,
         path: str,
-        hdu: int | str,
+        hdu: Any,
         prepare: Callable[[OpenTable], Callable[[int, int], Any]],
     ) -> None:
         self._path = path

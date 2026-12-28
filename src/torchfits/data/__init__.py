@@ -182,7 +182,7 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
     def __init__(
         self,
         path: str,
-        hdu: int | str = 1,
+        hdu: int | str | tuple[str, int] = 1,
         columns: list[str] | None = None,
         where: str | None = None,
         labels: list[int] | None = None,
@@ -542,7 +542,7 @@ class _TableBlockCache(_LazyLocalPath):
         path: str | None,
         *,
         source: str,
-        hdu: int | str,
+        hdu: int | str | tuple[str, int],
         columns: list[str] | None,
         where: str | None,
         device: str,
@@ -1043,7 +1043,7 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
     def __init__(
         self,
         path: str,
-        hdu: int | str = 1,
+        hdu: int | str | tuple[str, int] = 1,
         columns: list[str] | None = None,
         where: str | None = None,
         batch_size: int = 65536,

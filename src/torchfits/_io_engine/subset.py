@@ -26,6 +26,7 @@ from ._hdu_lookup import (
 )
 from .one_version import Watch, until_same
 from .paths import fetch_whole, is_remote_read_url
+from .which_hdu import which_hdu
 from .._numpy import array_tensor, np
 
 
@@ -40,7 +41,9 @@ def redact_uri(uri: str) -> str:
     return redact(uri)
 
 
-def _cut(path: str, hdu: int | str, func: Callable[..., _T], *args: Any) -> _T:
+def _cut(
+    path: str, hdu: int | str | tuple[str, int], func: Callable[..., _T], *args: Any
+) -> _T:
     """``func(*args)`` for a local file, with errors that name the file."""
     try:
         return call_with_lookup(path, hdu, func, *args, expect="image")
@@ -52,7 +55,7 @@ def _cut(path: str, hdu: int | str, func: Callable[..., _T], *args: Any) -> _T:
         raise error or RuntimeError(f"HDU {index} of {path}: {exc}") from exc
 
 
-def _open_cached_copy(url: str, path: str, hdu: int | str) -> Any:
+def _open_cached_copy(url: str, path: str, hdu: int | str | tuple[str, int]) -> Any:
     """An ``ImageReader`` on a downloaded copy; failures name the URL."""
     try:
         return _native.ImageReader(path, hdu)
@@ -75,7 +78,9 @@ class _RemoteSubset:
     keep bytes that it read before they were fetched.
     """
 
-    def __init__(self, url: str, hdu: int | str, local: Any, index: int) -> None:
+    def __init__(
+        self, url: str, hdu: int | str | tuple[str, int], local: Any, index: int
+    ) -> None:
         self.url = url
         self.hdu_arg = hdu
         self.local = local
@@ -90,7 +95,7 @@ class _RemoteSubset:
         self.shape = (h.int(f"{prefix}2", 0), h.int(f"{prefix}1", 0))
 
     @classmethod
-    def open(cls, url: str, hdu: int | str) -> _RemoteSubset | None:
+    def open(cls, url: str, hdu: int | str | tuple[str, int]) -> _RemoteSubset | None:
         from .remote_partial import is_partial_url, localize_windows, partial_enabled
 
         if not (partial_enabled() and is_partial_url(url)):
@@ -172,8 +177,10 @@ class _RemoteSubset:
 class SubsetReader:
     """Persistent subset reader for repeated cutouts on one image HDU."""
 
-    def __init__(self, path: str, hdu: int | str = 0, device: str = "cpu"):
-        path = _checked_path(path, hdu)
+    def __init__(
+        self, path: str, hdu: int | str | tuple[str, int] = 0, device: str = "cpu"
+    ):
+        path, hdu = _checked(path, hdu)
         validate_device(device)
         self._device = device
         self._is_on_cpu = str(device) == "cpu"
@@ -264,11 +271,11 @@ class SubsetReader:
         self.close()
 
 
-def _checked_path(path: Any, hdu: Any) -> str:
-    """``path`` as a string that may be read, when ``hdu`` can name an HDU."""
+def _checked(path: Any, hdu: Any) -> tuple[str, int | str]:
+    """``path`` as a string that may be read, and what ``hdu`` names in it."""
     from .paths import coerce_fits_path, guard_fits_path
 
-    path = coerce_fits_path(path)
+    path, hdu = which_hdu(coerce_fits_path(path), hdu)
     if not isinstance(path, str):
         raise ValueError("path must be a string")
     guard_fits_path(path)
@@ -276,21 +283,21 @@ def _checked_path(path: Any, hdu: Any) -> str:
         raise ValueError("hdu must be an integer or string")
     if isinstance(hdu, int) and hdu < 0:
         raise_hdu_index_error(path, hdu)
-    return path
+    return path, hdu
 
 
 def open_subset_reader(
-    path: str, hdu: int | str = 0, device: str = "cpu"
+    path: str, hdu: int | str | tuple[str, int] = 0, device: str = "cpu"
 ) -> SubsetReader:
     """Open a persistent cutout reader for repeated subsets on one HDU."""
     return SubsetReader(path=path, hdu=hdu, device=device)
 
 
 def read_subset(
-    path: str, hdu: int | str, x1: int, y1: int, x2: int, y2: int
+    path: str, hdu: int | str | tuple[str, int], x1: int, y1: int, x2: int, y2: int
 ) -> Tensor:
     """One cutout of an image HDU."""
-    path = _checked_path(path, hdu)
+    path, hdu = _checked(path, hdu)
     box = int(x1), int(y1), int(x2), int(y2)
     if is_remote_read_url(path):
         with SubsetReader(path, hdu) as reader:
@@ -313,8 +320,7 @@ def read_windows(
     over an edge, and those of an image whose type cannot hold that number.
     """
     checked = [
-        (_checked_path(path, hdu), hdu, x1, y1, x2, y2)
-        for path, hdu, x1, y1, x2, y2 in windows
+        (*_checked(path, hdu), x1, y1, x2, y2) for path, hdu, x1, y1, x2, y2 in windows
     ]
     cutouts: list[Tensor] | None = None
     if not any(is_remote_read_url(window[0]) for window in checked):
@@ -333,7 +339,7 @@ def read_windows(
 
 def read_cutouts(
     path: str,
-    hdu: int | str,
+    hdu: int | str | tuple[str, int],
     corners: Any,
     size: int | Sequence[int],
     *,
@@ -343,7 +349,7 @@ def read_cutouts(
     threads: int | None = None,
 ) -> Tensor:
     """See :func:`torchfits.read_cutouts`."""
-    path = _checked_path(path, hdu)
+    path, hdu = _checked(path, hdu)
     if is_remote_read_url(path):
         with SubsetReader(path, hdu, device) as reader:
             return reader.read_cutouts(

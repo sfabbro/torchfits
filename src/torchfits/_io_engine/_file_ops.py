@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import functools
+import inspect
 import os
 import re
 import stat
@@ -23,7 +24,8 @@ from torchfits._compression import STREAMED, sniff
 from torchfits._env import durable
 from .caches import invalidate_path_caches
 from .one_version import after_own_change, before_own_change
-from .paths import edit_path, refuse_clobber_prefix
+from .paths import coerce_fits_path, edit_path, refuse_clobber_prefix
+from .which_hdu import whole_file, with_which_hdu
 
 
 _Change = TypeVar("_Change", bound=Callable[..., Any])
@@ -84,7 +86,16 @@ def one_change_at_a_time(change: _Change, *, moves_rows: bool = False) -> _Chang
                 after_own_change(name, before, moves_rows=moves_rows)
             return made
 
-    return cast(_Change, wait_and_change)
+    if "hdu" not in inspect.signature(change).parameters:
+
+        @functools.wraps(change)
+        def change_file(path: Any, *args: Any, **kwargs: Any) -> Any:
+            path = whole_file(coerce_fits_path(path), change.__name__)
+            return wait_and_change(path, *args, **kwargs)
+
+        return cast(_Change, change_file)
+    # The lock is one of the file, and not of what an extension behind its name says.
+    return cast(_Change, with_which_hdu(wait_and_change))
 
 
 def one_move_at_a_time(change: _Change) -> _Change:

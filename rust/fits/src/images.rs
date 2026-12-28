@@ -255,10 +255,17 @@ pub fn open_if_there(name: &str, hdu: Option<&Which>) -> Option<(Fits, i64, Arc<
     if !names::is_plain(name) {
         return None;
     }
-    let first = |fits: &Fits| about::first_with_data(fits);
-    let first = || Some(Which::Number(Fits::open(name).ok()?.make(first).ok()??));
-    let found = if hdu.is_none() { first() } else { None };
-    Fits::open_with_image(name, hdu.or(found.as_ref())?, Needs::All).ok()
+    let open = |hdu: &Which| Fits::open_with_image(name, hdu, Needs::All).ok();
+    if let Some(hdu) = hdu {
+        return open(hdu);
+    }
+    // Most images are in the first HDU, which can be read at once.
+    let has_pixels = |sides: &[usize]| !sides.is_empty() && !sides.contains(&0);
+    let found = open(&Which::Number(0)).filter(|(.., image)| has_pixels(&image.layout().grid.shape));
+    found.or_else(|| {
+        let first = Fits::open(name).ok()?.make(about::first_with_data);
+        open(&Which::Number(first.ok()??))
+    })
 }
 
 /// Cutouts of an image if there is one that has them all, or else nothing.

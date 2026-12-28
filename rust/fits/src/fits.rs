@@ -130,12 +130,13 @@ pub struct Hdu {
 
 /// An HDU by its number, counted from 0, or by its name.
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "python", derive(pyo3::FromPyObject))]
 pub enum Which {
     /// Its number, counted from 0.
     Number(i64),
     /// Its EXTNAME or HDUNAME, in letters of any size.
     Name(String),
+    /// Its name and its EXTVER, which is 1 where there is none. With 0, any will do.
+    Version(String, i64),
 }
 
 /// What is known about one version of a file.
@@ -161,7 +162,8 @@ struct Facts {
     next: u64,
     /// How many there are, once somebody has looked for the last one.
     count: Option<usize>,
-    numbers: HashMap<Vec<u8>, usize>,
+    /// The HDUs that somebody has looked for, by name and version.
+    numbers: HashMap<(Vec<u8>, i64), usize>,
     /// How often somebody has added something that was in the file, and how much of that is from before somebody has
     /// seen that nobody had written to the file.
     added: usize,
@@ -361,7 +363,7 @@ impl Fits {
         let fits = Fits::open(name)?;
         let number = match hdu {
             Which::Number(number) => *number,
-            Which::Name(name) => fits.make(|fits| fits.find(name))?,
+            _ => fits.make(|fits| fits.number(hdu))?,
         };
         let image = fits.image(number)?;
         Ok((fits, number, image))
@@ -608,6 +610,7 @@ impl Fits {
         match hdu {
             Which::Number(number) => Ok(*number),
             Which::Name(name) => self.find(name),
+            Which::Version(name, version) => self.find_version(name, *version),
         }
     }
 
@@ -957,20 +960,25 @@ impl Fits {
     /// The number of the first HDU with this EXTNAME or HDUNAME, counted from [`Fits::first`]. As in the header, blanks
     /// at its end do not matter, but those at its beginning do. The first HDU is also PRIMARY, if no other one is.
     pub fn find(&self, name: &str) -> Result<i64> {
+        self.find_version(name, 0)
+    }
+
+    /// The same with this EXTVER, or with any for 0.
+    pub fn find_version(&self, name: &str, version: i64) -> Result<i64> {
         let name = name.trim_end_matches(' ');
         if name.is_empty() {
             return Err(Error::File("HDU name cannot be empty".into()));
         }
-        let key = name.to_ascii_uppercase().into_bytes();
+        let key = (name.to_ascii_uppercase().into_bytes(), version);
         let known = self.known.facts.lock().numbers.get(&key).copied();
         let index = match known {
             Some(index) => index,
             None => {
                 errors::clear();
-                let index = match self.search(None, name.as_bytes(), 0) {
+                let index = match self.search(None, name.as_bytes(), version) {
                     Ok(index) => index,
-                    Err(Fail(status::BAD_HDU_NUM)) if key == b"PRIMARY" => 0,
-                    Err(fail) => return Err(self.why_no_name(name, fail)),
+                    Err(Fail(status::BAD_HDU_NUM)) if key.0 == b"PRIMARY" && version <= 1 => 0,
+                    Err(fail) => return Err(self.why_no_name(name, version, fail)),
                 };
                 self.known.facts.lock().numbers.insert(key, index);
                 index
@@ -980,43 +988,82 @@ impl Fits {
     }
 
     /// What to say about a name that nobody found, and which ones there are.
-    fn why_no_name(&self, name: &str, fail: Fail) -> Error {
-        const MOST: usize = 20;
-        let cannot = format!("Could not resolve HDU name '{name}'");
+    fn why_no_name(&self, name: &str, version: i64, fail: Fail) -> Error {
+        let which = match version {
+            0 => Which::Name(name.into()),
+            _ => Which::Version(name.into(), version),
+        };
+        let cannot = format!("Could not resolve HDU name {which}");
         let Fail(status::BAD_HDU_NUM) = fail else {
             return error(cannot, fail);
         };
+        Error::File(format!(
+            "{cannot}: {}. {}",
+            status::text(status::BAD_HDU_NUM),
+            self.names()
+        ))
+    }
+
+    /// A sentence with the names of the HDUs that somebody has read, which are all after a search for a name.
+    pub fn names(&self) -> String {
+        const MOST: usize = 20;
         let facts = self.known.facts.lock();
         let hdus = facts.hdus.iter().filter_map(|(_, hdu)| hdu.as_ref());
-        let named = hdus.filter_map(|hdu| Some((hdu.index as i64 - self.first as i64, hdu.name()?)));
+        let named = hdus.filter_map(|hdu| Some((hdu.index as i64 - self.first as i64, hdu.name()?, hdu.version())));
         let mut names: Vec<_> = named
-            .map(|(number, name)| format!("{number} '{}'", about::printable(&name)))
+            .map(|(number, name, version)| {
+                let name = about::printable(&name);
+                let which = match version {
+                    1 => Which::Name(name),
+                    _ => Which::Version(name, version),
+                };
+                format!("{number} {which}")
+            })
             .take(MOST + 1)
             .collect();
         if names.len() > MOST {
             names[MOST] = "more".into();
         }
-        let names = match &names[..] {
+        match &names[..] {
             [] => "No HDU has a name".into(),
             names => format!("The HDUs with names are {}", names.join(", ")),
-        };
-        Error::File(format!("{cannot}: {}. {names}", status::text(status::BAD_HDU_NUM)))
+        }
     }
 
     /// The number of a table. An image can have the same name as a table, and then it does not count.
     pub fn number_of_table(&self, hdu: &Which) -> Result<i64> {
-        if let Which::Name(name) = hdu {
-            let name = name.trim_end_matches(' ');
-            errors::clear();
-            for index in 0.. {
-                let hdu = self.load_if_sound(index).map_err(|fail| self.why_no_name(name, fail))?;
-                let Some(hdu) = hdu else { break };
-                if matches!(hdu.kind, Kind::AsciiTable | Kind::BinaryTable) && hdu.is_named(name.as_bytes()) {
-                    return Ok(index as i64 - self.first as i64);
-                }
+        let (name, version) = match hdu {
+            Which::Number(number) => return Ok(*number),
+            Which::Name(name) => (name, 0),
+            Which::Version(name, version) => (name, *version),
+        };
+        let name = name.trim_end_matches(' ');
+        errors::clear();
+        for index in 0.. {
+            let found = self.load_if_sound(index);
+            let Some(hdu) = found.map_err(|fail| self.why_no_name(name, version, fail))? else {
+                break;
+            };
+            if matches!(hdu.kind, Kind::AsciiTable | Kind::BinaryTable) && hdu.is(name.as_bytes(), version) {
+                return Ok(index as i64 - self.first as i64);
             }
         }
-        self.number(hdu)
+        self.find_version(name, version)
+    }
+
+    /// The number of the first table, if there is one.
+    pub fn first_table(&self) -> Result<Option<i64>> {
+        errors::clear();
+        for index in 0.. {
+            let found = self.load_if_sound(index);
+            let Some(hdu) = found.map_err(|fail| error("Could not find a table", fail))? else {
+                break;
+            };
+            if matches!(hdu.kind, Kind::AsciiTable | Kind::BinaryTable) {
+                return Ok(Some(index as i64 - self.first as i64));
+            }
+        }
+        Ok(None)
     }
 
     fn go_to(&self, extension: &compat_names::Extension) -> Done<usize> {
@@ -1062,7 +1109,7 @@ impl Fits {
             let fits = kind
                 .and_then(|kind| KINDS.get(kind))
                 .is_none_or(|kinds| kinds.contains(&hdu.kind));
-            if fits && hdu.is_named(name) && (version == 0 || hdu.version() == version) {
+            if fits && hdu.is(name, version) {
                 return Ok(index);
             }
         }
@@ -1227,6 +1274,7 @@ impl std::fmt::Display for Which {
         match self {
             Which::Number(number) => write!(f, "{number}"),
             Which::Name(name) => write!(f, "'{name}'"),
+            Which::Version(name, version) => write!(f, "('{name}', {version})"),
         }
     }
 }
@@ -1337,12 +1385,13 @@ impl Hdu {
         self.integer(b"EXTVER").unwrap_or(1)
     }
 
-    fn is_named(&self, name: &[u8]) -> bool {
+    /// Whether it has this name, and this version if that is not 0.
+    fn is(&self, name: &[u8], version: i64) -> bool {
         let has = |root: &[u8]| {
             self.string(root)
                 .is_some_and(|value| torchfits_compat::header::matches(name, &value, false).1)
         };
-        has(b"EXTNAME") || has(b"HDUNAME")
+        (has(b"EXTNAME") || has(b"HDUNAME")) && (version == 0 || self.version() == version)
     }
 }
 

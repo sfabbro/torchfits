@@ -60,7 +60,9 @@ def _require_columns(x: Any, who: str) -> Any:
     return x
 
 
-def _read_image_header(path: str, hdu: int | str) -> Mapping[str, object]:
+def _read_image_header(
+    path: str, hdu: int | str | tuple[str, int]
+) -> Mapping[str, object]:
     """``read_header(path, hdu)``, whose cards show a repeated BSCALE/BZERO.
 
     An unreadable file or a missing HDU raises (a ``RuntimeError``), never an
@@ -195,7 +197,7 @@ class FITSHeaderScale(FITSTransform):
     def from_path(
         cls,
         path: str,
-        hdu: int | str = 0,
+        hdu: int | str | tuple[str, int] = 0,
         *,
         state: DataState | str | None = None,
     ) -> FITSHeaderScale:
@@ -566,7 +568,11 @@ class FITSHeaderNormalize(FITSTransform):
 
     @classmethod
     def from_path(
-        cls, path: str, hdu: int | str = 0, *, scale_floats: bool = False
+        cls,
+        path: str,
+        hdu: int | str | tuple[str, int] = 0,
+        *,
+        scale_floats: bool = False,
     ) -> FITSHeaderNormalize:
         """Construct from the HDU's header (``read_header``, cached).
 

@@ -41,6 +41,27 @@ A section on a table (`cat.fits[1][1:100]`) is still an error; use
 command-line tools still read lists of paths from standard input
 ([`--stdin`](cli.md#global-options-flags)).
 
+## Which HDU
+
+There is [one rule](api-core-io.md#which-hdu) now for all functions that take a path and
+an `hdu`:
+
+- `read()` without `hdu=` returns the first image that has pixels, or else the first
+  table. It took HDU 0, which gave an empty tensor for a file from `fpack` or for one
+  whose images are in extensions. `hdu=0` still means that one.
+- `hdu=("SCI", 2)` is the HDU with this `EXTNAME` and `EXTVER = 2`, in every function
+  and in `torchfits.open(path)["SCI", 2]`. Only `from_bands()` and `open_image()` took
+  that before, and the others read it as two HDUs or refused it.
+- `cat.fits[1]` and `mef.fits[SCI,2]` work in every function, those for tables and those
+  that change files included. In 1.4, the numbers in `hdu=` counted from the HDU in the
+  name, some functions failed, and others changed another HDU. Now a call that names two
+  different HDUs is a `ValueError`.
+- `torchfits.open("mef.fits[SCI]")` is a `ValueError`, too. It shows all HDUs of a file,
+  so open `mef.fits` and take `["SCI"]`.
+- `hdu=None` in the functions for tables, and `read(path, mode="table")` without an
+  HDU, take the first table.
+- The error for a name that no HDU has lists the names that there are.
+
 ## URLs
 
 | 1.4 | 2.0 |

@@ -1218,8 +1218,11 @@ def _rewrite_table_hdu_with_schema(
             )
 
 
+_TABLES = frozenset({"BINARY_TABLE", "ASCII_TABLE"})
+
+
 def _resolve_table_hdu_index_and_columns(
-    path: str, hdu: int | str, *, in_place: bool = False
+    path: str, hdu: Any, *, in_place: bool = False
 ) -> tuple[int, dict[str, Any], list[str], dict[str, str]]:
     """Resolve table HDU index + column metadata for write/mutation/read helpers.
     With *in_place*, a file that is compressed as a whole is an error.
@@ -1245,21 +1248,16 @@ def _resolve_table_hdu_index_and_columns(
         if isinstance(hdu, int):
             target_idx = hdu
         elif isinstance(hdu, str):
-            wanted = hdu.strip().upper()
-            if not wanted:
+            if not hdu.strip():
                 raise ValueError("hdu name cannot be empty")
-            for i in range(num_hdus):
-                hdu_type = handle.hdu_type(i)
-                if hdu_type not in {"BINARY_TABLE", "ASCII_TABLE"}:
-                    continue
-                header_map = handle.header_values(i)
-                extname = str(header_map.get("EXTNAME", "")).strip().upper()
-                if extname == wanted:
-                    target_idx = i
-                    break
-            if target_idx is None:
+            try:
+                target_idx = handle.find_table(hdu)
+            except RuntimeError:
+                pass  # there is none
+            if target_idx is None or handle.hdu_type(target_idx) not in _TABLES:
                 raise HDUNotFoundError(
-                    f"Table HDU {hdu!r} not found in {path} ({num_hdus} HDUs)",
+                    f"Table HDU {hdu!r} not found in {path} ({num_hdus} HDUs). "
+                    f"{_native.names_of_hdus(path)}",
                     hdu=hdu,
                     path=path,
                     n_hdus=num_hdus,
@@ -1271,7 +1269,7 @@ def _resolve_table_hdu_index_and_columns(
             raise HDUNotFoundError.for_request(path, hdu, num_hdus)
 
         hdu_type = handle.hdu_type(target_idx)
-        if hdu_type not in {"BINARY_TABLE", "ASCII_TABLE"}:
+        if hdu_type not in _TABLES:
             raise ValueError(f"HDU {target_idx} is not a table (type={hdu_type})")
 
         header_map = handle.header_values(target_idx)

@@ -13,12 +13,14 @@ use std::ffi::CString;
 use std::hash::Hash;
 use std::sync::Arc;
 
+use bolide_base::intern;
 use bolide_base::steady::steady;
 use bolide_base::{Error, Version};
 use pyo3::exceptions::{
-    PyMemoryError, PyNotImplementedError, PyRuntimeError, PyUnicodeError, PyUserWarning, PyValueError,
+    PyMemoryError, PyNotImplementedError, PyRuntimeError, PyTypeError, PyUnicodeError, PyUserWarning, PyValueError,
 };
 use pyo3::prelude::*;
+use pyo3::types::{PyString, PyTuple};
 
 use crate::{Fits, Hdu, Which, cut};
 
@@ -32,6 +34,32 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     lists::register(module)?;
     texts::register(module)?;
     writing::register(module)
+}
+
+/// A number, a name, or a name and a version, as in `("SCI", 2)`. The package has such a pair as a kind of string with
+/// the attribute `name_and_version`, because most of it takes numbers and strings only.
+impl<'py> FromPyObject<'_, 'py> for Which {
+    type Error = PyErr;
+
+    fn extract(object: Borrowed<'_, 'py, PyAny>) -> PyResult<Which> {
+        let pair = |pair: &Bound<'_, PyAny>| pair.extract().map(|(name, version)| Which::Version(name, version));
+        if let Ok(name) = object.cast_exact::<PyString>() {
+            return Ok(Which::Name(name.to_cow()?.into_owned()));
+        }
+        if object.is_instance_of::<PyString>() {
+            let named = object.getattr_opt(intern!(object.py(), "name_and_version"))?;
+            return named.map_or_else(|| object.extract().map(Which::Name), |named| pair(&named));
+        }
+        let which = match object.is_instance_of::<PyTuple>() {
+            true => pair(&object),
+            false => object.extract().map(Which::Number),
+        };
+        which.map_err(|_| {
+            let text = r#"hdu must be a number counted from 0, a name, or a name and a version as in ("SCI", 2)"#;
+            let object = object.repr().map(|repr| repr.to_string()).unwrap_or_default();
+            PyTypeError::new_err(format!("{text}, and not {object}"))
+        })
+    }
 }
 
 /// What Python raises. The users of torchfits have always caught a `RuntimeError` for everything about a file.

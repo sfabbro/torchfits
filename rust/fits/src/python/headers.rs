@@ -30,6 +30,8 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(read_header_string, module)?)?;
     module.add_function(wrap_pyfunction!(read_header_and_version, module)?)?;
     module.add_function(wrap_pyfunction!(find_hdu, module)?)?;
+    module.add_function(wrap_pyfunction!(split_name, module)?)?;
+    module.add_function(wrap_pyfunction!(names_of_hdus, module)?)?;
     module.add_function(wrap_pyfunction!(first_with_data, module)?)?;
     module.add_function(wrap_pyfunction!(read_num_hdus, module)?)?;
     module.add_function(wrap_pyfunction!(contents, module)?)?;
@@ -47,6 +49,34 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 #[pyfunction]
 fn check_open_name(filename: &str) -> PyResult<()> {
     names::parse(filename).map(drop).map_err(raised)
+}
+
+/// A sentence that says which HDUs of a file have names.
+#[pyfunction]
+fn names_of_hdus(py: Python<'_>, filename: &str) -> PyResult<String> {
+    from_headers(py, filename, |fits| {
+        for number in 0.. {
+            if fits.hdu_if_there(number)?.is_none() {
+                break;
+            }
+        }
+        Ok(fits.names())
+    })
+}
+
+/// The path of a file, or its URL, and the HDU that stands behind it in brackets, as in `file.fits[SCI,2]`. None if there
+/// is no such HDU, or if more is asked for, or if something is wrong with the name.
+#[pyfunction]
+fn split_name<'py>(py: Python<'py>, filename: &str) -> PyResult<Option<(String, Bound<'py, PyAny>)>> {
+    let Some((path, hdu)) = names::split(filename) else {
+        return Ok(None);
+    };
+    let hdu = match hdu {
+        Which::Number(number) => number.into_bound_py_any(py)?,
+        Which::Name(name) => name.into_bound_py_any(py)?,
+        Which::Version(name, version) => (name, version).into_bound_py_any(py)?,
+    };
+    Ok(Some((path, hdu)))
 }
 
 /// Whether something is the path of a file on disk and nothing more, so that no other way to read it has to be tried.
@@ -390,10 +420,10 @@ fn read_header_and_version(py: Python<'_>, filename: &str, hdu: Which) -> PyResu
     read_text(py, filename, &hdu)
 }
 
-/// The number of the first HDU with this EXTNAME or HDUNAME.
+/// The number of the first HDU with this EXTNAME or HDUNAME, and with this EXTVER if there is one.
 #[pyfunction]
-fn find_hdu(py: Python<'_>, filename: &str, name: &str) -> PyResult<i64> {
-    from_headers(py, filename, |fits| fits.find(name))
+fn find_hdu(py: Python<'_>, filename: &str, name: Which) -> PyResult<i64> {
+    from_headers(py, filename, |fits| fits.number(&name))
 }
 
 /// The number of the HDU to read if nobody says which one, or None if no HDU has any data.

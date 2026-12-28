@@ -409,14 +409,18 @@ impl Table {
 #[pymethods]
 impl Table {
     #[new]
-    #[pyo3(signature = (path, hdu=Which::Number(1)))]
-    fn new(py: Python<'_>, path: &str, hdu: Which) -> PyResult<Table> {
+    fn new(py: Python<'_>, path: &str, hdu: Option<Which>) -> PyResult<Table> {
         let (fits, number) = from_file(py, path, |fits| {
-            let number = fits.number_of_table(&hdu)?;
+            let number = match &hdu {
+                Some(hdu) => fits.number_of_table(hdu)?,
+                None => fits
+                    .first_table()?
+                    .ok_or_else(|| Error::File("the file has no table".into()))?,
+            };
             fits.table(number)?;
             Ok((fits.clone(), number))
         })?;
-        Ok(Table::of(fits, path, hdu, number))
+        Ok(Table::of(fits, path, hdu.unwrap_or(Which::Number(number)), number))
     }
 
     #[getter]

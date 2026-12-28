@@ -163,7 +163,8 @@ def test_name_lookup_on_a_filtered_open_uses_the_filtered_numbering(tmp_path):
     finally:
         handle.close()
     assert torchfits.read(filtered, hdu="SCI").flatten()[0] == 2.0
-    assert torchfits.read(filtered, hdu="ERR").flatten()[0] == 3.0
+    with pytest.raises(ValueError, match="another one"):
+        torchfits.read(filtered, hdu="ERR")
 
 
 def test_hdu_zero_of_a_filtered_name_is_the_hdu_it_opened(

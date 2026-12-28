@@ -45,7 +45,7 @@ class GroupMember(NamedTuple):
     """
 
     path: str
-    hdu: int | str | None
+    hdu: int | str | tuple[str, int] | None
     xtension: str | None
     name: str | None
     version: int | None
@@ -114,7 +114,9 @@ def _find_hdu(
     return None
 
 
-def group_members(path: Any, hdu: int | str = "GROUPING") -> list[GroupMember]:
+def group_members(
+    path: Any, hdu: int | str | tuple[str, int] = "GROUPING"
+) -> list[GroupMember]:
     """List the members of the grouping table at *hdu* of *path*.
 
     Each member is resolved to ``(path, hdu)`` so that

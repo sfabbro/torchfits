@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import operator
-from typing import Any, Dict, Union
+from typing import Any, Dict
 
 from torchfits import _native
 
 from ._file_ops import one_change_at_a_time
 from ._hdu_lookup import call_with_lookup
+from .which_hdu import which_hdu
 
 
-def _validate_hdu(hdu: Union[int, str], path: str) -> int:
+def _validate_hdu(hdu: Any, path: str) -> int:
     """Index of ``hdu``: a non-negative int, or an EXTNAME resolved like read()."""
     if isinstance(hdu, str):
         from .hdu_api import _resolve_hdu_index, autodetect_hdu
@@ -34,7 +35,7 @@ def _validate_hdu(hdu: Union[int, str], path: str) -> int:
 
 @one_change_at_a_time
 def write_checksums(
-    path: str, hdu: Union[int, str] = 0, *, atomic: bool = False
+    path: str, hdu: int | str | tuple[str, int] = 0, *, atomic: bool = False
 ) -> None:
     """Compute and write the DATASUM and CHECKSUM keywords of an HDU.
 
@@ -73,7 +74,7 @@ def write_checksums(
     invalidate_path_caches(str(path))
 
 
-def verify_checksums(path: str, hdu: Union[int, str] = 0) -> Dict[str, Any]:
+def verify_checksums(path: str, hdu: int | str | tuple[str, int] = 0) -> Dict[str, Any]:
     """Verify the DATASUM and CHECKSUM keywords of an HDU.
 
     ``hdu`` is an index or an EXTNAME (case-insensitive, as in ``read()``).
@@ -91,7 +92,7 @@ def verify_checksums(path: str, hdu: Union[int, str] = 0) -> Dict[str, Any]:
     """
     from .paths import coerce_fits_path, fetch_whole, guard_fits_path
 
-    path = coerce_fits_path(path)
+    path, hdu = which_hdu(coerce_fits_path(path), hdu)
     guard_fits_path(path)
     path = fetch_whole(path)
     index = _validate_hdu(hdu, str(path))

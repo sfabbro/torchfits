@@ -22,6 +22,17 @@ class TorchFitsError(Exception):
     """
 
 
+def _names_in(path: Any) -> str:
+    """Which names the HDUs of a local file have, for who has asked for another one."""
+    from . import _native
+
+    try:
+        name = os.fspath(path)
+        return f". {_native.names_of_hdus(name)}" if _native.is_plain(name) else ""
+    except Exception:
+        return ""  # it is no file, or cannot be read
+
+
 class HDUNotFoundError(KeyError, IndexError, ValueError, RuntimeError, TorchFitsError):
     """The requested HDU does not exist in the file.
 
@@ -75,7 +86,7 @@ class HDUNotFoundError(KeyError, IndexError, ValueError, RuntimeError, TorchFits
         where = path_text(path)
         count = "" if n_hdus is None else f" ({n_hdus} HDU{'s' if n_hdus != 1 else ''})"
         if isinstance(hdu, str):
-            message = f"HDU {hdu!r} not found in {where}{count}"
+            message = f"HDU {hdu!r} not found in {where}{count}{_names_in(path)}"
         else:
             message = f"HDU index {hdu} out of range for {where}{count}"
             if isinstance(hdu, int) and hdu < 0 and not negative_ok:
@@ -276,6 +287,14 @@ class HDUTypeError(TypeError, RuntimeError, TorchFitsError):
         error.hdu = hdu
         error.actual = actual
         error.expected = expected
+        return error
+
+    @classmethod
+    def without_tables(cls, path: Any) -> HDUTypeError:
+        """The error of who wants the first table of a file that has none."""
+        error = cls(f"{path_text(path)} has no table; torchfits.read() reads images")
+        error.path = path_text(path)
+        error.expected = "table"
         return error
 
 

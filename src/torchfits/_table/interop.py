@@ -869,7 +869,7 @@ def arrow_to_astropy(table: Any, meta: dict[str, dict[str, Any]], *, own: bool) 
 
 def read_astropy(
     path: str,
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     **kwargs: Any,
 ) -> Any:
     """Read a FITS table directly into an Astropy Table.

@@ -292,6 +292,62 @@ fn images_by_number_and_by_name() {
 }
 
 #[test]
+fn a_name_can_have_a_version() {
+    // SCI is there without a version, and with 3 and 2, and ROWS with 1 and with 2, as a table and as an image.
+    let with = |version: i64, bytes: Vec<u8>| {
+        let card = format!("EXTVER  = {version:20}");
+        let end = bytes.chunks(80).position(|card| card.starts_with(b"END")).unwrap() * 80;
+        [
+            &bytes[..end],
+            format!("{card:80}{:80}", "END").as_bytes(),
+            &bytes[end + 160..],
+        ]
+        .concat()
+    };
+    let bytes = file();
+    let starts = {
+        let fits = Fits::in_memory(bytes.clone());
+        [1, 4, 5].map(|number| fits.hdu(number, "").unwrap().start as usize)
+    };
+    let empty = bytes[..starts[0]].to_vec();
+    let table = with(1, bytes[starts[1]..starts[2]].to_vec());
+    let whole = [
+        empty.clone(),
+        image("SCI", 0),
+        with(3, image("SCI", 30)),
+        table,
+        with(2, image("SCI", 20)),
+        with(2, bytes[starts[1]..starts[2]].to_vec()),
+        with(2, image("ROWS", 50)),
+    ]
+    .concat();
+    let fits = Fits::in_memory(whole);
+    let version = |name: &str, version| Which::Version(name.to_owned(), version);
+    let numbers = |hdu: Which| (fits.number(&hdu).ok(), fits.number_of_table(&hdu).ok());
+    assert_eq!(numbers(name("sci")), (Some(1), Some(1)));
+    assert_eq!(numbers(version("SCI", 1)), (Some(1), Some(1)));
+    assert_eq!(numbers(version("sci ", 2)), (Some(4), Some(4)));
+    assert_eq!(numbers(version("SCI", 3)), (Some(2), Some(2)));
+    assert_eq!(numbers(version("SCI", 4)), (None, None));
+    // The same question again gets its answer from what is known.
+    assert_eq!(numbers(version("SCI", 2)), (Some(4), Some(4)));
+    // A table goes first where only a table will do.
+    assert_eq!(numbers(name("ROWS")), (Some(3), Some(3)));
+    assert_eq!(numbers(version("ROWS", 2)), (Some(5), Some(5)));
+    assert_eq!(numbers(version("PRIMARY", 1)), (Some(0), Some(0)));
+    assert_eq!(numbers(version("PRIMARY", 2)), (None, None));
+    assert_eq!(fits.first_table().unwrap(), Some(3));
+    let Err(Error::File(text)) = fits.number(&version("SCI", 4)) else {
+        panic!("this version is not there")
+    };
+    let all = "1 'SCI', 2 ('SCI', 3), 3 'ROWS', 4 ('SCI', 2), 5 ('ROWS', 2), 6 ('ROWS', 2)";
+    assert!(text.contains("HDU name ('SCI', 4)") && text.contains(all), "{text}");
+
+    let images = Fits::in_memory([empty, image("SCI", 0)].concat());
+    assert_eq!(images.first_table().unwrap(), None);
+}
+
+#[test]
 fn windows_and_cutouts() {
     let fits = Fits::in_memory(file());
     let image = fits.image(1).unwrap();

@@ -18,6 +18,7 @@ import reprlib
 import sys
 import warnings
 
+from .._io_engine.which_hdu import which_hdu
 from . import tensors
 from .tensors import (
     CODES,
@@ -64,7 +65,7 @@ def open(
 
     path: the name of a FITS file, a file that is open for reading in binary mode, or
         the bytes of a file. Nobody should change the bytes as long as the image exists.
-        If gzip or bzip2 has packed the whole file, all of it is unpacked into memory at
+        The name can end with an HDU as in "image.fits[SCI,2]" in place of `hdu`. If gzip or bzip2 has packed the whole file, all of it is unpacked into memory at
         once, and again in each process that opens it.
     hdu: the number of the HDU, counted from 0, or its name, which is EXTNAME or HDUNAME
         in letters of any size, or its name and its EXTVER as in ("SCI", 2), where 0
@@ -94,6 +95,7 @@ def open(
         `torchfits.image.Numbers`, for which this function of any library makes a
         tensor.
     """
+    path, hdu = which_hdu(path, hdu)
     return Image(path, hdu, index, cell_px, keep, readers, gap, header, framework)
 
 
@@ -607,9 +609,9 @@ def which(hdu: Any) -> tuple[int, bytes | None, int]:
     """An HDU as the core wants it: its number, its name and its EXTVER, or -1, None and
     0 where it is not given.
     """
-    name, version = (
-        hdu if isinstance(hdu, (tuple, list)) and len(hdu) == 2 else (hdu, 0)
-    )
+    name, version = getattr(hdu, "name_and_version", hdu), 0
+    if isinstance(name, (tuple, list)) and len(name) == 2:
+        name, version = name
     if (
         isinstance(name, str) and "\0" not in name
     ):  # which ends a text in C, and is in no header

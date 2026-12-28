@@ -73,7 +73,7 @@ from .._numpy import np
 
 
 def _resolve_mutable_table(
-    path: str, hdu: int | str, *, in_place: bool = True
+    path: str, hdu: int | str | tuple[str, int], *, in_place: bool = True
 ) -> tuple[int, dict[str, Any], list[str], dict[str, str]]:
     """:func:`_resolve_table_hdu_index_and_columns` for an edit, which a
     tile-compressed table (``ZTABLE``) refuses. An *in_place* edit also
@@ -133,7 +133,7 @@ def insert_column(
     name: str,
     values: Any,
     *,
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     index: Optional[int] = None,
     format: Optional[str] = None,
     unit: Optional[str] = None,
@@ -307,7 +307,7 @@ def replace_column(
     name: str,
     values: Any,
     *,
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     format: Optional[str] = None,
     unit: Optional[str] = None,
     dim: Optional[str] = None,
@@ -525,7 +525,7 @@ def _most_heap() -> int:
 def append_rows(
     path: str,
     rows: dict[str, Any],
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     *,
     atomic: bool = False,
 ) -> None:
@@ -536,14 +536,14 @@ def append_rows(
         raise ValueError("rows must be a non-empty dictionary")
     from torchfits import _native
 
-    is_number = type(hdu) is int and hdu >= 0
-    if is_number and not atomic and plain_layout(rows) is not None:
+    number = hdu if type(hdu) is int and hdu >= 0 else None
+    if number is not None and not atomic and plain_layout(rows) is not None:
         _mutation_cache_barrier(path)
         plain = {
             name: value if type(value) is np.ndarray else value.detach().cpu()
             for name, value in rows.items()
         }
-        if _native.append_plain(path, int(hdu), plain):
+        if _native.append_plain(path, number, plain):
             _mutation_cache_barrier(path)
             return
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
@@ -586,7 +586,7 @@ def insert_rows(
     rows: dict[str, Any],
     *,
     row: int,
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     atomic: bool = False,
 ) -> None:
     path = edit_path(path)
@@ -645,7 +645,7 @@ def delete_rows(
     path: str,
     row_slice: int | slice | tuple[int, int],
     *,
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     atomic: bool = False,
 ) -> None:
     path = edit_path(path)
@@ -695,7 +695,7 @@ def update_rows(
     path: str,
     rows: dict[str, Any],
     row_slice: slice | tuple[int, int],
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     *,
     mmap: bool | str = "auto",
     atomic: bool = False,
@@ -779,7 +779,7 @@ def update_rows(
 def rename_columns(
     path: str,
     mapping: dict[str, str],
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     *,
     atomic: bool = False,
 ) -> None:
@@ -831,7 +831,7 @@ def rename_columns(
 def drop_columns(
     path: str,
     columns: list[str] | tuple[str, ...],
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     *,
     atomic: bool = False,
 ) -> None:

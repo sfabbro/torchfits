@@ -10,7 +10,12 @@ import torch
 from torchfits import _native
 from torch import Tensor
 
-from .._errors import HDUNotFoundError, UnknownColumnError, path_text
+from .._errors import (
+    HDUNotFoundError,
+    HDUTypeError,
+    UnknownColumnError,
+    path_text,
+)
 from ._hdu_lookup import (
     raise_hdu_index_error,
     raise_lookup_failure,
@@ -33,16 +38,13 @@ from .one_version import (
 )
 from .options import ReadOptions
 from .paths import coerce_fits_path, guard_fits_path, is_remote_read_url
+from .which_hdu import NamedHDU, as_hdu, is_auto, names_no_hdu, which_hdu
 
 if TYPE_CHECKING:
     from .._table.rows import OpenTable
 
 _log = logging.getLogger(__name__)
 _READ_ERRORS = (RuntimeError, OSError, ValueError)
-
-
-def _is_auto(hdu: Any) -> bool:
-    return hdu is None or (isinstance(hdu, str) and hdu.strip().lower() == "auto")
 
 
 def _reject_negative_hdu(path: str, hdu: Any) -> None:
@@ -106,10 +108,12 @@ def read_unified(
     raises ``FileNotFoundError`` and an absent HDU ``HDUNotFoundError``.
     ``is_no_image`` says that the caller has found no image under this name.
     """
+    given = path
+    path, hdu = which_hdu(coerce_fits_path(path), hdu)
+    is_no_image = is_no_image and path is given
     try:
         return _read(path, hdu, device, mmap, options, return_header, is_no_image)
     except Exception as exc:
-        path = coerce_fits_path(path)
         if isinstance(path, str):
             _explain(path, hdu, options, exc)
         raise
@@ -146,8 +150,6 @@ def _read(
             options.cache_capacity = 10
     device = str(device)
 
-    given = path
-    path = coerce_fits_path(path)
     if not path:
         raise ValueError("Path must be a non-empty string")
     if isinstance(path, (list, tuple)):
@@ -181,9 +183,9 @@ def _read(
         return _read_hdus(path, hdu, device, mmap, options, return_header, force_table)
 
     is_plain_image = not (return_header or force_table or _selects_rows(options))
-    if is_no_image and path is given:
+    if is_no_image:
         is_plain_image = False
-    if is_plain_image and not (force_image and _is_auto(hdu)):
+    if is_plain_image and not (force_image and is_auto(hdu)):
         image = _read_image(path, hdu, options, force_image)
         if image is not None:
             return image if device == "cpu" else to_device(image, device)
@@ -214,12 +216,14 @@ def _read_files(
     """The same HDU of many files, or with ``hdu=None`` the one of each with data."""
     _reject_negative_hdu(paths[0], hdu)
     _, force_table = _validate(hdu, device, mmap, options)
-    of_each = None if _is_auto(hdu) else hdu
-    if of_each is not None and not isinstance(of_each, int):
-        raise ValueError("Batch read requires a single integer HDU")
+    of_each = None if is_auto(hdu) else hdu
+    if isinstance(of_each, (list, tuple)):
+        raise ValueError(
+            f"many files are read with one HDU, and not with several: hdu={of_each!r}"
+        )
 
     is_plain = _is_plain(options, force_table) and not return_header
-    if is_plain and not any(map(is_remote_read_url, paths)):
+    if is_plain and all(map(names_no_hdu, paths)):
         try:
             images: list[Any] | None = None
             if device.startswith("cuda"):
@@ -256,13 +260,17 @@ def _read_hdus(
     force_table: bool,
 ) -> list[Any]:
     """Several HDUs of one version of a file."""
+    hdus = [as_hdu(hdu) for hdu in hdus]
     names_images = all(
-        type(hdu) is int or type(hdu) is str and hdu.strip() and not _is_auto(hdu)
+        type(hdu) in (int, NamedHDU)
+        or type(hdu) is str
+        and hdu.strip()
+        and not is_auto(hdu)
         for hdu in hdus
     )
     if names_images and not return_header and _is_plain(options, force_table):
         try:
-            images: list[Any] = _native.read_hdus(path, list(hdus))
+            images: list[Any] = _native.read_hdus(path, hdus)
             return images if device == "cpu" else batch_to_device(images, device)
         except _READ_ERRORS as exc:
             # E.g. a table among them.
@@ -369,7 +377,7 @@ def _read_hdu(
                     return _read_open(file, path, hdu, *wanted)
 
             data, header, version = until_same(path, read)
-    except (OSError, HDUNotFoundError, Changed):
+    except (OSError, HDUNotFoundError, HDUTypeError, Changed):
         raise
     except Exception as exc:
         raise _failed(path, exc) from exc
@@ -400,7 +408,7 @@ def _read_open(
     """What an HDU of an open file has, its header if somebody wants it, and the version
     of the file. It is None for random groups, which are on the device already and stay
     out of the cache."""
-    number = _number_in(file, path, hdu)
+    number = _number_in(file, path, hdu, force_table or _selects_rows(options))
     kind = file.hdu_type(number)
     if kind == "RANDOM_GROUPS" and not force_table:
         groups, header = _read_random_groups(path, device, options)
@@ -425,8 +433,15 @@ def _failed(path: str, exc: Exception) -> RuntimeError:
     return RuntimeError(f"Failed to read FITS file '{path_text(path)}': {exc}")
 
 
-def _number_in(file: Any, path: str, hdu: int | str | None) -> int:
-    if _is_auto(hdu):
+def _number_in(
+    file: Any, path: str, hdu: int | str | None, is_table: bool = False
+) -> int:
+    if is_auto(hdu) and is_table:
+        table = file.first_table()
+        if table is None:
+            raise HDUTypeError.without_tables(path)
+        return cast(int, table)
+    if is_auto(hdu):
         # No HDU with data is no error: the first one says so.
         return file.first_with_data() or 0
     if not isinstance(hdu, str):

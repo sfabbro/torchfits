@@ -60,6 +60,38 @@ Writing an image whose dtype FITS cannot store (`complex64`, `bool`,
 `float16`, ...) raises `RuntimeError` naming the dtype and the conversion to
 use.
 
+### Which HDU: `hdu=` {#which-hdu}
+
+Every function that takes a path and an `hdu` understands it in the same way:
+
+| `hdu` | Which HDU that is |
+|---|---|
+| `2` | The one with this number, counted from 0 |
+| `"SCI"` | The first one with this `EXTNAME`, or with this `HDUNAME` and another or no `EXTNAME`. The case and blanks at the end do not count |
+| `("SCI", 2)` | The one with this name and `EXTVER = 2`. An HDU without `EXTVER` has version 1 |
+| `None`, `"auto"` | For images and headers, the first HDU with data. For tables, the first table |
+
+The path can name the HDU, too, as in CFITSIO and fitsio: `cat.fits[1]`,
+`mef.fits[SCI]`, or `mef.fits[SCI,2]`, for local files and for URLs. That is
+the same as `hdu=1`, `hdu="SCI"` and `hdu=("SCI", 2)`. If a call has both, and
+they are different, that is a `ValueError`; only `hdu=0` with an extension in
+the path means the HDU in the path.
+
+```python
+import torchfits
+
+path = "mef.fits"
+second = torchfits.read(path, hdu=("SCI", 2))
+assert torch.equal(torchfits.read(f"{path}[SCI,2]"), second)
+
+with torchfits.open(path) as hdul:
+    assert ("SCI", 2) in hdul
+    assert torch.equal(hdul["SCI", 2].data[...], second)
+```
+
+A table can have the same name as an image. The functions for tables take the
+first table with the name, and all others the first HDU with it.
+
 ### Missing files and HDUs
 
 Every route that takes a path and an `hdu` (the readers on this page,
@@ -70,10 +102,11 @@ Every route that takes a path and an `hdu` (the readers on this page,
 | Failure | Exception |
 |---|---|
 | Local path does not exist | `FileNotFoundError` |
-| EXTNAME / HDUNAME that no HDU carries | `torchfits.HDUNotFoundError` |
+| Name that no HDU has, or not with this version | `torchfits.HDUNotFoundError` |
 | Integer `hdu` that is negative or past the last HDU | `torchfits.HDUNotFoundError` |
 
-The message names the request and the file, and the attributes `hdu`, `path`
+The message names the request and the file, and for a name the HDUs that have
+one. The attributes `hdu`, `path`
 and `n_hdus` carry the same values (`n_hdus` is `None` when the count is
 unknown):
 
@@ -83,13 +116,15 @@ import torchfits
 try:
     sci = torchfits.read("mef.fits", hdu="SCI")
 except torchfits.HDUNotFoundError as exc:
-    print(exc)  # HDU 'SCI' not found in mef.fits (3 HDUs)
+    print(exc)
+    # HDU 'SCI' not found in mef.fits (3 HDUs). The HDUs with names are
+    # 1 'IMAGE', 2 'MASK'
 except FileNotFoundError as exc:
     print(exc)  # FITS file not found: mef.fits
 ```
 
-An `hdu` of the wrong type (a float, or `None` where autodetection is not
-offered) is a `TypeError` or `ValueError`. `HDUList` indexing keeps Python
+An `hdu` of the wrong type, such as a float, is a `TypeError` or
+`ValueError`. `HDUList` indexing keeps Python
 sequence rules: `hdul[-1]` is the last HDU, and only an index outside
 `-len(hdul)..len(hdul)-1` raises `HDUNotFoundError`. Remote URLs keep the
 errors of their transport.
@@ -139,7 +174,7 @@ Unified FITS reader. Auto-detects image or table HDUs.
 ```python
 torchfits.read(
     path,
-    hdu=0,
+    hdu=None,
     device="cpu",
     mmap="auto",
     mode="auto",
@@ -162,7 +197,7 @@ torchfits.read(
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str`, `PathLike`, or sequence | *(required)* | One FITS path or a list/tuple of paths; a sequence returns one result per path |
-| `hdu` | `int`, `str`, sequence, or `None` | `0` | HDU index, EXTNAME, a list/tuple of HDUs from one path, or `None`/`"auto"` for autodetection |
+| `hdu` | `int`, `str`, `(str, int)`, list, or `None` | `None` | [Which HDU](#which-hdu), or a list of them from one path. `None` or `"auto"` is the first one with an image that has pixels, or else the first table; with `mode="table"` or options for rows, it is the first table |
 | `device` | `str` | `"cpu"` | `"cpu"`, `"cuda"`, `"mps"` |
 | `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `mode` | `str` | `"auto"` | `"auto"`, `"image"`, or `"table"` |
@@ -189,16 +224,16 @@ The options after `return_header` are keyword-only. Unknown keywords raise
 `ValueError`.
 
 !!! info "When to use"
-    Use `read()` for quick exploration (`hdu=0` by default; `hdu=None`
-    autodetection). Prefer `read_tensor()` for images and `table.read()` for
+    Use `read()` for quick exploration: without `hdu=`, it finds the first
+    HDU with data, such as the image in a file from `fpack`. Prefer `read_tensor()` for images and `table.read()` for
     catalogs with `where=` / Arrow. Root `read()` on a table HDU returns a
     column → tensor dict and has no `where=` parameter.
 
 ```python
 # Image with header
-data, hdr = torchfits.read("image.fits", hdu=0, return_header=True)
+data, hdr = torchfits.read("image.fits", return_header=True)
 
-# Auto-detect table → column → tensor dict
+# A table gives a dict of its columns
 columns = torchfits.read("catalog.fits", hdu=1)
 ```
 
@@ -323,7 +358,7 @@ torchfits.read_tensor(
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | *(required)* | FITS file path |
-| `hdu` | `int` or `str` | `0` | HDU index or EXTNAME |
+| `hdu` | `int`, `str` or `(str, int)` | `0` | [Which HDU](#which-hdu) |
 | `device` | `str` | `"cpu"` | `"cpu"`, `"cuda"`, `"mps"` |
 | `mmap` | `bool` | `True` | Has no effect any more. A string such as `"auto"` raises `ValueError` |
 | `fp16` | `bool` | `False` | Read as float16 |
@@ -376,7 +411,7 @@ torchfits.read_subset(path, hdu, x1, y1, x2, y2)
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | *(required)* | FITS file path or HTTP(S) URL |
-| `hdu` | `int` or `str` | *(required)* | HDU index or EXTNAME |
+| `hdu` | `int`, `str` or `(str, int)` | *(required)* | [Which HDU](#which-hdu) |
 | `x1, y1, x2, y2` | `int` | *(required)* | Half-open pixel window `[x1,x2)×[y1,y2)` |
 
 **Returns:** `torch.Tensor`
@@ -449,7 +484,7 @@ torchfits.read_cutouts(
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | *(required)* | FITS file path or URL |
-| `hdu` | `int` or `str` | *(required)* | HDU index or EXTNAME |
+| `hdu` | `int`, `str` or `(str, int)` | *(required)* | [Which HDU](#which-hdu) |
 | `corners` | tensor, array or list | *(required)* | `n` pairs `(x, y)`: the first column and the first row of each cutout, counted from 0. A fraction is cut off, as in `read_subset()` |
 | `size` | `int` or `(int, int)` | *(required)* | `(height, width)` of all cutouts, or one number for squares |
 | `out` | `Tensor` or `None` | `None` | Read into this tensor of the shape `(n, ..., height, width)` instead of a new one. Any type; `float32` and `float64` are filled without a detour for every image, other types when they are the type of the image |
@@ -502,7 +537,7 @@ file once; each call reads a region without re-opening.
 torchfits.open_subset_reader(path, hdu=0, device="cpu")
 ```
 
-`hdu` accepts an integer index or EXTNAME string (same as `read_subset`);
+`hdu` says [which HDU](#which-hdu), as in `read_subset`;
 `device` places each cutout.
 
 **Returns:** a `SubsetReader`, which is also a context manager. Call
@@ -540,7 +575,7 @@ torchfits.read_hdus(path, hdus, *, device="cpu", mmap="auto", return_header=Fals
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | *(required)* | FITS file path |
-| `hdus` | `list[int or str]` or `tuple[int or str, ...]` | *(required)* | Image HDU indices or EXTNAME strings |
+| `hdus` | list or tuple | *(required)* | [Which HDUs](#which-hdu), each a number, a name, or a name and a version. A single `("SCI", 2)` is one HDU |
 | `device` | `str` | `"cpu"` | Target device |
 | `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `return_header` | `bool` | `False` | Also return a parallel list of `Header` objects |
@@ -649,8 +684,8 @@ TableHDURef(name='CAT', rows=3, cols=2)
 ```
 
 Paths may include an **image section** (`file.fits[10:100,20:200]`);
-existence checks use the base path before `[`. Use `hdu=` instead of
-`file.fits[1]`.
+existence checks use the base path before `[`. An extension in the path
+(`file.fits[1]`) has no effect on `open()`, which shows all HDUs.
 
 !!! warning "The open model is read-oriented"
     `TensorHDU.data` is a read-oriented `DataView`; `HDUList` has no
@@ -678,14 +713,9 @@ hdul = torchfits.HDUList(
 hdul.write("m31.fits", overwrite=True)
 ```
 
-!!! info "EXTNAME lookup returns first match"
-    When indexing by EXTNAME (`hdul["SCI"]`), only the **first** HDU with
-    that name is returned. The match follows `read(path, hdu="SCI")`:
-    case-insensitive, surrounding blanks ignored, and an HDU without a
-    matching EXTNAME matches on `HDUNAME`. `"SCI" in hdul` uses the same
-    rule. FITS files with duplicate EXTNAMEs (e.g., multi-chip detectors
-    with repeated `SCI` extensions) must use numeric indices for the second
-    and subsequent occurrences.
+A name finds the same HDU as [`hdu=`](#which-hdu) does. If several have the
+name, `hdul["SCI"]` is the first one, and `hdul["SCI", 2]` the one with
+`EXTVER = 2`.
 
 ---
 
@@ -1233,7 +1263,7 @@ torchfits.write_subset(path, data, start, hdu=0, *, atomic=False)
 | `path` | `str` or `os.PathLike` | *(required)* | Local FITS file (not gzip-wrapped, not a URL) |
 | `data` | `torch.Tensor` or array | *(required)* | New physical values, as `read()` returns them; fewer axes than the image get leading axes of length 1 |
 | `start` | sequence of `int` | *(required)* | First pixel of the box, one index per axis in tensor order (`(y, x)`, `(z, y, x)`) |
-| `hdu` | `int` or `str` | `0` | HDU index or EXTNAME |
+| `hdu` | `int`, `str` or `(str, int)` | `0` | [Which HDU](#which-hdu) |
 | `atomic` | `bool` | `False` | Copy the file, update the copy and publish it atomically instead of writing in place |
 
 ```python

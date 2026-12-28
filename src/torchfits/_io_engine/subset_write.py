@@ -12,7 +12,7 @@ import operator
 import os
 import sys
 from collections.abc import Sequence
-from typing import Any, NoReturn, Union
+from typing import Any, NoReturn
 
 from torchfits import _native
 
@@ -52,7 +52,7 @@ def _begin(start: Any) -> list[int]:
         ) from None
 
 
-def _explain(path: str, hdu: Union[int, str], error: Exception) -> NoReturn:
+def _explain(path: str, hdu: int | str | tuple[str, int], error: Exception) -> NoReturn:
     """Raise what is wrong with the file, or else ``error``."""
     from .._compression import sniff
     from ._hdu_edit import _file_hdus, _resolve_target
@@ -73,7 +73,9 @@ def _explain(path: str, hdu: Union[int, str], error: Exception) -> NoReturn:
     raise error
 
 
-def _change(path: str, hdu: Union[int, str], begin: list[int], pixels: Any) -> None:
+def _change(
+    path: str, hdu: int | str | tuple[str, int], begin: list[int], pixels: Any
+) -> None:
     number = _native.write_box(path, hdu, begin, pixels)
     if number is not None:
         _native.write_checksums(path, number)
@@ -118,7 +120,7 @@ def write_subset(
     path: str | os.PathLike[str],
     data: Any,
     start: Sequence[int],
-    hdu: Union[int, str] = 0,
+    hdu: int | str | tuple[str, int] = 0,
     *,
     atomic: bool = False,
 ) -> None:

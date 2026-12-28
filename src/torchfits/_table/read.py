@@ -9,6 +9,7 @@ from .._io_engine.device import validate_device
 from .._errors import FileChangedError
 from .._io_engine.one_version import Watch, until_same
 from .._io_engine.paths import coerce_fits_path, guard_fits_path, is_remote_read_url
+from .._io_engine.which_hdu import which_hdu
 
 if TYPE_CHECKING:
     from .time_columns import TimeColumnsSpec
@@ -38,6 +39,7 @@ def _localize_remote_table(
     requested row window of the projected (and ``where=``) columns, plus
     their heap cells; ``hdu`` becomes an index. Anything else is unchanged.
     """
+    path, hdu = which_hdu(path, hdu, usual=1)
     if not is_remote_read_url(path):
         return path, hdu
     from .._io_engine.remote_partial import (
@@ -90,6 +92,7 @@ def _localize_remote_scan(
     :class:`remote_partial.RemoteScan` whose ``iterate`` drives the scan.
     Otherwise this is :func:`_localize_remote_table` and ``windows`` is None.
     """
+    path, hdu = which_hdu(path, hdu, usual=1)
     if not (lazy and where is None and is_remote_read_url(path)):
         local_path, index = _localize_remote_table(
             path, hdu, columns=columns, row_slice=row_slice, where=where
@@ -183,7 +186,7 @@ class _Batches:
 
 def scan(
     path: str,
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     columns: Optional[list[str]] = None,
     row_slice: Optional[slice | tuple[int, int]] = None,
     where: Optional[str] = None,
@@ -287,7 +290,7 @@ def _scan(
 
 def read(
     path: str,
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     columns: Optional[list[str]] = None,
     row_slice: Optional[slice | tuple[int, int]] = None,
     rows: Optional[list[int]] = None,
@@ -346,7 +349,7 @@ def read(
 
 def read_torch(
     path: str,
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     columns: Optional[list[str]] = None,
     start_row: int = 1,
     num_rows: int = -1,
@@ -397,11 +400,6 @@ def read_torch(
         start, stop = row_window(row_slice)
     else:
         start, stop = _window_of(start_row, num_rows)
-    if hdu is None or (isinstance(hdu, str) and hdu.strip().lower() == "auto"):
-        raise ValueError(
-            "hdu must be a non-negative integer or EXTNAME string "
-            "(not None/'auto'); pass an explicit table HDU"
-        )
     path = coerce_fits_path(path)
     guard_fits_path(path)
     window = (start, stop) if stop is not None else slice(start, None)
@@ -441,7 +439,7 @@ def _window_of(start_row: int, num_rows: int) -> tuple[int, Optional[int]]:
 
 def scan_torch(
     path: str,
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     columns: Optional[list[str]] = None,
     row_slice: Optional[slice | tuple[int, int]] = None,
     batch_size: int = 65536,
@@ -519,7 +517,7 @@ def tensor_reader(
 
 def reader(
     path: str,
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     columns: Optional[list[str]] = None,
     row_slice: Optional[slice | tuple[int, int]] = None,
     where: Optional[str] = None,
@@ -567,7 +565,7 @@ def reader(
 
 def schema(
     path: str,
-    hdu: int | str = 1,
+    hdu: int | str | tuple[str, int] = 1,
     columns: Optional[list[str]] = None,
     where: Optional[str] = None,
     decode_bytes: bool = True,
