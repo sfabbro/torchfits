@@ -50,10 +50,10 @@ else:
 from ..fits_schema import (
     _ASCII_INTEGER_TNULL_RE,
     _COLUMN_CARD_RE,
-    _free_column_name,
     _tfields_count,
     ascii_field_range,
     parse_tform,
+    reader_column_names,
 )
 from ..hdu import Header
 from .._hdu.card import _COMMENTARY_KEYS as _COMMENTARY_HEADER_KEYS
@@ -5040,26 +5040,19 @@ def _header_column_positions(
             indexed.add(int(match.group(2)))
             if match.group(1) == "TTYPE":
                 ttypes[int(match.group(2))] = card[1]
-    # The readers name columns 1 to TFIELDS in order (COL<n> for one without
-    # a usable TTYPEn, so a later TTYPEn that repeats a COL<n> is renamed
-    # too). Past TFIELDS a column has a name only from its TTYPE, TFORM or
-    # TDIM card. Indices have at most three digits: a TFIELDS of 10**6 is
-    # no loop of a million.
+    # The readers name columns 1 to TFIELDS. Past TFIELDS a column has a name
+    # only from its TTYPE, TFORM or TDIM card. Indices have at most three
+    # digits: a TFIELDS of 10**6 is no loop of a million.
     tfields = _tfields_count(naming)
-    names: Dict[int, str] = {}
-    unnamed: set[int] = set()
-    seen: set[str] = set()
-    for idx in range(1, max(carded | indexed, default=0) + 1):
-        if idx > tfields and idx not in indexed:
-            continue
-        raw = ttypes.get(idx)
-        label = "" if raw is None else str(raw)
-        if not label or label in seen:
-            label = _free_column_name(idx, seen)
-            unnamed.add(idx)
-        seen.add(label)
-        if idx in carded or idx in indexed:
-            names[idx] = label
+    named_by_readers = reader_column_names(
+        {
+            idx: ttypes.get(idx)
+            for idx in range(1, max(carded | indexed, default=0) + 1)
+            if idx <= tfields or idx in indexed
+        }
+    )
+    unnamed = {i for i, name in named_by_readers.items() if name != str(ttypes.get(i))}
+    names = {i: name for i, name in named_by_readers.items() if i in carded | indexed}
     position: Dict[str, int] = {}
     for n, column in enumerate(columns, 1):
         position.setdefault(column, n)

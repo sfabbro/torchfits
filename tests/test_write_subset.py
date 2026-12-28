@@ -15,6 +15,7 @@ import pytest
 import torch
 
 import torchfits
+from native_calls import IS_OLD
 from torchfits.hdu import HDUList, TensorHDU
 
 
@@ -195,6 +196,19 @@ def test_float_values_one_past_a_64bit_range_are_refused(tmp_path, dtype):
     with pytest.raises(ValueError, match="stored range"):
         torchfits.write_subset(path, np.array([[big]]), (0, 0))
     assert path.read_bytes() == before
+
+
+@pytest.mark.skipif(IS_OLD, reason="this bolide writes other values")
+def test_floats_are_the_same_in_the_file_or_an_error(tmp_path):
+    path = str(tmp_path / "image.fits")
+    torchfits.write(path, torch.zeros(4, 4, dtype=torch.uint64))
+    values = torch.tensor([[1000.0, 14.0]], dtype=torch.float64)
+    torchfits.write_subset(path, values, (1, 1))
+    assert torchfits.read(path)[1].tolist() == [0, 1000, 14, 0]
+    torchfits.write(path, torch.zeros(4, 4), overwrite=True)
+    with pytest.raises(ValueError, match="the value 1e300 at"):
+        torchfits.write_subset(path, values * 1e297, (1, 1))
+    assert not torchfits.read(path).any()
 
 
 @pytest.mark.parametrize(

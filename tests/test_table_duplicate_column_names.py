@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 import torchfits
+from native_calls import IS_OLD
 from torchfits._io_engine._write_helpers import _write_header_cards_if_supported
 
 T = torchfits.table
@@ -170,3 +171,64 @@ def test_a_table_with_two_columns_of_one_name_is_refused(tmp_path, make, write):
     path = str(tmp_path / "t.fits")
     with pytest.raises(ValueError, match="duplicate column names"):
         write(path, make())
+
+
+NAMES = [
+    (["A", None, "B"], ["A", "COL2", "B"]),
+    ([None, "COL1"], ["COL1_1", "COL1"]),
+    (["", "COL1", "COL1_1"], ["COL1_2", "COL1", "COL1_1"]),
+    (["COL2", None], ["COL2", "COL2_1"]),
+    (["A", "A", "COL2"], ["A", "COL2_1", "COL2"]),
+    (["COL3", "COL3", "COL3", "a"], ["COL3", "COL2", "COL3_1", "a"]),
+]
+
+
+@pytest.mark.parametrize(("written", "names"), NAMES)
+def test_a_name_in_a_header_belongs_to_its_own_column(written, names):
+    from torchfits.fits_schema import table_column_names
+
+    cards = {f"TTYPE{i}": name for i, name in enumerate(written, 1) if name is not None}
+    forms = {f"TFORM{i}": "J" for i in range(1, len(written) + 1)}
+    assert table_column_names({"TFIELDS": len(written), **forms, **cards}) == names
+    # The names are the same when nothing says how many columns there are.
+    assert table_column_names({**forms, **cards}) == names
+
+
+def _nameless(path, written):
+    """A table whose cells have the number of their column."""
+    from torchfits._io_engine._write_helpers import _delete_header_key_if_supported
+
+    count = len(written)
+    T.write(path, {f"x{i}": np.array([i, 0]) for i in range(1, count + 1)})
+    for i, name in enumerate(written, 1):
+        if name is None:
+            _delete_header_key_if_supported(path, 1, f"TTYPE{i}")
+        else:
+            torchfits.update_header(path, {f"TTYPE{i}": name}, hdu=1)
+
+
+@pytest.mark.skipif(IS_OLD, reason="this bolide names one column after the other")
+@pytest.mark.parametrize(("written", "names"), NAMES)
+def test_a_name_in_a_file_belongs_to_its_own_column(tmp_path, written, names):
+    path = str(tmp_path / "a.fits")
+    _nameless(path, written)
+    expected = {name: [i, 0] for i, name in enumerate(names, 1)}
+    assert torchfits.read_colnames(path, 1) == names
+    assert T.schema(path).names == names
+    assert T.read(path).to_pydict() == expected
+    with torchfits.open(path) as hdul:
+        assert hdul[1].columns == names
+    for i, name in enumerate(names, 1):
+        assert T.read(path, columns=[name], where=f"{name} > 0").to_pydict() == {
+            name: [i]
+        }
+
+    T.update_rows(path, {names[0]: np.array([10])}, row_slice=slice(1, 2))
+    expected[names[0]] = [1, 10]
+    assert T.read(path).to_pydict() == expected
+    T.insert_column(path, "Z", np.array([7, 8]))
+    assert T.read(path).to_pydict() == {**expected, "Z": [7, 8]}
+    T.drop_columns(path, [names[0]])
+    del expected[names[0]]
+    left = T.read(path).to_pydict()
+    assert list(left.values()) == [*expected.values(), [7, 8]]

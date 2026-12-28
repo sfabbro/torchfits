@@ -70,6 +70,11 @@ def _row_numbers(rows: Any, count: int) -> list[int]:
     return numbers
 
 
+# A header can say that a table has 2**63 rows without any bytes, and a scan of them
+# would never end. bolide reads as many of them in one call.
+MOST_WITHOUT_BYTES = 1 << 25
+
+
 class OpenTable:
     """A table that stays open, whatever its name leads to later."""
 
@@ -83,6 +88,10 @@ class OpenTable:
     @property
     def num_rows(self) -> int:
         return int(self.native.num_rows)
+
+    @property
+    def row_bytes(self) -> int:
+        return int(self.native.row_bytes)
 
     def version(self) -> Any:
         """The version of its file, as ``path_version`` gives it."""
@@ -297,6 +306,11 @@ class Scan:
             self._is_fresh = False
             with self._watch:
                 start, last = window(self._table.num_rows)
+                if last - start > MOST_WITHOUT_BYTES and not self._table.row_bytes:
+                    raise RuntimeError(
+                        "Invalid table geometry: there are no bytes for "
+                        f"{last - start} rows"
+                    )
                 for row in range(start, last, size):
                     part = self._read(row, min(row + size, last))
                     if part is not None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 import functools
+import itertools
 import re
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional
 
@@ -172,45 +173,30 @@ def _same_name(key: Any) -> str:
     return str(key)
 
 
-def _default_column_name(index: int) -> str:
-    """Name every reader uses for a column with no (or an empty) ``TTYPE`` card.
+def reader_column_names(ttypes: Mapping[int, Any]) -> dict[int, str]:
+    """The name that every reader gives each column, by its number.
 
-    FITS permits a column without a ``TTYPE`` card.  bolide synthesizes
-    ``COL<i>`` in that case, so the Python schema has to agree: naming the column ``""`` here made
-    ``schema`` disagree with ``read``/``read_torch`` and left no way to address
-    the column by name.
+    *ttypes* has the ``TTYPEn`` of each column in order, None for one without that
+    card. A name in the file is that of the first column that has it, because
+    readers key columns by name. Any other column is ``COL<n>``, or ``COL<n>_1``,
+    ``COL<n>_2`` and so on if one is called that already. bolide applies the same rule.
     """
-    return f"COL{index}"
-
-
-def _reader_column_name(raw: Any, index: int, seen: set[str]) -> str:
-    """The name every reader gives column ``index`` whose ``TTYPE`` is ``raw``.
-
-    ``COL<i>`` replaces a missing or empty ``TTYPE``, and also one that repeats
-    an earlier column's name (exact match): readers key columns by name, so a
-    second ``AA`` used to be dropped from ``read()`` while the header-only
-    ``schema()`` listed it. ``seen`` carries the names of the earlier columns
-    (updated here); the native readers apply the same rule.
-    """
-    name = "" if raw is None else str(raw)
-    if not name or name in seen:
-        name = _free_column_name(index, seen)
-    seen.add(name)
-    return name
-
-
-def _free_column_name(index: int, seen: set[str]) -> str:
-    """``COL<i>``, or ``COL<i>_<k>`` when an earlier column already has it.
-
-    ``TTYPE1 = 'COL2'`` and no ``TTYPE2`` name the columns ``COL2`` and
-    ``COL2_1``; reusing ``COL2`` made every reader return one of the two.
-    """
-    base = name = _default_column_name(index)
-    k = 1
-    while name in seen:
-        name = f"{base}_{k}"
-        k += 1
-    return name
+    names = {
+        number: "" if name is None else str(name) for number, name in ttypes.items()
+    }
+    taken = set(names.values())
+    if len(taken) == len(names) and "" not in taken:
+        return names
+    seen: set[str] = set()
+    for number, name in names.items():
+        if not name or name in seen:
+            made = f"COL{number}"
+            more = (f"{made}_{k}" for k in itertools.count(1))
+            free = (made for made in itertools.chain([made], more) if made not in taken)
+            names[number] = next(free)
+            taken.add(names[number])
+        seen.add(name)
+    return names
 
 
 def table_column_names(header: Mapping[str, Any]) -> list[str]:
@@ -226,29 +212,23 @@ def _iter_tfields_indexed(
 ) -> Iterator[tuple[int, str, str, str | None]]:
     """Yield (index, name, tform, tdim) using TFIELDS fast-path or card scan.
 
-    A column without a usable ``TTYPE`` card is still yielded, with the same
-    ``COL<i>`` fallback the readers use.  Dropping it shifted every later
-    column's index, so ``schema`` addressed the wrong ``TFORM``/``TNULL`` cards.
-    A repeated name gets the same fallback (see ``_reader_column_name``).
+    A column without a usable ``TTYPE`` card is still yielded, with the name
+    that the readers give it (see ``reader_column_names``). Dropping it shifted
+    every later column's index, so ``schema`` addressed the wrong
+    ``TFORM``/``TNULL`` cards.
     """
     tfields = _tfields_count(header)
-    seen: set[str] = set()
     if tfields > 0:
         get = _kw_lookup(header)
-        for i in range(1, tfields + 1):
-            si = str(i)
-            name = get("TTYPE" + si)
-            tform = get("TFORM" + si)
-            tdim = get("TDIM" + si)
-            # _reader_column_name, inlined: this loop runs per column on
-            # every schema pass.
-            label = "" if name is None else str(name)
-            if not label or label in seen:
-                label = _free_column_name(i, seen)
-            seen.add(label)
+        names = reader_column_names(
+            {i: get(f"TTYPE{i}") for i in range(1, tfields + 1)}
+        )
+        for i, name in names.items():
+            tform = get(f"TFORM{i}")
+            tdim = get(f"TDIM{i}")
             yield (
                 i,
-                label,
+                name,
                 str(tform) if tform is not None else "",
                 (str(tdim) if tdim is not None else None),
             )
@@ -269,16 +249,10 @@ def _iter_tfields_indexed(
         if match is not None:
             by_stem[match.group(1)][int(match.group(2))] = str(value)
 
-    all_indices = (
-        set(name_by_idx.keys()) | set(tform_by_idx.keys()) | set(tdim_by_idx.keys())
-    )
-    for idx in sorted(all_indices):
-        yield (
-            idx,
-            _reader_column_name(name_by_idx.get(idx), idx, seen),
-            tform_by_idx.get(idx, ""),
-            tdim_by_idx.get(idx),
-        )
+    all_indices = sorted({*name_by_idx, *tform_by_idx, *tdim_by_idx})
+    names = reader_column_names({idx: name_by_idx.get(idx) for idx in all_indices})
+    for idx, name in names.items():
+        yield idx, name, tform_by_idx.get(idx, ""), tdim_by_idx.get(idx)
 
 
 def _scale_card(key: str, raw: Any, default: float) -> float:

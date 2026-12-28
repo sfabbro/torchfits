@@ -7,7 +7,7 @@ from functools import partial
 from itertools import chain, islice
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Union, cast
 
-from .._errors import HDUNotFoundError, UnknownColumnError
+from .._errors import UnknownColumnError
 from ._repr import render_html_table
 from .header import Header, naxis2_row_count
 from .open_file import OpenFile, read_of
@@ -163,19 +163,9 @@ class TableHDURef:
         is_fixed = type(cards) is tuple
         if is_fixed and cards is self._names[0]:
             return list(self._names[1])
-        try:
-            n = int(header.get("TFIELDS", 0))
-        except HDUNotFoundError:
-            raise
-        except (TypeError, ValueError):
-            n = 0
-        from ..fits_schema import _reader_column_name
+        from ..fits_schema import table_column_names
 
-        seen: set[str] = set()
-        names = [
-            _reader_column_name(header.get(f"TTYPE{i}"), i, seen)
-            for i in range(1, n + 1)
-        ]
+        names = table_column_names(header)
         if is_fixed:
             self._names = (cards, list(names))
         return names

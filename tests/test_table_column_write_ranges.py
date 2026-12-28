@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 import torchfits.table as table
+from native_calls import IS_OLD
 
 fits = pytest.importorskip("astropy.io.fits")
 
@@ -102,3 +103,27 @@ def test_an_unsigned_column_takes_its_whole_range(tmp_path, op):
     assert table.read(path).to_pydict()[name] == [65535, 0]
     with fits.open(path) as hdul:
         assert hdul[1].data[name].tolist() == [65535, 0]
+
+
+@pytest.mark.skipif(IS_OLD, reason="this bolide writes infinity")
+def test_a_number_that_would_be_infinite_is_an_error(tmp_path):
+    path = str(tmp_path / "t.fits")
+    table.write(path, {"a": np.array([1.0, 2.0], np.float32), "t": ["ab", "cd"]})
+    with open(path, "rb") as file:
+        before = file.read()
+    wrong = {"a": np.array([3.0, 1e300]), "t": ["x", "y"]}
+    for change in (
+        lambda: table.append_rows(path, wrong),
+        lambda: table.insert_rows(path, wrong, row=1),
+        lambda: table.update_rows(path, wrong, slice(0, 2)),
+        lambda: table.insert_column(path, "b", wrong["a"], format="E"),
+        lambda: table.write(path, wrong, schema={"a": {"format": "E"}}, overwrite=True),
+    ):
+        with pytest.raises(RuntimeError, match="1e300 of row 1 does not go into"):
+            change()
+    with pytest.raises(ValueError, match="column 't', row 1: a text must contain"):
+        table.append_rows(path, {"a": np.zeros(2), "t": ["x", "y\n"]})
+    with open(path, "rb") as file:
+        assert file.read() == before
+    table.append_rows(path, {"a": np.array([np.inf, np.nan]), "t": ["x", "y"]})
+    assert np.isinf(table.read_torch(path)["a"][2])

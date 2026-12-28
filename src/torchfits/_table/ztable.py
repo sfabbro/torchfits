@@ -502,7 +502,7 @@ def compressible(cards: Sequence[str]) -> bool:
 
 
 def _column_names_tforms(cards: Sequence[str]) -> tuple[list[str], list[str]]:
-    from ..fits_schema import _reader_column_name
+    from ..fits_schema import reader_column_names
 
     ncols = _int_value(cards, "TFIELDS", 0)
     ttype: dict[int, str] = {}
@@ -513,9 +513,9 @@ def _column_names_tforms(cards: Sequence[str]) -> tuple[list[str], list[str]]:
             ttype[int(key[5:])] = _string_value(card)
         elif key.startswith("TFORM") and key[5:].isdigit():
             tform[int(key[5:])] = _string_value(card)
-    seen: set[str] = set()
-    names = [_reader_column_name(ttype.get(i), i, seen) for i in range(1, ncols + 1)]
-    return names, [tform.get(i, "") for i in range(1, ncols + 1)]
+    numbers = range(1, ncols + 1)
+    names = reader_column_names({i: ttype.get(i) for i in numbers})
+    return list(names.values()), [tform.get(i, "") for i in numbers]
 
 
 def compress_file(

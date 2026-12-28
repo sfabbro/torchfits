@@ -306,3 +306,39 @@ def test_tform_v_is_a_four_byte_unsigned_field(tmp_path: Path) -> None:
     assert {k: v.tolist() for k, v in tensors.items()} == want
     where = torchfits.table.read(str(path), hdu=1, where="V > 5").to_pydict()
     assert where == {"V": [3_000_000_000, 7], "I": [-3, 4]}
+
+
+@pytest.mark.parametrize("columns", [0, 1])
+def test_a_scan_of_endless_rows_without_bytes_is_an_error(tmp_path, columns):
+    """A header can claim 2**63 rows if they have no bytes, and nothing else in the file
+    says that it is wrong. A scan gave empty batches for years."""
+
+    def table(rows: int) -> str:
+        path = tmp_path / f"{rows}.fits"
+        cards = [
+            _fits_card("SIMPLE", True),
+            _fits_card("BITPIX", 8),
+            _fits_card("NAXIS", 0),
+        ]
+        of_table = [
+            _fits_card("XTENSION", "BINTABLE"),
+            _fits_card("BITPIX", 8),
+            _fits_card("NAXIS", 2),
+            _fits_card("NAXIS1", 0),
+            _fits_card("NAXIS2", rows),
+            _fits_card("PCOUNT", 0),
+            _fits_card("GCOUNT", 1),
+            _fits_card("TFIELDS", columns),
+            *([_fits_card("TTYPE1", "A"), _fits_card("TFORM1", "0J")] * columns),
+        ]
+        path.write_bytes(_fits_header(cards) + _fits_header(of_table))
+        return str(path)
+
+    few, many = table(5), table(2**63 - 1)
+    for scan in torchfits.table.scan, torchfits.table.scan_torch:
+        assert len(list(scan(few, batch_size=2))) == 3
+        with pytest.raises(RuntimeError, match="there are no bytes for"):
+            next(iter(scan(many)))
+    # A part of them has an end.
+    window = torchfits.table.scan(many, row_slice=(2**40, 2**40 + 5), batch_size=2)
+    assert [batch.num_rows for batch in window] == [2, 2, 1]
