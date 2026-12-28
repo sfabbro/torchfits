@@ -13,13 +13,11 @@ from pathlib import Path
 
 import torch
 
-ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
+import torchfits
+from torchfits.transforms import lupton_rgb
+from torchfits.transforms.rgb import write_rgb_image
 
-import torchfits  # noqa: E402
-from torchfits.transforms.rgb import write_rgb_image  # noqa: E402
-from torchfits.transforms import lupton_rgb  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def _band(h: int, w: int, cx: float, cy: float, amp: float) -> torch.Tensor:

@@ -30,6 +30,7 @@ from urllib.parse import urlsplit
 import pytest
 
 import _fault_http_server as fault
+import torchfits
 from torchfits import _cache_store as store
 from torchfits._sources import base as source_base
 from torchfits.cache import CacheFullError
@@ -42,7 +43,8 @@ pytestmark = [
     pytest.mark.filterwarnings("ignore:TORCHFITS_ALLOW_PRIVATE_HOSTS:RuntimeWarning"),
 ]
 
-SRC = str(Path(__file__).resolve().parents[1] / "src")
+# Child processes take the torchfits that this one has: src/, or an installed wheel.
+SRC = str(Path(torchfits.__file__).resolve().parents[1])
 
 
 @pytest.fixture(scope="module")
