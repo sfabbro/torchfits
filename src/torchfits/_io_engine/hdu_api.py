@@ -10,7 +10,7 @@ from bolide import _native
 
 from .. import _core_api
 from ..hdu import Card, HDUList, Header
-from ..header_parser import fast_parse_header
+from .._hdu.header import _COMMENTARY_KEYS
 from .._errors import (
     FITSFileNotFoundError,
     FITSFormatError,
@@ -61,10 +61,26 @@ def localize_metadata(path: Any, hdu: Any = None) -> tuple[Any, Any]:
 
 
 def header_with_comments(text: str) -> Header:
-    """The header that read(return_header=True) returns: read_header's values,
-    and the comment of each card as ``KEY_COMMENT``.
+    """The header that read(return_header=True) returns: the cards of
+    read_header, with the comment of the card that a keyword shows as
+    ``KEY_COMMENT``.
     """
-    return Header(fast_parse_header(text))
+    cards: list[Card] = []
+    # The comment of the last line of COMMENT and HISTORY, which almost none has.
+    of_lines: dict[str, str] = {}
+    seen = set()
+    for card in _native.parse_header(text, Card, {}):
+        key, value, comment = card
+        if key in _COMMENTARY_KEYS:
+            of_lines[key] = comment
+        elif key not in seen:
+            seen.add(key)
+            if comment:
+                cards.append(Card(key, value))
+                card = Card(f"{key}_COMMENT", comment)
+        cards.append(card)
+    cards += (Card(f"{key}_COMMENT", last) for key, last in of_lines.items() if last)
+    return Header._from_cards(cards)
 
 
 def autodetect_hdu(path: str) -> int:

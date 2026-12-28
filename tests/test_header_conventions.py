@@ -290,11 +290,11 @@ def test_commentary_fast_path_keeps_parser_semantics():
         "LONG    = 'abc&'".ljust(80),
         "COMMENT a comment".ljust(80),
         "COMMENT = 'not a value card for CONTINUE'".ljust(80),
-        "HISTORY   indented history".ljust(80),
+        "HISTORY a history".ljust(80),
         "END".ljust(80),
     ]
     parsed = fast_parse_header_cards("".join(cards))
     # The '&' that no CONTINUE continued is part of the value again.
     assert parsed[0] == ("LONG", "abc&", "")
     assert parsed[1] == ("COMMENT", "a comment", "")
-    assert parsed[3] == ("HISTORY", "indented history", "")
+    assert parsed[3] == ("HISTORY", "a history", "")

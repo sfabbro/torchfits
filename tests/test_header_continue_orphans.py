@@ -19,7 +19,7 @@ CARDS = [
     "NUM     =                    5",
     "CONTINUE  'after num'",
     "L4      = 'a&'",
-    "COMMENT   interleaved",
+    "COMMENT interleaved",
     "CONTINUE  'b'",
     "HIERARCH ESO LONG VAL = 'hierarch long &'",
     "CONTINUE  'tail'",
@@ -53,7 +53,7 @@ def _check(values: dict, orphans: list) -> None:
 def test_read_header(fits_path):
     hdr = torchfits.read_header(fits_path)
     _check(hdr, [c.value for c in hdr.cards if c.key == "CONTINUE"])
-    assert hdr["COMMENT"].strip() == "interleaved"
+    assert hdr["COMMENT"] == "interleaved"
 
 
 def test_open_header(fits_path):

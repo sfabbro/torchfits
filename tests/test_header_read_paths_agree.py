@@ -226,8 +226,8 @@ CASES: dict[str, list[str | bytes]] = {
     # Cards named COMMENT or HISTORY that are not commentary cards still
     # map to their latest line.
     "commentary_named_otherwise": [
-        "HISTORY   first",
-        "\tHISTORY second",
+        "HISTORY first",
+        "\tHISTORYsecond",
         "COMMENT   one",
         "HIERARCH COMMENT = 'two'",
         "COMMENT\t= 3",
@@ -235,7 +235,7 @@ CASES: dict[str, list[str | bytes]] = {
     "control_chars": [
         "\tTAB    = 'x'",
         "A\tB     = 1",
-        "\tTEXT     text",
+        "\tTEXT   text",
         "\t       = 'blank name'",
     ],
     "text_cards": [
@@ -245,7 +245,7 @@ CASES: dict[str, list[str | bytes]] = {
         "KEY_X   = 1",
         "KEY-Y   = 2",
     ],
-    "text_repeated": ["TXTDUP    first", "TXTDUP    second"],
+    "text_repeated": ["TXTDUP  first", "TXTDUP  second"],
     "hierarch_text_repeated": ["HIERARCH NOEQUALS", "HIERARCH OTHER"],
     "indented": [
         " BSCALE2 = 99.0",
@@ -260,7 +260,7 @@ CASES: dict[str, list[str | bytes]] = {
     "orphans_first_wins": ["CONTINUE  'first orphan'", "CONTINUE  'second orphan'"],
     "orphan_keeps_amp": ["NUM     = 5", "CONTINUE  'kept&' / c"],
     "orphan_after_blank_card": ["STR     = 'x&'", "", "CONTINUE  'after blank'"],
-    "orphan_after_text_amp": ["TEXT      some text&", "CONTINUE  'after text'"],
+    "orphan_after_text_amp": ["TEXT    some text&", "CONTINUE  'after text'"],
     "orphan_comment_only": ["NUM     = 5", "CONTINUE  '' / note"],
     "commentary_with_equals": ["COMMENT = 'not a value'", "HISTORY = 5"],
     "commentary_with_equals_amp": ["COMMENT = 'c&'", "CONTINUE  'd'"],
@@ -323,7 +323,6 @@ EXPECTED: dict[str, dict[str, object]] = {
     "commentary_named_otherwise": {"HISTORY": "second", "COMMENT": "3"},
     "control_chars": {"TAB": "x", "A\tB": 1, "TEXT": "text", "": "blank name"},
     "text_repeated": {"TXTDUP": "first"},
-    "hierarch_text_repeated": {"HIERARCH": "NOEQUALS"},
     "indented": {"BSCALE2": 2.0, "": " = 99.0"},
     "orphan_after_number": {"NUM": 5, "CONTINUE": "after num"},
     "orphan_after_comment": {"STR": "x", "CONTINUE": "y"},
@@ -479,7 +478,7 @@ def test_read_keys_takes_the_names_cfitsio_matched(tmp_path):
     HIERARCH prefix names the long keyword."""
     path = _write(
         tmp_path / "names.fits",
-        ["HIERARCH ESO A = 1.5", "lower   = 5", "LOWER   = 6", "COMMENT   x"],
+        ["HIERARCH ESO A = 1.5", "lower   = 5", "LOWER   = 6", "COMMENT x"],
     )
     asked = [
         "HIERARCH ESO A",

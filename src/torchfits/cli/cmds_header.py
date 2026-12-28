@@ -179,8 +179,8 @@ def _format_card_line(card: Any) -> str:
     comment = str(card.comment or "").rstrip()
     upper = key.upper()
     if upper in {"HISTORY", "COMMENT", "END"} or key.strip() == "":
-        text = f"{key:8} {value}" if value not in (None, "") else f"{key:8}"
-        return text.rstrip()
+        # The card as it is in the file: its text begins in column 9.
+        return f"{key:8}{'' if value is None else value}".rstrip()
     rendered, as_string = _format_value(value)
     if len(key) > 8 or " " in key:
         # A long or spaced name is a HIERARCH card (ESO convention).
