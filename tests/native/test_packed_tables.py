@@ -357,6 +357,21 @@ def test_the_place_of_an_array_without_values(tmp_path):
             assert again.read_bytes() == path.read_bytes()
 
 
+def test_only_numbers_with_several_bytes_are_shuffled(tmp_path):
+    """There is nothing to shuffle in single bytes, and the header says so. The others are what the caller has asked for."""
+    path, out = tmp_path / "a.fits", tmp_path / "packed.fits"
+    forms = {"1L": "?", "3B": "u1", "9X": "X", "5A": "S5", "2I": ">i2", "J": ">i4", "K": ">i8", "E": ">f4", "2D": ">f8"}
+    made = {form: np.zeros((50, 9), "?") if form == "9X" else np.zeros(50, kind) for form, kind in forms.items()}
+    made |= {form: np.zeros((50, int(form[0])), forms[form]) for form in ("3B", "2I", "2D")}
+    fits.BinTableHDU.from_columns([fits.Column(form, form, array=made[form]) for form in forms]).writeto(path)
+    codecs = {}
+    for codec in "GZIP_1", "GZIP_2":
+        pack(path, out, [codec] * len(forms), 20)
+        with fits.open(out, disable_image_compression=True) as file:
+            codecs[codec] = [file[1].header[f"ZCTYP{i + 1}"] for i in range(len(forms))]
+    assert codecs == {"GZIP_1": ["GZIP_1"] * 9, "GZIP_2": ["GZIP_1"] * 4 + ["GZIP_2"] * 5}
+
+
 def test_arrays_that_are_not_in_the_heap(tmp_path):
     path, out = tmp_path / "a.fits", tmp_path / "b.fits"
     out.write_bytes(b"old")
