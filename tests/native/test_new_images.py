@@ -86,7 +86,7 @@ def test_random_images(tmp_path):
         number = int(codec is not None)
         assert same(_native.read_image(path, number), pixels), why
         assert not checksum or _native.verify_checksums(path, number) == (1, 1), why
-        # Astropy has no bzip2, and docs/corpus.md says in what else it differs from CFITSIO and from us.
+        # Astropy has no bzip2, and lab/docs/corpus.md says in what else it differs from CFITSIO and from us.
         if codec != "BZIP2_1" and (codec, dtype) != ("PLIO_1", "u2"):
             with fits.open(path, memmap=False) as file:
                 assert same(file[number].data, pixels), why

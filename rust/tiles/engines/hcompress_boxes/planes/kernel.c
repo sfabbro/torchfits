@@ -1,5 +1,5 @@
 // hcompress_boxes on whole bit planes. The options of the compiler choose between the versions for AVX-512, for AVX2
-// and for any processor. docs/hcompress.md explains the method.
+// and for any processor. rust/docs/hcompress.md explains the method.
 //
 // The numbers stay in bit planes as long as possible. A plane lies in memory as rows of 64-bit words, and most steps
 // treat 64 coefficients at once:

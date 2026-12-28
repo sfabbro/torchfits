@@ -583,7 +583,7 @@ pub extern "C" fn bl_built_in_kernels() -> *const c_char {
 }
 
 /// # Safety
-/// The kernel keeps every rule of `docs/contract.md`, and stays loaded.
+/// The kernel keeps every rule of `rust/docs/contract.md`, and stays loaded.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bl_use_rice_cells(image: Option<&Held>, kernel: Option<RiceCells>) -> i32 {
     run(|| {
@@ -594,7 +594,7 @@ pub unsafe extern "C" fn bl_use_rice_cells(image: Option<&Held>, kernel: Option<
 }
 
 /// # Safety
-/// The kernel keeps every rule of `docs/contract.md`, and stays loaded.
+/// The kernel keeps every rule of `rust/docs/contract.md`, and stays loaded.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bl_use_to_float32(image: Option<&Held>, kernel: Option<ToFloat32>) -> i32 {
     run(|| {
@@ -605,7 +605,7 @@ pub unsafe extern "C" fn bl_use_to_float32(image: Option<&Held>, kernel: Option<
 }
 
 /// # Safety
-/// The kernel keeps every rule of `docs/contract.md`, and stays loaded.
+/// The kernel keeps every rule of `rust/docs/contract.md`, and stays loaded.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bl_use_hcompress_boxes(image: Option<&Held>, kernel: Option<HcompressBoxes>) -> i32 {
     run(|| {

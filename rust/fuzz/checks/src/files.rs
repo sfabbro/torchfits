@@ -541,7 +541,7 @@ pub fn index(bytes: &[u8]) {
     });
 }
 
-/// Write new sums into an index, so that damage reaches the code behind them. `docs/index-format.md` defines them.
+/// Write new sums into an index, so that damage reaches the code behind them. `rust/docs/index-format.md` defines them.
 fn renew(bytes: &mut [u8], tiles: usize) {
     if bytes.len() < 64 {
         return;

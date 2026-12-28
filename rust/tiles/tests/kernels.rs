@@ -1,4 +1,4 @@
-//! The built-in kernels against the formulas that `docs/contract.md` gives.
+//! The built-in kernels against the formulas that `rust/docs/contract.md` gives.
 
 mod common;
 

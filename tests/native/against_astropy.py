@@ -148,7 +148,7 @@ def one_handle(path, number, hdu, _):
 
 
 def scaled(numbers, scale, zero, null):
-    """The values that numbers in a file stand for, in the type that docs/contract.md names."""
+    """The values that numbers in a file stand for, in the type that rust/docs/contract.md names."""
     numbers = numbers.astype(numbers.dtype.newbyteorder("="))
     letter = numbers.dtype.str[1:]
     if letter[0] == "f":

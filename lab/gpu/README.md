@@ -21,7 +21,7 @@ compiler makes of it.
 | `translate.py` | Turns the compiled kernels, as PTX, into C++. So the stand-in can run them too |
 
 ```
-pytest tests/native/test_gpu.py                               # everything but the speed, without a GPU
+pytest lab/tests/test_gpu.py                               # everything but the speed, without a GPU
 pip install nvidia-cuda-nvrtc-cu12==12.1.105           # the compiler, in this Python or in gpu/.venv
 python gpu/pack.py                                     # makes gpu/build/torchfits-gpu, 37 MB
 python run.py                                          # in that folder, on the machine with the GPU

@@ -239,7 +239,7 @@ fn damaged_index(random: &mut Random, path: &Path, index: &Path, tiles: usize) {
     let _ = read_all(path, Some(index));
 }
 
-/// As `docs/index-format.md` defines it.
+/// As `rust/docs/index-format.md` defines it.
 fn hash(start: u64, bytes: &[u8]) -> u64 {
     let step = |hash: u64, word: u64| (hash ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(32);
     let mut padded = bytes.to_vec();

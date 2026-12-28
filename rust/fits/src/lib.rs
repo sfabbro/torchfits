@@ -3,13 +3,13 @@
 //! [`names`] says which names of files are allowed and what they ask for. [`fits`] finds the HDUs of a file and
 //! remembers them for as long as the file does not change. [`cut`] knows which packed files lack their end. [`guess`]
 //! asks a disk for what the next file will need. [`cards`] turns a header into keywords, values and comments, and
-//! [`about`] answers questions about an HDU. [`images`] reads pixels, which the crate `torchfits_tiles` decodes, and [`stacks`]
-//! those of many files at once. [`tables`] reads tables, [`writing`] makes files and changes them, [`checksums`] tells
-//! whether they are as somebody wrote them, and [`compare`] whether two are the same.
+//! [`about`] answers questions about an HDU. [`images`] reads pixels, which the crate `torchfits_tiles` decodes, and
+//! [`stacks`] those of many files at once. [`tables`] reads tables, [`writing`] makes files and changes them,
+//! [`checksums`] tells whether they are as somebody wrote them, and [`compare`] whether two are the same.
 //!
-//! What a header means is decided in `torchfits-compat`, which follows CFITSIO. Only for pixels, `torchfits_tiles` has a
-//! small parser of its own, because it needs nothing else. It follows the same rules, and a test in
-//! `tests/test_headers.py` compares both. With the feature `python`, there is `python::register`, which adds the
+//! What a header means is decided in `torchfits-compat`, which follows CFITSIO. Only for pixels, `torchfits_tiles` has
+//! a small parser of its own, because it needs nothing else. It follows the same rules, and a test in
+//! `tests/native/test_headers.py` compares both. With the feature `python`, there is `python::register`, which adds the
 //! functions for Python to a module.
 //!
 //! ```no_run
@@ -25,8 +25,8 @@
 //! # Ok::<_, bolide_base::Error>(())
 //! ```
 //!
-//! `docs/from-rust.md` in the repository shows tables and cutouts as well, and what to do when other programs write to
-//! the file.
+//! `rust/docs/from-rust.md` in the repository shows tables and cutouts as well, and what to do when other programs
+//! write to the file.
 #![deny(unsafe_code)]
 
 pub mod about;
@@ -49,5 +49,5 @@ pub mod writing;
 pub use fits::{Fits, Hdu, Held, Kind, Needs, Which};
 
 #[cfg(doctest)]
-#[doc = include_str!("../../../docs/from-rust.md")]
+#[doc = include_str!("../../docs/from-rust.md")]
 struct FromRust;

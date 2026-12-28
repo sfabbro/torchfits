@@ -1,4 +1,4 @@
-/* The reference for to_float32: the formula of docs/contract.md, one pixel and one operation at a time. */
+/* The reference for to_float32: the formula of rust/docs/contract.md, one pixel and one operation at a time. */
 #include <math.h>
 
 #include "kernels.h"

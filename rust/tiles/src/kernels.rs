@@ -223,7 +223,7 @@ impl Kernels {
     /// Use another kernel, or the built-in one again.
     ///
     /// # Safety
-    /// The kernel keeps every rule of `docs/contract.md`.
+    /// The kernel keeps every rule of `rust/docs/contract.md`.
     pub unsafe fn use_rice_cells(&mut self, kernel: Option<RiceCells>) {
         self.rice_cells = kernel.unwrap_or(Kernels::default().rice_cells);
         self.guests.rice_cells = kernel.is_some();
@@ -232,7 +232,7 @@ impl Kernels {
     /// Use another kernel, or the built-in one again.
     ///
     /// # Safety
-    /// The kernel keeps every rule of `docs/contract.md`.
+    /// The kernel keeps every rule of `rust/docs/contract.md`.
     pub unsafe fn use_to_float32(&mut self, kernel: Option<ToFloat32>) {
         self.to_float32 = kernel.unwrap_or(Kernels::default().to_float32);
         self.guests.to_float32 = kernel.is_some();
@@ -241,7 +241,7 @@ impl Kernels {
     /// Use another kernel, or the built-in one again.
     ///
     /// # Safety
-    /// The kernel keeps every rule of `docs/contract.md`.
+    /// The kernel keeps every rule of `rust/docs/contract.md`.
     pub unsafe fn use_hcompress_boxes(&mut self, kernel: Option<HcompressBoxes>) {
         self.hcompress_boxes = kernel.unwrap_or(Kernels::default().hcompress_boxes);
         self.guests.hcompress_boxes = kernel.is_some();

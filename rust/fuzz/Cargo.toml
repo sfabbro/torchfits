@@ -15,8 +15,8 @@ exclude = ["checks"]
 torchfits-checks = { path = "checks" }
 libfuzzer-sys = "0.4"
 
-# One program for all targets, which takes the name of one from TORCHFITS_TARGET. Each has all of torchfits in it, and with a
-# sanitizer that takes minutes to build and hundreds of megabytes.
+# One program for all targets, which takes the name of one from TORCHFITS_TARGET. Each has all of torchfits in it, and
+# with a sanitizer that takes minutes to build and hundreds of megabytes.
 [[bin]]
 name = "all"
 path = "targets/all.rs"

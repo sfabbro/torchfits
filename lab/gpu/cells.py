@@ -292,7 +292,7 @@ def wrong_cells(gpu, survey, data, layout):
 
 
 def decode_streams(gpu, streams, starts, bytepix, block, n_px):
-    """The operation rice_cells as docs/contract.md defines it: one cell of n_px pixels from each stream.
+    """The operation rice_cells as rust/docs/contract.md defines it: one cell of n_px pixels from each stream.
 
     `starts` has a state for each stream, and it may point anywhere. Returns 0, or -1 when damage was noticed, with the
     pixels and the end states.

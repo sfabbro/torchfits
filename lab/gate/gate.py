@@ -1,7 +1,7 @@
 """The gate: a fixed program that decides whether an engine is correct, and faster than the best one so far.
 
 The author of an engine is assumed to want to pass, by mistake or by design, without doing the work. The gate draws the
-problems after the engine is built, and lets it race on questions that nobody could know. docs/gate.md describes the
+problems after the engine is built, and lets it race on questions that nobody could know. lab/docs/gate.md describes the
 steps. engines.py reads and builds an engine, sessions.py asks it questions, and problems.py makes those of a contest.
 """
 

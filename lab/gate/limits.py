@@ -1,4 +1,4 @@
-"""The time that a perfect engine would need, from a machine profile. docs/limits.md explains the model.
+"""The time that a perfect engine would need, from a machine profile. lab/docs/limits.md explains the model.
 
 A limit is either a law, which no program can beat, or an estimate, which rests on the best engine or on the typical
 speed of a disk. An engine that is faster than a law did not do the work. One that is faster than an estimate has to be

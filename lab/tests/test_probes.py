@@ -2,7 +2,7 @@
 
 Run as a script, this file prints what a normal draw covers:
 
-    PYTHONPATH=python python tests/native/test_probes.py [seed]
+    PYTHONPATH=python python lab/tests/test_probes.py [seed]
 """
 
 import collections

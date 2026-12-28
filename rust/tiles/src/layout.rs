@@ -61,7 +61,7 @@ const CODECS: [&CStr; 7] = [
 ];
 
 /// What a header means where CFITSIO and the standard do not agree, see rules 1 and 3 of "Images of any type" in
-/// `docs/contract.md`.
+/// `rust/docs/contract.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rules {
     /// For whoever takes the place of CFITSIO. ZBLANK does not make the values floats, so they can hold the numbers of

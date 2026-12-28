@@ -267,7 +267,7 @@ fn decode_all<const BYTES: usize>(cells: &[Cell], block: usize, n_px: usize, out
 }
 
 /// # Safety
-/// The pointers must be valid as docs/contract.md describes: `cells` and `to` for `n_cells` entries, `out` for
+/// The pointers must be valid as rust/docs/contract.md describes: `cells` and `to` for `n_cells` entries, `out` for
 /// `n_cells * n_px` pixels.
 #[no_mangle]
 pub unsafe extern "C" fn rice_cells(

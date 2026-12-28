@@ -1,6 +1,7 @@
-"""Time torchfits and other readers in different situations. README.md and docs/index-format.md have the tables.
+"""Time torchfits and other readers in different situations. docs/performance.md and rust/docs/index-format.md have the
+tables.
 
-    flock /tmp/bolide-timing.lock python benchmarks/times.py
+    flock /tmp/bolide-timing.lock python lab/benchmarks/times.py
 
 This takes some minutes and needs the test images. The races of the gate are more careful, but they do not tell the
 first cutout from a later one, or a cold file from a warm one.

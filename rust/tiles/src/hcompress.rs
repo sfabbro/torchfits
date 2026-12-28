@@ -1,4 +1,4 @@
-//! HCOMPRESS_1, section 10.4.4 of the FITS standard 4.0. `docs/hcompress.md` explains the method in plain words.
+//! HCOMPRESS_1, section 10.4.4 of the FITS standard 4.0. `rust/docs/hcompress.md` explains the method in plain words.
 //!
 //! An image tile is stored as a pyramid. Four neighbouring pixels are replaced by their sum h0 and three differences:
 //! hx between the rows, hy between the columns, hc across the diagonals. The sums form a picture of half the size,

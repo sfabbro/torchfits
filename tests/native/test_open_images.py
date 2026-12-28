@@ -187,7 +187,7 @@ def test_an_image_comes_with_its_header(tmp_path):
 
 def test_a_header_is_made_once():
     # Nobody can know yet whether a new file has changed, so this takes an old one.
-    path = str(Path(fits.__file__).parent / "tests/data/arange.fits")
+    path = str(Path(fits.__file__).parent / "tests" / "data" / "arange.fits")
     seen, others = [], []
     first, second = (lambda text, texts=texts: texts.append(text) or make(text) for texts in (seen, others))
     headers = [_native.read_image_and_header(path, 0, maker)[1] for maker in [first, first, second, second]]

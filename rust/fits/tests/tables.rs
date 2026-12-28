@@ -309,9 +309,10 @@ fn compressed_tables() {
 fn a_compressed_table_with_cards_that_are_not_in_line() {
     let mut packed = pack(&all_kinds(), 7, "GZIP_2");
     let mut count = 0;
-    for card in packed.chunks_exact_mut(80) {
+    for card in packed.as_chunks_mut::<80>().0 {
         if card.starts_with(b"ZFORM1  = ") || card.starts_with(b"ZNAXIS2 = ") {
-            card.copy_within(8.., if card[6] == b' ' { 6 } else { 7 });
+            let end = if card[6] == b' ' { 6 } else { 7 };
+            card.copy_within(8.., end);
             count += 1;
         }
     }

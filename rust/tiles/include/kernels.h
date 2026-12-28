@@ -1,7 +1,7 @@
 /* torchfits: the contract between the planner and the kernels, version 1.
  *
  * A kernel is one C function in a shared library. Any language that can export a C function can compete. The rules that
- * go with these types are in docs/contract.md, and the gate checks every one of them.
+ * go with these types are in rust/docs/contract.md, and the gate checks every one of them.
  */
 #ifndef TORCHFITS_H
 #define TORCHFITS_H

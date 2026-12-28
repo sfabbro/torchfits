@@ -12,7 +12,7 @@ from gate.batches import same_bits
 from kernels import cases, surveys
 from kernels.engines import Crash, Engine
 
-PLANTED = Path(__file__).resolve().parents[1] / "planted"
+WITH_BUGS = Path(__file__).resolve().parents[1] / "planted"
 ENGINES = Path(__file__).resolve().parents[2] / "rust/tiles/engines"
 RICE = sorted(p.parent for p in ENGINES.glob("rice_cells/*/engine.toml"))
 SCALE = sorted(p.parent for p in ENGINES.glob("to_float32/*/engine.toml"))
@@ -174,7 +174,7 @@ PLANTED = {
 @pytest.mark.parametrize(("name", "kind"), [(name, kind) for name, (kinds, _) in PLANTED.items() for kind in kinds])
 def test_planted_bugs(compiled, name, kind, build):
     """Each planted kernel fails where its bug shows, and nowhere else."""
-    engine, chosen = compiled(PLANTED / name, build), problems(kind)[::5]
+    engine, chosen = compiled(WITH_BUGS / name, build), problems(kind)[::5]
     expected = [PLANTED[name][1](p) for p in chosen]
     if kind in ("every_length", "numbers"):
         assert True in expected
@@ -188,4 +188,4 @@ def test_planted_bugs(compiled, name, kind, build):
 def test_planted_bugs_and_damage(compiled, name, build):
     """Damage does not add to their failures: where the bug cannot show, they are as safe as the engines."""
     harmless = [p for p in problems("damaged") if p.bytepix < 4 and p.n_px % 8 == 0]
-    check_damaged(compiled, compiled(PLANTED / name, build), harmless)
+    check_damaged(compiled, compiled(WITH_BUGS / name, build), harmless)

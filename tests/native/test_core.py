@@ -371,7 +371,7 @@ def test_a_wrong_index_is_an_error(path, tmp_path):
 
 
 def test_the_index_file_is_what_its_description_says(path, tmp_path):
-    """A reader that knows nothing but docs/index-format.md."""
+    """A reader that knows nothing but rust/docs/index-format.md."""
 
     def checksum(start, data):
         lanes, total = [start] * 4, len(data)

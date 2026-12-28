@@ -117,7 +117,7 @@ def write_random(rng, codec, path):
         else:  # only astropy writes them
             options["quantize_method"] = (-1, 1, 2)[method]
             fits.CompImageHDU(pixels, compression_type=codec, **options).writeto(path)
-    # docs/contract.md says where scaled floats and PLIO_1 differ from CFITSIO.
+    # rust/docs/contract.md says where scaled floats and PLIO_1 differ from CFITSIO.
     is_other = codec and (pixels.dtype.kind == "f" or codec == "PLIO_1" and pixels.dtype.itemsize == 1)
     if rng.random() < 0.6 and not is_other:
         cards = [f"BSCALE  = {rng.choice(SCALES):>20}", f"BZERO   = {rng.choice(ZEROS):>20}"]

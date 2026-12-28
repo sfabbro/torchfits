@@ -1,5 +1,5 @@
-//! The encoders as C functions, for `tests/test_encode.py`, which compares them with CFITSIO. This is no part of the
-//! library.
+//! The encoders as C functions, for `tests/native/test_encode.py`, which compares them with CFITSIO. This is no part of
+//! the library.
 
 use std::slice;
 
