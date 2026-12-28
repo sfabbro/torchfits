@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = ["c"]
 # The functions for programs in C, `torchfits_ffopen` and so on. The other crates of torchfits do without them.
-c = []
+c = ["torchfits-tiles/c"]
 
 [dependencies]
 bolide-base.workspace = true
