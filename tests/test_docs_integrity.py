@@ -368,8 +368,9 @@ def test_every_reader_takes_the_operators_of_the_row_filters(tmp_path, kind) -> 
 def test_every_published_example_is_linked_from_a_docs_page() -> None:
     """The reverse direction: examples/ -> docs, not just docs -> examples/.
 
-    ``scripts/sync_docs_examples.sh`` copies ``examples/*.py`` and
-    ``examples/cli/*`` to ``docs/published-examples/`` at build time, and
+    ``scripts/sync_docs_examples.sh`` copies ``examples/*.py``,
+    ``examples/open_images/*.py`` and ``examples/cli/*`` to
+    ``docs/published-examples/`` at build time, and
     zensical's nav is an explicit list that does not include that directory, so
     a published script is reachable only from a link on some page.
     ``test_docs_examples_reference_existing_scripts`` only checked the other
@@ -385,7 +386,7 @@ def test_every_published_example_is_linked_from_a_docs_page() -> None:
     """
     published = {
         path.relative_to(ROOT / "examples").as_posix()
-        for pattern in ("*.py", "cli/*")
+        for pattern in ("*.py", "open_images/*.py", "cli/*")
         for path in (ROOT / "examples").glob(pattern)
         if path.is_file()
     }
@@ -422,6 +423,7 @@ def test_sync_docs_examples_script_copies_tree() -> None:
     )
     assert (dest / "gallery_images.py").is_file()
     assert (dest / "cli" / "imstat_imarith.sh").is_file()
+    assert (dest / "open_images" / "train.py").is_file()
     assert (dest / "README.md").is_file()
 
 

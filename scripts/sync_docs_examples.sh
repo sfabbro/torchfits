@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="${ROOT}/docs/published-examples"
 rm -rf "${DEST}"
-mkdir -p "${DEST}/cli"
+mkdir -p "${DEST}/cli" "${DEST}/open_images"
 shopt -s nullglob
 for f in "${ROOT}/examples"/*.py; do
   cp "$f" "${DEST}/"
@@ -12,6 +12,9 @@ done
 for f in "${ROOT}/examples/cli"/*; do
   [[ -f "$f" ]] || continue
   cp "$f" "${DEST}/cli/"
+done
+for f in "${ROOT}/examples/open_images"/*.py; do
+  cp "$f" "${DEST}/open_images/"
 done
 # Marker so empty trees are obvious in CI logs; the generated README is not a
 # source file (docs/published-examples/ is uncommitted), so hide the Edit /

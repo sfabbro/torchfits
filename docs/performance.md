@@ -41,6 +41,7 @@ torchfits.table.write(
 | A whole image | `read()` / `read_tensor()` | `open()` then `.data` | harness: image `read_full` cases, [highlights](https://github.com/astroai/torchfits-harness/blob/main/docs/benchmarks.md#performance-highlights) |
 | A few cutouts | `read_subset()` | `read()` then slicing | harness: `cutout_*` cases |
 | Many cutouts of one size | `read_cutouts()` | `read_subset()` in a loop | harness: "Repeated cutouts (50x 100x100)" |
+| Cutouts from the same images again and again | [`open_image()`](open-images.md) and its `cutouts()` | one of these per file and epoch | [Open images](#open-images) |
 | A table that fits in memory | `table.read()` (Arrow) / `table.read_torch()` | `scan()` | harness: table `read_full` cases |
 | Some columns or rows | `columns=`, `row_slice=` / `rows=`, `where=` | reading all, then selecting | harness: `projection`, `row_slice`, `predicate_filter` cases |
 | A table larger than memory | `table.scan()` / `scan_torch()` | `read()` | [Scale limits](compatibility.md#scale-limits) |
@@ -130,6 +131,40 @@ write: neither way promises that.
 there is no GPU decode. For training, prefer a loader that copies
 batches ahead of the model (below). Evidence: harness
 [Disk to GPU](https://github.com/astroai/torchfits-harness/blob/main/docs/benchmarks.md#disk-to-gpu).
+
+## Open images
+
+[`open_image()`](open-images.md) keeps an image open, and remembers where in its
+compressed bytes a decoder can start. So later cutouts cost only a little more than
+their own pixels:
+
+```python
+with torchfits.open_image("mosaic.fits.fz") as opened:
+    stamps = opened.cutouts([(100, 200), (1500, 40)], 64, 64)  # corners are (y, x)
+```
+
+Microseconds for a cutout of 64 x 64 pixels at a random place, from images that are open
+and in the page cache, and from which somebody has taken many cutouts already:
+
+| | Pan-STARRS | MegaCam | Legacy Survey | DES | ZTF | mask | not compressed |
+|---|---|---|---|---|---|---|---|
+| `open_image()`, 2,000 in a call | 2.8 | 2.4 | 2.1 | 6.1 | 1.3 | 2.3 | 5.8 |
+| `open_image()`, one in a call | 7.7 | 7.9 | 7.7 | 15 | 6.8 | 7.8 | 9.5 |
+| torchfits 1.4.1 | 1,720 | 520 | 97 | 2,790 | 2,650 | 117 | 9.3 |
+| rustfits 0.2.0 | 30 | 18 | 72 | 2,820 | 93,800 | 53 | 46 |
+| astropy 8.0.3, `section` | 4,570 | 2,270 | 500 | 6,880 | 155,000 | 424 | 413 |
+| fitsio 1.4.2 (CFITSIO) | 6,140 | 1,970 | 401 | 10,700 | 2,660 | 531 | 129 |
+
+These are medians on one thread of an Intel Xeon with AVX-512. The first five images are
+compressed with `RICE_1`, in tiles of one row, of 100 x 100 pixels (Legacy Survey), or
+in a single one (ZTF). The mask is one of the Legacy Survey, in `HCOMPRESS_1`, and the
+last image has the pixels of the DES one as float32. torchfits keeps pixels that it has
+unpacked, up to [256 MB for all images](api-images.md#torchfitsimagekeep_unpacked), and
+rustfits up to the size of the file. `lab/benchmarks/times.py` in the repository makes
+such tables on any machine.
+
+A first cutout, a cold disk and a network take longer, and an index that you save helps
+with some of them: [Slow storage, and an index](slow-storage.md#how-long-it-takes).
 
 ## Tables
 

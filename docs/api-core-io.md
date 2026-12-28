@@ -488,7 +488,8 @@ needs a floating point image, or a floating point `out`.
     A batch of stamps around the objects of a catalog. For cutouts of different
     sizes use `read_subset()`. In a `DataLoader`,
     [`FitsCutoutDataset`](api-data.md#fitscutoutdataset) reads its batches in
-    this way.
+    this way. For batches from many images, or for JAX or NumPy, keep the images
+    open with [`open_image()`](open-images.md), whose corners are (y, x).
 
 ---
 

@@ -126,6 +126,7 @@ side by side. Benchmarks against them are in
     - [Python Workflows](python-workflows.md) — Best practices for images, tables, and datasets.
     - [CLI Guide](cli.md) — Every command and flag.
     - [CLI Recipes](cli-recipes.md) — The classic FITS tool commands and their `torchfits` equivalents.
+    - [Open Images](open-images.md) — Cutouts from images that stay open, for PyTorch, JAX or NumPy: from a catalog to a training.
     - [Performance Guide](performance.md) — Which call for which access pattern.
     - [Transforms Gallery](examples-transforms.md) — Astronomical stretch and normalization gallery.
 

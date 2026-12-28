@@ -235,6 +235,22 @@ torchfits.write("packed_int16.fits", image_float, quantize="robust", overwrite=T
 | [`example_tdim_cells.py`](published-examples/example_tdim_cells.py) | N-D table cells: writing `(N, d1, d2, ...)` columns with `TDIM`, reading them back with `shape_cells=True` |
 | [`example_decode_errors.py`](published-examples/example_decode_errors.py) | Strict ASCII string decoding and the `encoding=` / `decode_errors=` opt-ins for legacy non-ASCII files |
 
+### Open Images
+
+Programs for [images that stay open](open-images.md). Each of them works at once, on
+files that it makes itself, and with yours as arguments.
+
+| Script | Purpose & Key APIs |
+|---|---|
+| [`open_images/look_at_a_file.py`](published-examples/open_images/look_at_a_file.py) | The HDUs of a file (`image.info`), a header, the shape and the type of an image, and a part of it |
+| [`open_images/cutouts_for_a_catalog.py`](published-examples/open_images/cutouts_for_a_catalog.py) | From positions on the sky to a file with all cutouts and their rows of the catalog, from images that overlap |
+| [`open_images/train.py`](published-examples/open_images/train.py) | Training on cutouts from many images with labels and masks, with several workers (`image.cutouts`) |
+| [`open_images/whole_image.py`](published-examples/open_images/whole_image.py) | A network over a whole image, piece by piece, with an image and a table as results |
+| [`open_images/jax_cutouts.py`](published-examples/open_images/jax_cutouts.py) | Aperture photometry on batches of cutouts in a compiled function of JAX |
+| [`open_images/numpy_only.py`](published-examples/open_images/numpy_only.py) | Stacking the cutouts of thousands of faint objects with NumPy |
+| [`open_images/many_cutouts_from_slow_storage.py`](published-examples/open_images/many_cutouts_from_slow_storage.py) | An index that stays, for images on a network or a slow disk (`save_index`, `explain`) |
+| [`open_images/made_up_sky.py`](published-examples/open_images/made_up_sky.py) | The images that the others read, made with NumPy alone |
+
 ### Datasets & Streaming
 
 | Script | Purpose & Key APIs |
@@ -277,4 +293,4 @@ image/table figure pipeline:
 - [`desi_shaped_spectrum.py`](published-examples/desi_shaped_spectrum.py) — DESI-shaped multi-arm spectrum demo ([API data](api-data.md))
 - [`cli/make_rgb_demo.py`](published-examples/cli/make_rgb_demo.py) — synthetic RGB collage for `torchfits convert --to png` ([`convert`](cli.md#convert))
 - [`cli/imstat_imarith.sh`](published-examples/cli/imstat_imarith.sh) — `imstat`/`imarith`-style walk through nine `torchfits` CLI subcommands on the HorseHead sample
-- [`test_examples.py`](published-examples/test_examples.py) — runs every Python example (`examples/*.py` and `examples/cli/*.py`)
+- [`test_examples.py`](published-examples/test_examples.py) — runs every Python example (`examples/*.py` and `examples/cli/*.py`; `tests/native/test_examples.py` runs those of `examples/open_images/` and checks what they print)

@@ -17,6 +17,9 @@ For step-by-step code tutorials, see [Python Workflows](python-workflows.md) and
 | Rectangular cutout | `read_subset(path, hdu, x1, y1, x2, y2)` | [Core I/O](api-core-io.md#read_subset) |
 | Many cutouts of one size | `read_cutouts(path, hdu, corners, size)` | [Core I/O](api-core-io.md#read_cutouts) |
 | Repeated cutouts from one file | `open_subset_reader(path, hdu=0)` | [Core I/O](api-core-io.md#open_subset_reader) |
+| Images that stay open: cutouts and boxes for PyTorch, JAX or NumPy | `open_image(path, hdu=None, framework="torch")` | [Images](api-images.md#torchfitsopen_image) |
+| Cutouts from many open images in one call | `image.cutouts(images, which, corners, height, width)` | [Images](api-images.md#torchfitsimagecutouts) |
+| All HDUs of a file, with shapes and types | `image.info(path)` | [Images](api-images.md#torchfitsimageinfo) |
 | Repeated table column reads | `open_table_reader(path, hdu=1)` | [Core I/O](api-core-io.md#open_table_reader) |
 | Multiple HDUs at once | `read_hdus(path, hdus=[0, 1, 2])` | [Core I/O](api-core-io.md#read_hdus) |
 | Write a tensor | `write_tensor(path, tensor, ..., quantize=None)` | [Core I/O](api-core-io.md#write_tensor) |
@@ -111,6 +114,7 @@ and [Transforms](api-transforms.md). Runnable scripts are indexed in
 |---|---|
 | [CLI](cli.md) | `torchfits` command-line tools, exit codes, MEF defaults |
 | [Core I/O](api-core-io.md) | `read`, `read_tensor`, `read_subset`, `read_cutouts`, `read_hdus`, `write_tensor`, `write`, `open`, headers, HDU mutation, checksums, batch reads, cache |
+| [Images](api-images.md) | `open_image` and what it returns, `image.cutouts`, `image.info`, `image.keep_unpacked` |
 | [Tables](api-tables.md) | FITS tables as dataframes: `table.read` / `read_torch` / `read_polars`, mutations, interop |
 | [Data](api-data.md) | `FitsTensorDataset`, `FitsTensorIterableDataset`, `FitsCubeDataset`, `FitsSpectrumDataset`, table/cutout datasets, `make_loader`, remote prefetch |
 | [Remote sources and caching](api-remote.md) | HTTP(S), VOSpace, S3/GCS/Azure and shared-filesystem sources, `stage()`, cache tiers, budget, offline mode, integrity, credentials |
@@ -126,7 +130,7 @@ and [Transforms](api-transforms.md). Runnable scripts are indexed in
 | `torchfits` (root) | I/O functions and HDU classes |
 | `torchfits.hdu` | HDU/header types (`Header`, `Card`, `HDUList`, …) |
 | `torchfits.table` | FITS table / dataframe I/O, mutation, interop; the `TableWriter` type `table.writer()` returns |
-| `torchfits.image` | Out-of-core image writes (`writer`, `ImageWriter`) |
+| `torchfits.image` | [Images that stay open](api-images.md) (`open`, which is also `torchfits.open_image`, `cutouts`, `info`, `keep_unpacked`), and out-of-core image writes (`writer`, `ImageWriter`) |
 | `torchfits.data` | Dataset classes and loader factory |
 | `torchfits.transforms` | Transform classes |
 | `torchfits.cache` | Where downloaded files and sample data are stored; cache policy (`set_cache_policy`) and its errors (`OfflineError`, `CacheFullError`, `IntegrityError`) |
@@ -141,9 +145,9 @@ The compiled reader is not a public module. Use `read`, `table`, and `open`.
 
 The root `torchfits.__all__` (public surface; see `__all__`):
 
-- **Image / table I/O:** `read`, `write`, `open`, `read_tensor`, `read_subset`,
-  `read_cutouts`, `read_hdus`, `read_batch`, `read_batch_info`, `open_subset_reader`,
-  `open_table_reader`, `write_tensor`, `write_subset`
+- **Image / table I/O:** `read`, `write`, `open`, `open_image`, `read_tensor`,
+  `read_subset`, `read_cutouts`, `read_hdus`, `read_batch`, `read_batch_info`,
+  `open_subset_reader`, `open_table_reader`, `write_tensor`, `write_subset`
 - **Skinny metadata:** `read_header`, `read_colnames`, `read_extname`,
   `read_hdu_type`, `read_keys`, `read_nrows`, `read_num_hdus`, `read_shape`,
   `read_table_info`
@@ -197,6 +201,7 @@ against the live annotations, so it cannot drift.
 | `torchfits.read_batch_info()` | `Any`: a `dict` with `num_files` and `existing_files` |
 | `torchfits.open_subset_reader()` | `SubsetReader` (reusable cutout reader) |
 | `torchfits.open_table_reader()` | `TableReaderHandle` (reusable table reader) |
+| `torchfits.open_image()` | `Image` (an open image, for cutouts and boxes) |
 | `torchfits.open()` | `HDUList` |
 | `torchfits.read_header()` | `Header` |
 | `torchfits.read_keys()` | `dict[str, Any]` |
@@ -269,6 +274,10 @@ against the live annotations, so it cannot drift.
 
 | Function | Returns |
 |---|---|
+| `image.open()` | `Image`: the same as `torchfits.open_image()` |
+| `image.cutouts()` | `Any`: an array [n, height, width] of the framework of the first image |
+| `image.info()` | `list[Hdu]` |
+| `image.keep_unpacked()` | `None` |
 | `image.writer()` | `ImageWriter` |
 | `cache.get_cache_stats()` | `Dict[str, Any]` |
 | `cache.set_cache_policy()` | `None` |

@@ -21,6 +21,7 @@ side by side, and [Coming from astropy](migrate-astropy.md) /
 | **Write huge catalogs** | `table.writer(path)` / `table.write(path, batches)` | Out-of-core, atomic table writes (e.g. Parquet → FITS) | [Writing Large Catalogs](#writing-large-catalogs) |
 | **Extract image cutouts** | `read_subset(path, hdu, x1, y1, x2, y2)` | Fast bounding box extraction without loading full frame | [Cutouts](#cutouts-and-mefs) |
 | **Many cutouts** | `read_cutouts(path, hdu, corners, size)` | All stamps in one call, on all threads | [Many cutouts](#many-cutouts) |
+| **Images that stay open** | `open_image(path)` | Cutouts and boxes in some µs, also from many images at once, for PyTorch, JAX or NumPy | [Open Images](open-images.md) |
 | **Multi-Extension FITS (MEF)** | `with torchfits.open(path) as hdul:` | Pythonic HDUList navigation by index or EXTNAME | [HDULists](#mef) |
 | **PyTorch DataLoader pipelines** | `FitsImageDataset` + `make_loader` | Multi-worker parallel data loading for deep learning | [Datasets & Loaders](#datasets-and-loaders) |
 | **Image stretches & transforms** | `torchfits.transforms` | Differentiable transforms (Arcsinh, ZScale, SigmaClip) | [Transforms](#transforms) |
@@ -304,6 +305,10 @@ print(stamps.shape)  # torch.Size([3, 128, 128]); zeros outside of the image
 
 From RA and Dec to these corners: [Cut out sky positions](cookbook.md#cut-out-sky-positions).
 In a training loop: [Stamps of a catalog](examples-ml.md#catalog-stamps).
+
+A program that comes back to the same images keeps them open with
+[`torchfits.open_image`](open-images.md). Its `cutouts()` returns arrays of PyTorch, JAX
+or NumPy, and `torchfits.image.cutouts()` reads from many images in one call.
 
 ### Reusable Subset Reader {#reusable-subset-reader}
 

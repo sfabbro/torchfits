@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- `open_image(path)` opens an image that stays open, for cutouts and boxes as tensors of
+  PyTorch or arrays of JAX or NumPy. `torchfits.image.cutouts()` reads from many of them
+  in one call, `torchfits.image.info()` lists the HDUs of a file, and an index that can
+  be saved makes the first cutouts from slow storage quick. New guides begin with
+  [Open images](open-images.md), and `examples/open_images/` has programs to copy.
 - `read_cutouts(path, hdu, corners, size)` reads many cutouts of one size in one
   call, without the GIL and on several threads: into a new tensor or into `out=`,
   and with `fill=` also where a cutout reaches out of the image. The reader of
@@ -32,13 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** io: Open only files by name, and fetch every URL with torchfits' own sources
 
 ### Changed
-- torchfits does not contain CFITSIO any more: bolide, written in Rust, reads
+- torchfits does not contain CFITSIO any more: code of its own, written in Rust, reads
   and writes all files. [Upgrading to 2.0](migrate-2.0.md) lists the file names
   and URLs that are refused now.
 - NumPy is not required any more: `pip install torchfits` does not install it, and
   every call works without it. `torchfits[numpy]` installs it.
-- torchfits is written in Python alone and has one wheel for every platform. bolide is
-  a package of its own, with wheels for the platforms of 1.4.
+- torchfits is written in Python and Rust, and has no C++ any more. One wheel for each
+  platform serves all versions of Python from 3.11 on.
 - `torchfits cutout` takes the first image of a file unless `-e` names an HDU. It
   took HDU 0, which is empty in a `.fits.fz` file.
 - An HDU without data raises `HDUTypeError` in `read_subset()`,
@@ -48,8 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raised an error before. The reader sees the change at its next read.
 - Images and tables that are compressed with GZIP have other bytes than in 1.4,
   and expand to the same numbers.
-- All images are read by bolide. Compressed ones with more than three axes can
-  be read as a whole now, and any `ZDITHER0` that is an integer is accepted.
+- Compressed images with more than three axes can be read as a whole now, and any
+  `ZDITHER0` that is an integer is accepted.
 - Compressed images are read faster. On a machine with AVX-512, those of eight
   surveys are read 3 to 8 times as fast, and 1,000 cutouts from one of them in one
   call 13 to 800 times. Cutouts from images that are not compressed take as long

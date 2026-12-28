@@ -43,9 +43,18 @@ nav = [
     "examples-ml.md",
     "denoise-pipeline.md",
   ]},
+  {"Open Images" = [
+    "open-images.md",
+    "catalog-cutouts.md",
+    "pixel-types.md",
+    "slow-storage.md",
+    "training-on-cutouts.md",
+    "image-errors.md",
+  ]},
   {"API Reference" = [
     "api.md",
     "api-core-io.md",
+    "api-images.md",
     "api-tables.md",
     "api-data.md",
     "api-remote.md",

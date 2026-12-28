@@ -59,8 +59,7 @@ def open(
     Other programs may write to the file meanwhile. Each request gives one version of it
     as a whole, and later ones give the new version, or an error if its shape, type or
     tiles are others. If another file gets the name of this one, the image stays with
-    the old file. docs/when-something-goes-wrong.md names two ways of writing that
-    nobody can see.
+    the old file. docs/image-errors.md names two ways of writing that nobody can see.
 
     path: the name of a FITS file, a file that is open for reading in binary mode, or
         the bytes of a file. Nobody should change the bytes as long as the image exists.
@@ -565,11 +564,12 @@ class Image:
     def save_index(self, path: str | bytes | os.PathLike[str]) -> None:
         """Complete the index and write it to a file.
 
-        With `open(..., index=path)`, no tile is ever decoded as a whole.
+        With `torchfits.open_image(..., index=path)`, no tile is ever decoded as a
+        whole.
 
-        Unless `cell_px` was given to `open`, the file has larger cells where that is
-        needed to keep it below a tenth of the image. It may replace another index, but
-        no other file.
+        Unless the image was opened with a `cell_px`, the file has larger cells where
+        that is needed to keep it below a tenth of the image. It may replace another
+        index, but no other file.
         """
         self._lib.bl_save_index(self._handle, os.fsencode(file_name(path, "path")))
 
@@ -672,7 +672,7 @@ def source_of(path):
 
 
 def file_name(path, name):
-    """The name of a file from the root, so that it stays right when the process moves."""
+    """The name of a file from the root, which stays right when the process moves."""
     if not isinstance(path, str):
         try:
             path = os.fsdecode(path)

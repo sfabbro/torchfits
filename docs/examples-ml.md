@@ -239,6 +239,10 @@ The lower numbers of the recipe are with `OMP_NUM_THREADS=1` and three times as 
 busy programs as cores. With the threads that PyTorch starts by default it was down to
 500 there: see the tip at the end of [Survey recipes](#survey-recipes).
 
+For batches that come from many images at once, or for JAX, keep the images open with
+`torchfits.open_image`: [Training on cutouts](training-on-cutouts.md) has a `Dataset`
+for it, and [`train.py`](published-examples/open_images/train.py) a whole training.
+
 ### A mosaic of a whole field (CFHT MegaPipe) {#survey-mosaic-cutouts-cfht-megapipe}
 
 [`example_megapipe_cutout_collage.py`](published-examples/example_megapipe_cutout_collage.py)
