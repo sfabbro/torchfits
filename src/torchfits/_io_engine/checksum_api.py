@@ -33,10 +33,13 @@ def _validate_hdu(hdu: Union[int, str], path: str) -> int:
 
 
 @one_change_at_a_time
-def write_checksums(path: str, hdu: Union[int, str] = 0) -> None:
+def write_checksums(
+    path: str, hdu: Union[int, str] = 0, *, atomic: bool = False
+) -> None:
     """Compute and write the DATASUM and CHECKSUM keywords of an HDU.
 
     ``hdu`` is an index or an EXTNAME (case-insensitive, as in ``read()``).
+    With *atomic*, that happens in a copy, which then replaces the file.
     """
     from .paths import edit_path, guard_fits_path
 
@@ -63,7 +66,8 @@ def write_checksums(path: str, hdu: Union[int, str] = 0) -> None:
     def write(target: str) -> None:
         call_with_lookup(path, index, _native.write_checksums, target, index)
 
-    edit_header_safely(str(path), {index: need}, write, in_steps=(make_room, write))
+    steps = (make_room, write)
+    edit_header_safely(str(path), {index: need}, write, in_steps=steps, atomic=atomic)
     # The header just gained CHECKSUM/DATASUM; cached headers keyed on an
     # unchanged size/mtime (coarse filesystems) would keep serving the old one.
     invalidate_path_caches(str(path))

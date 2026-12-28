@@ -832,9 +832,12 @@ def clear_cache_subsystem(name: str) -> None:
 atexit.register(_clear_file_cache_impl)
 
 
-def write_checksums(path: str, hdu: int | str = 0) -> None:
-    """Write DATASUM and CHECKSUM keywords for the given HDU (index or EXTNAME)."""
-    return _write_checksums_impl(path, hdu=hdu)
+def write_checksums(path: str, hdu: int | str = 0, *, atomic: bool = False) -> None:
+    """Write DATASUM and CHECKSUM keywords for the given HDU (index or EXTNAME).
+
+    With ``atomic=True``, that happens in a copy, which then replaces the file.
+    """
+    return _write_checksums_impl(path, hdu=hdu, atomic=atomic)
 
 
 def verify_checksums(path: str, hdu: int | str = 0) -> dict[str, Any]:
@@ -855,6 +858,7 @@ def update_header(
     history: str | Iterable[str] = (),
     comment: str | Iterable[str] = (),
     checksum: Literal["keep", "write"] = "keep",
+    atomic: bool = False,
 ) -> None:
     """Edit one HDU's header keywords in place.
 
@@ -871,7 +875,8 @@ def update_header(
     ``ValueError``, and a deleted or renamed keyword the HDU lacks raises
     :class:`KeywordNotFoundError`; the file is then unchanged. When the
     new cards fit in the header's blank padding only header bytes change;
-    otherwise the file is rewritten to a copy that replaces it atomically.
+    otherwise, and with ``atomic=True``, the file is rewritten to a copy that
+    replaces it atomically.
     With ``checksum="keep"`` (default) an HDU that carried
     ``CHECKSUM``/``DATASUM`` keeps them up to date, without a look at its
     data; ``"write"`` computes both, and adds them where absent. Whole-file compressed (``.gz``) and remote files are
@@ -888,6 +893,7 @@ def update_header(
         history=history,
         comment=comment,
         checksum=checksum,
+        atomic=atomic,
     )
 
 

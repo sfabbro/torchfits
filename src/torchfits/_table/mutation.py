@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import os
-import shutil
 from typing import Any, Callable, Optional
 
 from .._compression import sniff
 from .._errors import ColumnExistsError, UnknownColumnError
 from ._cell_shape import flatten_cells
-from .._io_engine._file_ops import one_change_at_a_time, one_move_at_a_time
+from .._io_engine._file_ops import (
+    in_a_copy,
+    one_change_at_a_time,
+    one_move_at_a_time,
+)
 from .._io_engine._ragged import ragged
 from .._io_engine._write_helpers import (
     _validate_schema_numerics,
@@ -123,6 +126,7 @@ def _is_binary_table(header_map: dict[str, Any]) -> bool:
 
 
 @one_change_at_a_time
+@in_a_copy
 def insert_column(
     path: str,
     name: str,
@@ -294,6 +298,7 @@ def _empty_list_layout(
 
 
 @one_change_at_a_time
+@in_a_copy
 def replace_column(
     path: str,
     name: str,
@@ -469,31 +474,37 @@ def replace_column(
 # -- public row mutation API -----------------------------------------------------
 
 
-def _commit_rows(path: str, write: Callable[[str, bool], bool]) -> None:
+def _commit_rows(
+    path: str, write: Callable[[str, bool], Optional[bool]], *, atomic: bool = False
+) -> None:
     """Run a native row mutator (``write(target, widen_in_place)``) on ``path``.
 
-    The mutators edit the file in place, except when the payload needs the
-    table's 32-bit ``P`` heap descriptors widened to ``Q`` (the heap would
-    pass 2 GiB): that rewrites every row and shifts the whole heap, so a
-    crash in the middle would lose the existing rows. The mutator then
-    returns False without touching the file, and the edit is redone on a
-    temp copy -- widened and written there -- that is published atomically
-    (``_atomic_replace_target``, ``TORCHFITS_FSYNC`` honoured): ``path``
-    holds the old table or the new one, never a half-widened one.
+    The mutators edit the file in place, unless the caller wants the change
+    to be *atomic*, or the payload needs the table's 32-bit ``P`` heap
+    descriptors widened to ``Q`` (the heap would pass 2 GiB): that rewrites
+    every row and shifts the whole heap, so a crash in the middle would lose
+    the existing rows. The mutator then returns False without touching the
+    file, and the edit is redone on a temp copy -- widened and written there
+    -- that is published atomically (``_atomic_replace_target``,
+    ``TORCHFITS_FSYNC`` honoured): ``path`` holds the old table or the new
+    one, never a half-widened one.
     """
-    if write(path, False):
+    if not atomic and write(path, False) is not False:
         return
+    from bolide import _native
+
     from .._io_engine._file_ops import (
         _atomic_replace_target,
         _invalidate_written_target,
+        locked,
     )
 
     # A file compressed as a whole never gets here: _resolve_mutable_table
     # refused it before the first call.
     target = os.path.realpath(path)
-    with _atomic_replace_target(path, target=target) as temp_path:
-        shutil.copyfile(target, temp_path)
-        if not write(temp_path, True):  # pragma: no cover - widen_in_place=True
+    with locked(target), _atomic_replace_target(path, target=target) as temp_path:
+        _native.assemble_file(temp_path, [(target, 0, None)])
+        if write(temp_path, True) is False:  # pragma: no cover - widen_in_place=True
             raise RuntimeError("table row write refused on its temp copy")
     _invalidate_written_target(path, target)
 
@@ -510,6 +521,8 @@ def append_rows(
     path: str,
     rows: dict[str, Any],
     hdu: int | str = 1,
+    *,
+    atomic: bool = False,
 ) -> None:
     path = edit_path(path)
     rows = _coerce_rows_from_arrow(rows)
@@ -517,13 +530,14 @@ def append_rows(
         raise ValueError("rows must be a non-empty dictionary")
     from bolide import _native
 
-    if type(hdu) is int and hdu >= 0 and plain_layout(rows) is not None:
+    is_number = type(hdu) is int and hdu >= 0
+    if is_number and not atomic and plain_layout(rows) is not None:
         _mutation_cache_barrier(path)
         plain = {
             name: value if type(value) is np.ndarray else value.detach().cpu()
             for name, value in rows.items()
         }
-        if _native.append_plain(path, hdu, plain):
+        if _native.append_plain(path, int(hdu), plain):
             _mutation_cache_barrier(path)
             return
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
@@ -554,6 +568,7 @@ def append_rows(
             may_widen=widen,
             most_heap=_most_heap(),
         ),
+        atomic=atomic,
     )
     _mutation_cache_barrier(path)
 
@@ -565,6 +580,7 @@ def insert_rows(
     *,
     row: int,
     hdu: int | str = 1,
+    atomic: bool = False,
 ) -> None:
     path = edit_path(path)
     rows = _coerce_rows_from_arrow(rows)
@@ -610,6 +626,7 @@ def insert_rows(
             may_widen=widen,
             most_heap=_most_heap(),
         ),
+        atomic=atomic,
     )
     _mutation_cache_barrier(path)
 
@@ -620,6 +637,7 @@ def delete_rows(
     row_slice: int | slice | tuple[int, int],
     *,
     hdu: int | str = 1,
+    atomic: bool = False,
 ) -> None:
     path = edit_path(path)
     if row_slice is None:
@@ -653,7 +671,13 @@ def delete_rows(
         return
 
     _mutation_cache_barrier(path)
-    _native.delete_rows(path, target_hdu, start_row - 1, num_rows)
+    _commit_rows(
+        path,
+        lambda target, _: _native.delete_rows(
+            target, target_hdu, start_row - 1, num_rows
+        ),
+        atomic=atomic,
+    )
     _mutation_cache_barrier(path)
 
 
@@ -665,6 +689,7 @@ def update_rows(
     hdu: int | str = 1,
     *,
     mmap: bool | str = "auto",
+    atomic: bool = False,
 ) -> None:
     """Write ``rows`` over those of ``row_slice``. ``mmap`` has no effect."""
     path = edit_path(path)
@@ -734,6 +759,7 @@ def update_rows(
             may_widen=widen,
             most_heap=_most_heap(),
         ),
+        atomic=atomic,
     )
     _mutation_cache_barrier(path)
 
@@ -743,6 +769,8 @@ def rename_columns(
     path: str,
     mapping: dict[str, str],
     hdu: int | str = 1,
+    *,
+    atomic: bool = False,
 ) -> None:
     path = edit_path(path)
     if not isinstance(mapping, dict) or not mapping:
@@ -780,7 +808,11 @@ def rename_columns(
     from bolide import _native
 
     _mutation_cache_barrier(path)
-    _native.rename_columns(path, target_hdu, normalized)
+    _commit_rows(
+        path,
+        lambda target, _: _native.rename_columns(target, target_hdu, normalized),
+        atomic=atomic,
+    )
     _mutation_cache_barrier(path)
 
 
@@ -789,6 +821,8 @@ def drop_columns(
     path: str,
     columns: list[str] | tuple[str, ...],
     hdu: int | str = 1,
+    *,
+    atomic: bool = False,
 ) -> None:
     path = edit_path(path)
     if not isinstance(columns, (list, tuple)) or not columns:
@@ -816,5 +850,9 @@ def drop_columns(
     from bolide import _native
 
     _mutation_cache_barrier(path)
-    _native.drop_columns(path, target_hdu, normalized)
+    _commit_rows(
+        path,
+        lambda target, _: _native.drop_columns(target, target_hdu, normalized),
+        atomic=atomic,
+    )
     _mutation_cache_barrier(path)

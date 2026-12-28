@@ -1264,11 +1264,10 @@ torchfits.write_subset("exp.fits", cut, (200, 1000), hdu="SCI")
 - **Caches.** Every in-process cache of the file (headers, read plans, cached
   data, native metadata) is dropped, and so are cached and decoded copies of
   it in the managed cache tiers.
-- **Not atomic.** The bytes are written in place: a reader of the same file
-  during the update (or after a crash mid-update) can see some new and some
+- **Not atomic.** The bytes are written [in place](#changes-in-place): a reader of the
+  same file during the update (or after a crash mid-update) can see some new and some
   old pixels, and `DATASUM`/`CHECKSUM` are only valid once the call returns.
-  `atomic=True` copies the whole file to a temp file next to it, updates and
-  [publishes](#atomic-writes) that (a new inode; costs a full copy, so it suits small files).
+  `atomic=True` makes the update in a copy.
 - **Refused.** Tile-compressed image HDUs (rewrite them with
   [`replace_hdu(..., compress=...)`](#hdu-mutation) or stream a new file with
   [`image.writer(compress=...)`](#imagewriter)), tables, random groups,
@@ -1296,7 +1295,7 @@ Writers that publish this way:
   `write_votable()` to a local path (the bytes are published as written: a
   `.gz` name is not gzip-wrapped);
 - every CLI output, the PNG of `convert --to png` included;
-- `write_subset(atomic=True)`;
+- every function with `atomic=True` (see [Changes in place](#changes-in-place));
 - a header edit that needs more header blocks (see
   [`update_header()`](#update_header)), and a row mutation that widens a
   table's heap descriptors (see [`table.writer()`](api-tables.md#tablewriter),
@@ -1330,6 +1329,26 @@ import torchfits
 os.environ["TORCHFITS_FSYNC"] = "1"  # durable publishes from here on
 torchfits.write("frame.fits", image, overwrite=True)
 ```
+
+### Changes in place
+
+`write_subset()`, the row functions of [`torchfits.table`](api-tables.md#table-mutation),
+`rename_columns()`, `drop_columns()`, `update_header()` and `write_checksums()` change
+the bytes of the file itself. Such a change
+
+- leaves the file as it was if it raises an error. Everything that can be wrong is
+  checked first, and the disk gets room for all of the change before the first old byte
+  is overwritten. The one exception is a disk that breaks meanwhile; the error says so.
+- can stay unfinished if the program is stopped in the middle of it, or if the power
+  fails. `atomic=True` makes the change in a copy, which then replaces the file as
+  described above. That takes the time and the disk space of a copy, and the file gets a
+  new inode, so hard links keep the old content.
+
+Changes of one file wait for each other, in threads and in different programs, whether
+they are made in place or in a copy. After ten seconds, one that still waits raises
+`RuntimeError`. A reader never waits. bolide and torchfits lock the file with `flock` for
+that, so other programs can take part; where a file system has no such locks, only the
+threads of one process wait.
 
 ---
 
@@ -1424,7 +1443,7 @@ Edit one HDU's header keywords in place: the Python form of
 
 ```python
 torchfits.update_header(path, updates=None, *, hdu=0, delete=(), rename=None,
-                        history=(), comment=(), checksum="keep")
+                        history=(), comment=(), checksum="keep", atomic=False)
 ```
 
 ```python
@@ -1454,6 +1473,8 @@ torchfits.update_header(
   carried it and `DATASUM`, without reading the data, so `verify_checksums` keeps
   passing; `checksum="write"` computes both from the data, and also adds them
   where absent.
+- `atomic=True` makes the edit in a copy, which then replaces the file: see
+  [Changes in place](#changes-in-place).
 
 The whole request is checked before any byte is written, so a refused call
 leaves the file unchanged:
@@ -1490,6 +1511,7 @@ Stamp `DATASUM`/`CHECKSUM` while writing with `checksum=True`
 torchfits.write("img.fits", data, checksum=True)  # stamped at write time
 torchfits.write_checksums(path, hdu=0)
 torchfits.write_checksums(path, hdu="SCI")  # EXTNAME, case-insensitive as in read()
+torchfits.write_checksums(path, atomic=True)  # in a copy, which replaces the file
 result = torchfits.verify_checksums(path, hdu=0)
 # result: dict with "datastatus", "hdustatus", "ok", "present", and "status"
 # ("ok" / "no_checksums" / "fail"). Missing stamps set present=False; ok

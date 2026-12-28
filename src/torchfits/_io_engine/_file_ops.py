@@ -23,7 +23,7 @@ from torchfits._compression import STREAMED, sniff
 from torchfits._env import durable
 from .caches import invalidate_path_caches
 from .one_version import after_own_change, before_own_change
-from .paths import refuse_clobber_prefix
+from .paths import edit_path, refuse_clobber_prefix
 
 
 _Change = TypeVar("_Change", bound=Callable[..., Any])
@@ -90,6 +90,78 @@ def one_change_at_a_time(change: _Change, *, moves_rows: bool = False) -> _Chang
 def one_move_at_a_time(change: _Change) -> _Change:
     """:func:`one_change_at_a_time` for a change that moves rows or HDUs."""
     return one_change_at_a_time(change, moves_rows=True)
+
+
+# So long does a change wait for another one of the same file. bolide waits as long.
+PATIENCE_S = 10.0
+
+
+@contextlib.contextmanager
+def locked(path: Any) -> Iterator[None]:
+    """Let no other program change this file until another one has taken its place.
+
+    bolide takes the same lock for each change that it makes in a file, so nothing in
+    the block may change this one: that would wait for the block. Nobody who only reads
+    the file waits, and nobody at all if the file system has no locks.
+    """
+    number = _lock(path)
+    try:
+        yield
+    finally:
+        if number is not None:
+            # To close it is not enough if there is a child process, which has it too.
+            with contextlib.suppress(OSError):
+                _flock(number, unlock=True)
+            os.close(number)
+
+
+def _lock(path: Any) -> Optional[int]:
+    """The number of the open file that has the lock, or None if there is no lock."""
+    end = time.monotonic() + PATIENCE_S
+    pause = 0.001
+    while True:
+        try:
+            number = _posix.open(edit_path(path), os.O_RDWR)
+        except (OSError, TypeError, ValueError):
+            return None  # the change says what is wrong with it
+        try:
+            _flock(number)
+            # The one before may have put another file in the place of this one.
+            if os.path.samestat(os.fstat(number), os.stat(edit_path(path))):
+                return number
+        except BlockingIOError:
+            pass
+        except OSError:
+            os.close(number)
+            return None
+        os.close(number)
+        if time.monotonic() > end:
+            raise RuntimeError(
+                f"Could not change FITS file {path}: somebody else is changing it: "
+                "another program, or a stream that is still open"
+            )
+        time.sleep(pause)
+        pause = min(2 * pause, 0.01)
+
+
+def _flock(number: int, *, unlock: bool = False) -> None:
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - Windows
+        raise OSError(errno.ENOSYS, "there are no locks") from None
+    fcntl.flock(number, fcntl.LOCK_UN if unlock else fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def in_a_copy(change: _Change) -> _Change:
+    """Let no other program change the file while this change makes the new one that
+    takes its place."""
+
+    @functools.wraps(change)
+    def lock_and_change(path: Any, *args: Any, **kwargs: Any) -> Any:
+        with locked(path):
+            return change(path, *args, **kwargs)
+
+    return cast(_Change, lock_and_change)
 
 
 def _cut_off(path: Any, error: RuntimeError) -> Optional[Exception]:

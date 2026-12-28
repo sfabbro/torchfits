@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import operator
 import os
-import shutil
 import sys
 from collections.abc import Sequence
 from typing import Any, NoReturn, Union
@@ -20,6 +19,7 @@ from bolide import _native
 from ._file_ops import (
     _atomic_replace_target,
     _invalidate_written_target,
+    locked,
     one_change_at_a_time,
 )
 from .paths import guard_edit_path
@@ -133,8 +133,11 @@ def write_subset(
     try:
         if atomic:
             real = os.path.realpath(path, strict=True)
-            with _atomic_replace_target(path, gzip_gz=False, target=real) as temp:
-                shutil.copyfile(real, temp)
+            with (
+                locked(real),
+                _atomic_replace_target(path, gzip_gz=False, target=real) as temp,
+            ):
+                _native.assemble_file(temp, [(real, 0, None)])
                 _change(temp, hdu, begin, pixels)
         else:
             _change(path, hdu, begin, pixels)

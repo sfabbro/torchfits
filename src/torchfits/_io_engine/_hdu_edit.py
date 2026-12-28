@@ -10,7 +10,11 @@ from typing import Any, List, Tuple, Union
 
 from .._errors import HDUNotFoundError
 from ..hdu import Header
-from ._file_ops import _resolve_compression_algorithm, one_move_at_a_time
+from ._file_ops import (
+    _resolve_compression_algorithm,
+    in_a_copy,
+    one_move_at_a_time,
+)
 from ._hdu_splice import (
     Piece,
     header_has_card,
@@ -88,6 +92,7 @@ def _nonempty(pieces: List[Piece]) -> List[Piece]:
 
 
 @one_move_at_a_time
+@in_a_copy
 def delete_hdu(
     path: str,
     hdu: Union[int, str],

@@ -409,12 +409,13 @@ def plan_edit(path: str, hdus: Sequence[int], edit: HeaderEdit) -> list[HduPlan]
     return plans
 
 
-def apply_plan(path: str, plans: Sequence[HduPlan]) -> bool:
+def apply_plan(path: str, plans: Sequence[HduPlan], *, atomic: bool = False) -> bool:
     """Apply *plans* to *path*; ``True`` when edited in place.
 
     Edits that fit in each header's blank padding change only header bytes;
     one that needs another 2880-byte block would shift the rest
-    of the file inside it, so it runs on a copy published atomically instead.
+    of the file inside it, so it runs on a copy published atomically instead,
+    as every *atomic* edit does.
     """
 
     def edit(target: str) -> None:
@@ -430,7 +431,7 @@ def apply_plan(path: str, plans: Sequence[HduPlan]) -> bool:
             lambda target: _complete(target, plans[0]),
         )
     # Whoever writes to the file empties the caches of what was read from it.
-    return edit_header_safely(path, needs, edit, in_steps=in_steps)
+    return edit_header_safely(path, needs, edit, in_steps=in_steps, atomic=atomic)
 
 
 def _write_ops(path: str, plan: HduPlan, *, is_alone: bool = False) -> None:
@@ -560,6 +561,7 @@ def update_header(
     history: str | Iterable[str] = (),
     comment: str | Iterable[str] = (),
     checksum: str = "keep",
+    atomic: bool = False,
 ) -> None:
     """Implementation of :func:`torchfits.update_header`."""
     if checksum not in ("keep", "write"):
@@ -585,4 +587,4 @@ def update_header(
     plans = plan_edit(path, [index], edit)
     if not any(plan.ops for plan in plans):
         return
-    apply_plan(path, plans)
+    apply_plan(path, plans, atomic=atomic)

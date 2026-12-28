@@ -578,17 +578,19 @@ class _StreamTableWriter(TableWriter):
 
     def _publish_appended(self) -> None:
         """Replace the target by its HDUs followed by the new table HDU."""
+        from .._io_engine._file_ops import locked, no_change_of
         from .._io_engine._hdu_splice import publish_spliced, scan_hdus
 
-        existing = scan_hdus(self._path)
-        if not existing:
-            raise ValueError(f"'{self._path}' holds no FITS HDU to append to")
-        scratch = scan_hdus(self._temp)
-        publish_spliced(
-            self._path,
-            [(self._path, 0, existing[-1][2]), (self._temp, scratch[1][0], None)],
-        )
-        self._hdu = len(existing)
+        with no_change_of(self._path), locked(self._path):
+            existing = scan_hdus(self._path)
+            if not existing:
+                raise ValueError(f"'{self._path}' holds no FITS HDU to append to")
+            scratch = scan_hdus(self._temp)
+            publish_spliced(
+                self._path,
+                [(self._path, 0, existing[-1][2]), (self._temp, scratch[1][0], None)],
+            )
+            self._hdu = len(existing)
 
     def _remove_scratch(self) -> None:
         try:

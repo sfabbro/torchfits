@@ -62,7 +62,9 @@ A column is named by its `TTYPEn` card. Column `n` is named `COL<n>` instead
 when it has no `TTYPEn`, an empty one, or one that repeats the name of an
 earlier column. With `TTYPE1 = TTYPE2 = 'AA'`, every reader, `schema()`,
 `columns=` / `where=` and the mutation helpers see `AA` (column 1) and
-`COL2` (column 2), so no column is dropped and each has one name:
+`COL2` (column 2), so no column is dropped and each has one name. If another
+column is called `COL2` in the file, wherever it is, that one keeps its name, and
+this column is `COL2_1`:
 
 ```python
 torchfits.table.read("dup.fits").column_names  # ['AA', 'COL2', ...]
@@ -1299,10 +1301,10 @@ Rewrite helpers on an existing table HDU:
 
 ```python
 # torchfits.table
-def append_rows(path, rows, hdu=1): ...
-def insert_rows(path, rows, *, row, hdu=1): ...
-def update_rows(path, rows, row_slice, hdu=1, *, mmap="auto"): ...
-def delete_rows(path, row_slice, *, hdu=1): ...
+def append_rows(path, rows, hdu=1, *, atomic=False): ...
+def insert_rows(path, rows, *, row, hdu=1, atomic=False): ...
+def update_rows(path, rows, row_slice, hdu=1, *, mmap="auto", atomic=False): ...
+def delete_rows(path, row_slice, *, hdu=1, atomic=False): ...
 def insert_column(
     path,
     name,
@@ -1330,8 +1332,9 @@ def replace_column(
     tscal=None,
     tzero=None,
 ): ...
-def rename_columns(path, mapping, hdu=1): ...  # mapping: {"old": "new"}
-def drop_columns(path, columns, hdu=1): ...
+# mapping: {"old": "new"}
+def rename_columns(path, mapping, hdu=1, *, atomic=False): ...
+def drop_columns(path, columns, hdu=1, *, atomic=False): ...
 ```
 
 `row_slice` is a `slice` or `(start, stop)` tuple (0-based, Python style);
@@ -1473,7 +1476,10 @@ old name) so reads keep returning the same name.
 A mutation does not wait for readers, and a reader that is open meanwhile
 (`torchfits.open_table_reader(...)`) sees the change at its next read. A read
 that runs on another thread at the same moment can return rows from before and
-from after a change that is made in place. Use a lock of your own if that matters.
+from after a change that is made in place. `atomic=True` prevents that, because the
+change happens in a copy, which then replaces the file. Changes of one file wait for each
+other, also in different programs, and one that raises an error leaves the file as it
+was: see [Changes in place](api-core-io.md#changes-in-place).
 
 `append_rows`, `insert_rows`, `update_rows`, `delete_rows`, `rename_columns`
 and `drop_columns` edit the file in place, which a file compressed as a whole

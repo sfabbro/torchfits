@@ -64,6 +64,34 @@ command-line tools still read lists of paths from standard input
   one and from the bytes that change, as `write_subset()` did before. 1.4 read all
   data of the HDU again, so data that were damaged already got a checksum that fits.
   `write_checksums()` still does that.
+- A `.gz` or `.bz2` file whose end is missing is read, with a `UserWarning` that nobody
+  could check its content. 1.4 said nothing for `.gz`, and refused `.bz2`.
+
+## Changes of files
+
+- A change that ends with an error, such as a full disk or a value that does not fit,
+  leaves the file as it was. In 1.4, a change in place could stop halfway.
+- Every function that changes a file in place takes `atomic=True`, as `write_subset()`
+  did: the row and column functions of `torchfits.table`, `update_header()` and
+  `write_checksums()`. The change happens in a copy then, so that not even a program that
+  is stopped in the middle leaves half of it. See
+  [Changes in place](api-core-io.md#changes-in-place).
+- Programs that change the same file wait for each other, for up to ten seconds, and
+  no change is lost. In 1.4, one of two programs that appended rows could lose them.
+- `write_subset()` stores floats in an image of `uint64` exactly: 1000.0 became 1024.
+  A finite value that would be infinite in an image of `float32`, and one that would
+  read as NaN because it is `BLANK`, raise `ValueError`.
+
+## Headers
+
+- `COMMENT` and `HISTORY` lines keep the blanks before their text, as in Astropy, so a
+  table in them keeps its form in a new file with the same header. 1.4 cut them off. The
+  same holds for the text of a card without a value.
+- The header of `read(..., return_header=True)` has every `COMMENT` and `HISTORY` line,
+  and every card of a keyword that repeats, as that of `read_header()`. It had the last
+  line only, and a file that was written with it lost the others.
+- `torchfits header` shows these lines as they are in the file. It put one more blank
+  before the text.
 
 ## Reading images
 
@@ -98,6 +126,14 @@ command-line tools still read lists of paths from standard input
   `S`, `U` and `V`, which are not in the FITS standard.
 - Arrays of variable length can hold complex numbers (`PC`, `PM`), which raised an
   error before.
+- A name in the file always belongs to its own column. Where the first column has no
+  name and the second one is called `COL1`, they are `COL1_1` and `COL1`. 1.4 called
+  them `COL1` and `COL2`.
+- A number that would be infinite in a column of `float32`, such as 1e300, is an error
+  that names the column and the row. 1.4 wrote infinity. So is a text with a newline or
+  another control character, which `append_rows()` and `update_rows()` accepted.
+- A scan of a table raises `RuntimeError` if the header claims more than 33,554,432 rows
+  that have no bytes. It would hardly ever end.
 - `TORCHFITS_TABLE_BUFFERED` is gone. There is one way to read tables.
 
 ## Files that stay open

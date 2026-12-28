@@ -592,7 +592,8 @@ and `get_num_threads()`, and `transforms.ivar_from()` and `sigma_from()`.
   changes only the bytes it wrote before the failure; it still raises. 1.4.0
   could also overwrite the rest of the 2880-byte record the edit failed in,
   with the bytes the failed read left or bytes read from the wrong place,
-  when it closed the file.
+  when it closed the file. Since 2.0, the file
+  [stays as it was](migrate-2.0.md#changes-of-files).
 - An edit made in place (`update_header`, `write_checksums`, row and
   column edits) of an HDU whose data unit is cut short raises
   `TruncatedFITSError` and leaves the file unchanged; an edit of an HDU

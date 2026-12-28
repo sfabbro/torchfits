@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FileChangedError` says that another program has changed a file that torchfits reads.
 - Every build reads `.fits.bz2` files, and reads and writes `BZIP2_1` tiles.
 - table: Accept the equals sign of SQL in where=
+- `atomic=True` makes any change of rows, columns, a header or checksums in a copy of the
+  file, which then replaces it. Until now, only `write_subset()` had it.
+- Programs that change the same file at the same time wait for each other, for up to ten
+  seconds, so that no change is lost.
 - cli: Cut out of the first image of a file by default
 - data: Cut windows over the edges with FitsCutoutDataset(fill=)
 - **Breaking:** Read and write all files with bolide, without CFITSIO
@@ -158,8 +162,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A section with steps backwards through a compressed image, such as
   `img.fits.fz[1][13:4:2,*]`, begins with pixel 13, as in an image that is not
   compressed. 1.4 began with pixel 12 here.
+- `COMMENT` and `HISTORY` lines keep the blanks before their text, as in Astropy, so a
+  table in them keeps its form in a new file. `torchfits header` shows them as they are
+  in the file.
+- A name in the file always belongs to its own column. A column without a name that comes
+  before one called `COL1` is `COL1_1`, and not the other way round.
+- A finite number that would be infinite in a column or an image of `float32` is an error,
+  and so are control characters in the texts of new rows.
+- A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- The header of `read(..., return_header=True)` has all `COMMENT` and `HISTORY` lines, and
+  not only the last one. A file that was written with it lost the others
+- A change of a file that ends with an error leaves the file as it was, also when the disk
+  is full
+- `write_subset()` keeps all digits of floats that go into an image of `uint64`
+- A scan of a table whose header claims endless rows without any bytes is an error at once
 - cache: Keep pinned and offline entries in cleanup_downloaded_file
 - cache: Remove the older of two entries first when both were made within one step of
   the clock of the file system

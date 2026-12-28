@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import math
 import os
-import shutil
 from typing import Any, Callable, Iterable, Mapping, NamedTuple
 
 from .._compression import MAGIC_BYTES, wrapper_of
@@ -105,6 +104,7 @@ def edit_header_safely(
     edit: Callable[[str], None],
     *,
     in_steps: tuple[Callable[[str], None], Callable[[str], None]] | None = None,
+    atomic: bool = False,
 ) -> bool:
     """Run ``edit(target)`` so that a failure cannot leave *path* half-shifted.
 
@@ -114,7 +114,7 @@ def edit_header_safely(
     Otherwise it runs on a copy published over *path* atomically (returns
     ``False``; the file is replaced, so its inode changes). Files whose
     padding cannot be measured (gzip/bzip2, a section in the name) go to
-    ``edit`` as they are.
+    ``edit`` as they are. An *atomic* edit always runs on a copy.
 
     An edit of a copy moves every byte behind the header once more. *in_steps*
     is the same edit of a single HDU in two steps, which spares that: the first
@@ -126,7 +126,7 @@ def edit_header_safely(
         for hdu, need in needs.items()
         if need > 0 and (space := _measure(path, hdu)) and need > space.free
     ]
-    if not short:
+    if not short and not atomic:
         edit(path)
         return True
     from bolide import _native
@@ -135,22 +135,23 @@ def edit_header_safely(
         _atomic_replace_target,
         _invalidate_written_target,
         _require_writable_parent,
+        locked,
     )
     from .caches import invalidate_path_caches
 
-    split = None
-    if in_steps is not None:
-        (space,) = short
-        # The edit pads a file that ends within a block, and refuses missing data.
-        if space.size % FITS_BLOCK == 0 and space.size >= space.end:
-            split = space.data_start
     # An edit, not a new file: atomic_write_target would refuse a leading
     # '!', which an edit opens as part of the name.
     _require_writable_parent(path, None)
-    with _atomic_replace_target(path, gzip_gz=False) as temp_path:
+    with locked(path), _atomic_replace_target(path, gzip_gz=False) as temp_path:
+        # Another program may have changed the file before the lock was there. The edit
+        # pads one that ends within a block, and refuses missing data.
+        space = _measure(path, next(iter(needs))) if in_steps is not None else None
+        split = None
+        if space and space.size % FITS_BLOCK == 0 and space.size >= space.end:
+            split = space.data_start
         try:
             if in_steps is None or split is None:
-                shutil.copyfile(path, temp_path)
+                _native.assemble_file(temp_path, [(path, 0, None)])
                 edit(temp_path)
             else:
                 first, second = in_steps
