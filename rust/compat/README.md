@@ -55,6 +55,7 @@ crash, or read memory that is not its own.
 | bytes behind the last HDU that are none, when blocks are inserted before them | 252 | they move like all others |
 | rows that are cut off, or a heap that starts within the rows | clears bytes of these rows whenever it closes the table | the table gets no new rows and loses neither rows nor columns. The error comes before any change |
 | a new array for a row whose old one is not wholly inside of the heap | writes over the old one | gets a new place |
+| a damaged header that has NAXIS2, PCOUNT or another size twice, when rows or columns go away | changes the second one, although the first one counts. Then nobody can read the table | changes the first one |
 | arrays in the heap that share bytes, when it is packed again | get their own copies, for which there may be no room | stay as they are |
 | **Images** | | |
 | pixels | `ffppr` and others | `fits_write_pixels`, which takes a number of threads |
@@ -69,6 +70,7 @@ crash, or read memory that is not its own.
 | blocks behind the last HDU that are no HDU, such as one from `ffiblk`, when rows need more room | moves them if that is one block, and writes over them if it is more | always moves them |
 | a gap between the rows and the heap, as THEAP can leave it | counts it on top of PCOUNT, although the standard counts it in PCOUNT. So it does not find the HDUs behind, and writes over them | the next HDU is where one begins, first of all where the standard says. The gap goes away before rows move or the heap gets longer. Then both mean the same |
 | a column goes away whose unit, or another text of it, has several cards | leaves the cards CONTINUE, which then belong to the text of the card before | removes them, too |
+| a column goes away, and one behind it has a card like `TTYPE3='X'` or `HIERARCH TTYPE3 = 'X'` | writes a blank over the `=` of the first, and leaves the number of the second | gives both their new number |
 | a table that gets more than one new block | goes to all HDUs behind on the way, and closes the table for that. So `maxhdu`, the length of the longest array in TFORM and the end that `ffghadll` gives are up to date | they are when the table is closed or left |
 | rows that have to move before anybody has written them, as in a new table | 107 or 108, because they are not in the file yet | works. They are 0 |
 | a new row, when the heap is empty and there is a THEAP | leaves THEAP, and the first array overwrites the row | THEAP follows |

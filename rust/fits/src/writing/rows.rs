@@ -518,10 +518,7 @@ fn widen(file: &mut File) -> Done {
             file.shift(start + heap, size, more)?;
         }
         file.layout.heapstart += more;
-        if file.find("THEAP", 0).is_some() {
-            file.header.next = 0;
-            file.change_key(b"THEAP", Value::Integer(heap + more), None)?;
-        }
+        file.change_heap(heap + more)?;
         // From the last row to the first one, so that no row is overwritten before it was read.
         let at_once = ((4 << 20) / new_row).max(1);
         let mut last = rows;
@@ -558,8 +555,7 @@ fn widen(file: &mut File) -> Done {
         file.header.next = 0;
         file.change_key(&name, Value::Text(&long), None)?;
     }
-    file.header.next = 0;
-    file.change_key(b"NAXIS1", Value::Integer(new_row), None)?;
+    file.change_size(b"NAXIS1", new_row)?;
     file.redefine()
 }
 

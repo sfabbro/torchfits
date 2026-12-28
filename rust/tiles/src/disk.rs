@@ -1018,7 +1018,7 @@ impl Disk {
             Origin::File(..) => self.size.next_multiple_of(PAGE),
             Origin::Memory(_) => self.size,
         };
-        range.end + PADDING as u64 <= end && self.far.load(Relaxed) <= FAR
+        range.end.saturating_add(PADDING as u64) <= end && self.far.load(Relaxed) <= FAR
     }
 
     #[allow(unsafe_code)]

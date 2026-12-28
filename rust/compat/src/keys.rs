@@ -146,7 +146,26 @@ impl File {
         }
     }
 
-    /// The same, but add the keyword when there is none (`ffuky`).
+    /// Change a number that says what the HDU has. It is the first card with this name that counts, whatever the next one
+    /// in line is. CFITSIO changes the second one of a damaged header that has two, and then nobody can read the HDU.
+    pub fn change_size(&mut self, name: &[u8], number: i64) -> Done {
+        self.header.next = 1;
+        self.change_key(name, Value::Integer(number), None)
+    }
+
+    /// Say in the card THEAP, if there is one, how many bytes behind the first row the heap starts. Of two cards, the last
+    /// one counts for CFITSIO and here, and the first one for others, so both say it.
+    pub fn change_heap(&mut self, start: i64) -> Done {
+        let mut from = 0;
+        while let Some(at) = self.find(b"THEAP", from) {
+            self.header.next = at;
+            self.change_key(b"THEAP", Value::Integer(start), None)?;
+            from = at + 1;
+        }
+        Ok(())
+    }
+
+    /// Change a keyword, or add it when there is none (`ffuky`).
     pub fn set_key(&mut self, name: &[u8], value: Value, comment: Option<&[u8]>) -> Done {
         match self.change_key(name, value, comment) {
             Err(Fail(status::KEY_NO_EXIST)) => self.add_key(name, value, comment),

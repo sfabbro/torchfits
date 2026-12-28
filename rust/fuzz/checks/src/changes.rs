@@ -324,7 +324,11 @@ fn change(
                 .columns
                 .get(choices.below(state.columns.len()))
                 .map_or("C1", |column| &column.name);
-            rows::drop(at, &[old.to_owned()]).map(|()| _ = expected.remove(old))
+            rows::drop(at, &[old.to_owned()]).map(|()| {
+                let mut others = std::mem::take(&mut expected);
+                others.remove(old);
+                expected = without_column(others, &state.columns, old);
+            })
         }
         7 => put_card(at, choices),
         10 => {
@@ -425,6 +429,22 @@ fn change(
         }
     }
     Ok(after)
+}
+
+/// The values of the other columns after one is gone. A column without a name is called COL3 when it is the third one.
+/// So it has another name now, which can also be that of another column.
+fn without_column(values: BTreeMap<String, Rows>, columns: &[Column], gone: &str) -> BTreeMap<String, Rows> {
+    let number = columns.iter().position(|column| column.name == gone);
+    let new = |(name, rows): (String, Rows)| {
+        let place = columns.iter().position(|column| column.name == name)?;
+        let is_behind = number.is_some_and(|number| number < place);
+        let is_nameless = is_behind && name == format!("COL{}", place + 1);
+        Some((if is_nameless { format!("COL{place}") } else { name }, rows))
+    };
+    let mut there: Vec<(String, Rows)> = values.into_iter().filter_map(new).collect();
+    let names: Vec<String> = there.iter().map(|(name, _)| name.clone()).collect();
+    there.retain(|(name, _)| names.iter().filter(|other| other.eq_ignore_ascii_case(name)).count() == 1);
+    there.into_iter().collect()
 }
 
 /// Give a keyword some value, and find it again.

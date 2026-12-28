@@ -394,10 +394,8 @@ fn add_gzip_column(file: &mut File, cards: usize) -> Done {
     let format = cards::make(b"TFORM4", &cards::quote(b"1PB"), b"format of field")?;
     file.insert(cards, &cards::legal(&name)?)?;
     file.insert(cards + 1, &cards::legal(&format)?)?;
-    file.header.next = 1;
-    file.change_key(b"NAXIS1", Integer((SCALED + ARRAY) as i64), None)?;
-    file.header.next = 1;
-    file.change_key(b"TFIELDS", Integer(4), None)?;
+    file.change_size(b"NAXIS1", (SCALED + ARRAY) as i64)?;
+    file.change_size(b"TFIELDS", 4)?;
     file.redefine()
 }
 

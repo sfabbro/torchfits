@@ -218,25 +218,30 @@ impl Column {
         if array.bytes().len() / array.dtype().size() != count {
             return;
         }
+        // `F12.3` keeps three digits behind the point, however small the number is.
+        let format = self.schema.format.as_deref().unwrap_or_default();
+        let digits = format.strip_prefix('F').and_then(|format| format.split_once('.'));
+        let digits = digits.and_then(|(_, digits)| digits.parse().ok());
+        let step = digits.map_or(0.0, |digits: i32| 0.5001 * 10f64.powi(-digits));
         for at in 0..count {
             match (integer(&old, at), real(&old, at), integer(array, at), real(array, at)) {
                 (Some(old), _, Some(new), _) => assert_eq!(new, old, "number {at}"),
-                (Some(old), _, _, Some(new)) => is_near(old as f64, new, at),
+                (Some(old), _, _, Some(new)) => is_near(old as f64, new, step, at),
                 (_, Some(old), Some(new), _) => {
                     assert!((new as f64 - old).abs() < 1.0 + old.abs() * 1e-15, "{old:e} is {new}");
                 }
-                (_, Some(old), _, Some(new)) => is_near(old, new, at),
+                (_, Some(old), _, Some(new)) => is_near(old, new, step, at),
                 _ => {}
             }
         }
     }
 }
 
-/// A text has some digits, and a float of 32 bits as well.
-fn is_near(old: f64, new: f64, at: usize) {
+/// A text has some digits, and a float of 32 bits as well. A text can also have a last digit that counts `step` twice.
+fn is_near(old: f64, new: f64, step: f64, at: usize) {
     let is_same = new == old || old.is_nan() && new.is_nan();
     let narrow = old as f32;
-    let is_near = (new - old).abs() <= old.abs() * 1e-6 || (new - f64::from(narrow)).abs() <= 1e-40;
+    let is_near = (new - old).abs() <= step.max(old.abs() * 1e-6) || (new - f64::from(narrow)).abs() <= 1e-40;
     assert!(
         is_same || is_near || f64::from(narrow) == new,
         "number {at}: {old:e} is {new:e}"
@@ -388,6 +393,16 @@ fn header_of(old: &Fits, number: i64, made: &torchfits::tables::packed::Summary)
     let mut short = short.into_bytes();
     // What the old table says about its columns. Of two cards with the same name, sometimes the first one counts.
     let cards = hdu.header.cards();
+    // A compressed table has to say it in the usual way, and not as in `TFORM02` or `HIERARCH TFORM2`.
+    let is_usual = |number: usize| {
+        let name = format!("TFORM{number}");
+        let has_name =
+            |card: &raw::Card| card.starts_with(name.as_bytes()) && raw::name(raw::text(card)) == name.as_bytes();
+        cards.iter().any(has_name)
+    };
+    if !(1..=columns).all(is_usual) {
+        return None;
+    }
     for (at, card) in cards.iter().enumerate() {
         let is_of_column = card[0] == b'T' && !card.starts_with(b"TFIELDS ") && !card.starts_with(b"THEAP ");
         if is_of_column && cards[..at].iter().any(|other| other[..8] == card[..8]) {

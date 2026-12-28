@@ -124,6 +124,14 @@ fn core(disk: &Disk, start: u64) -> torchfits_tiles::Result<(u64, u64, bool)> {
     Ok((start + header.size, header.next(disk, start)?, header.is_image()))
 }
 
+/// Whether a card that every header needs is not written as the standard wants it. CFITSIO makes something of most of
+/// these, such as no axes of `NAXIS =T`, and the core says that it cannot read them.
+fn has_odd_start(cards: &[u8]) -> bool {
+    const NEEDED: [&[u8]; 6] = [b"SIMPLE", b"XTENSION", b"BITPIX", b"NAXIS", b"PCOUNT", b"GCOUNT"];
+    let mut cards = cards.chunks_exact(80);
+    cards.any(|card| NEEDED.iter().any(|name| card.starts_with(name)) && &card[8..10] != b"= ")
+}
+
 fn has_hierarch(cards: &[u8]) -> bool {
     cards.chunks(80).any(|card| card.starts_with(b"HIERARCH "))
 }
@@ -160,6 +168,7 @@ pub fn headers(bytes: &[u8]) {
                 || cards.is_empty()
                 || hdu.data.end == i64::MAX as u64
                 || has_hierarch(cards)
+                || core.is_err() && has_odd_start(cards)
                 || matches!(&core, Err(error) if refuses(&error.to_string()));
             if !can_differ && (hdu.is_image() || core.is_ok()) {
                 assert_eq!(core, Ok(ours), "HDU {}", hdu.index);
@@ -184,7 +193,9 @@ pub fn headers(bytes: &[u8]) {
             // The core never looks at the names of the other cards, nor behind HIERARCH.
             let cards = Header::read(&disk, end).map(|header| file[end as usize..][..header.size as usize].to_vec());
             assert!(
-                why.contains("illegal character") || has_hierarch(&cards.unwrap_or_default()),
+                why.contains("illegal character")
+                    || why.contains("no closing quote")
+                    || has_hierarch(&cards.unwrap_or_default()),
                 "only the core can read the image at byte {end}: {why}"
             );
         }

@@ -492,7 +492,7 @@ fn get_ready(file: &mut File) -> Done {
     }
     if size != file.layout.heapsize {
         file.layout.heapsize = size;
-        file.change_key(b"PCOUNT", Value::Integer(size), None)?;
+        file.change_size(b"PCOUNT", size)?;
     }
     file.remove_blocks((file.next_start() - whole_records(heap - gap + size)) / RECORD)?;
     move_heap(file, -gap);
@@ -536,13 +536,13 @@ pub fn check_heap(file: &mut File) -> Done {
 fn move_heap(file: &mut File, bytes: i64) {
     let start = file.layout.heapstart.saturating_add(bytes);
     file.layout.heapstart = start;
-    let _ = file.change_key(b"THEAP", Value::Integer(start), None);
+    let _ = file.change_heap(start);
 }
 
 /// Give the table so many rows, without a change to its data.
 pub fn set_rows(file: &mut File, rows: i64) -> Done {
     file.layout.numrows = rows;
-    file.change_key(b"NAXIS2", Value::Integer(rows), None)
+    file.change_size(b"NAXIS2", rows)
 }
 
 /// Delete a column (`ffdcol`). What it has in the heap stays there.
@@ -600,8 +600,8 @@ pub fn forget_column(file: &mut File, number: c_int) -> Done {
     let row = file.layout.rowlength - width;
     move_heap(file, -width * file.layout.numrows);
     move_starts(file, at, width)?;
-    file.change_key(b"TFIELDS", Value::Integer(count as i64 - 1), None)?;
-    file.change_key(b"NAXIS1", Value::Integer(row), None)?;
+    file.change_size(b"TFIELDS", count as i64 - 1)?;
+    file.change_size(b"NAXIS1", row)?;
     renumber(file, number as usize, count)?;
     file.redefine()
 }
@@ -669,8 +669,8 @@ fn renumber(file: &mut File, gone: usize, last: usize) -> Done {
     let mut at = 8;
     while let Some(card) = file.cards().get(at) {
         let name = header::name(card);
-        let root = NUMBERED.iter().find(|root| name.starts_with(root));
-        let number = root.and_then(|root| cards::whole_long(&name[root.len()..name.len().min(8)]).ok());
+        let root = NUMBERED.iter().find(|root| name.starts_with(root) && name.len() <= 8);
+        let number = root.and_then(|root| cards::whole_long(&name[root.len()..]).ok());
         let (Some(root), Some(number)) = (root, number) else {
             at += 1;
             continue;
@@ -683,11 +683,14 @@ fn renumber(file: &mut File, gone: usize, last: usize) -> Done {
             continue;
         }
         if (gone as i64..=last as i64).contains(&number) {
-            let mut card = *card;
+            // The name is not always the first of a card, because of HIERARCH, and some have their `=` right behind it.
+            let mut new = *card;
+            let at_name = card.windows(name.len()).position(|part| part == name).unwrap_or(0);
+            let place = &mut new[at_name..][..name.len()];
+            place.fill(b' ');
             let name = [root, (number - 1).to_string().as_bytes()].concat();
-            card[..8].fill(b' ');
-            card[..name.len()].copy_from_slice(&name);
-            file.replace(at, &card)?;
+            place[..name.len()].copy_from_slice(&name);
+            file.replace(at, &new)?;
         }
         at += 1;
     }

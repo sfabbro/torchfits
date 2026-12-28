@@ -18,3 +18,5 @@ pyo3.workspace = true
 torchfits = { workspace = true, features = ["python"] }
 torchfits-image = { workspace = true, features = ["python"] }
 torchfits-text = { workspace = true, features = ["python"] }
+# The compiled module is the library for programs in C as well.
+torchfits-tiles = { workspace = true, features = ["c"] }

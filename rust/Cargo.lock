@@ -267,6 +267,7 @@ dependencies = [
  "torchfits",
  "torchfits-image",
  "torchfits-text",
+ "torchfits-tiles",
 ]
 
 [[package]]

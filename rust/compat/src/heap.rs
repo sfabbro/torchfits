@@ -5,7 +5,6 @@ use std::ffi::c_int;
 use crate::errors::{Done, Fail, fail, push};
 use crate::file::{File, Insert};
 use crate::formats::{TBIT, TCOMPLEX};
-use crate::keys::Value;
 use crate::status;
 use crate::structure::{BINARY_TBL, Column, RECORD};
 use crate::tables;
@@ -294,7 +293,7 @@ pub fn compact(file: &mut File, is_strict: bool) -> Done {
     file.layout.heapsize = new_size;
     file.header.next = 1;
     if file.header.integer(b"PCOUNT")? != new_size {
-        file.change_key(b"PCOUNT", Value::Integer(new_size), None)?;
+        file.change_size(b"PCOUNT", new_size)?;
     }
     file.redefine()
 }

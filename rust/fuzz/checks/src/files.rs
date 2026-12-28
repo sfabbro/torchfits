@@ -405,6 +405,18 @@ pub fn section(bytes: &[u8]) {
         let Ok(mut made) = torchfits_compat::section::copy(&mut file, section, is_alone) else {
             return;
         };
+        // The other HDUs are as they were, so one that is damaged still is. And a card with other bytes than text gets
+        // blanks for them, so `GCOUNT\x01` becomes GCOUNT.
+        let is_text = |cards: &[[u8; 80]]| cards.as_flattened().iter().all(|byte| (b' '..=b'~').contains(byte));
+        let Ok(count) = file.count() else {
+            return;
+        };
+        for other in 1..=count {
+            let done = file.move_to(other).and_then(|()| file.finish());
+            if done.is_err() || !is_text(file.cards()) {
+                return;
+            }
+        }
         let count = made.count().expect("a new file has no damage");
         for number in 1..=count {
             made.move_to(number).expect("a new file has no damage");

@@ -504,6 +504,57 @@ def test_other_hdus_keep_their_bytes(tmp_path, atomic):
         assert changed == [4 if name == "box" else 2], name
 
 
+def put_behind(path, cards):
+    """Put cards into the first extension, in place of END and the blanks behind it."""
+    content = bytearray(path.read_bytes())
+    end = content.index(b"END" + b" " * 77, 2880)
+    text = b"".join(card.ljust(80).encode() for card in [*cards, "END"])
+    assert not content[end + 80 : end + len(text)].strip()
+    content[end : end + len(text)] = text
+    path.write_bytes(content)
+
+
+@pytest.mark.parametrize("change", ["append", "insert", "delete", "drop"])
+def test_a_header_that_gives_its_sizes_twice(tmp_path, change):
+    """The first card of a size counts, so it is the one that changes, and the other one stays as it is. Of two cards
+    THEAP, the last one counts for some readers, so both change."""
+    path = tmp_path / "a.fits"
+    with_heap(path, np.array([[[1, 0], [1, 6]], [[0, 0], [0, 0]], [[2, 2], [1, 10]]]), bytes(range(1, 15)))
+    before = [plain(column) for column in read_by_torchfits(path, dict.fromkeys("IVU")).values()]
+    twice = ["PCOUNT  = 344", "NAXIS1  = 7", "NAXIS2  = 77", "TFIELDS = 1"]
+    put_behind(path, ["THEAP   = 5", *twice, "THEAP   = 60"])
+    new = {"I": np.array([7, 8], "i4"), "V": [np.arange(3, dtype="i2")] * 2, "U": [np.arange(4, dtype="i4")] * 2}
+    CHANGES[change](str(path), new)
+    names = "IV" if change == "drop" else "IVU"
+    found = [plain(column) for column in read_by_torchfits(path, dict.fromkeys(names)).values()]
+    more = [[7, 8], [[0, 1, 2]] * 2, [[0, 1, 2, 3]] * 2]
+    for old, added, column in zip(before, more, found, strict=False):
+        rows = {"append": old + added, "insert": old[:1] + added + old[1:], "delete": old[::2], "drop": old}
+        assert column == rows[change]
+    _, _, _, header = _native.read_places(str(path))[1]
+    text = [header[at : at + 80].decode().rstrip() for at in range(0, len(header), 80)]
+    assert [card for card in text if card in twice] == twice
+    heaps = [int(card[10:]) for card in text if card.startswith("THEAP")]
+    assert heaps == [{"append": 100, "insert": 100, "delete": 40, "drop": 36}[change]] * 2
+
+
+def test_cards_with_odd_names_follow_their_column(tmp_path):
+    """The `=` can come right behind the name, and HIERARCH can come before it."""
+    path = tmp_path / "a.fits"
+    _native.write_table(str(path), {name: np.arange(3) + i for i, name in enumerate("ABC")})
+    path.write_bytes(path.read_bytes().replace(b"TTYPE3  = 'C       '", b"TTYPE3='C'          "))
+    put_behind(path, ["HIERARCH TUNIT3 = 'Jy'", "TUNIT3456 = 'no'", "HIERARCH TUNIT3 long = 3"])
+    _native.drop_columns(str(path), 1, ["B"])
+    _, _, _, header = _native.read_places(str(path))[1]
+    text = [header[at : at + 80].decode().rstrip() for at in range(0, len(header), 80)]
+    names = [card for card in text if card.startswith("TTYPE")]
+    assert len(names) == 2 and names[1].startswith("TTYPE2='C' ")
+    end = text.index("END")
+    assert text[end - 3 : end] == ["HIERARCH TUNIT2 = 'Jy'", "TUNIT3456 = 'no'", "HIERARCH TUNIT3 long = 3"]
+    found = read_by_torchfits(path, dict.fromkeys("AC"))
+    assert [plain(column) for column in found.values()] == [[0, 1, 2], [2, 3, 4]]
+
+
 def parts(path):
     """The bytes of each HDU."""
     with open(path, "rb") as file:
