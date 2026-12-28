@@ -1207,8 +1207,8 @@ def test_nothing_is_judged_without_a_sandbox(kernel, monkeypatch, tmp_path, caps
 
 
 def test_the_command_judges_and_keeps_the_verdict(kernel, judge, monkeypatch, capsys):
-    monkeypatch.setitem(sys.modules, "torchfits.probes", judge.probes)
-    monkeypatch.setattr("torchfits.probes", judge.probes, raising=False)
+    monkeypatch.setitem(sys.modules, "gate.probes", judge.probes)
+    monkeypatch.setattr("gate.probes", judge.probes, raising=False)
     assert cli.main(["judge", str(kernel("good"))]) == 0
     assert capsys.readouterr().out.startswith("accepted and promoted: correct in 90 problems")
     assert cli.main(["judge", str(kernel("bad", "-DPADDING")), "--json"]) == 1

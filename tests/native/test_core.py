@@ -485,7 +485,7 @@ for index in None, index:
 
 
 @pytest.mark.skipif(shutil.which("cc") is None or sys.platform != "linux", reason="needs a C compiler and Linux")
-def test_few_round_trips_on_slow_storage(tmp_path):
+def test_few_round_trips_on_slow_storage(quick_disk, tmp_path):
     """Every read takes 0.1 s: to open, for one cutout, for 64 of them, and for 64 when `open` found a fast file."""
     path, index, library = (str(tmp_path / name) for name in ("image.fits", "index", "slow.so"))
     data = np.random.default_rng(3).normal(0, 1000, (3000, 1000)).astype(np.int16)
@@ -542,7 +542,7 @@ for threads in 0, -1, 1.0, "2", 1 << 63:
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="it finds out its memory from /proc")
-def test_any_number_of_threads_can_be_asked_for(tmp_path):
+def test_any_number_of_threads_can_be_asked_for(quick_disk, tmp_path):
     """There are never more than cores, and nobody makes room for more."""
     pixels, paths = np.random.default_rng(1).integers(-99, 99, (1100, 1000), "i2"), []
     for tile in None, (1, 1000), pixels.shape:
@@ -553,7 +553,7 @@ def test_any_number_of_threads_can_be_asked_for(tmp_path):
 
 @pytest.mark.skipif(sys.platform != "linux", reason="it finds the mapped files in /proc")
 @pytest.mark.parametrize("compress", [None, "RICE"])
-def test_an_image_in_the_page_cache_is_mapped(compress, tmp_path):
+def test_an_image_in_the_page_cache_is_mapped(compress, quick_disk, tmp_path):
     core.library().bl_keep_unpacked(0)
     rng, path = np.random.default_rng(3), tmp_path / "image.fits"
     pixels = rng.integers(0, 99, (300, 1000), "i2")

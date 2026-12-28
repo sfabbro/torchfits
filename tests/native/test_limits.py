@@ -9,7 +9,7 @@ from test_tables import run_alone
 from torchfits import _native
 
 
-def test_limits(tmp_path):
+def test_limits(quick_disk, tmp_path):
     images = [np.arange(200 * 300, dtype="i4").reshape(200, 300) * (i + 1) for i in range(6)]
     for i, image in enumerate(images):
         path = tmp_path / f"{i}.fits"

@@ -822,7 +822,7 @@ def survive(folder, seeds):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="it finds out its memory from /proc")
-def test_damage_is_survived(tmp_path):
+def test_damage_is_survived(quick_disk, tmp_path):
     n = 0
     for write, codecs in WRITERS.items():
         for codec in codecs:

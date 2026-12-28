@@ -259,7 +259,7 @@ def test_images_side_by_side(gpu, tmp_path, compression):
     assert str(error.value) == str(other.value)
 
 
-def test_images_side_by_side_while_a_program_writes(gpu, tmp_path):
+def test_images_side_by_side_while_a_program_writes(gpu, quick_disk, tmp_path):
     shape, path, is_done = (900, 1000), tmp_path / "image.fits", threading.Event()
     versions = []
     for value in (1, 2):
