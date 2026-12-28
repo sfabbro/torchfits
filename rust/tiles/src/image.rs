@@ -412,6 +412,7 @@ impl Image {
     }
 
     /// Take the kernels of another image.
+    #[cfg(feature = "c")]
     pub(crate) fn take_kernels_of(&self, other: &Image) {
         let new = *other.kernels.lock();
         self.set_kernels(|kernels| *kernels = new);

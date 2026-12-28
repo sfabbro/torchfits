@@ -22,7 +22,7 @@ torchfits = { path = "fits" }
 torchfits-compat = { path = "compat", default-features = false }
 torchfits-image = { path = "image" }
 torchfits-text = { path = "text" }
-torchfits-tiles = { path = "tiles" }
+torchfits-tiles = { path = "tiles", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

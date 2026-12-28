@@ -17,6 +17,11 @@ name = "encoders"
 path = "tests/encode/encoders.rs"
 crate-type = ["cdylib"]
 
+[features]
+default = ["c"]
+# The functions for programs in C, `bl_open` and so on. The other crates of torchfits do without them.
+c = []
+
 [dependencies]
 bolide-base.workspace = true
 bolide-map.workspace = true

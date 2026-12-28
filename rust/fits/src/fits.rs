@@ -325,10 +325,11 @@ impl Fits {
     }
 
     /// Open the file at this path. Brackets in it are a part of the path, and no extension or section.
-    pub fn open_path(path: &str) -> Result<Fits> {
+    pub fn open_path(path: impl AsRef<Path>) -> Result<Fits> {
+        let path = path.as_ref();
         let start = (FIRST_BLOCKS * BLOCK) as usize;
         let (file, start) = files::open_with(path, &disk::FIRST_READS, start, |_| Vec::new())?;
-        Fits::new(file, start, path)
+        Fits::new(file, start, &path.to_string_lossy())
     }
 
     /// The image in an HDU of what a name asks for.
@@ -1273,6 +1274,35 @@ impl Hdu {
     /// number.
     pub fn real(&self, name: &[u8]) -> Option<f64> {
         cards::real(&self.value(name)?).ok()
+    }
+
+    /// The same as [`Hdu::integer`], for those who need to know if a card is damaged: None says that there is no such
+    /// card or that it has no value, and a value that is no number is an error.
+    pub fn try_integer(&self, name: &[u8]) -> Result<Option<i64>> {
+        self.checked(name, cards::integer)
+    }
+
+    /// The same as [`Hdu::real`], for those who need to know if a card is damaged: None says that there is no such card
+    /// or that it has no value, and a value that is no number is an error.
+    pub fn try_real(&self, name: &[u8]) -> Result<Option<f64>> {
+        self.checked(name, cards::real)
+    }
+
+    fn checked<T>(&self, name: &[u8], convert: fn(&[u8]) -> Done<T>) -> Result<Option<T>> {
+        let Some(at) = self.header.find(name, 0) else {
+            return Ok(None);
+        };
+        let card = cards::text(&self.header.cards()[at]);
+        let number = cards::parse(card).and_then(|(value, _)| match value.is_empty() {
+            true => Ok(None),
+            false => convert(&value).map(Some),
+        });
+        number.map_err(|_| {
+            Error::File(format!(
+                "this is no number: {}",
+                String::from_utf8_lossy(card).trim_end()
+            ))
+        })
     }
 
     /// What the header of a compressed table would say if it were not compressed.

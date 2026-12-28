@@ -49,6 +49,7 @@ pub struct Name {
     version: Option<i64>,
 }
 
+#[cfg_attr(not(feature = "c"), allow(dead_code))]
 impl Name {
     pub fn new(text: &str, version: Option<i64>) -> Result<Name> {
         let text = text.trim_end_matches(' ').to_owned();

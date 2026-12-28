@@ -381,7 +381,7 @@ pub fn aligned(buffer: &mut Vec<i32>, n: usize) -> &mut [i32] {
 ///
 /// # Safety
 /// The arguments follow `include/kernels.h`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "c", unsafe(no_mangle))]
 pub unsafe extern "C" fn bl_rice_cells_scalar(
     cells: *const Cell<'_>,
     n_cells: i64,
@@ -411,7 +411,7 @@ pub unsafe extern "C" fn bl_rice_cells_scalar(
 ///
 /// # Safety
 /// The arguments follow `include/kernels.h`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "c", unsafe(no_mangle))]
 pub unsafe extern "C" fn bl_to_float32_scalar(
     stored: *const i32,
     n: i64,
@@ -462,7 +462,7 @@ pub unsafe extern "C" fn bl_to_float32_scalar(
 ///
 /// # Safety
 /// The arguments follow `include/kernels.h`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "c", unsafe(no_mangle))]
 pub unsafe extern "C" fn bl_hcompress_boxes_scalar(
     boxes: *const RawBox,
     n_boxes: i64,

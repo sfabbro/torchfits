@@ -113,6 +113,56 @@ fn keywords_are_read_as_the_type_that_somebody_wants() {
 }
 
 #[test]
+fn a_damaged_card_is_not_a_missing_one() {
+    let cards = [
+        "SIMPLE  =                    T",
+        "BITPIX  =                    8",
+        "NAXIS   =                    0",
+        "GAIN    =                  1.5",
+        "TEXT    = '42      '",
+        "NOTHING =",
+        "EXPTIME = 'unknown '",
+        "RAWGAIN =              1.5.2.7",
+    ];
+    let (fits, _) = Fits::from_bytes(Arc::new(hdu(&cards, &[]))).unwrap();
+    let hdu = fits.hdu(0, "a test").unwrap();
+    let whole = |name: &str| hdu.try_integer(name.as_bytes()).map_err(|error| error.to_string());
+    let real = |name: &str| hdu.try_real(name.as_bytes()).map_err(|error| error.to_string());
+    assert_eq!((whole("GAIN"), real("GAIN")), (Ok(Some(1)), Ok(Some(1.5))));
+    assert_eq!((whole("TEXT"), real("TEXT")), (Ok(Some(42)), Ok(Some(42.0))));
+    assert_eq!((whole("SIMPLE"), real("SIMPLE")), (Ok(Some(1)), Ok(Some(1.0))));
+    for name in ["ABSENT", "NOTHING"] {
+        assert_eq!((whole(name), real(name)), (Ok(None), Ok(None)), "{name}");
+    }
+    for (name, card) in [("EXPTIME", cards[6]), ("RAWGAIN", cards[7])] {
+        let error = format!("this is no number: {card}");
+        assert_eq!((whole(name), real(name)), (Err(error.clone()), Err(error)));
+        assert_eq!((hdu.integer(name.as_bytes()), hdu.real(name.as_bytes())), (None, None));
+    }
+}
+
+/// A path is no text, and nothing in it means an extension.
+#[test]
+fn a_path_can_have_any_bytes() {
+    let folder = std::env::temp_dir().join(format!("torchfits-paths-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    #[cfg(target_os = "linux")]
+    let odd = <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(b"odd\xff[1].fits".to_vec());
+    #[cfg(not(target_os = "linux"))]
+    let odd = std::ffi::OsString::from("odd[1].fits");
+    let path = folder.join(odd);
+    std::fs::write(&path, file()).unwrap();
+    assert_eq!(
+        pixels(&Fits::open_path(&path).unwrap(), &Which::Number(1))[..3],
+        [0, 1, 2]
+    );
+    std::fs::write(&path, [0x1f, 0x8b, 8, 0]).unwrap();
+    let error = Fits::open_path(&path).err().unwrap().to_string();
+    assert!(error.contains("[1].fits (failed to uncompress"), "{error}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
 fn hdus_are_found_from_any_side() {
     // The last one first, so that nobody has read the headers before it as a whole.
     let fits = Fits::in_memory(file());

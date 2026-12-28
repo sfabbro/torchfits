@@ -7,6 +7,7 @@ use std::fmt::Display;
 
 use bolide_base::{slow, steady, stores};
 
+#[cfg(feature = "c")]
 use crate::held::Held;
 use crate::image::{Image, as_many_as_there_are};
 use crate::layout::Layout;
@@ -32,6 +33,7 @@ impl Open for Image {
     }
 }
 
+#[cfg(feature = "c")]
 impl Open for Held {
     fn look<T>(&self, look: impl FnOnce(&Image) -> T) -> T {
         look(&self.last())

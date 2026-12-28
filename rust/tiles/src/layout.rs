@@ -4,6 +4,7 @@
 //! CFITSIO.
 
 use std::ffi::CStr;
+#[cfg(feature = "c")]
 use std::hash::Hash;
 use std::ops::Range;
 
@@ -417,6 +418,7 @@ impl Layout {
     }
 
     /// What a caller knows about the image and its tiles, but not where they are.
+    #[cfg(feature = "c")]
     pub(crate) fn face(&self) -> impl Hash + PartialEq {
         let shapes = (&self.grid.shape, &self.grid.tile, self.tiles.len());
         let types = (self.kind, self.values, self.is_whole());

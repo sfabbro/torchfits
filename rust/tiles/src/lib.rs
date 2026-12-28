@@ -36,6 +36,7 @@
 pub mod bands;
 pub mod blocks;
 #[allow(unsafe_code)]
+#[cfg(feature = "c")]
 mod c_api;
 mod cards;
 pub mod disk;
@@ -45,6 +46,7 @@ pub mod encode;
 pub mod fits;
 pub mod hcompress;
 mod hdus;
+#[cfg(feature = "c")]
 mod held;
 pub mod image;
 pub mod index;
