@@ -1,0 +1,9 @@
+SIMPLE  =    dimensions
+EXTEND=T
+LONG*EXT='''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''a úlong text0a long textÿÿ?ÿÿÿÿÿÿÿÿÿÿÿÿ       long text a long &'
+CONTINUErame|evs
+GCOUNT  =   o1E-400y dimensions
+EXTEND=T
+LOEND=T
+LONG*EXT='''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''a úlong text0a long text a long text a long text a
+ong

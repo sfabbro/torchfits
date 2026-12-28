@@ -1,0 +1,6 @@
+ÿSIMPLE  =                    T /  standard
+BITPIX  =                   16 / number of bits per data pixel
+NAXIS   =   / area
+GCOUNT  
+TFIELDS&&&&&&&&&&&  1 / number of groups
+TFI$;(

@@ -1,0 +1,10 @@
+#+ßÔ,ïê?£»˜SIMPLE  =                    T / conforms to FITS standard
+BITPIX  =                    8 / array data type
+NAXIS   =                    0 / number of  =                    T / conforms to FITS standard
+HIERARCH                     8 /E1='AXIS==2.0
+TYP5='GZIP_2'
+TTYPPIX=8
+NAXIS=1
+NAXIS1=12
+PCOUNT=0
+GCOUNTGZ
