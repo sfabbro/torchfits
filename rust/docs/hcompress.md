@@ -58,7 +58,7 @@ With AVX-512, about half the time of a whole tile goes into the first three step
 thirds of the tiles of the first mask and four fifths of the second hold only one value, and take 0.4 microseconds each.
 
 An index that says where the codes are does not help here. A prototype made cutouts of 64 x 64 pixels from tiles of 256
-x 256 pixels 1.3 to 1.4 times as fast, and those from the masks slower. Its numbers are in commit 402ab9b of this page.
+x 256 pixels 1.3 to 1.4 times as fast, and those from the masks slower. Its numbers are in commit 402ab9b of bolide.
 
 ## The times
 

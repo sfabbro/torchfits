@@ -1835,6 +1835,24 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_of_the_tiles_counts_and_a_map_does_not() {
+        let path = std::env::temp_dir().join(format!("torchfits-copied-{}", std::process::id()));
+        std::fs::write(&path, vec![7; 200_000]).unwrap();
+        let disk = Disk {
+            is_remote: false,
+            ..Disk::open(&path, Reading::default()).unwrap()
+        };
+        let store = Store::new(disk, 1000..151_000, Keep::Copied, true);
+        assert_eq!(store.copied(), 0);
+        let copy = store.buy(false).unwrap();
+        assert!((150_000..=200_000).contains(&copy.room()), "{}", copy.room());
+        assert_eq!(store.buy(true).map_or(0, |map| map.room()), 0);
+        store.all.set(copy).ok().unwrap();
+        assert!(store.copied() >= 150_000);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn everything_is_bought_when_renting_would_have_cost_as_much() {
         assert_eq!(reads_until_bought(Keep::Copied, 0), 799);
         // Now a read costs as much as 99 more bytes, so all tiles cost 899 and a request costs 100.
