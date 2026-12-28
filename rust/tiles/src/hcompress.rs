@@ -764,4 +764,76 @@ mod tests {
             assert_eq!(difference, Wrapping(step / 8), "{step}");
         }
     }
+
+    /// The same as `smooth`, as the original program has it, with a name for each neighbour.
+    fn smoothed(sums: [[i64; 3]; 3], inner: (bool, bool), most: i64, [mut hx, mut hy, mut hc]: [i64; 3]) -> [i64; 3] {
+        let [[mm, m0, mp], [zm, z0, zp], [pm, p0, pp]] = sums;
+        let step = |now: i64, slope: i64, low: i64, high: i64, scale: i64| {
+            if low >= high {
+                return now;
+            }
+            now + ((slope.min(high).max(low) - now * scale) / scale).clamp(-most, most)
+        };
+        if inner.0 {
+            let (up, down) = (z0 - m0, p0 - z0);
+            hx = step(hx, p0 - m0, 4 * up.max(down).min(0), 4 * up.min(down).max(0), 8);
+        }
+        if inner.1 {
+            let (left, right) = (z0 - zm, zp - z0);
+            hy = step(hy, zp - zm, 4 * left.max(right).min(0), 4 * left.min(right).max(0), 8);
+        }
+        if inner == (true, true) {
+            let corners = [
+                (pp - z0, -2 * hx - 2 * hy),
+                (z0 - pm, 2 * hx - 2 * hy),
+                (z0 - mp, -2 * hx + 2 * hy),
+                (mm - z0, 2 * hx + 2 * hy),
+            ];
+            let high = corners.map(|(rise, others)| rise.max(0) + others);
+            let low = corners.map(|(rise, others)| rise.min(0) + others);
+            let (low, high) = (low.into_iter().max().unwrap(), high.into_iter().min().unwrap());
+            hc = step(hc, pp + mm - mp - pm, 16 * low, 16 * high, 64);
+        }
+        [hx, hy, hc]
+    }
+
+    #[test]
+    fn smoothing_is_the_one_of_the_original_program() {
+        let mut state = 1_u64;
+        let mut any = |most: i64| {
+            state = state
+                .wrapping_mul(0x5851_F42D_4C95_7F2D)
+                .wrapping_add(0x1405_7B7E_F767_814F);
+            (state >> 33) as i64 % (2 * most + 1) - most
+        };
+        let mut changed = [0; 3];
+        for i in 0..20_000 {
+            // Slopes in all directions, some with noise that is as large, so that each of the limits counts at times.
+            let (down, right, bend, noise) = (any(500), any(500), any(200), any(300).abs());
+            let sums: [[i64; 3]; 3] = std::array::from_fn(|y| {
+                std::array::from_fn(|x| {
+                    let (y, x) = (y as i64 - 1, x as i64 - 1);
+                    down * y + right * x + bend * x * y + any(noise)
+                })
+            });
+            let (inner, most) = ((i % 7 > 0, i % 5 > 0), [1, 20, 1000][i % 3]);
+            let before = [any(100), any(100), any(20)];
+            let picture = Picture {
+                top: 4,
+                left: 9,
+                width: 3,
+                pixels: sums.concat().into_iter().map(Wrapping).collect(),
+            };
+            let [mut hx, mut hy, mut hc] = before.map(Wrapping);
+            smooth(&picture, 5, 10, inner, Wrapping(most), [&mut hx, &mut hy, &mut hc]);
+            let after = [hx.0, hy.0, hc.0];
+            assert_eq!(
+                after,
+                smoothed(sums, inner, most, before),
+                "{sums:?} {inner:?} {most} {before:?}"
+            );
+            (0..3).for_each(|k| changed[k] += usize::from(after[k] != before[k]));
+        }
+        assert!(changed.iter().all(|&count| count > 2000), "{changed:?}");
+    }
 }
