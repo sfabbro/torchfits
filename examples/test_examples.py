@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import glob
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -107,9 +108,8 @@ def _assertions_enabled() -> bool:
 
 
 def _python_cmd() -> list[str]:
-    if os.environ.get("PIXI_ENVIRONMENT_NAME"):
-        return [sys.executable]
-    if shutil.which("pixi"):
+    """The Python that runs this, unless only the environment of pixi has torchfits."""
+    if importlib.util.find_spec("torchfits") is None and shutil.which("pixi"):
         return ["pixi", "run", "python"]
     return [sys.executable]
 
