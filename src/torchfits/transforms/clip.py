@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Tuple
 
 import torch
-from bolide import _native
+from torchfits import _native
 
 from .base import FITSTransform
 from .helpers import (

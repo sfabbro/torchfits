@@ -1184,7 +1184,7 @@ as `fpack -table`'s.
 Pass `where=` to keep matching rows.
 
 `table.read`, `read_torch`, `scan`, `scan_torch`, `reader` and the table datasets all
-take the operators below, and give the same rows. bolide evaluates the predicate while
+take the operators below, and give the same rows. Native code evaluates the predicate while
 it reads the columns that it names, and then gathers only the matching rows, so a filter
 never imports PyTorch or NumPy, and needs memory only for its result. That holds for
 binary, ASCII and tile-compressed tables. It applies

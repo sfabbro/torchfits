@@ -15,7 +15,7 @@ import time
 import torch
 
 import torchfits
-from bolide import _native
+from torchfits import _native
 
 
 def _other_thread_ran_once(call) -> tuple[bool, float]:

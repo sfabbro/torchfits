@@ -1,0 +1,10 @@
+name = "zig"
+operation = "to_float32"
+about = "One source for every processor, with the vectors of the language. The last vector of a row overlaps."
+language = "zig"
+needs = []
+
+symbol = "to_float32"
+build = "zig build-lib -dynamic -O ReleaseFast -mcpu=native -femit-bin={out} kernel.zig"
+# Zig has no memory checker, but it can write C, for which GCC has one. zig.h comes with Zig
+checked = "zig build-obj -ofmt=c -O ReleaseSafe -mcpu=native -femit-bin={out}.c kernel.zig && gcc -std=gnu17 -g -O1 -march=native -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I$(dirname $(readlink -f $(command -v zig)))/lib -o {out} {out}.c"

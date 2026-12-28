@@ -491,7 +491,7 @@ def _commit_rows(
     """
     if not atomic and write(path, False) is not False:
         return
-    from bolide import _native
+    from torchfits import _native
 
     from .._io_engine._file_ops import (
         _atomic_replace_target,
@@ -528,7 +528,7 @@ def append_rows(
     rows = _coerce_rows_from_arrow(rows)
     if not isinstance(rows, dict) or not rows:
         raise ValueError("rows must be a non-empty dictionary")
-    from bolide import _native
+    from torchfits import _native
 
     is_number = type(hdu) is int and hdu >= 0
     if is_number and not atomic and plain_layout(rows) is not None:
@@ -589,7 +589,7 @@ def insert_rows(
     if not isinstance(row, int) or row < 0:
         raise ValueError("row must be a non-negative integer")
 
-    from bolide import _native
+    from torchfits import _native
 
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
     total_rows = _naxis2_row_count(header_map, path)
@@ -655,7 +655,7 @@ def delete_rows(
     if num_rows == 0:
         return
 
-    from bolide import _native
+    from torchfits import _native
 
     target_hdu, header_map, _columns, _tform_map = _resolve_mutable_table(path, hdu)
     total_rows = _naxis2_row_count(header_map, path)
@@ -743,7 +743,7 @@ def update_rows(
             "use append_rows to add rows"
         )
 
-    from bolide import _native
+    from torchfits import _native
 
     _mutation_cache_barrier(path)
     normalized, nulls = split_logical_nulls(normalized)
@@ -805,7 +805,7 @@ def rename_columns(
             "the existing columns in the same call",
         )
 
-    from bolide import _native
+    from torchfits import _native
 
     _mutation_cache_barrier(path)
     _commit_rows(
@@ -847,7 +847,7 @@ def drop_columns(
             prefix="drop_columns: ",
         )
 
-    from bolide import _native
+    from torchfits import _native
 
     _mutation_cache_barrier(path)
     _commit_rows(

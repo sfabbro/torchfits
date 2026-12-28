@@ -1,0 +1,11 @@
+# A child process waits for these for ever if another thread of its parent was in them during the fork.
+disallowed-types = [
+    { path = "std::sync::Once", reason = "use bolide_base::lock::Once" },
+    { path = "std::sync::OnceLock", reason = "use bolide_base::lock::Once" },
+    { path = "std::sync::LazyLock", reason = "use bolide_base::lock::Once" },
+]
+disallowed-macros = [{ path = "pyo3::intern", reason = "use bolide_base::intern" }]
+disallowed-methods = [
+    { path = "pyo3::sync::PyOnceLock::get_or_init", reason = "it lets other threads run, and fork" },
+    { path = "pyo3::sync::PyOnceLock::get_or_try_init", reason = "it lets other threads run, and fork" },
+]

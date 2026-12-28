@@ -1,8 +1,7 @@
 # Upgrading to 2.0
 
-torchfits 2.0 does not contain CFITSIO any more:
-[bolide](https://github.com/astroai/bolide), written in Rust, reads and
-writes the files. Pixels, tables and headers are the same as before.
+torchfits 2.0 does not contain CFITSIO any more. Code of its own, written in Rust,
+reads and writes the files. Pixels, tables and headers are the same as before.
 
 The public calls, their arguments and the environment variables are those of 1.4.1,
 apart from what this page lists.
@@ -154,14 +153,11 @@ argument `cpp_module=` of `clear_file_cache()`, and the helpers of
 
 ## Installation
 
-- torchfits is written in Python alone, and has one wheel for every platform.
-  `pip` installs [bolide](https://github.com/astroai/bolide) with it, which has
-  wheels for the platforms of 1.4.
+- There are wheels for the platforms of 1.4, and each serves every Python from 3.11 on.
 - NumPy is not installed with torchfits any more, and is not needed. Install it
   yourself, or `torchfits[numpy]`, to give or take NumPy arrays. See
   [Without NumPy](install.md#without-numpy).
-- Building from source needs no compiler, unless `pip` finds no wheel of bolide. Then
-  it needs Rust 1.89 or later and a C compiler, and no zlib, bzip2 or libcurl. See
-  [Building from source](install.md#building-from-source).
+- Building from source needs Rust 1.89 or later and a C compiler, and no CMake, zlib,
+  bzip2 or libcurl. See [Building from source](install.md#building-from-source).
 - `TORCHFITS_USE_VENDORED_CFITSIO` and the other options of the build are gone.
   torchfits cannot be linked to a CFITSIO of the system.

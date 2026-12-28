@@ -1,0 +1,25 @@
+[package]
+name = "torchfits-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# A workspace of its own, so that libFuzzer is no dependency of anything else. `checks` belongs to the one above.
+[workspace]
+exclude = ["checks"]
+
+[dependencies]
+torchfits-checks = { path = "checks" }
+libfuzzer-sys = "0.4"
+
+# One program for all targets, which takes the name of one from TORCHFITS_TARGET. Each has all of torchfits in it, and with a
+# sanitizer that takes minutes to build and hundreds of megabytes.
+[[bin]]
+name = "all"
+path = "targets/all.rs"
+test = false
+doc = false
+bench = false

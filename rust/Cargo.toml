@@ -1,0 +1,39 @@
+# Everything of torchfits that is in Rust. README.md says what each crate is for.
+[workspace]
+members = ["tiles", "compat", "fits", "image", "text", "module", "fuzz/checks", "examples/look"]
+exclude = ["fuzz"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/astroai/torchfits"
+
+# bolide is the core that all of our readers stand on: arrays, threads, files, and compression. All crates of one module
+# need the same commit of it, or their arrays are of different types.
+[workspace.dependencies]
+bolide-base = { git = "https://github.com/astroai/bolide", rev = "8a052c12c3e01146563aafb1881ee2da43e7b9b2" }
+bolide-map = { git = "https://github.com/astroai/bolide", rev = "8a052c12c3e01146563aafb1881ee2da43e7b9b2" }
+bolide-pack = { git = "https://github.com/astroai/bolide", rev = "8a052c12c3e01146563aafb1881ee2da43e7b9b2" }
+pyo3 = { version = "0.30.1", features = ["abi3-py311"] }
+torchfits = { path = "fits" }
+torchfits-compat = { path = "compat" }
+torchfits-image = { path = "image" }
+torchfits-text = { path = "text" }
+torchfits-tiles = { path = "tiles" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+# The tests go through many numbers. With a little optimization, they take a tenth of the time.
+[profile.dev]
+opt-level = 1

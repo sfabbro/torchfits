@@ -1463,7 +1463,7 @@ def _arrow_texts(pa: Any, column: Any) -> Any:
     ``str`` of every cell, which took most of the time of a write."""
     if not has_numpy():
         return None
-    from bolide import _native
+    from torchfits import _native
 
     typ = column.type
     if typ == pa.string_view():
@@ -1696,7 +1696,7 @@ def _joined_texts(value: Any) -> Any:
     """A list or an array of objects which has nothing but printable ASCII
     texts, as an array of bytes, without a look at each from here. Any other
     value as given."""
-    from bolide import _native
+    from torchfits import _native
 
     if type(value) is np.ndarray and (value.dtype != np.object_ or value.ndim != 1):
         return value
@@ -2299,7 +2299,7 @@ def _write_header_cards_if_supported(
     cards = _replay_cards(header)
     if not cards:
         return
-    from bolide import _native
+    from torchfits import _native
 
     writer = _native.write_cards
     if invalidate:
@@ -2315,7 +2315,7 @@ def _write_header_cards_if_supported(
 
 def _delete_header_key_if_supported(path: str, hdu: int, key: str) -> None:
     """Delete one non-structural header keyword."""
-    from bolide import _native
+    from torchfits import _native
 
     deleter = _native.delete_key
     invalidate_path_caches(path)

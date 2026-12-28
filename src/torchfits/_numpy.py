@@ -77,7 +77,7 @@ def list_array(values: Any) -> Any:
     """The numbers of a list as an array: float64, int64 or bool. None if it has
     anything but Python's own floats, integers of 64 bits or truth values, or more
     than one kind of them. NumPy takes three times as long, and says less."""
-    from bolide import _native
+    from torchfits import _native
 
     if type(values) is not list:
         return None

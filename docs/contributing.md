@@ -62,6 +62,8 @@ below, stop and add a `[dependencies]` entry in `pixi.toml` (or a feature's
 
 ```
 src/torchfits/          Python package
+rust/                   Everything that reads and writes the files, and the module of it
+lab/                    How the fastest kernels are found: judges, benchmarks, experiments
 tests/                  Unit and integration tests
 docs/                   Documentation (zensical)
 overrides/              Docs theme templates (zensical custom_dir)
@@ -79,24 +81,40 @@ Plans and task lists for work in progress go in `docs/work/`, one Markdown
 file each, and are deleted in the commit that finishes them, and before a
 release's final rc. The docs build excludes that directory.
 
-## bolide
+## Rust
 
-[bolide](https://github.com/astroai/bolide) reads and writes the FITS files. It is a
-package of its own, in Rust. To work on both at once, install your copy of it into
-the pixi environment, and again after each change:
+`rust/` holds the code that reads and writes the files, and `rust/README.md` says what
+each crate is for. `pixi run dev` compiles it into `src/torchfits/`. Tests and checks:
 
 ```bash
-pixi run pip install ../bolide
+pixi run test-rust
+pixi run lint-rust
 ```
 
-A change that torchfits needs is made and tested in bolide first. bolide is not on PyPI
-yet, so `pyproject.toml` and `pixi.toml` ask for its `main` branch. pip and the CI take the
-newest commit, and pixi the one in `pixi.lock`. After a change in bolide,
-`pixi update bolide` renews that.
+Files, threads, memory and compression are not about FITS. They are in
+[bolide](https://github.com/astroai/bolide), a library of its own, which our readers of other
+formats share. `rust/Cargo.toml` names the commit of it that torchfits uses, once for
+each of its crates, and Cargo fetches that. To work on both at once, tell Cargo in a
+file of your own, such as `../local.toml`, to take your copy:
+
+```toml
+[patch."https://github.com/astroai/bolide"]
+bolide-base = { path = "../bolide/crates/bolide-base" }
+bolide-map = { path = "../bolide/crates/bolide-map" }
+bolide-pack = { path = "../bolide/crates/bolide-pack" }
+```
+
+```bash
+cargo --config ../local.toml test --manifest-path rust/Cargo.toml --workspace
+```
+
+Make and test the change in bolide first. After it is there, put its commit into
+`rust/Cargo.toml`. Do not commit the `rust/Cargo.lock` that your own copy has led to.
 
 The repository of bolide is private. git on your computer needs an account that can read
-it, and the CI a deploy key, which can read this one repository and nothing else. The
-owner of both makes it once, for each repository in which the workflows run:
+it, and `CARGO_NET_GIT_FETCH_WITH_CLI=true` lets Cargo use that git. The CI needs a deploy
+key, which can read this one repository and nothing else. The owner of both makes it once,
+for each repository in which the workflows run:
 
 ```bash
 ssh-keygen -t ed25519 -N "" -C "CI of torchfits" -f bolide-key
@@ -105,11 +123,12 @@ gh secret set BOLIDE_DEPLOY_KEY --repo OWNER/torchfits < bolide-key
 rm bolide-key bolide-key.pub
 ```
 
-The CI builds one wheel of bolide for each platform, and keeps it in the cache for as long
-as bolide does not change. It is encrypted there, because everybody can read the cache of a
-public repository. The log is public too, and shows some lines of bolide if the build fails.
+The CI builds one wheel of torchfits for each platform, which all jobs install, and keeps
+it in the cache for as long as nothing changes that is in it. It is encrypted there, because
+everybody can read the cache of a public repository. The log is public too, and shows some
+lines of bolide if its build fails.
 
-GitHub gives no secrets to a pull request from a fork, so its CI cannot install torchfits.
+GitHub gives no secrets to a pull request from a fork, so its CI cannot build torchfits.
 Start the CI by hand in the fork instead, once the tests have passed elsewhere:
 `gh workflow run ci.yml --repo OWNER/torchfits --ref BRANCH`.
 

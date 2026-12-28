@@ -1,0 +1,9 @@
+name = "reference"
+operation = "rice_cells"
+about = "Follows the FITS standard one bit at a time. Written to be read, not to be fast."
+language = "c"
+needs = []
+
+symbol = "rice_cells"
+build = "gcc -std=c17 -O2 -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 import torch
-from bolide import _native
+from torchfits import _native
 
 from .base import FITSTransform, PayloadView
 from .helpers import _amin_amax, _by_pixel, _is_plain, _ThreadedAttr

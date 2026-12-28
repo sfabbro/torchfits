@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Iterable
 
 import torch
-from bolide import _native
+from torchfits import _native
 
 from .helpers import _finite, _is_plain, _where
 

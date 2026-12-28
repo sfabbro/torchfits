@@ -1,0 +1,9 @@
+name = "lockstep-avx512"
+operation = "rice_cells"
+about = "Decodes up to 48 cells at once in AVX-512 registers, with 32 bits for each cell."
+language = "c"
+needs = ["avx512f", "avx512bw", "avx512cd", "avx512_vbmi2"]
+
+symbol = "rice_cells"
+build = "gcc -std=c17 -O3 -mavx512f -mavx512bw -mavx512cd -mavx512vbmi2 -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -mavx512f -mavx512bw -mavx512cd -mavx512vbmi2 -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

@@ -1,0 +1,9 @@
+name = "neon"
+operation = "to_float32"
+about = "Converts 4 pixels at a time in NEON registers."
+language = "c"
+needs = ["asimd"]
+
+symbol = "to_float32"
+build = "gcc -std=c17 -O3 -ffp-contract=off -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

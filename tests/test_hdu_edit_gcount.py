@@ -13,7 +13,7 @@ import numpy as np
 import torch
 
 import torchfits
-from bolide import _native as core
+from torchfits import _native as core
 from torchfits._fits_structure import iter_fits_hdus
 
 

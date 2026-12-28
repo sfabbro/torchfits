@@ -1,0 +1,20 @@
+[package]
+name = "torchfits-text"
+description = "Writes columns of Arrow as CSV and other text with one line for each row"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# The functions for Python, and `register()`, which adds them to a module.
+python = ["dep:pyo3", "bolide-base/python"]
+
+[dependencies]
+bolide-base.workspace = true
+pyo3 = { workspace = true, optional = true }
+zmij = "1.0.23"
+
+[lints]
+workspace = true

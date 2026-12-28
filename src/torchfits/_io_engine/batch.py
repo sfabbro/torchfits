@@ -6,7 +6,7 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any, Callable
 
-from bolide import _native
+from torchfits import _native
 
 from .._errors import HDUNotFoundError
 from .device import batch_to_device, validate_device

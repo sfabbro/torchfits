@@ -34,7 +34,7 @@ def test_committed_tree_matches_the_support_map() -> None:
     assert lane.check() == 0
     floor = lane.load_support()["torch_min"]
     pyproject = lane.PYPROJECT.read_text(encoding="utf-8")
-    # A floor and no upper cap: bolide links no libtorch.
+    # A floor and no upper cap: the module links no libtorch.
     assert f'"torch>={floor}",' in pyproject
     assert "torch<" not in pyproject.replace(" ", "")
     build_system = pyproject.split("[build-system]", 1)[1].split("\n[", 1)[0]
@@ -190,7 +190,7 @@ def test_the_release_wheel_is_tested_at_the_floor_and_torch_tested() -> None:
     )
     assert "needs: build\n" in job
     assert "torch: [min, tested]" in job
-    # Every platform that bolide has a wheel for.
+    # Every platform that has a wheel.
     assert "os: [ubuntu-latest, ubuntu-24.04-arm, macos-15]" in job
     # The wheel that is tested is the one that is published.
     artifact = "name: validated-release-artifacts"
@@ -243,24 +243,22 @@ def test_macos_py315_is_tested_with_torch_2_15_or_newer() -> None:
     assert 'TORCH_SPEC="${TORCH_SPEC},>=2.15"' in script
 
 
-def test_the_ci_gets_bolide_before_it_installs_torchfits() -> None:
-    """pip would build bolide in each job otherwise, and cannot even read its
-    repository. Those jobs that only run at night would fail unseen."""
+def test_the_ci_builds_the_wheel_once() -> None:
+    """Compiling takes minutes, and no job but the one of the action can read the
+    repository of the core. Those jobs that only run at night would fail unseen."""
     found = 0
     for path in sorted(WORKFLOWS.glob("*.yml")):
         if path.name == "build_wheels.yml":
-            continue  # a release needs a bolide on PyPI
+            continue  # it publishes what it builds
         jobs = path.read_text(encoding="utf-8").split("\njobs:\n")[1]
         for job in re.split(r"(?m)^(?=  [\w-]+:$)", jobs):
-            installs = re.search(r"pip install (.*)(-e \.|dist/\*\.whl)", job)
-            if installs is None:
+            where = path.name, job[:60]
+            assert not re.search(r"pip (install|wheel) (.* )?(-e )?\.(\s|$)", job), where
+            installs = job.find("-r .wheel/requirements.txt\n")
+            if installs < 0:
                 continue
             found += 1
-            where = path.name, job[:60]
-            assert installs.group(1) == "--no-deps ", where
-            step = job.find("uses: ./.github/actions/bolide\n")
-            needed = job.find("-r .bolide/requirements.txt\n")
-            assert 0 < step < needed < installs.start(), where
+            assert 0 < job.find("uses: ./.github/actions/wheel\n") < installs, where
             # Only one job for each platform builds it.
-            assert path.name != "ci.yml" or "\n    needs: bolide\n" in job, where
+            assert path.name != "ci.yml" or "\n    needs: wheel\n" in job, where
     assert found >= 9

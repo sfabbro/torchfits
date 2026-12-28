@@ -8,11 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bolide import _native
-
-# Some tests are for what bolide does since 28 December 2026. pixi.lock can name an
-# older one, which has no copies for changes that have to be atomic.
-IS_OLD = "atomic" not in (_native.append_rows.__text_signature__ or "")
+from torchfits import _native
 
 FitsFile = _native.FitsFile
 Table = _native.Table

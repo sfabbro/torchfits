@@ -32,7 +32,7 @@ def test_old_handle_does_not_read_replacement_bytes(tmp_path):
     out = _run(
         """
         import os, sys, torch, torchfits
-        from bolide import _native as C
+        from torchfits import _native as C
         torchfits.read_num_hdus  # sets up the library for tensors
         d = sys.argv[1]
         p, newp = os.path.join(d, "a.fits"), os.path.join(d, "b.fits")
@@ -55,7 +55,7 @@ def test_old_handle_does_not_take_replacement_scale(tmp_path):
     out = _run(
         """
         import os, sys, torch, torchfits
-        from bolide import _native as C
+        from torchfits import _native as C
         torchfits.read_num_hdus  # sets up the library for tensors
         d = sys.argv[1]
         p, newp = os.path.join(d, "a.fits"), os.path.join(d, "b.fits")
@@ -81,7 +81,7 @@ def test_old_handle_raw_read_keeps_reading_the_file_it_opened(tmp_path):
     out = _run(
         """
         import os, sys, torch, torchfits
-        from bolide import _native as C
+        from torchfits import _native as C
         torchfits.read_num_hdus  # sets up the library for tensors
         d = sys.argv[1]
         p, newp = os.path.join(d, "a.fits"), os.path.join(d, "b.fits")

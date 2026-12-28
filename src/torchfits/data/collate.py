@@ -10,7 +10,7 @@ from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from typing import Any
 
 import torch
-from bolide import _native
+from torchfits import _native
 from torch.utils.data import RandomSampler, Sampler
 
 from ._made import MadeBatch

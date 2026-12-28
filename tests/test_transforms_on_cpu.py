@@ -1,4 +1,4 @@
-"""On the CPU, bolide does most of the work of the transforms. Its answers have
+"""On the CPU, native code does most of the work of the transforms. Its answers have
 to be those of the formulas in PyTorch, which other devices, gradients and the
 compiler get."""
 

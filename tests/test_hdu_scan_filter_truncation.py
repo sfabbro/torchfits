@@ -11,7 +11,7 @@ import pytest
 import torch
 
 import torchfits
-from bolide import _native as core
+from torchfits import _native as core
 
 
 def _block(cards: list[str], data: bytes = b"") -> bytes:

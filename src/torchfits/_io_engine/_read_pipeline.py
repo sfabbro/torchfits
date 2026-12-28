@@ -7,7 +7,7 @@ import logging
 from typing import TYPE_CHECKING, Any, cast
 
 import torch
-from bolide import _native
+from torchfits import _native
 from torch import Tensor
 
 from .._errors import HDUNotFoundError, UnknownColumnError, path_text

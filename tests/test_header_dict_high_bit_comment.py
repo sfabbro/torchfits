@@ -6,7 +6,7 @@ nanobind's UTF-8 conversion raised UnicodeDecodeError on byte 0xe9.
 
 from __future__ import annotations
 
-from bolide import _native as core
+from torchfits import _native as core
 
 
 def _card(text: str) -> bytes:

@@ -14,7 +14,7 @@ import re
 from typing import Any, Iterable, Optional, TextIO
 from xml.sax.saxutils import quoteattr
 
-from bolide import _native
+from torchfits import _native
 
 VOTABLE_NS = "http://www.ivoa.net/xml/VOTable/v1.3"
 
@@ -189,7 +189,7 @@ def write_batches(
 ) -> None:
     """Write a VOTable of *schema* holding *batches* to *out*.
 
-    If *out* is a file open for appending, bolide writes the rows straight to
+    If *out* is a file open for appending, _native writes the rows straight to
     its *path*. Every column is checked (a type VOTable cannot hold raises) before the
     first byte is written.
     """

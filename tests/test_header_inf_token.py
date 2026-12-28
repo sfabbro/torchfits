@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 import torchfits
-from bolide import _native as core
+from torchfits import _native as core
 from torchfits.header_parser import fast_parse_header
 
 

@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from typing import Any, Callable, Sequence, Tuple
 
 import torch
-from bolide import _native
+from torchfits import _native
 from torch.autograd import forward_ad
 
 
@@ -414,7 +414,7 @@ def _of_groups(
     *numbers: Any,
     most: float = math.inf,
 ) -> tuple[Any, list[int]] | None:
-    """``f(pixels, *numbers, keep)``, a function of bolide for the rows of a
+    """``f(pixels, *numbers, keep)``, a function of _native for the rows of a
     tensor, which skips non-finite pixels by itself, and the keepdim shape of
     a result. ``None`` if it is not for these pixels: they are not in the
     memory of the CPU, or a group has none or more than *most* of them.

@@ -7,7 +7,7 @@ import os
 import sys
 from typing import Any
 
-from bolide import _native
+from torchfits import _native
 
 # The WorkerInfo of the DataLoader worker this process last shared its CPUs
 # for: one check per worker process, then an identity test per call.

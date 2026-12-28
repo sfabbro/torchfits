@@ -124,12 +124,24 @@ def test_float_fields_read_as_the_numbers_they_spell(tmp_path):
         assert tensor.tolist() == want
 
 
-def test_a_text_cfitsio_refuses_is_refused(tmp_path):
-    # The same refusals as before: a lowercase exponent, two points, a word.
-    for field in ("  1.5e3", "  1..2 ", "1.5E3.2", "  NaN  "):
+def test_a_text_that_is_no_number_is_refused(tmp_path):
+    for field in ("  1..2 ", "1.5E3.2", "  word "):
         path = _ascii_table(tmp_path / "bad.fits", "F7.2", 7, [field])
         with pytest.raises(RuntimeError, match="bad string to double"):
             table.read_torch(path, hdu=1)
+
+
+def test_what_other_programs_write_is_read(tmp_path):
+    """CFITSIO refuses these, but what they stand for is not in doubt."""
+    for field, value in (
+        ("  1.5e3", 1500.0),
+        (" 1.5d3 ", 1500.0),
+        ("  NaN  ", math.nan),
+        (" -inf  ", -math.inf),
+    ):
+        path = _ascii_table(tmp_path / "other.fits", "F7.2", 7, [field])
+        (got,) = table.read_torch(path, hdu=1)["v"].tolist()
+        assert got == value or math.isnan(got) and math.isnan(value), field
 
 
 def _special_float64():

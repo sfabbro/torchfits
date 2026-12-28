@@ -15,7 +15,7 @@ from itertools import accumulate, chain
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any
 
-from bolide import _native
+from torchfits import _native
 
 from .._native_arrays import dtype_name, is_tensor
 from .._numpy import arrow_array, has_numpy, in_one_piece, np, tensor_array

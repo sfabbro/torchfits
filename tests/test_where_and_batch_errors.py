@@ -16,7 +16,7 @@ from torchfits import io
 @pytest.fixture
 def unreadable_together(monkeypatch):
     """The native read of many files fails with this error."""
-    from bolide import _native
+    from torchfits import _native
 
     def fail_with(error):
         def read_images(*_args):

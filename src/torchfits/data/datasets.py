@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, Sequence, TypeVar
 
 import torch
-from bolide import _native
+from torchfits import _native
 from torch.utils.data import Dataset, IterableDataset
 
 from .._errors import TruncatedFITSError

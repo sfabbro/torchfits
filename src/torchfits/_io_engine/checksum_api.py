@@ -5,7 +5,7 @@ from __future__ import annotations
 import operator
 from typing import Any, Dict, Union
 
-from bolide import _native
+from torchfits import _native
 
 from ._file_ops import one_change_at_a_time
 from ._hdu_lookup import call_with_lookup

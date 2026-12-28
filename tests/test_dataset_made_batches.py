@@ -508,7 +508,7 @@ def test_batches_from_workers(
 
 def _is_shared(batch: torch.Tensor) -> bool:
     """Whether other processes can have this memory too. PyTorch only knows that of its
-    own, and once the first batches have arrived, the next ones are in memory of bolide."""
+    own, and once the first batches have arrived, the next ones are in memory of ours."""
     if batch.is_shared() or not sys.platform.startswith("linux"):
         return batch.is_shared()
     for line in Path("/proc/self/maps").read_text().splitlines():

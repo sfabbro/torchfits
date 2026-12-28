@@ -15,7 +15,6 @@ import pytest
 import torch
 
 import torchfits
-from native_calls import IS_OLD
 from torchfits.hdu import HDUList, TensorHDU
 
 
@@ -198,7 +197,6 @@ def test_float_values_one_past_a_64bit_range_are_refused(tmp_path, dtype):
     assert path.read_bytes() == before
 
 
-@pytest.mark.skipif(IS_OLD, reason="this bolide writes other values")
 def test_floats_are_the_same_in_the_file_or_an_error(tmp_path):
     path = str(tmp_path / "image.fits")
     torchfits.write(path, torch.zeros(4, 4, dtype=torch.uint64))
@@ -218,7 +216,7 @@ def test_checksums_stay_valid_without_full_recompute(tmp_path, dtype, monkeypatc
     img = _image(dtype, (50, 41))  # odd width: runs not word-aligned
     path = tmp_path / "sum.fits"
     torchfits.write(path, img, checksum=True)
-    from bolide import _native
+    from torchfits import _native
 
     calls = []
     real = _native.write_checksums
@@ -352,7 +350,7 @@ def test_zero_datasum_falls_back_to_a_full_recompute(tmp_path, monkeypatch):
     # otherwise); the incremental update cannot tell them apart.
     path = tmp_path / "z.fits"
     torchfits.write(path, torch.zeros(4, 4, dtype=torch.int32), checksum=True)
-    from bolide import _native
+    from torchfits import _native
 
     calls = []
     real = _native.write_checksums

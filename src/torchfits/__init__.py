@@ -38,6 +38,7 @@ _ROOT_FUNCTIONS: dict[str, tuple[str, str]] = {
     "read": ("torchfits.io", "read"),
     "write": ("torchfits.io", "write"),
     "open": ("torchfits.io", "open"),
+    "open_image": ("torchfits.image", "open"),
     "read_header": ("torchfits.io", "read_header"),
     "read_colnames": ("torchfits.io", "read_colnames"),
     "read_extname": ("torchfits.io", "read_extname"),
@@ -78,9 +79,12 @@ _ROOT_FUNCTIONS: dict[str, tuple[str, str]] = {
 # These entry points return metadata or manage metadata caches only.  Keep
 # their root lookup free of the tensor-runtime initializer; the native module
 # itself defers the Python ``torch`` import until a tensor boundary is used.
+# An image from ``open_image`` can give arrays of NumPy or JAX as well, and loads
+# ``torch`` when it is to give tensors.
 _METADATA_ROOT_FUNCTIONS = frozenset(
     {
         "open",
+        "open_image",
         "read_header",
         "read_colnames",
         "read_extname",
@@ -133,6 +137,7 @@ __all__ = tuple(
         "read",
         "write",
         "open",
+        "open_image",
         "read_header",
         "read_colnames",
         "read_extname",
@@ -291,6 +296,7 @@ if TYPE_CHECKING:
     from .io import read_num_hdus as read_num_hdus
     from .io import read_shape as read_shape
     from .io import read_table_info as read_table_info
+    from .image import open as open_image
     from .io import insert_hdu as insert_hdu
     from .io import open as open
     from .io import open_subset_reader as open_subset_reader

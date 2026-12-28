@@ -14,7 +14,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any, NoReturn, Union
 
-from bolide import _native
+from torchfits import _native
 
 from ._file_ops import (
     _atomic_replace_target,

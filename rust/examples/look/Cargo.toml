@@ -1,0 +1,12 @@
+[package]
+name = "look"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Outside of this repository, name a commit of it, and the same commit of bolide that it names itself:
+# torchfits = { git = "https://github.com/astroai/torchfits", rev = "…" }
+# bolide-base = { git = "https://github.com/astroai/bolide", rev = "…" }
+[dependencies]
+bolide-base.workspace = true
+torchfits.workspace = true

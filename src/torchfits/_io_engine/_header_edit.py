@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
-from bolide import _native
+from torchfits import _native
 
 from .._compression import sniff
 from .._errors import FITSFileNotFoundError

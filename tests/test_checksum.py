@@ -47,7 +47,7 @@ def test_file_checksum_roundtrip_and_corruption(tmp_path):
 
 def test_checksums_that_need_another_header_block(tmp_path, monkeypatch):
     """Two more cards can be too many for the header. Then the data move, but only once."""
-    from bolide import _native
+    from torchfits import _native
 
     path = tmp_path / "full.fits"
     data = torch.arange(12, dtype=torch.float32).reshape(3, 4)

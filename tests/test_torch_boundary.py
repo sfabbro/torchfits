@@ -49,16 +49,16 @@ PHASE_IMPORT_HYGIENE = (
 )
 
 PHASE_NATIVE = (
-    "from bolide import _native; _native.threads()",
-    "from bolide import _native; _native.read_num_hdus(__FITS__)",
-    "from bolide import _native; _native.read_hdu_type(__FITS__, 1)",
-    "from bolide import _native; _native.read_nrows(__FITS__, 1)",
-    "from bolide import _native; _native.read_colnames(__FITS__, 1)",
-    "from bolide import _native; _native.read_table_info(__FITS__, 1)",
-    "from bolide import _native; _native.read_keys(__FITS__, 1, ['NAXIS2'])",
-    "from bolide import _native; _native.read_shape(__IMG__, 0)",
-    "from bolide import _native; len(_native.read_header_dict(__FITS__, 1))",
-    "from bolide import _native; len(_native.read_header_string(__FITS__, 1))",
+    "from torchfits import _native; _native.threads()",
+    "from torchfits import _native; _native.read_num_hdus(__FITS__)",
+    "from torchfits import _native; _native.read_hdu_type(__FITS__, 1)",
+    "from torchfits import _native; _native.read_nrows(__FITS__, 1)",
+    "from torchfits import _native; _native.read_colnames(__FITS__, 1)",
+    "from torchfits import _native; _native.read_table_info(__FITS__, 1)",
+    "from torchfits import _native; _native.read_keys(__FITS__, 1, ['NAXIS2'])",
+    "from torchfits import _native; _native.read_shape(__IMG__, 0)",
+    "from torchfits import _native; len(_native.read_header_dict(__FITS__, 1))",
+    "from torchfits import _native; len(_native.read_header_string(__FITS__, 1))",
 )
 
 PHASE_METADATA = (
@@ -315,7 +315,7 @@ def test_native_library_does_not_link_libtorch() -> None:
     else:
         pytest.skip(f"no dependency lister for {sys.platform!r}")
 
-    from bolide import _native
+    from torchfits import _native
 
     proc = subprocess.run(
         [*tool, _native.__file__], capture_output=True, text=True, check=True

@@ -6,7 +6,7 @@ identity, lifetime after the native result and capsule are gone, capsules that
 nobody takes, concurrent first use (which is what imports torch), empty
 results, and the unsigned / complex / bool dtypes.
 
-Only the public ``torchfits`` API and ``bolide._native`` are used, and every
+Only the public ``torchfits`` API and ``torchfits._native`` are used, and every
 input file is built byte-by-byte here, so the file runs against an installed
 wheel as well as a source checkout.
 """
@@ -26,7 +26,7 @@ import torch
 
 import native_calls as cpp
 import torchfits
-from bolide import _native
+from torchfits import _native
 from torchfits._native_arrays import numpy_export
 
 # ---------------------------------------------------------------------------
@@ -405,8 +405,8 @@ def _run(script: str, *args: str, timeout: int = 120) -> str:
 
 FIRST_USE = """
 import sys, threading
-from bolide import _native
-assert "torch" not in sys.modules, "importing bolide._native must not import torch"
+from torchfits import _native
+assert "torch" not in sys.modules, "importing torchfits._native must not import torch"
 
 images, tables = sys.argv[1], sys.argv[2]
 n = 16
@@ -462,7 +462,7 @@ def test_concurrent_first_use_imports_torch_once(files) -> None:
 CAPSULES = """
 import gc, os, sys
 import torch
-from bolide import _native
+from torchfits import _native
 
 images, big = sys.argv[1], sys.argv[2]
 _native.set_library(None)

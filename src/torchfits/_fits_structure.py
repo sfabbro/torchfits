@@ -135,8 +135,8 @@ class HduExtent:
 
 # What follows the last complete HDU: two trailing-byte rules, on purpose.
 #
-# * By default -- this walker, and bolide's count of the HDUs -- another HDU
-#   starts only at a whole ``XTENSION=`` (for bolide also at ``SIMPLE  =``).
+# * By default -- this walker, and the count of the HDUs in ``_native`` -- another HDU
+#   starts only at a whole ``XTENSION=`` (there also at ``SIMPLE  =``).
 #   Anything shorter, such as one trailing ``X``, is junk after the last HDU,
 #   as CFITSIO reads it.
 # * A downloaded body walked with ``cut_header_prefix=True``

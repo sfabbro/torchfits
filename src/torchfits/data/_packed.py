@@ -7,7 +7,7 @@ sets every page of a new segment to zero first, which takes longer than to read
 the pixels from the page cache.
 
 A batch that goes straight from the collate into the queue (:data:`LEAVES`) can
-lie in memory of bolide instead (:func:`room_to_leave`, ``bolide._native.leaving``).
+lie in memory of ``_native`` instead (:func:`room_to_leave`, ``torchfits._native.leaving``).
 That comes back to the worker as soon as the main process has dropped the batch,
 and is filled again. The first batches of a worker go as PyTorch sends them,
 until the main process has shown that it can open that memory. So do all
@@ -31,7 +31,7 @@ from types import CodeType, FrameType
 from typing import Any
 
 import torch
-from bolide import _native
+from torchfits import _native
 from torch.utils.data._utils import fetch as _fetch
 from torch.utils.data._utils import worker as _worker
 

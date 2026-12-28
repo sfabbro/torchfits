@@ -77,7 +77,7 @@ def test_cancelled_overwrite_keeps_the_old_file(tmp_path):
 
 
 def test_interrupted_image_write_leaves_nothing(tmp_path):
-    from bolide import _native
+    from torchfits import _native
 
     def interrupted():
         yield {"data": torch.zeros(4, 4)}

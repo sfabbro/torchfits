@@ -540,7 +540,7 @@ def test_writer_attributes_survive_close(tmp_path):
 
 
 def test_native_stream_writer_close_publishes_the_row_count(tmp_path):
-    from bolide import _native
+    from torchfits import _native
 
     path = str(tmp_path / "s.fits")
     torchfits.table.write(path, {"A": torch.tensor([1, 2], dtype=torch.int32)})

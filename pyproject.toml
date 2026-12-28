@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling>=1.27"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
 
 [project]
 name = "torchfits"
@@ -10,7 +10,7 @@ authors = [{ name = "Seb Fabbro", email = "sebfabbro@gmail.com" }]
 readme = "README.md"
 license = "MIT"
 keywords = ["fits", "astronomy", "pytorch", "tensor", "rust"]
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "LICENSE-CFITSIO", "LICENSE-CRATES"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
@@ -20,6 +20,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
+    "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Astronomy",
 ]
 requires-python = ">=3.11"
@@ -28,14 +29,11 @@ requires-python = ">=3.11"
 # These are automatically managed by pixi for conda packages
 # but needed here for PyPI compatibility
 dependencies = [
-    # Reads and writes the files. It is not on PyPI yet, so pip builds the newest
-    # state of its repository, with Rust.
-    "bolide @ git+https://github.com/astroai/bolide@main",
-    # Supported floor, deliberately uncapped: bolide links no libtorch (results
-    # cross into PyTorch as DLPack capsules), so one build of it works with
-    # every PyTorch from the floor up. The floor is the oldest minor CI tests;
-    # scripts/torch_support.json owns it and scripts/release_lane.py renders it
-    # here.
+    # Supported floor, deliberately uncapped: the compiled module links no
+    # libtorch (results cross into PyTorch as DLPack capsules), so one build of it
+    # works with every PyTorch from the floor up. The floor is the oldest minor CI
+    # tests; scripts/torch_support.json owns it and scripts/release_lane.py
+    # renders it here.
     "torch>=2.12",
     # PyTorch 2.12–2.14 macOS cp315 wheels used pre-final CPython headers.
     "torch>=2.15; sys_platform == 'darwin' and python_version >= '3.15'",
@@ -85,14 +83,13 @@ examples = [
     "matplotlib>=3.11",
 ]
 
-[tool.hatch.metadata]
-allow-direct-references = true  # for bolide
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/torchfits"]
-
-[tool.hatch.build.targets.sdist]
-exclude = ["/.github", "/paper"]
+# rust/ becomes torchfits/_native. It has the stable interface of Python 3.11, so one
+# wheel for each platform serves every Python from then on.
+[tool.maturin]
+manifest-path = "rust/module/Cargo.toml"
+module-name = "torchfits._native"
+python-source = "src"
+strip = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from bolide import _native
+from torchfits import _native
 
 # The mapping shows the latest card of these keywords, and the first of any
 # other, as a Header does.

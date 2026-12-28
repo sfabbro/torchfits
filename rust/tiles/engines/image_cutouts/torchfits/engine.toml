@@ -1,0 +1,7 @@
+name = "torchfits"
+operation = "image_cutouts"
+about = "torchfits with `open_subset_reader`, which its documentation recommends for many cutouts of one file."
+language = "python"
+needs = []
+module = "engine.py"
+packages = ["torchfits", "torch"]

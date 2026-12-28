@@ -6,7 +6,7 @@ import os
 import re
 from typing import Any
 
-from bolide import _native
+from torchfits import _native
 
 from torchfits._errors import UnsupportedURLSchemeError
 

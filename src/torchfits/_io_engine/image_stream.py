@@ -463,7 +463,7 @@ class ImageWriter:
     def _begin_uncompressed(self, header: Any) -> None:
         import torch
 
-        from bolide import _native
+        from torchfits import _native
 
         from ._write_coerce import image_hdu_dicts_for_write
 
@@ -484,7 +484,7 @@ class ImageWriter:
     def _begin_compressed(self, header: Any, options: Any) -> None:
         import torch
 
-        from bolide import _native
+        from torchfits import _native
 
         from ._hdu_rewrite import (
             _reject_64bit_integer_tile_compression,

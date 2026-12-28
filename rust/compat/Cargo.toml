@@ -1,0 +1,16 @@
+[package]
+name = "torchfits-compat"
+description = "What a FITS header means and how to write one, as CFITSIO does it, without CFITSIO"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bolide-base.workspace = true
+bolide-pack.workspace = true
+torchfits-tiles.workspace = true

@@ -267,7 +267,7 @@ def _write_plain_columns(
     path: str, data: Dict[str, Any], checksum: bool, replace: Optional[bool]
 ) -> None:
     """Write columns that :func:`plain_layout` knows."""
-    from bolide import _native
+    from torchfits import _native
 
     _native.write_table(
         path,
@@ -287,7 +287,7 @@ def _write_dict_table(
     replace: Optional[bool] = None,
 ) -> None:
     """Write a dict table through the native table writer."""
-    from bolide import _native
+    from torchfits import _native
 
     data = with_typed_lists(data)
     not_packed = quantize is None or quantize is False
@@ -403,7 +403,7 @@ def _write_new_file(
     picks the writer, runs it, and stamps checksums.
     """
     overwrite = False
-    from bolide import _native
+    from torchfits import _native
 
     if is_random_groups_payload(data):
         from .groups_write import write_random_groups

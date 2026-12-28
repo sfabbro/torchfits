@@ -48,7 +48,7 @@ jobs:
         os: [ubuntu-latest, macos-15]
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/bolide
+      - uses: ./.github/actions/wheel
         with:
           key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
@@ -64,8 +64,7 @@ jobs:
           # Optional oracle: the image fuzzer also compares decoded
           # compressed images with astropy when it is importable.
           pip install astropy
-          pip install -r .bolide/requirements.txt
-          pip install --no-deps -e .
+          pip install -r .wheel/requirements.txt
       - name: Seed and budget
         env:
           INPUT_SEED: ${{ inputs.seed }}

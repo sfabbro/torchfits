@@ -106,7 +106,7 @@ def test_device_read_is_a_host_read_and_a_transfer(tmp_path, monkeypatch):
 
 def test_only_the_transfer_is_added_for_a_device(tmp_path, monkeypatch):
     """The same without a GPU: somebody else makes the transfer. To one of CUDA,
-    bolide brings the numbers by itself."""
+    Native code brings the numbers by itself."""
     path = str(tmp_path / "dev.fits")
     data = torch.arange(64, dtype=torch.int16).reshape(8, 8)
     _write(path, data)

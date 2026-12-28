@@ -1,7 +1,7 @@
 """Whole-file compression of a FITS file (gzip, bzip2, ...), by its first bytes.
 
 Not tile compression (``compress=``), which lives inside the FITS file.
-bolide decompresses a gzip, bzip2 or Unix compress file whole into memory, and
+_native decompresses a gzip, bzip2 or Unix compress file whole into memory, and
 names the other formats below when it refuses them. The
 Python readers stream gzip and bzip2 (:func:`open_wrapped`). An offset into a
 wrapped file is not a FITS offset, so in-place edits refuse every wrapper.
@@ -31,7 +31,7 @@ MAGIC_BYTES = 4
 #: The wrappers :func:`open_wrapped` reads and writes.
 STREAMED = ("gzip", "bzip2")
 
-#: The wrappers that bolide decompresses.
+#: The wrappers that _native decompresses.
 READABLE = ("gzip", "bzip2", "compress (.Z)")
 
 

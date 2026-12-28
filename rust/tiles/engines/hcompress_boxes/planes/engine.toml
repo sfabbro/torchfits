@@ -1,0 +1,9 @@
+name = "planes-avx512"
+operation = "hcompress_boxes"
+about = "Works on whole bit planes, and turns them into pixels only where the box is. This version is for AVX-512."
+language = "c"
+needs = ["avx512f", "avx512bw", "avx512dq", "avx512vl", "avx512vbmi", "avx512_vbmi2", "avx512_bitalg", "gfni", "bmi1", "bmi2", "abm", "popcnt"]
+
+symbol = "hcompress_boxes"
+build = "gcc -std=c17 -O3 -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vbmi -mavx512vbmi2 -mavx512bitalg -mgfni -mbmi -mbmi2 -mlzcnt -mpopcnt -fwrapv -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vbmi -mavx512vbmi2 -mavx512bitalg -mgfni -mbmi -mbmi2 -mlzcnt -mpopcnt -fwrapv -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

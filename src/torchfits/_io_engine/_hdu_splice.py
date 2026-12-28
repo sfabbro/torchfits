@@ -28,7 +28,7 @@ _COPY_CHUNK = 1 << 20
 # A piece of the assembled file: literal bytes, or ``(path, start, end)``;
 # ``end=None`` copies to the end of the stream (trailing bytes included). Or
 # rows of a table, ``(count, tables, cells)``, whose cells come from the same
-# rows of other tables; see ``assemble_file`` of bolide.
+# rows of other tables; see ``assemble_file`` of ``_native``.
 Piece = Union[
     bytes,
     Tuple[str, int, Optional[int]],
@@ -81,7 +81,7 @@ def scan_hdus(path: str) -> List[Tuple[int, int, int, bytes]]:
     stops at bytes after an HDU that do not begin with an ``XTENSION`` card
     (trailing junk, zero or blank padding).
     """
-    from bolide import _native
+    from torchfits import _native
 
     try:
         return _native.read_places(path)
@@ -134,7 +134,7 @@ def publish_spliced(
     ``restamp`` lists the HDU indices (in the new file) whose CHECKSUM/DATASUM
     are recomputed before the file is published.
     """
-    from bolide import _native
+    from torchfits import _native
 
     with edited_copy(path) as temp_path:
         _native.assemble_file(temp_path, pieces)

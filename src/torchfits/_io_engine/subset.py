@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Any, Optional, Tuple, Type, TypeVar, cast
 
-from bolide import _native
+from torchfits import _native
 
 if TYPE_CHECKING:
     import torch

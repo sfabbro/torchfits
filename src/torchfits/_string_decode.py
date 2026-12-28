@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
-from bolide import _native
+from torchfits import _native
 
 if TYPE_CHECKING:  # torch-free at runtime: the Arrow read paths import this
     import torch

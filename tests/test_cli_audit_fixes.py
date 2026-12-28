@@ -15,7 +15,7 @@ import subprocess
 import numpy as np
 import pytest
 import torch
-from bolide import _native
+from torchfits import _native
 
 import torchfits
 import torchfits.table as tf_table

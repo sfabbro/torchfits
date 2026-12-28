@@ -39,7 +39,7 @@ if spec.startswith("==") and spec.endswith(".*"):
 PY
 
 # The part that reads and writes the files must not import torch.
-python -c 'import sys, bolide._native; assert "torch" not in sys.modules, "importing bolide loaded torch"'
+python -c 'import sys, torchfits._native; assert "torch" not in sys.modules, "the compiled module loaded torch"'
 python -m pytest -c /dev/null --noconftest -p no:cacheprovider \
   "${PROJECT}/tests/test_release_smoke.py" \
   "${PROJECT}/tests/test_bz2.py" \

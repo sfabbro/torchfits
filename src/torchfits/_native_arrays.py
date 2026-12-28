@@ -21,7 +21,7 @@ from ._numpy import has_numpy
 
 @contextlib.contextmanager
 def _export(library: Literal["numpy"] | None) -> Iterator[None]:
-    from bolide import _native
+    from torchfits import _native
 
     previous = _native.set_library(library)
     try:
@@ -41,10 +41,10 @@ def numpy_export() -> contextlib.AbstractContextManager[None]:
 
 
 def plain_export() -> contextlib.AbstractContextManager[None]:
-    """Native reads on this thread return arrays of bolide, which have a
+    """Native reads on this thread return arrays of the module, which have a
     ``shape`` and a ``dtype`` that is a string, and no methods.
 
-    They are for the other functions of bolide, and for ``numpy.asarray`` and
+    They are for its other functions, and for ``numpy.asarray`` and
     ``torch.from_dlpack``. Nobody has to import one of these libraries first.
     """
     return _export(None)

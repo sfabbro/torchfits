@@ -94,7 +94,7 @@ def _empty_primary() -> bytes:
 
 def _copy_hdus(src: str, output_path: str, wanted: list[int]) -> None:
     """Write the HDUs ``wanted`` of local ``src`` (in that order) to output."""
-    from bolide import _native
+    from torchfits import _native
 
     from torchfits._io_engine._hdu_splice import (
         header_has_card,

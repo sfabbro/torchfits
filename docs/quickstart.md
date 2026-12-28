@@ -10,9 +10,8 @@ directory.
 pip install torchfits
 ```
 
-`pip` also installs bolide, which reads and writes the files, so nothing needs
-compiling. For CPU-only or specific CUDA builds of PyTorch, and the optional
-`cloud` extra for `s3://`, `gs://` and `az://` URLs, see
+Nothing needs compiling. For CPU-only or specific CUDA builds of PyTorch, and the
+optional `cloud` extra for `s3://`, `gs://` and `az://` URLs, see
 [Installation](install.md).
 
 ## Write an image and a table

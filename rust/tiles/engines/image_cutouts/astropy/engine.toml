@@ -1,0 +1,7 @@
+name = "astropy"
+operation = "image_cutouts"
+about = "astropy.io.fits with `section`, which its documentation recommends for parts of compressed images."
+language = "python"
+needs = []
+module = "engine.py"
+packages = ["astropy"]

@@ -20,7 +20,7 @@ import pytest
 import torch
 
 import torchfits
-from bolide import _native
+from torchfits import _native
 
 POOL_THREADS = _native.threads()
 needs_pool = pytest.mark.skipif(
@@ -385,7 +385,7 @@ def test_parallel_write_holds_few_encoded_tiles(tmp_path):
     code = """
 import resource, sys
 import torch, torchfits
-from bolide import _native
+from torchfits import _native
 
 def peak():
     size = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss

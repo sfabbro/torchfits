@@ -43,7 +43,7 @@ class _Space(NamedTuple):
 
 
 def _measure(path: str, hdu: int) -> _Space | None:
-    from bolide import _native
+    from torchfits import _native
 
     try:
         with open(path, "rb") as handle:
@@ -129,7 +129,7 @@ def edit_header_safely(
     if not short and not atomic:
         edit(path)
         return True
-    from bolide import _native
+    from torchfits import _native
 
     from ._file_ops import (
         _atomic_replace_target,

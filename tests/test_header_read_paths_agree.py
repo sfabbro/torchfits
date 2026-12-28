@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 import torchfits
-from bolide import _native as core
+from torchfits import _native as core
 from torchfits.hdu import Header
 from torchfits.header_parser import (
     FastHeaderParser,

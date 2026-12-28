@@ -260,7 +260,7 @@ MORE: list[tuple[dict[str, Any], dict[str, Any], bool]] = [
 def test_rows_that_are_as_the_table_stores_them(
     tmp_path, monkeypatch, made, more, is_plain
 ):
-    from bolide import _native
+    from torchfits import _native
 
     made = dict(made)
     columns, hdu = made.pop("write"), made.pop("hdu", 1)

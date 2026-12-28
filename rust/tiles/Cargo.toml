@@ -1,0 +1,31 @@
+[package]
+name = "torchfits-tiles"
+description = "Reads pixels of FITS images, compressed or not, without reading or decoding the rest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+include = ["src", "include", "engines", "build.rs"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The encoders with an interface for C, which only tests/native/test_encode.py uses.
+[[example]]
+name = "encoders"
+path = "tests/encode/encoders.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+bolide-base.workspace = true
+bolide-map.workspace = true
+bolide-pack.workspace = true
+
+# The tests unpack with the code of others.
+[dev-dependencies]
+bzip2 = "0.6.1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+
+[build-dependencies]
+cc = "1"

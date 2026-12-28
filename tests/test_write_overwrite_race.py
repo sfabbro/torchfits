@@ -12,7 +12,7 @@ import pytest
 import torch
 
 import torchfits
-from bolide import _native
+from torchfits import _native
 import torchfits.table as table
 from torchfits.transforms.rgb import write_rgb_image
 

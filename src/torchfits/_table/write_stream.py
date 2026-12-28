@@ -1248,7 +1248,7 @@ class _StreamTableWriter(TableWriter):
         from ._schema_keys import warn_unknown_schema_columns
 
         warn_unknown_schema_columns(self._schema, cols)
-        from bolide import _native
+        from torchfits import _native
 
         from .._io_engine._write_helpers import (
             _aligned_table_header,

@@ -27,7 +27,7 @@ import math
 from typing import Any, Callable, Sequence
 
 import torch
-from bolide import _native
+from torchfits import _native
 
 from .base import FITSTransform, _to_input_dtype
 from .helpers import (

@@ -1,0 +1,7 @@
+name = "rustfits"
+operation = "image_cutouts"
+about = "rustfits, with a tile cache of the size that its documentation recommends for scattered reads."
+language = "python"
+needs = []
+module = "engine.py"
+packages = ["rustfits"]

@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 import pytest
 import torch
-from bolide import _native
+from torchfits import _native
 
 import torchfits
 from torchfits import FileChangedError, data as tf_data
@@ -138,8 +138,8 @@ def _is_look(function: Any) -> bool:
     owner = getattr(function, "__self__", None)
     if getattr(function, "__name__", "") in LOOKS:
         return getattr(owner, "__name__", "") in ("posix", "nt", "_io", "io")
-    of_module = str(getattr(function, "__module__", "") or "").startswith("bolide")
-    return of_module or type(owner).__module__.startswith("bolide")
+    of = getattr(function, "__module__", None), type(owner).__module__
+    return "torchfits._native" in of
 
 
 class _ChangeBefore:

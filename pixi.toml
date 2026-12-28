@@ -12,16 +12,17 @@ authors = ["Seb Fabbro <sebfabbro@gmail.com>"]
 [package.build]
 backend = { name = "pixi-build-python", version = "*" }
 
+[package.build.config]
+compilers = ["c", "rust"]
+
 [package.host-dependencies]
 python = ">=3.11"
-hatchling = ">=1.27"
+maturin = ">=1.10,<2"
 
 # Run dependencies - packages needed at runtime. The ``pytorch`` floors below
 # are rendered from scripts/torch_support.json by scripts/release_lane.py (no
 # upper bound).
 [package.run-dependencies]
-# There is no conda package of bolide yet, so `pixi build` cannot work.
-bolide = ">=0.1.0,<0.2"
 pytorch = ">=2.12"
 pyarrow = ">=26.0.0"
 
@@ -33,10 +34,10 @@ pytest-cov = ">=7.0"
 ruff = ">=0.17.6"
 mypy = ">=2.4.1"
 pip = ">=24.0"
-hatchling = ">=1.27"
+maturin = ">=1.10,<2"
 pytorch = ">=2.12"
 numpy = ">=2.4.6"
-# Builds bolide from its repository. The C compiler is that of the system.
+# For rust/. The C compiler is that of the system.
 rust = ">=1.89"
 pre-commit = ">=4.6"
 # The floor needs a cp311 build on PyPI and conda-forge alike (26.0.0 is on
@@ -52,9 +53,9 @@ obstore = ">=0.12"
 
 [tasks]
 # Development tasks
-# The environment has everything that torchfits needs. Without --no-deps, pip would build bolide from its repository
-# each time, also in place of your own copy.
+# Compiles rust/ and puts the module next to the Python files in src/. What has not changed is not compiled again.
 dev = "pip install -e . --no-build-isolation --no-deps"
+test-rust = "cargo test --manifest-path rust/Cargo.toml --workspace"
 build = "pixi build"
 # Install exactly the checked-in lock before the complete local gate.
 current-source-gate = "pixi install --locked && pixi run preflight-push && pixi run ci-local"
@@ -67,6 +68,7 @@ test-scale = "pixi run dev && KMP_DUPLICATE_LIB_OK=TRUE pytest tests/ -m perform
 test-fuzz = "pixi run dev && KMP_DUPLICATE_LIB_OK=TRUE TORCHFITS_FUZZ_SCALE=10 TORCHFITS_FUZZ_BUDGET=120 pytest tests/ -m fuzz -q -rfE"
 release-gate = "pixi run dev && KMP_DUPLICATE_LIB_OK=TRUE pytest tests/test_package_isolation.py tests/test_docs_integrity.py tests/test_fits_schema.py tests/test_examples_runner.py tests/test_transforms.py tests/test_release_smoke.py tests/test_public_boundary.py tests/test_http_probe_fixture.py -q && pixi run docs-contract && pixi run docs-links"
 lint = "ruff check . && ruff format ."
+lint-rust = "cargo fmt --manifest-path rust/Cargo.toml --all --check && cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings"
 preflight-push = "ruff check . && ruff format --check . && mypy src/torchfits && python -m compileall -q src/torchfits tests && pixi run check-lane && pixi run changelog-check"
 # Build a wheel and assert its contents contract (what the CI wheel-smoke job does).
 # Fresh output dir: stale wheels left in dist/ (older versions) would be checked too.
@@ -107,6 +109,5 @@ default = { features = ["prod"] }
 test = { features = ["prod", "test"] }
 
 [pypi-dependencies]
-bolide = { git = "https://github.com/astroai/bolide", branch = "main" }
 zensical = ">=0.1.4"
 vos = ">=3.7, <4"

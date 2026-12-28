@@ -6,19 +6,19 @@ Pixi is the only supported way to run project code: `pixi run …` or
 
 ## Build and verify
 
-The package is written in Python. bolide, a package of its own in Rust, reads and
-writes the files; change it in its own repository.
+The package is written in Python, and in Rust where it reads and writes the files
+(`rust/`, compiled into `torchfits._native`). What is not about FITS there belongs in
+bolide, a library in a repository of its own: see `docs/contributing.md`.
 
 | When | Command |
 |---|---|
 | Once per environment | `pixi run dev` |
-| During edits | `pixi run preflight-push` |
+| During edits | `pixi run preflight-push`, and `pixi run lint-rust` after edits in `rust/` |
 | Docs-only change | `pixi run docs-contract`, `pixi run docs-links`, `pixi run pytest tests/test_docs_code_snippets.py -q` |
 | Before push, PR or tag | `pixi run current-source-gate` |
 
-- `pixi run dev` installs this checkout in editable mode. `pixi run test` does it
-  for you.
-- To test with your own copy of bolide: `pixi run pip install ../bolide`.
+- `pixi run dev` compiles `rust/` and installs this checkout in editable mode.
+  `pixi run test` does it for you. `pixi run test-rust` runs the tests of the crates.
 - `pixi run test` runs all of `tests/`; tests marked `performance` (the
   large-scale probes in `tests/test_scale_large.py`) skip unless pytest gets
   `--run-performance` (`pixi run test-scale`), and CI deselects the marker.

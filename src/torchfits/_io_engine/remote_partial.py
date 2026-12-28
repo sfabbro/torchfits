@@ -693,7 +693,7 @@ class Localized:
                     pass
             raise HDUNotFoundError.for_request(self.shown, hdu, len(self.hdus))
         if isinstance(hdu, str):
-            from bolide import _native
+            from torchfits import _native
 
             self.hdus  # a name may be on any HDU: every header must be cached
             try:

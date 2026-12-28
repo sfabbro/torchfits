@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
-from bolide import _native
+from torchfits import _native
 
 import torchfits
 import torchfits.io

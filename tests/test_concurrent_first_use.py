@@ -21,7 +21,7 @@ import torchfits
 SCRIPT = textwrap.dedent(
     """
     import sys, threading, time
-    from bolide import _native as _core
+    from torchfits import _native as _core
 
     path = sys.argv[1]
     n = 32

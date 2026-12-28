@@ -2,9 +2,8 @@
 
 `torchfits` runs on **Linux (x86_64, aarch64, glibc 2.28+)** and **macOS 14+
 (Apple Silicon arm64)** with **Python 3.11–3.15** and **PyTorch 2.12 or newer**.
-It installs [bolide](https://github.com/astroai/bolide), which reads and writes the
-files and has wheels for these platforms, so no compiler, system libraries, or
-manual build steps are required.
+There are wheels for these platforms, so no compiler, system libraries, or manual build
+steps are required.
 
 ## Quick install
 
@@ -47,8 +46,8 @@ The same torchfits wheel serves every PyTorch build flavour (CPU, any CUDA, MPS)
 ## PyTorch version compatibility
 
 torchfits supports **PyTorch 2.12 and newer** (`torch>=2.12`, no upper bound).
-Neither torchfits nor bolide links libtorch: decoded buffers are handed to
-PyTorch through DLPack, its public zero-copy exchange protocol, so both keep
+torchfits does not link libtorch: decoded buffers are handed to
+PyTorch through DLPack, its public zero-copy exchange protocol, so it keeps
 working when you upgrade PyTorch. CI tests the floor (2.12) and the
 newest tested minor (2.15), which `scripts/torch_support.json` records, and a
 nightly job runs the suite against the newest PyTorch release.
@@ -78,7 +77,8 @@ Then continue with the [Quick Start](quickstart.md).
 
 ## Building from source
 
-torchfits is written in Python, so there is nothing to compile:
+This takes [Rust](https://www.rust-lang.org/tools/install) 1.89 or later, a C compiler,
+and some minutes, but no other library:
 
 ```bash
 git clone https://github.com/astroai/torchfits.git
@@ -86,18 +86,14 @@ cd torchfits
 pip install -e .
 ```
 
-On a platform that bolide has no wheel for, `pip` builds bolide from source. That
-takes [Rust](https://www.rust-lang.org/tools/install) 1.89 or later and a C compiler,
-and no other library.
+After a change in `rust/`, run the last line again. Changes in `src/` count at once.
 
-**Before 2.0 is released,** bolide is not on PyPI, and `pip` builds it from the `main`
-branch of its repository on every platform. That takes some minutes, and git has to be
-able to read this repository. With a copy or a wheel of bolide, install it yourself, and
-torchfits without its dependencies:
+Cargo, the build tool of Rust, fetches [bolide](https://github.com/astroai/bolide) from
+its repository, which holds what is not about FITS. **This repository is still private.**
+Until it is public, git needs an account that can read it, and Cargo has to use that git:
 
 ```bash
-pip install torch pyarrow ../bolide
-pip install --no-deps -e .
+export CARGO_NET_GIT_FETCH_WITH_CLI=true
 ```
 
 Windows is unsupported; use WSL2.
@@ -153,9 +149,11 @@ the same files without it. The difference is in what goes in and comes out:
 
 ## Licences
 
-torchfits is [MIT](https://github.com/astroai/torchfits/blob/main/LICENSE), and its
-wheel contains nothing else. bolide, PyTorch and PyArrow are installed as separate
-packages under their own licences (MIT, BSD-3-Clause, Apache-2.0). The wheels of bolide contain the crates that it uses, and their licences.
+torchfits is [MIT](https://github.com/astroai/torchfits/blob/main/LICENSE). It contains no
+file of CFITSIO, but parts of it follow CFITSIO's source closely, so `LICENSE-CFITSIO` has
+the licence of that. `LICENSE-CRATES` lists the packages in Rust that are compiled into the
+wheels, with their licences. PyTorch and PyArrow are installed as separate packages under
+their own licences (BSD-3-Clause, Apache-2.0).
 
 ---
 
@@ -169,11 +167,11 @@ Two OpenMP libraries are loaded in the same process — typical on macOS when Py
 export KMP_DUPLICATE_LIB_OK=TRUE
 ```
 
-**`pip` tries to build bolide, or finds no version of it**
+**`pip` tries to build torchfits from source**
 
-bolide has wheels for Linux (x86_64 and aarch64, glibc 2.28+) and macOS 14+ (Apple
+There are wheels for Linux (x86_64 and aarch64, glibc 2.28+) and macOS 14+ (Apple
 Silicon arm64) on CPython 3.11 and later. Elsewhere, such as on musl Linux or on
-macOS with x86_64, `pip` builds it from source, which needs Rust 1.89 or later and a C
+macOS with x86_64, `pip` builds torchfits, which needs Rust 1.89 or later and a C
 compiler, and is not tested. Windows and free-threaded CPython builds are unsupported.
 
 **`ImportError: torchfits was built for PyTorch 2.x.x but found PyTorch ...`**

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from bolide import _native
+from torchfits import _native
 
 from .._warn import warn_caller
 from .._numpy import np

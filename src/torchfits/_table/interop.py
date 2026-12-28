@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from itertools import chain
 from typing import Any, Optional
 
-from bolide import _native
+from torchfits import _native
 
 # -- helpers shared with table.py ------------------------------------------------
 
@@ -280,7 +280,7 @@ def write_csv(
 def _write_lines(
     path: str, schema: Any, batches: Iterable[Any], delimiter: str
 ) -> bool:
-    """Let bolide write the text that ``pyarrow.csv`` would write, on all threads.
+    """Let _native write the text that ``pyarrow.csv`` would write, on all threads.
 
     ``False`` if a column has a type that it does not know, before anything
     is written.

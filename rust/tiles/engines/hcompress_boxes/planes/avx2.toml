@@ -1,0 +1,9 @@
+name = "planes-avx2"
+operation = "hcompress_boxes"
+about = "The same sources as planes-avx512, compiled for AVX2."
+language = "c"
+needs = ["avx2", "bmi1", "bmi2", "abm", "popcnt"]
+
+symbol = "hcompress_boxes"
+build = "gcc -std=c17 -O3 -mavx2 -mbmi -mbmi2 -mlzcnt -mpopcnt -fwrapv -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -mavx2 -mbmi -mbmi2 -mlzcnt -mpopcnt -fwrapv -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

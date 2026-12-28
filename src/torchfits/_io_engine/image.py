@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, Sequence, Tuple, Union
 
-from bolide import _native
+from torchfits import _native
 
 from .._native_arrays import LazyModule
 

@@ -58,11 +58,47 @@ jobs:
       - name: Run tests
         run: pytest tests/ -q --maxfail=1
 
-  # One wheel serves every platform and every Python: torchfits is written in
-  # Python, and bolide, which reads and writes the files, has wheels of its own.
-  build:
-    name: Build the wheel and the source archive
+  # One wheel for each platform serves every Python: the compiled module has the
+  # stable interface of Python 3.11.
+  wheels:
+    name: Wheel (${{ matrix.os }})
     needs: tests
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            container: quay.io/pypa/manylinux_2_28_x86_64
+          - os: ubuntu-24.04-arm
+            container: quay.io/pypa/manylinux_2_28_aarch64
+          - os: macos-15
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - name: Get Rust and Python in the container
+        if: runner.os == 'Linux'
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo /opt/python/cp313-cp313/bin >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/python" -m pip install "maturin>=1.10,<2"
+          "$RUNNER_TEMP/tools/bin/maturin" build --release --out dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wheel-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  build:
+    name: Check the wheels, build the source archive
+    needs: wheels
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -71,12 +107,17 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.13"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
       - name: Build and check
         run: |
           python -m pip install --upgrade pip build twine
-          python -m build --outdir dist
+          python -m build --sdist --outdir dist
           VERSION="${RELEASE_TAG#v}"
-          python scripts/check_wheel_contents.py dist/*.whl --version "$VERSION" --for-pypi
+          python scripts/check_wheel_contents.py dist/*.whl --version "$VERSION"
           python scripts/validate_release_sdist.py dist/*.tar.gz --version "$VERSION"
           twine check --strict dist/*.whl dist/*.tar.gz
           python scripts/release_manifest.py write dist/RELEASE-MANIFEST.sha256 dist/*.whl dist/*.tar.gz
@@ -90,8 +131,8 @@ jobs:
 
   # Install the wheel that will be published (not the source) and run the
   # installed-wheel tests at the supported floor (TORCH_MIN_PIN) and at the
-  # newest tested minor (TORCH_TESTED_PIN) on every platform that bolide has a
-  # wheel for, from outside the checkout so the wheel is what imports.
+  # newest tested minor (TORCH_TESTED_PIN) on every platform that has a wheel,
+  # from outside the checkout so the wheel is what imports.
   # Publishing needs this job.
   test_wheel:
     name: Wheel test (${{ matrix.os }}, py${{ matrix.python-version }}, torch ${{ matrix.torch }})
@@ -125,7 +166,7 @@ jobs:
           echo "TORCHFITS_TEST_TORCH_SPEC=$SPEC" >> "$GITHUB_ENV"
           python -m pip install --upgrade pip
           python -m pip install "torch$SPEC" --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install --only-binary :all: dist/*.whl numpy pytest psutil
+          python -m pip install --only-binary :all: --find-links dist "torchfits==$VERSION" numpy pytest psutil
       - name: Installed-wheel tests
         working-directory: ${{ runner.temp }}
         run: |

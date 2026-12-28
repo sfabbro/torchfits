@@ -40,10 +40,10 @@ jobs:
       # mypy needs torch/numpy; the pixi / release-gate jobs run it.
 
   # The other jobs install the wheels that this one makes, or finds in the cache if
-  # bolide has not changed since the last run. Nothing begins before the quick checks
-  # have passed.
-  bolide:
-    name: Wheel of bolide (${{ matrix.os }})
+  # nothing that is in them has changed since the last run. Nothing begins before the
+  # quick checks have passed.
+  wheel:
+    name: Wheel (${{ matrix.os }})
     needs: lint
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -55,13 +55,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - uses: ./.github/actions/bolide
+      - uses: ./.github/actions/wheel
         with:
           key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
 
   test:
     name: Test (${{ matrix.os }}, py${{ matrix.python-version }}, torch ${{ matrix.torch }})
-    needs: bolide
+    needs: wheel
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     strategy:
@@ -82,16 +82,16 @@ jobs:
           - os: macos-15
             python-version: "3.13"
             torch: min
-          # torchfits has no compiled code, and one wheel of bolide serves every
-          # Python, so on macOS the oldest and the newest one are enough.
+          # One wheel serves every Python, so on macOS the oldest and the newest
+          # one are enough.
           - os: macos-15
             python-version: "3.11"
             torch: tested
           - os: macos-15
             python-version: "3.15"
             torch: tested
-          # bolide has code of its own for ARM processors, and Linux on ARM is
-          # a platform of its wheels.
+          # There is code of its own for ARM processors, and Linux on ARM is a
+          # platform with wheels.
           - os: ubuntu-24.04-arm
             python-version: "3.13"
             torch: tested
@@ -102,7 +102,7 @@ jobs:
         # (tests/test_release_lane.py checks it).
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/bolide
+      - uses: ./.github/actions/wheel
         with:
           key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
@@ -121,8 +121,7 @@ jobs:
           pip install numpy pytest psutil
       - name: Install torchfits
         run: |
-          pip install -r .bolide/requirements.txt
-          pip install --no-deps -e .
+          pip install -r .wheel/requirements.txt
           pip check
       - name: Pytest
         run: pytest tests/ -q -m "not performance"
@@ -134,12 +133,12 @@ jobs:
   # fail instead.
   write-validity:
     name: Write validity (fitsverify, astropy, fitsio)
-    needs: bolide
+    needs: wheel
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/bolide
+      - uses: ./.github/actions/wheel
         with:
           key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
@@ -154,8 +153,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
           pip install numpy pytest psutil astropy fitsio
-          pip install -r .bolide/requirements.txt
-          pip install --no-deps -e .
+          pip install -r .wheel/requirements.txt
       - name: Write validity
         env:
           KMP_DUPLICATE_LIB_OK: "TRUE"
@@ -164,17 +162,41 @@ jobs:
           fitsverify 2>&1 | head -3 || true
           pytest tests/test_write_validity.py -q -rs
 
+  # The crates in rust/. Their tests also replay every case that random files have
+  # led to, and make some thousand new ones.
+  rust:
+    name: Rust
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: astroai/bolide
+          ssh-key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
+          persist-credentials: false
+          fetch-depth: 0
+          path: .wheel/bolide
+      - name: Take the core from this copy
+        run: git config --global url."file://$PWD/.wheel/bolide".insteadOf https://github.com/astroai/bolide
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --manifest-path rust/Cargo.toml --all --check
+      - run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+      - run: cargo test --manifest-path rust/Cargo.toml --workspace
+
   # Line coverage of the Python code, published as the job summary and as an
-  # artifact. Informational: it reports, it does not gate. bolide has tests of
-  # its own.
+  # artifact. Informational: it reports, it does not gate.
   coverage:
     name: Coverage
-    needs: bolide
+    needs: wheel
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/bolide
+      - uses: ./.github/actions/wheel
         with:
           key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
@@ -187,8 +209,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
           pip install numpy pytest pytest-cov psutil
-          pip install -r .bolide/requirements.txt
-          pip install --no-deps -e .
+          pip install -r .wheel/requirements.txt
       - name: Tests with coverage
         env:
           KMP_DUPLICATE_LIB_OK: "TRUE"
@@ -211,17 +232,17 @@ jobs:
           path: coverage.xml
           if-no-files-found: ignore
 
-  # Wheels are otherwise built only on a `v*` tag, so a packaging mistake (a
-  # dropped py.typed, a missing licence, a stale version) would first appear
-  # during a release. Build the wheel per PR and check it instead.
+  # The wheels of a release are built only on a `v*` tag, so a packaging mistake (a
+  # dropped py.typed, a missing licence, a stale version) would first appear then.
+  # Check the wheel of each PR instead.
   wheel-smoke:
     name: Wheel smoke (py3.13)
-    needs: bolide
+    needs: wheel
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/bolide
+      - uses: ./.github/actions/wheel
         with:
           key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
@@ -229,19 +250,14 @@ jobs:
           python-version: "3.13"
       - name: Resolve supported torch range
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Build wheel
-        run: |
-          python -m pip install --upgrade pip
-          pip wheel . --no-deps -w dist
       - name: Wheel contents contract
-        run: python scripts/check_wheel_contents.py dist/*.whl
+        run: python scripts/check_wheel_contents.py .wheel/wheels/*.whl
       - name: Install the wheel into a clean environment
         run: |
           python -m venv /tmp/smoke
           /tmp/smoke/bin/python -m pip install --upgrade pip
           /tmp/smoke/bin/python -m pip install "torch$TORCH_MIN_PIN" --index-url https://download.pytorch.org/whl/cpu
-          /tmp/smoke/bin/python -m pip install numpy pytest -r .bolide/requirements.txt
-          /tmp/smoke/bin/python -m pip install --no-deps dist/*.whl
+          /tmp/smoke/bin/python -m pip install numpy pytest -r .wheel/requirements.txt
           /tmp/smoke/bin/python -m pip check
       - name: Release smoke against the installed wheel
         # The same script that the release workflow runs. Run it from outside
@@ -253,11 +269,11 @@ jobs:
 
   docs-contract:
     name: Docs contract
-    needs: bolide
+    needs: wheel
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/bolide
+      - uses: ./.github/actions/wheel
         with:
           key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
@@ -270,8 +286,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
           pip install numpy pytest psutil
-          pip install -r .bolide/requirements.txt
-          pip install --no-deps -e .
+          pip install -r .wheel/requirements.txt
       - name: Docs integrity
         run: pytest tests/test_docs_integrity.py tests/test_docs_snippets.py tests/test_docs_recipes.py tests/test_format_coverage.py tests/test_package_isolation.py -q
       - name: Zensical build
@@ -282,7 +297,7 @@ jobs:
 
   release-gate:
     name: Release gate (py3.13)
-    needs: bolide
+    needs: wheel
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -290,7 +305,7 @@ jobs:
           # The changelog check diffs against the newest v* tag; a shallow
           # clone has no tags and the check would pass vacuously.
           fetch-depth: 0
-      - uses: ./.github/actions/bolide
+      - uses: ./.github/actions/wheel
         with:
           key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
@@ -304,8 +319,7 @@ jobs:
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
           pip install numpy pytest psutil
           pip install "polars>=1.43.2" "duckdb>=1.5.5" "mypy>=2.4.1"
-          pip install -r .bolide/requirements.txt
-          pip install --no-deps -e .
+          pip install -r .wheel/requirements.txt
       - name: Mypy type check
         run: mypy src/torchfits
       - name: Release gate tests

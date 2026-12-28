@@ -1,6 +1,6 @@
 """Typed HDU-lookup and missing-file errors for every read/edit route.
 
-bolide reports a missing file, an unknown EXTNAME and an HDU index past the
+_native reports a missing file, an unknown EXTNAME and an HDU index past the
 end as RuntimeError or OSError with route-specific text. Rather than match that text, the routes call
 :func:`raise_lookup_failure` from their ``except`` block: it *re-checks* the
 request (the file exists, the index is below the HDU count, the name resolves)
@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 from typing import Any, Callable, NoReturn, TypeVar
 
-from bolide import _native
+from torchfits import _native
 
 from .._compression import READABLE, wrapper_of
 from .._errors import (
@@ -58,9 +58,9 @@ def format_error(path: Any, hdu: Any = None) -> FITSFormatError | None:
     start with ``SIMPLE``, or one that ends inside a header or data unit
     (:class:`TruncatedFITSError`) is reported as such instead of the
     text of the native error. A truncation past an integer ``hdu`` is not blamed for a
-    failure on that HDU. A file compressed as a whole in a format that bolide
+    failure on that HDU. A file compressed as a whole in a format that _native
     cannot decompress (zip, pack, LZH) is named as such. Returns ``None``
-    when the file looks fine, is compressed in a format that bolide decompresses
+    when the file looks fine, is compressed in a format that _native decompresses
     (the probe does not decompress), is remote, or cannot be opened.
     """
     if not is_local_fits_path(path):

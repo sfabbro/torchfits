@@ -3,7 +3,7 @@ from unittest import mock
 
 import pytest
 import torch
-from bolide import _native
+from torchfits import _native
 
 import torchfits
 from torchfits import io

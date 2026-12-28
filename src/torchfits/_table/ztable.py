@@ -484,7 +484,7 @@ def _walk(path: str) -> list[tuple[int, int, int, bytes]]:
 def append_part(out: Any, path: str, start: int, end: int) -> None:
     """Copy these bytes of the FITS file ``path`` to the end of the open file
     ``out``, and fill its last block."""
-    from bolide import _native
+    from torchfits import _native
 
     out.flush()
     _native.assemble_file(out.name, [(path, start, end)], at_end=True)
@@ -568,7 +568,7 @@ def append_compressed(
 ) -> None:
     """Write the table in HDU ``index`` of ``src``, which has these ``cards``,
     compressed to the end of the open file ``out``."""
-    from bolide import _native
+    from torchfits import _native
 
     names, tforms = _column_names_tforms(cards)
     codecs = resolve_codecs(names, tforms, compress)
@@ -620,7 +620,7 @@ def append_compressed(
 def append_plain(src: str, index: int, out: Any) -> None:
     """Write the table in a compressed HDU as it was before at the end of the
     open file ``out``, header and data byte for byte as ``funpack`` does."""
-    from bolide import _native
+    from torchfits import _native
 
     out.flush()
     out.seek(_native.unpack_table(src, index, out.name, out.seek(0, os.SEEK_END)))

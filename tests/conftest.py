@@ -2,6 +2,7 @@ from pathlib import Path
 import os
 import sys
 import time
+from importlib.machinery import EXTENSION_SUFFIXES
 
 import pytest
 
@@ -9,11 +10,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
+# After `pip install -e .`, the compiled module is in src/, next to the Python files,
+# and the tests are for what is there. Without it, they are for the installed wheel.
+if any((SRC / "torchfits" / f"_native{end}").exists() for end in EXTENSION_SUFFIXES):
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
 
-# Imported AFTER the sys.path injection so this works when torchfits is editable-installed
-# (src/ on sys.path) as well as when it is also vap-installed (site-packages already has it).
 from torchfits.cache import CACHE_ENV_SENTINELS  # noqa: E402
 
 

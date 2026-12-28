@@ -1,0 +1,7 @@
+name = "torchfits-2"
+operation = "image_cutouts"
+about = "torchfits 2.0 with `read_cutouts`, which reads all cutouts of a request in one call."
+language = "python"
+needs = []
+module = "engine.py"
+packages = ["torchfits", "torch"]

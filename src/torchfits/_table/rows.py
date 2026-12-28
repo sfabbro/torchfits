@@ -10,7 +10,7 @@ import codecs
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from bolide import _native
+from torchfits import _native
 
 from .._errors import FileChangedError, UnknownColumnError
 from .._io_engine._hdu_lookup import call_with_lookup
@@ -71,7 +71,7 @@ def _row_numbers(rows: Any, count: int) -> list[int]:
 
 
 # A header can say that a table has 2**63 rows without any bytes, and a scan of them
-# would never end. bolide reads as many of them in one call.
+# would never end. _native reads as many of them in one call.
 MOST_WITHOUT_BYTES = 1 << 25
 
 

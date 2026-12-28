@@ -1,0 +1,29 @@
+[package]
+name = "torchfits"
+description = "FITS files: headers, images and tables"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# The functions for Python, and `register()`, which adds them to a module.
+python = ["dep:pyo3", "bolide-base/python"]
+
+[dependencies]
+bolide-base.workspace = true
+bolide-pack.workspace = true
+pyo3 = { workspace = true, optional = true }
+torchfits-compat.workspace = true
+torchfits-tiles.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

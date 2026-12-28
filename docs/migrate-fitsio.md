@@ -6,9 +6,9 @@ equivalent side by side, and runs both. This page lists what else changes,
 then maps CFITSIO and CCfits calls and the command-line tools.
 
 torchfits reads and writes the same files, keywords and compression codecs as
-CFITSIO, and its pixels are equal bit for bit, but it does not contain CFITSIO:
-[bolide](https://github.com/astroai/bolide) does the work, and each reader
-owns its state. What changes is that data come back as
+CFITSIO, and its pixels are equal bit for bit, but it does not contain CFITSIO: code of
+its own in Rust does the work, and each reader owns its state. What changes is that data
+come back as
 `torch.Tensor` and Arrow tables, and that every call opens, reads and closes
 on its own: no handle to manage, safe in DataLoader workers.
 

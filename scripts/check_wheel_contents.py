@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Fail unless a built wheel is what the package promises.
+"""Fail unless the built wheels are what the package promises.
 
 A tagged release is the worst moment to find a packaging mistake: a missing
-``py.typed``, an absent licence, a version that is not that of
+compiled module, an absent licence, a version that is not that of
 ``pyproject.toml``, or a requirement that keeps a newer PyTorch out. CI runs
-this script on every pull request, and the release workflow on the wheel that
+this script on every pull request, and the release workflow on the wheels that
 it publishes. It needs nothing but the standard library.
 
 Usage::
 
-    python scripts/check_wheel_contents.py dist/torchfits-*.whl [--version 2.0.0] [--for-pypi]
+    python scripts/check_wheel_contents.py dist/torchfits-*.whl [--version 2.0.0]
 """
 
 from __future__ import annotations
@@ -27,10 +27,17 @@ from archive_safety import zip_safety_problems
 ROOT = Path(__file__).resolve().parent.parent
 SUPPORT_FILE = ROOT / "scripts" / "torch_support.json"
 
-REQUIRED = ("torchfits/__init__.py", "torchfits/cli/main.py", "torchfits/py.typed")
-# torchfits is written in Python alone. A native file is a leftover of a build
-# from before bolide had a wheel of its own.
-SUFFIXES = {".py", ".typed"}
+REQUIRED = (
+    "torchfits/__init__.py",
+    "torchfits/_native.pyi",
+    "torchfits/cli/main.py",
+    "torchfits/py.typed",
+)
+# The compiled module, by the platform of the wheel. It has the stable interface of
+# Python 3.11, and so has the tag of the wheel.
+NATIVE = {"win": "torchfits/_native.pyd"}
+SUFFIXES = {".py", ".pyi", ".typed"}
+LICENCES = ("LICENSE", "LICENSE-CFITSIO", "LICENSE-CRATES")
 
 
 def expected_torch_requirement() -> str:
@@ -73,11 +80,14 @@ def _torch_problems(metadata: Message) -> list[str]:
     return problems
 
 
-def problems_of(wheel: Path, version: str, for_pypi: bool = False) -> list[str]:
+def problems_of(wheel: Path, version: str) -> list[str]:
     if not wheel.is_file():
         return ["no such file"]
-    if wheel.name != f"torchfits-{version}-py3-none-any.whl":
-        return [f"the name is not torchfits-{version}-py3-none-any.whl"]
+    start = f"torchfits-{version}-cp311-abi3-"
+    if not wheel.name.startswith(start):
+        return [f"the name is not {start}PLATFORM.whl"]
+    platforms = wheel.name.removeprefix(start).removesuffix(".whl").split(".")
+    native = NATIVE.get(platforms[0].split("_")[0], "torchfits/_native.abi3.so")
     info = f"torchfits-{version}.dist-info"
     with zipfile.ZipFile(wheel) as archive:
         members = archive.infolist()
@@ -85,8 +95,8 @@ def problems_of(wheel: Path, version: str, for_pypi: bool = False) -> list[str]:
         if unsafe:
             return unsafe
         names = {member.filename for member in members}
-        needed = {*REQUIRED, *(f"{info}/{x}" for x in ("METADATA", "WHEEL"))}
-        needed.add(f"{info}/licenses/LICENSE")
+        needed = {*REQUIRED, native, f"{info}/METADATA", f"{info}/WHEEL"}
+        needed.update(f"{info}/licenses/{licence}" for licence in LICENCES)
         if not needed <= names:
             return [f"missing files: {sorted(needed - names)}"]
         metadata, tags = (
@@ -99,6 +109,7 @@ def problems_of(wheel: Path, version: str, for_pypi: bool = False) -> list[str]:
         name
         for name in names
         if not name.startswith(f"{info}/")
+        and name != native
         and (not name.startswith("torchfits/") or Path(name).suffix not in SUFFIXES)
     )
     if foreign:
@@ -111,28 +122,28 @@ def problems_of(wheel: Path, version: str, for_pypi: bool = False) -> list[str]:
     ):
         if metadata.get(field) != want:
             problems.append(f"METADATA {field} is {metadata.get(field)!r}, not {want}")
-    if tags.get_all("Tag") != ["py3-none-any"]:
+    if tags.get_all("Tag") != [f"cp311-abi3-{platform}" for platform in platforms]:
         problems.append(f"WHEEL tags are {tags.get_all('Tag')}")
-    bolide = requirements(metadata, "bolide")
-    if len(bolide) != 1:
-        problems.append("the wheel does not require bolide")
-    elif for_pypi and bolide[0][0].startswith("@"):
-        problems.append("bolide comes from a repository, which PyPI does not allow")
+    addresses = [r for r in metadata.get_all("Requires-Dist", []) if "@" in r]
+    if addresses:
+        problems.append(f"PyPI takes no requirement with an address: {addresses}")
     return problems + _torch_problems(metadata)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("wheel", type=Path)
+    parser.add_argument("wheels", type=Path, nargs="+", metavar="wheel")
     parser.add_argument("--version", default=committed_version())
-    parser.add_argument("--for-pypi", action="store_true")
     args = parser.parse_args()
-    problems = problems_of(args.wheel, args.version, args.for_pypi)
-    for problem in problems:
-        print(f"[FAIL] {args.wheel.name}: {problem}")
-    if not problems:
-        print(f"[ OK ] {args.wheel.name}")
-    return 1 if problems else 0
+    failed = False
+    for wheel in args.wheels:
+        problems = problems_of(wheel, args.version)
+        for problem in problems:
+            print(f"[FAIL] {wheel.name}: {problem}")
+        if not problems:
+            print(f"[ OK ] {wheel.name}")
+        failed |= bool(problems)
+    return int(failed)
 
 
 if __name__ == "__main__":

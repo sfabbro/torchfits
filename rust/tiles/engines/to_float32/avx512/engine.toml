@@ -1,0 +1,9 @@
+name = "avx512"
+operation = "to_float32"
+about = "Converts 16 pixels at a time."
+language = "c"
+needs = ["avx512f"]
+
+symbol = "to_float32"
+build = "gcc -std=c17 -O3 -mavx512f -ffp-contract=off -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -mavx512f -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

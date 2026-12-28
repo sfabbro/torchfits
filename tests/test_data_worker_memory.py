@@ -1,7 +1,7 @@
 """Batches of ``DataLoader`` workers in memory that comes back to them.
 
 A batch that nobody sees before it leaves its worker goes to the main process in
-memory of bolide, which the worker fills again as soon as the main process has
+memory of our own, which the worker fills again as soon as the main process has
 dropped the batch (``torchfits.data._packed``). The numbers must be those that come
 without workers, and must stay as they are for as long as somebody has them.
 """
@@ -296,7 +296,7 @@ def test_without_an_answer_batches_go_as_pytorch_sends_them(
     files: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Not every system lets a process open the memory of another one."""
-    from bolide import _native
+    from torchfits import _native
 
     dataset = FitsImageDataset(files, hdu=0, labels=list(range(COUNT)))
     options: dict[str, Any] = {"batch_size": 3, "collate_fn": fits_collate_fn}

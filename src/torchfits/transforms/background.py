@@ -15,7 +15,7 @@ from fractions import Fraction
 from typing import Any, Callable, Tuple
 
 import torch
-from bolide import _native
+from torchfits import _native
 
 from .base import FITSTransform
 from .helpers import (
@@ -444,7 +444,7 @@ class MeshBackgroundSubtract(FITSTransform):
             tiles = None
         else:
             ivar = None
-            tiles = self._tiles_by_bolide(flux, mask)
+            tiles = self._tiles_natively(flux, mask)
         grid, of_frame = tiles or self._tiles(flux, mask, ivar)
         if self.filter_mesh and grid.shape[-2] > 1 and grid.shape[-1] > 1:
             grid = _median_filter_3x3(grid)
@@ -461,7 +461,7 @@ class MeshBackgroundSubtract(FITSTransform):
         grid = torch.where(torch.isfinite(grid), grid, of_frame())
         return torch.where(torch.isfinite(grid), grid, torch.zeros_like(grid))
 
-    def _tiles_by_bolide(
+    def _tiles_natively(
         self, flux: torch.Tensor, mask: torch.Tensor | None
     ) -> tuple[torch.Tensor, Callable[[], torch.Tensor]] | None:
         """:meth:`_tiles` without weights, of frames in the memory of the CPU.

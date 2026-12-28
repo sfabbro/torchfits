@@ -17,7 +17,7 @@ import pytest
 import torch
 
 import torchfits
-from bolide import _native
+from torchfits import _native
 from torchfits._io_engine import _file_ops
 
 linux_only = pytest.mark.skipif(

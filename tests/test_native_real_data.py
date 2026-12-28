@@ -36,7 +36,7 @@ from typing import Any
 
 import pytest
 
-from bolide import _native as core
+from torchfits import _native as core
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = REPO_ROOT / "benchmarks_data"
@@ -244,7 +244,7 @@ class _Block(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, _Block())
 
 import torchfits
-from bolide import _native as core
+from torchfits import _native as core
 
 
 def _safe(fn, *args):

@@ -92,7 +92,7 @@ def one_move_at_a_time(change: _Change) -> _Change:
     return one_change_at_a_time(change, moves_rows=True)
 
 
-# So long does a change wait for another one of the same file. bolide waits as long.
+# So long does a change wait for another one of the same file. _native waits as long.
 PATIENCE_S = 10.0
 
 
@@ -100,7 +100,7 @@ PATIENCE_S = 10.0
 def locked(path: Any) -> Iterator[None]:
     """Let no other program change this file until another one has taken its place.
 
-    bolide takes the same lock for each change that it makes in a file, so nothing in
+    _native takes the same lock for each change that it makes in a file, so nothing in
     the block may change this one: that would wait for the block. Nobody who only reads
     the file waits, and nobody at all if the file system has no locks.
     """
@@ -247,7 +247,7 @@ def publish(path: str, target: str, *, replace: bool) -> None:
     never a part of one. ``TORCHFITS_FSYNC=1`` makes it last through a power
     failure too. Then temp files that crashed writers left there are removed.
     """
-    from bolide import _native
+    from torchfits import _native
 
     _native.publish_file(path, target, replace=replace, lasts=durable())
     _reclaim_stale_temps(os.path.dirname(target) or ".")
@@ -355,7 +355,7 @@ def _publishable_temp(
         wrapper = "gzip"
     packed_path = temp_path + (".gz" if wrapper == "gzip" else ".bz2")
     if wrapper == "gzip":
-        from bolide import _native
+        from torchfits import _native
 
         _native.pack_gzip(temp_path, packed_path)
     else:

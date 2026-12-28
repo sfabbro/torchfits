@@ -130,7 +130,7 @@ def _assert_geometry_rejected_under_memory_limit(path: Path, expected: str) -> N
     script = """
 import resource
 import sys
-from bolide import _native
+from torchfits import _native
 
 if sys.platform.startswith("linux"):
     status = open("/proc/self/status", encoding="ascii").read().splitlines()

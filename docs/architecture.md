@@ -11,28 +11,33 @@ tables, what it caches, how it uses threads, and every environment variable.
 flowchart TB
   py["Python API<br/>torchfits.io · hdu · table · data"]
   eng["_io_engine · _table<br/>dispatch · edits · remote files · caches"]
-  native["bolide._native<br/>Rust, with bindings for Python"]
-  fits["bolide-fits<br/>headers · tables · writing · changes"]
-  engine["bolide<br/>images and their codecs"]
-  base["bolide-base<br/>files · memory · threads"]
+  native["torchfits._native<br/>Rust, with bindings for Python"]
+  fits["rust/fits · rust/image · rust/text<br/>headers · tables · writing · changes · statistics"]
+  engine["rust/tiles<br/>images and their codecs"]
+  base["bolide<br/>files · memory · threads · compression"]
   py --> eng --> native --> fits
   fits --> engine
   fits --> base
+  engine --> base
 ```
 
 - **Python** decides what a call means. `torchfits.io` holds the public read,
   write and header functions, and imports its data modules inside the functions
   that need them. `_io_engine/` and `_table/` do the rest: images, tables,
   HDU edits, atomic writes, partial remote reads and the in-process caches.
-- **[bolide](https://github.com/astroai/bolide)** does the work on the files. It
-  is a package of its own, written in Rust, and its module `bolide._native` has
-  the functions that torchfits calls. They take the name of a file, read or write
-  without the GIL, and return arrays that PyTorch, NumPy and Arrow take over
-  without a copy. The rules of the FITS format, and what CFITSIO does where the
-  format leaves a choice, are in bolide.
+- **Rust** does the work on the files. The crates in `rust/` hold the rules of the
+  FITS format, and what CFITSIO does where the format leaves a choice. They are
+  compiled into the module `torchfits._native`. Its functions take the name of a
+  file, read or write without the GIL, and return arrays that PyTorch, NumPy and
+  Arrow take over without a copy.
+- **[bolide](https://github.com/astroai/bolide)** is the part that knows nothing of
+  FITS: files that stay open and are watched for changes, new files that replace old
+  ones as a whole, memory, threads, the exchange of arrays, and DEFLATE and BZIP2. It is
+  a library of its own in Rust, because readers of other formats need the same, and is
+  compiled into the module too.
 
-torchfits has no compiled code. It contains no CFITSIO, and needs no zlib, bzip2
-or libcurl from the system. Neither package links libtorch
+`torchfits._native` contains no CFITSIO, needs no zlib, bzip2 or libcurl from the
+system, and does not link libtorch
 (see [PyTorch version compatibility](#pytorch-version-compatibility)).
 
 ---
@@ -62,7 +67,7 @@ boundary.
 | `delete_hdu`, header writes (`update_header`, CLI `setkey`) | no | file structure |
 | `table.read` → Arrow, `table.schema`, `table.scan` | no | Arrow destination, no Python tensor needed |
 
-The Arrow path creates no Python tensor at all: bolide decodes the columns, with
+The Arrow path creates no Python tensor at all: native code decodes the columns, with
 their null masks and texts, into the layout of Arrow, and `pyarrow` takes that
 memory over without a copy (`__arrow_c_array__`).
 
@@ -107,9 +112,9 @@ decoded. Pixels equal those of CFITSIO bit for bit.
 ### Writing
 
 `write`, `write_tensor`, HDU edits and `torchfits compress` hand the header and
-the pixels to bolide: it swaps the bytes of plain images, and quantizes and compresses the tiles of
-compressed ones, on several threads. The tiles are stored in their order, so a
-file has the same bytes for any number of threads.
+the pixels to native code, which swaps the bytes of plain images, and quantizes and
+compresses the tiles of compressed ones, on several threads. The tiles are stored in
+their order, so a file has the same bytes for any number of threads.
 
 Whole files are written under a temporary name and renamed when they are
 complete (see [Atomic writes](api-core-io.md#atomic-writes)).
@@ -144,7 +149,7 @@ cell gets the `TNULLn` text.
 
 ### Filtered reads (`where=`)
 
-`torchfits.where` parses the predicate, and bolide evaluates it: piece by piece on the
+`torchfits.where` parses the predicate, and native code evaluates it: piece by piece on the
 columns that it names, with the three answers of SQL (a comparison with a null is
 neither true nor false). Then only the matching rows are gathered. Python helps only
 where a text has to be decoded in another encoding than ASCII before it is compared.
@@ -160,7 +165,7 @@ would leave the table broken.
 
 ### Tile-compressed tables
 
-bolide compresses and expands tables (`ZTABLE`, as `fpack -table` writes them).
+Tables can be compressed as well (`ZTABLE`, as `fpack -table` writes them).
 
 - **Reading** expands only the row tiles and columns that a read needs, in memory,
   and gathers the rows out of them like those of an uncompressed table, under the
@@ -181,7 +186,7 @@ bolide compresses and expands tables (`ZTABLE`, as `fpack -table` writes them).
 |---|---|---|
 | Downloads | `torchfits.cache` | Remote files and samples on disk, see [Remote sources and caching](api-remote.md) |
 | Python | `_io_engine/caches.py` | Headers, metadata and results by path, and the registry of open `HDUList`s that a write closes first |
-| Native | `files` in the crate `bolide-base` | The files that stay open, with what is known about each |
+| Native | `files` in `bolide-base` | The files that stay open, with what is known about each |
 
 `clear_file_cache()` clears what is in the process, `clear_all_caches()` also
 what is on disk, and `get_cache_performance()` counts hits. See
@@ -276,16 +281,15 @@ at the same time. Nothing keeps two *processes* apart that change one file.
 
 **Forks.** A child has only the thread that forked, and a lock that another
 thread held at that moment would stay locked in it for ever. So every lock of the
-library can be opened by a child that finds it locked (`lock` in the crate
-`bolide-base`, `_posix.hold_over_fork` in Python), and a child can read and write
+library can be opened by a child that finds it locked (`lock` in `bolide-base`,
+`_posix.hold_over_fork` in Python), and a child can read and write
 whatever the other threads did. It begins without open images and with a pool of its own.
 Only an object that another thread was just using (a `SubsetReader`, an open
 `HDUList`) is of no use in the child: open the file again there.
 
-**One number of threads.** bolide has one pool of threads (`pool` in the crate
-`bolide-base`) for images, for tables, for batches of files, and for whatever else is
-split. PyTorch's pool is not used, and `torch.set_num_threads`
-has no influence:
+**One number of threads.** One pool of threads (`pool` in `bolide-base`) works on
+images, tables, batches of files, and whatever else is split. PyTorch's pool is not
+used, and `torch.set_num_threads` has no influence:
 
 - `TORCHFITS_NUM_THREADS` sets the size of the pool. The default is the CPUs that
   the process may use.
@@ -374,8 +378,8 @@ bytes) keep an integer dtype. Any other `BSCALE`/`BZERO`, or a `BLANK`, gives
 Files and URLs are untrusted input.
 
 - **Names.** Native code opens local files and memory, never a URL, a pipe or
-  standard input. bolide (`names` in the crate `bolide-fits`) refuses every name but
-  a plain file name, optionally followed by an extension and an image section.
+  standard input. It refuses every name but a plain file name, optionally followed by
+  an extension and an image section (`rust/fits/src/names.rs`).
   There are no expressions in names, and a file called `stdin.fits` or
   `mem:x.fits` is just a file. Names that start or end with `|` are refused.
 - **Writing.** A leading `!`, with which CFITSIO replaces an existing file, is
@@ -384,11 +388,11 @@ Files and URLs are untrusted input.
   `x.fits`. An edit of an existing file (`update_header`, `write_subset`,
   `append_rows`, ...) opens the name as a read does, where `!` has no meaning:
   `"!x.fits"` edits the file `!x.fits`.
-- **Contents.** bolide is written in Rust, and checks every offset, count and
+- **Contents.** Native code is written in Rust, and checks every offset, count and
   size from a file before it uses it. A damaged file raises an exception, and never crashes,
   hangs, or takes memory that its size does not explain.
   `tests/test_damaged_files.py` holds crafted files,
-  `tests/data/fuzz_regressions/` what fuzzing found, and
+  `tests/data/fuzz_regressions/` and `rust/fuzz/corpus/` what fuzzing found, and
   `.github/workflows/fuzz-nightly.yml` looks for more.
 - **URLs** pass the SSRF guard, see [Remote sources and caching](api-remote.md).
 
@@ -473,19 +477,17 @@ torchfits-harness, not this repository.
 
 ## The native module
 
-`bolide._native` is internal. User-facing code should use `torchfits.read`,
-`torchfits.table`, and `torchfits.open`. Its functions can change in every minor
-version of bolide, so torchfits asks for the one that it was tested with. The type
-stub `bolide/_native.pyi` belongs to bolide, and `mypy --strict` checks the calls of
-torchfits against it.
+`torchfits._native` is internal, and its functions can change in every version.
+User-facing code should use `torchfits.read`, `torchfits.table`, and `torchfits.open`.
+`src/torchfits/_native.pyi` describes its functions, and `mypy --strict` checks the calls
+of the Python part against it.
 
 ## PyTorch version compatibility
 
-bolide links no libtorch, so it has no PyTorch C++ ABI to match. It decodes into
-its own buffers, and torchfits hands each result to
-`torch.utils.dlpack.from_dlpack` as a DLPack capsule (zero copy), so importing
-bolide never loads torch. Device moves (`device="cuda"`,
-`"mps"`) happen in Python with `Tensor.to`. One wheel therefore serves every
+The native module links no libtorch, so it has no PyTorch C++ ABI to match. It decodes
+into its own buffers, and each result goes to `torch.utils.dlpack.from_dlpack` as a
+DLPack capsule (zero copy), so importing the module never loads torch. Device moves
+(`device="cuda"`, `"mps"`) happen in Python with `Tensor.to`. One wheel therefore serves every
 PyTorch from the supported floor (`torch>=2.12`) up, with no upper bound. `scripts/torch_support.json` records
 the floor and the newest minor CI tests; `scripts/release_lane.py` renders the
 floor into `pyproject.toml`, `pixi.toml` and the conda recipe.

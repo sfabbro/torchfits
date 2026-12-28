@@ -5,7 +5,7 @@ from __future__ import annotations
 from operator import itemgetter
 from typing import Any
 
-from bolide import _native
+from torchfits import _native
 
 from ._repr import render_html_table
 from .card import Card

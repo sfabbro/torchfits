@@ -9,7 +9,7 @@ from types import MappingProxyType
 from threading import RLock
 from typing import Any
 
-from bolide import _native
+from torchfits import _native
 
 from .._native_arrays import is_tensor
 from .._posix import hold_over_fork
@@ -309,7 +309,7 @@ def check_read_cache(
         return True, data, cache_key
 
 
-# From about this size on, PyTorch gets new memory each time, and bolide uses it again.
+# From about this size on, PyTorch gets new memory each time, and _native uses it again.
 _MANY_NUMBERS = 32 << 10
 
 

@@ -1346,7 +1346,7 @@ the bytes of the file itself. Such a change
 
 Changes of one file wait for each other, in threads and in different programs, whether
 they are made in place or in a copy. After ten seconds, one that still waits raises
-`RuntimeError`. A reader never waits. bolide and torchfits lock the file with `flock` for
+`RuntimeError`. A reader never waits. torchfits locks the file with `flock` for
 that, so other programs can take part; where a file system has no such locks, only the
 threads of one process wait.
 

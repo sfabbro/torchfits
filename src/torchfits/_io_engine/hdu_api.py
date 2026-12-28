@@ -6,7 +6,7 @@ import os
 from collections.abc import Sequence
 from typing import Any, Callable, TypeVar, Union, TypeGuard
 
-from bolide import _native
+from torchfits import _native
 
 from .. import _core_api
 from ..hdu import Card, HDUList, Header

@@ -1,0 +1,9 @@
+name = "lockstep-avx2"
+operation = "rice_cells"
+about = "Decodes up to 32 cells at once in AVX2 registers, and counts zeros by converting to float."
+language = "c"
+needs = ["avx2"]
+
+symbol = "rice_cells"
+build = "gcc -std=c17 -O3 -mavx2 -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -mavx2 -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

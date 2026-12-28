@@ -6,7 +6,7 @@ import threading
 from functools import partial
 from typing import TYPE_CHECKING, Any, Iterator, Optional, Tuple
 
-from bolide import _native
+from torchfits import _native
 
 from .._errors import FileChangedError
 from .._fits_structure import axis_count

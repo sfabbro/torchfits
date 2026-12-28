@@ -71,7 +71,7 @@ _SCRIPT = textwrap.dedent(
     import numpy as np
     import torch
     import torchfits
-    from bolide import _native
+    from torchfits import _native
 
     shim = ctypes.CDLL(sys.argv[1])
     root = sys.argv[2]

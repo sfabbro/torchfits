@@ -1,6 +1,6 @@
 """The native module must reject or handle inputs the Python layer normally guards.
 
-These calls go straight to ``bolide._native``. Crash cases run in a subprocess so
+These calls go straight to ``torchfits._native``. Crash cases run in a subprocess so
 a regression fails instead of killing the test session.
 """
 
@@ -13,7 +13,7 @@ import pytest
 import torch
 
 import native_calls as C
-from bolide import _native
+from torchfits import _native
 from torchfits import table
 from torchfits._table.write import write as write_table
 
@@ -41,7 +41,7 @@ def test_zero_dim_bit_and_string_payloads_write_one_row(tmp_path):
     res = _run(
         f"""
         import numpy as np
-        from bolide import _native
+        from torchfits import _native
         _native.update_rows({str(bit)!r}, 1, 0, {{"F": np.array(False)}})
         _native.append_rows({str(bit)!r}, 1, {{"F": np.array(True)}})
         _native.update_rows({str(text)!r}, 1, 0, {{"S": np.array(65, dtype=np.uint8)}})

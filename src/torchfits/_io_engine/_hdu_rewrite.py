@@ -362,7 +362,7 @@ def _write_hdus_uncompressed(
     full card list (HISTORY/COMMENT included, ``_cards``), which they write
     in the same handle; ``checksum`` stamps DATASUM/CHECKSUM there too.
     """
-    from bolide import _native
+    from torchfits import _native
 
     guard_fits_path(path)
     payload = _uncompressed_payload(hdus)
@@ -517,7 +517,7 @@ def _write_hdus_with_optional_compression(
         _write_hdus_uncompressed(path, hdus, overwrite=overwrite)
         return
 
-    from bolide import _native
+    from torchfits import _native
 
     payload: list[Any] = []
     primary_header: Any = None
@@ -741,7 +741,7 @@ def _publish_with(
             pieces = _nonempty([*before, piece, *after])
             publish_spliced(path, pieces, restamp=restamp)
         return
-    from bolide import _native
+    from torchfits import _native
 
     payload = _uncompressed_payload([new_hdu])
     with edited_copy(path) as temp_path:

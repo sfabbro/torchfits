@@ -1,4 +1,4 @@
-"""FITS I/O surface, on top of bolide.
+"""FITS I/O surface, on top of ``torchfits._native``.
 
 This module owns FITS file reads, writes, HDU operations, header extraction,
 checksum helpers, subset reads, batch reads, and FITS cache controls.
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 # modules (image payloads, the read pipeline, subset/table readers, writes) are
 # imported inside the functions that need them.  ``import torchfits.io`` is
 # therefore cheap even though most of its calls are not.
-from bolide import _native
+from torchfits import _native
 
 from ._io_engine.caches import (
     cache_lock as _cache_lock,

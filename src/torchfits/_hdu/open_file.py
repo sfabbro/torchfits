@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any, TypeVar
 
-from bolide import _native
+from torchfits import _native
 
 from .._core_api import read_headers
 from .._errors import FileChangedError

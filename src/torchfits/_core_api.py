@@ -1,7 +1,7 @@
 """What is known about a FITS file, without reading its data and without PyTorch.
 
 These functions take the name of a file as a user gives it, check it as every
-name is checked that is read, and ask ``bolide``, which keeps what it knows
+name is checked that is read, and ask ``_native``, which keeps what it knows
 about a file while the file on disk stays the same. An HDU number counts
 from 0.
 
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from bolide import _native
+from torchfits import _native
 
 from torchfits._io_engine.paths import guard_fits_path
 

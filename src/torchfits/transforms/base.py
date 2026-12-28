@@ -9,7 +9,7 @@ from functools import partial
 from typing import Any, Callable, Iterator, NamedTuple, Sequence
 
 import torch
-from bolide import _native
+from torchfits import _native
 
 from .helpers import (
     _all_finite,
@@ -276,7 +276,7 @@ class PayloadView:
                 flux = flux - offset
             return flux if scale is None else flux / scale
 
-        def by_bolide(flux: torch.Tensor, keep: torch.Tensor | None) -> Any:
+        def natively(flux: torch.Tensor, keep: torch.Tensor | None) -> Any:
             tensors = {
                 name: torch.tensor(v, dtype=flux.dtype) if isinstance(v, float) else v
                 for name, v in numbers.items()
@@ -287,7 +287,7 @@ class PayloadView:
         factor = scale if propagate_ivar else None
         square = 1.0 if factor is None else _square(factor)
         of_ivar = partial(_native.scaled_ivar, square=square)
-        done = self._by_bolide(_stats_upcast, by_bolide, of_ivar, *numbers.values())
+        done = self._natively(_stats_upcast, natively, of_ivar, *numbers.values())
         if done is not None:
             return done
         ivar = _UNSET
@@ -313,7 +313,7 @@ class PayloadView:
             flux = _half_up(flux) * scale
             return flux if offset is None else flux + offset
 
-        def by_bolide(flux: torch.Tensor, keep: torch.Tensor | None) -> Any:
+        def natively(flux: torch.Tensor, keep: torch.Tensor | None) -> Any:
             given = [v for v in (scale, offset) if isinstance(v, torch.Tensor)]
             if any(tensor.dtype != flux.dtype for tensor in given):
                 return None  # PyTorch computes in the wider type
@@ -322,7 +322,7 @@ class PayloadView:
 
         factor = 1.0 / scale if propagate_ivar else 1.0
         of_ivar = partial(_native.scaled_ivar, square=_square(factor))
-        done = self._by_bolide(_half_up, by_bolide, of_ivar, scale, offset)
+        done = self._natively(_half_up, natively, of_ivar, scale, offset)
         if done is not None:
             return done
         ivar = _UNSET
@@ -337,14 +337,14 @@ class PayloadView:
         *numbers: float,
         slope: Callable[[torch.Tensor], torch.Tensor] | None = None,
     ) -> Any:
-        """:meth:`apply` with *f*, which is this *curve* of bolide. With its
+        """:meth:`apply` with *f*, which is this *curve* of _native. With its
         *slope*, the ivar follows (see :meth:`FITSTransform.delta_ivar`)."""
 
         def upcast(flux: torch.Tensor) -> torch.Tensor:
             is_small = not flux.dtype.is_floating_point and flux.dtype.itemsize <= 2
             return flux.to(torch.float32) if is_small else flux
 
-        def by_bolide(flux: torch.Tensor, keep: torch.Tensor | None) -> Any:
+        def natively(flux: torch.Tensor, keep: torch.Tensor | None) -> Any:
             return _native.stretched(flux, curve, *numbers, keep=keep)
 
         def of_ivar(
@@ -354,7 +354,7 @@ class PayloadView:
                 return _native.scaled_ivar(flux, ivar, 1.0, keep=keep)
             return _native.stretched_ivar(flux, ivar, curve, *numbers, keep=keep)
 
-        done = self._by_bolide(upcast, by_bolide, of_ivar)
+        done = self._natively(upcast, natively, of_ivar)
         if done is not None:
             return done
         ivar = _UNSET
@@ -362,7 +362,7 @@ class PayloadView:
             ivar = FITSTransform.delta_ivar(self.ivar, slope(self.flux))
         return self.apply(f, ivar=ivar)
 
-    def _by_bolide(
+    def _natively(
         self,
         upcast: Callable[[torch.Tensor], torch.Tensor],
         f: Callable[..., torch.Tensor | None],
@@ -370,7 +370,7 @@ class PayloadView:
         *others: Any,
     ) -> Any | None:
         """:meth:`replace` with ``f(flux, keep=keep)`` for the *upcast* flux,
-        and ``of_ivar(flux, ivar, keep=keep)``. Both are functions of bolide,
+        and ``of_ivar(flux, ivar, keep=keep)``. Both are functions of _native,
         which blank by themselves.
 
         ``None`` if they have nothing for this image: it is not in the memory

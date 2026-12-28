@@ -483,7 +483,7 @@ def configure_torch_jobs(jobs: int) -> int:
     global _TORCH_THREADS
     if jobs < 0:
         raise UsageError("--jobs must be >= 0 (0 = CPU count)")
-    from bolide import _native
+    from torchfits import _native
 
     from torchfits._worker_threads import limit_threads
 
@@ -568,7 +568,7 @@ def native_progress(label: str, unit: str) -> Iterator[None]:
     if not PROGRESS.enabled:
         yield
         return
-    from bolide import _native
+    from torchfits import _native
 
     slot = _native.ProgressSlot()
     stop = threading.Event()
@@ -611,7 +611,7 @@ def resolve_file_jobs(jobs: int, n_paths: int) -> int:
     if n_paths <= 1:
         return 1
     if jobs == 0:
-        from bolide import _native
+        from torchfits import _native
 
         return _native.processors()
     return min(jobs, n_paths)
@@ -867,7 +867,7 @@ def with_look_ahead(paths: Sequence[str]) -> Iterator[str]:
     """These paths, for a command that opens one file after the other. The headers of
     the next ones are read side by side before it asks for them: a slow disk brings
     many of them in the time of one."""
-    from bolide import _native
+    from torchfits import _native
 
     for i, path in enumerate(paths):
         if i % _FILES_AHEAD == 0:

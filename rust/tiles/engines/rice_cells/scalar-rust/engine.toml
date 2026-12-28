@@ -1,0 +1,10 @@
+name = "scalar-rust"
+operation = "rice_cells"
+about = "The algorithm of scalar-c in safe Rust. Only the C interface is unsafe."
+language = "rust"
+needs = []
+
+symbol = "rice_cells"
+build = "rustc --edition 2021 -C opt-level=3 -C target-cpu=native -C panic=abort --crate-type cdylib -o {out} kernel.rs"
+# the compiler lets only nightly builds switch on the memory checker, unless it is told otherwise
+checked = "env RUSTC_BOOTSTRAP=1 rustc --edition 2021 -Zsanitizer=address -C opt-level=1 -C target-cpu=native -C panic=abort -C debug-assertions=on --crate-type cdylib -o {out} kernel.rs"

@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/bolide
+      - uses: ./.github/actions/wheel
         with:
           key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
@@ -45,8 +45,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install "torch$TORCH_PIN" --index-url https://download.pytorch.org/whl/cpu
           pip install numpy pytest psutil
-          pip install -r .bolide/requirements.txt
-          pip install --no-deps -e .
+          pip install -r .wheel/requirements.txt
       # Same guards `ci.yml` runs on every push, re-asserted on a calendar. A
       # failure here means the code moved under the documentation, not that
       # somebody wrote a bad sentence.

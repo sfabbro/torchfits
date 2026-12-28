@@ -1,0 +1,20 @@
+[package]
+name = "torchfits-image"
+description = "Statistics, clips and stretches of images in memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# The functions for Python, and `register()`, which adds them to a module.
+python = ["dep:pyo3", "bolide-base/python"]
+
+[dependencies]
+bolide-base.workspace = true
+bolide-pack.workspace = true
+pyo3 = { workspace = true, optional = true }
+
+[lints]
+workspace = true

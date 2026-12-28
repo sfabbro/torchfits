@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 
 import torchfits
-from native_calls import IS_OLD
 from torchfits._io_engine._write_helpers import _write_header_cards_if_supported
 
 T = torchfits.table
@@ -207,7 +206,6 @@ def _nameless(path, written):
             torchfits.update_header(path, {f"TTYPE{i}": name}, hdu=1)
 
 
-@pytest.mark.skipif(IS_OLD, reason="this bolide names one column after the other")
 @pytest.mark.parametrize(("written", "names"), NAMES)
 def test_a_name_in_a_file_belongs_to_its_own_column(tmp_path, written, names):
     path = str(tmp_path / "a.fits")

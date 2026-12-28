@@ -6,7 +6,6 @@ import pytest
 import torch
 
 import torchfits
-from native_calls import IS_OLD
 from torchfits.cli.main import main
 from torchfits.header_parser import fast_parse_header_cards
 
@@ -38,7 +37,6 @@ def _write(path, *, table=False) -> str:
     return str(path)
 
 
-@pytest.mark.skipif(IS_OLD, reason="this bolide drops the blanks before a text")
 def test_blanks_before_a_text_stay(tmp_path):
     path = _write(tmp_path / "in.fits")
     header = torchfits.read_header(path)

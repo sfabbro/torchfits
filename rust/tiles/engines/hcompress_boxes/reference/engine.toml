@@ -1,0 +1,9 @@
+name = "reference"
+operation = "hcompress_boxes"
+about = "Follows CFITSIO's decoder step by step. Written to be read, and the yardstick for the others."
+language = "c"
+needs = []
+
+symbol = "hcompress_boxes"
+build = "gcc -std=c17 -O2 -fwrapv -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -fwrapv -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

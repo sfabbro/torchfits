@@ -20,7 +20,7 @@ import zlib
 from typing import Any, Final, NamedTuple, Sequence
 
 import torch
-from bolide import _native
+from torchfits import _native
 
 from .helpers import _by_pixel, _finite, _is_plain, _quantile, estimate_background
 from .._numpy import np
@@ -345,7 +345,7 @@ class _Mix(NamedTuple):
         stretch: torch.Tensor,
         saturation: float,
     ) -> torch.Tensor | None:
-        """:func:`_shown` of all pixels, in one pass of bolide. ``None`` if the
+        """:func:`_shown` of all pixels, in one pass of _native. ``None`` if the
         bands are not in the memory of the CPU."""
         if not _is_plain(*bands, black, stretch, self.sky, self.noise):
             return None

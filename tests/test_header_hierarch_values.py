@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 import torchfits
-from bolide import _native as core
+from torchfits import _native as core
 
 
 def test_hierarch_float_and_complex_on_both_read_paths(tmp_path):

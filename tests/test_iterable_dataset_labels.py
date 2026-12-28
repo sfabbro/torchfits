@@ -12,7 +12,7 @@ import torch
 from torch.utils.data import DataLoader
 
 import torchfits
-from bolide import _native
+from torchfits import _native
 from torchfits.data import (
     FitsCubeIterableDataset,
     FitsImageDataset,

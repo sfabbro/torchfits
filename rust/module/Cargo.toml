@@ -1,0 +1,20 @@
+[package]
+name = "torchfits-module"
+description = "The compiled module of the Python package torchfits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+bolide-base = { workspace = true, features = ["python"] }
+pyo3.workspace = true
+torchfits = { workspace = true, features = ["python"] }
+torchfits-image = { workspace = true, features = ["python"] }
+torchfits-text = { workspace = true, features = ["python"] }

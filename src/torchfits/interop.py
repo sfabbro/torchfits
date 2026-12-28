@@ -2,7 +2,7 @@ import os
 from typing import TYPE_CHECKING, Any, Dict, cast
 
 import torch
-from bolide import _native
+from torchfits import _native
 
 from ._string_decode import DecodeSpec
 from ._string_decode import decode_byte_tensor as _decode_byte_tensor
@@ -156,7 +156,7 @@ def to_astropy(
             decode_errors=decode_errors,
         )
 
-    # bolide copies the numbers of all columns at once, into memory that it has had
+    # _native copies the numbers of all columns at once, into memory that it has had
     # before. Astropy would do it one by one, and each time wait for new memory.
     numbers = _numbers_of(data, decode_bytes)
     copies = _native.copy_tensors(

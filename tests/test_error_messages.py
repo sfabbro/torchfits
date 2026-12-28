@@ -487,7 +487,7 @@ def test_write_permission_check_uses_access(
 ) -> None:
     """Same check as above, runnable as root: the system refuses the file, and
     the directory reports no access."""
-    from bolide import _native
+    from torchfits import _native
 
     def refuse(path: str, *args: object, **kwargs: object) -> None:
         raise PermissionError(13, "Permission denied", path)

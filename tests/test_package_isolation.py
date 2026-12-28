@@ -43,8 +43,8 @@ def test_torch_support_range_is_consistent() -> None:
     pixi = tomllib.loads((REPO_ROOT / "pixi.toml").read_text(encoding="utf-8"))
     floor = _torch_floor()
 
-    # The build needs neither torch nor a compiler.
-    assert pyproject["build-system"]["requires"] == ["hatchling>=1.27"]
+    # The build does not need torch.
+    assert pyproject["build-system"]["requires"] == ["maturin>=1.10,<2"]
     # Runtime: the uncapped floor and the macOS cp315 ABI compatibility floor.
     torch_reqs = [
         r
@@ -63,27 +63,17 @@ def test_torch_support_range_is_consistent() -> None:
     assert "pytorch" not in pixi["package"]["host-dependencies"]
     assert pixi["package"]["run-dependencies"]["pytorch"] == f">={floor}"
     assert pixi["dependencies"]["pytorch"] == f">={floor}"
-    # pip and pixi take bolide from the same branch, and so does the CI.
-    (bolide,) = [
-        r
-        for r in pyproject["project"]["dependencies"]
-        if _requirement_name(r) == "bolide"
+    # Every crate takes the same commit of the core, or the module would have two of them.
+    rust = tomllib.loads((REPO_ROOT / "rust/Cargo.toml").read_text(encoding="utf-8"))
+    core = [
+        needed
+        for name, needed in rust["workspace"]["dependencies"].items()
+        if name.startswith("bolide")
     ]
-    source = pixi["pypi-dependencies"]["bolide"]
-    assert bolide == f"bolide @ git+{source['git']}@{source['branch']}"
-    lock = (REPO_ROOT / "pixi.lock").read_text(encoding="utf-8")
-    assert f"- pypi: git+{source['git']}?branch={source['branch']}#" in lock
-    action = (REPO_ROOT / ".github" / "actions" / "bolide" / "action.yml").read_text(
-        encoding="utf-8"
-    )
-    repository = source["git"].removeprefix("https://github.com/")
-    assert f"repository: {repository}\n" in action
-    assert f"ref: {source['branch']}\n" in action
-    # The conda packages have to wait for one of bolide, and ask for the same versions.
-    recipe = (REPO_ROOT / "packaging" / "conda" / "recipe.yaml").read_text(
-        encoding="utf-8"
-    )
-    assert f"- bolide {pixi['package']['run-dependencies']['bolide']}\n" in recipe
+    assert core and all(one == core[0] for one in core)
+    lock = (REPO_ROOT / "rust" / "Cargo.lock").read_text(encoding="utf-8")
+    source = f"git+{core[0]['git']}?rev={core[0]['rev']}#{core[0]['rev']}"
+    assert lock.count(f'source = "{source}"') == lock.count('name = "bolide')
 
     workflow_paths = (
         REPO_ROOT / ".github" / "workflows" / "ci.yml",
@@ -272,16 +262,18 @@ def test_torchfits_source_does_not_reference_torchsky() -> None:
     assert offenders == []
 
 
-def test_torchfits_contains_only_python_for_fits() -> None:
-    """The native code is in bolide, WCS and the sphere are in torchsky."""
-    names = {path.suffix for path in PACKAGE_ROOT.rglob("*") if path.is_file()}
-    assert names <= {".py", ".pyc", ".pyi", ".typed", ""}, names
+def test_the_only_compiled_file_is_the_native_module() -> None:
+    """Everything else is Python. WCS and the sphere are in torchsky."""
+    python = {".py", ".pyc", ".pyi", ".typed", ""}
+    files = [path for path in PACKAGE_ROOT.rglob("*") if path.is_file()]
+    others = {path.name.split(".")[0] for path in files if path.suffix not in python}
+    assert others <= {"_native"}, others
     assert not (PACKAGE_ROOT / "wcs").exists()
     assert not (PACKAGE_ROOT / "sphere").exists()
 
 
 def test_torchfits_python_sources_never_import_astropy_or_fitsio() -> None:
-    """Runtime I/O must use bolide, not astropy or fitsio."""
+    """Runtime I/O must use our own readers, not astropy or fitsio."""
     forbidden = (
         "import astropy",
         "from astropy",

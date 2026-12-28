@@ -17,7 +17,7 @@ from unittest import mock
 import numpy as np
 import pytest
 import torch
-from bolide import _native
+from torchfits import _native
 
 import torchfits
 from torchfits._io_engine import _read_pipeline

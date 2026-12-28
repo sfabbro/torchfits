@@ -10,20 +10,16 @@ raised unless a fix needs it.
 1.4.0 is the last feature release of 1.x: 1.4.x releases are patch releases,
 and new features wait for 2.0 (direct-to-GPU reads). There is no 1.5.
 
-**bolide.** torchfits needs the wheels of bolide, so release bolide first when
-torchfits needs something new from it. It is not on PyPI yet, and PyPI takes no wheel that
-asks for a repository, so `check_wheel_contents.py --for-pypi` stops a release until then.
-Once bolide is there:
+**bolide.** The wheels contain it, but Cargo fetches it from its repository, which is
+still private. A release needs it to be public, because nobody else could build torchfits
+from source otherwise, and `build_wheels.yml` has no key for it. Then:
 
-- ask for versions of it, such as `>=0.1.0,<0.2`, in `pyproject.toml` (without
-  `allow-direct-references`) and `pixi.toml`, as `packaging/conda/recipe.yaml` does, and
-  renew `pixi.lock`;
-- take `.github/actions/bolide` out of the workflows, and delete the key and the secret;
+- take the key out of `.github/actions/wheel` and the workflows, and delete the secret;
 - take out what `docs/install.md` and `docs/contributing.md` say about the time before.
 
 ## 0. Supported PyTorch range
 
-bolide links no libtorch (results reach PyTorch as DLPack capsules), so one
+torchfits links no libtorch (results reach PyTorch as DLPack capsules), so one
 release serves every PyTorch from a floor up, with no upper bound. The range lives in
 `scripts/torch_support.json` (single source of truth):
 
@@ -214,14 +210,13 @@ The tag push runs `.github/workflows/build_wheels.yml`:
    build and its CI run on `main` succeeded and that the tree differs from it only in the five release files (section 1).
 2. It runs the tests against the torch floor (pins from
    `release_lane.py --print-pins`).
-3. It builds the wheel and the source archive, checks their contents and metadata,
-   and writes a manifest.
-4. It installs that wheel on every platform that bolide has wheels for (Linux
-   x86_64 and aarch64, macOS arm64), on Python 3.11 and 3.13, with PyTorch pinned to
+3. It builds one wheel for each platform (Linux x86_64 and aarch64, macOS arm64) and the
+   source archive, checks their contents and metadata, and writes a manifest.
+4. It installs the wheels on these platforms, on Python 3.11 and 3.13, with PyTorch pinned to
    the floor (`TORCH_MIN_PIN`) and to `torch_tested` (`TORCH_TESTED_PIN`), and runs
    `scripts/test_installed_wheel.sh` from outside the checkout (job `test_wheel`).
 
-An **rc tag** push then creates a GitHub prerelease with the wheel, the
+An **rc tag** push then creates a GitHub prerelease with the wheels, the
 sdist and the manifest. A **stable tag** push only builds and validates.
 To publish, run the workflow manually from `astroai/torchfits` with the
 exact stable tag and `publish=true`:
@@ -230,7 +225,7 @@ exact stable tag and `publish=true`:
 gh workflow run build_wheels.yml -R astroai/torchfits -f tag=vX.Y.Z -f publish=true
 ```
 
-That run uploads the wheel to [PyPI](https://pypi.org/project/torchfits/)
+That run uploads the wheels to [PyPI](https://pypi.org/project/torchfits/)
 through OIDC trusted publishing (the `pypi` Environment; there is no API
 token) and creates the GitHub release. The sdist goes to the GitHub release
 only, not to PyPI. Fork runs cannot publish.

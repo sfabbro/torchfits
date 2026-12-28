@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
 import torch
-from bolide import _native
+from torchfits import _native
 from torch.utils.data import DataLoader, Dataset, IterableDataset
 
 from .._errors import FileChangedError, HDUNotFoundError, HDUTypeError

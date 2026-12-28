@@ -15,7 +15,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, TypeVar
 from weakref import WeakValueDictionary
 
-from bolide import _native
+from torchfits import _native
 
 from .._errors import FileChangedError
 from .caches import path_version

@@ -17,7 +17,6 @@ import numpy as np
 import pytest
 
 import torchfits.table as table
-from native_calls import IS_OLD
 
 fits = pytest.importorskip("astropy.io.fits")
 
@@ -105,7 +104,6 @@ def test_an_unsigned_column_takes_its_whole_range(tmp_path, op):
         assert hdul[1].data[name].tolist() == [65535, 0]
 
 
-@pytest.mark.skipif(IS_OLD, reason="this bolide writes infinity")
 def test_a_number_that_would_be_infinite_is_an_error(tmp_path):
     path = str(tmp_path / "t.fits")
     table.write(path, {"a": np.array([1.0, 2.0], np.float32), "t": ["ab", "cd"]})

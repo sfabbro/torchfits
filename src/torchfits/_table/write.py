@@ -263,7 +263,7 @@ def _write_single_table(
         or nulls_here
         or "data" in data
     ):
-        from bolide import _native
+        from torchfits import _native
         from .._io_engine.write_api import atomic_write_target
 
         invalidate_path_caches(path)
@@ -1042,7 +1042,7 @@ def _put_column_by_bytes(
     The new header is the one that :func:`_put_column_by_values` gives to a
     table of the first row alone.
     """
-    from bolide import _native
+    from torchfits import _native
 
     from .._compression import sniff
     from .._io_engine._hdu_splice import (
@@ -1223,7 +1223,7 @@ def _resolve_table_hdu_index_and_columns(
     can import it without a write↔read cycle. Keep it here; do not move to
     ``read.py``.
     """
-    from bolide import _native
+    from torchfits import _native
 
     from .._io_engine.paths import guard_fits_path
 

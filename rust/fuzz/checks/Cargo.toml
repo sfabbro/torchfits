@@ -1,0 +1,24 @@
+[package]
+name = "torchfits-checks"
+description = "What must hold for torchfits whatever bytes it gets, for the tests and for libFuzzer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+# The folder above has a workspace of its own, for libFuzzer.
+workspace = "../.."
+
+[dependencies]
+bolide-base.workspace = true
+bolide-pack.workspace = true
+bzip2 = "0.6.1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+torchfits.workspace = true
+torchfits-compat.workspace = true
+torchfits-text.workspace = true
+torchfits-tiles.workspace = true
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

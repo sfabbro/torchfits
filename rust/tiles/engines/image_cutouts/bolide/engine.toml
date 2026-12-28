@@ -1,0 +1,7 @@
+name = "bolide"
+operation = "image_cutouts"
+about = "bolide with a saved index, one call for all cutouts of a request."
+language = "python"
+needs = []
+module = "engine.py"
+packages = ["bolide"]

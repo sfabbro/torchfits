@@ -52,6 +52,12 @@ docs/assets/gallery/_rgb_demo/
 .jules/
 .cursor/
 
-# bolide in the CI (.github/actions/bolide)
-.bolide/
-.bolide-cache/
+# The wheel in the CI (.github/actions/wheel)
+.wheel/
+.wheel-cache/
+
+# The compiled module, and what cargo builds
+src/torchfits/_native*.so
+src/torchfits/_native*.pyd
+rust/target/
+rust/fuzz/target/

@@ -179,7 +179,7 @@ def reader_column_names(ttypes: Mapping[int, Any]) -> dict[int, str]:
     *ttypes* has the ``TTYPEn`` of each column in order, None for one without that
     card. A name in the file is that of the first column that has it, because
     readers key columns by name. Any other column is ``COL<n>``, or ``COL<n>_1``,
-    ``COL<n>_2`` and so on if one is called that already. bolide applies the same rule.
+    ``COL<n>_2`` and so on if one is called that already. _native applies the same rule.
     """
     names = {
         number: "" if name is None else str(name) for number, name in ttypes.items()

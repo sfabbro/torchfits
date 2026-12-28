@@ -46,7 +46,7 @@ def _run(body: str, *args: str) -> str:
 
 _PRELUDE = """
 import os, sys, time
-import bolide._native, torch, torchfits
+import torchfits._native, torch, torchfits
 
 def blob(path, hdus):
     torchfits.write(path, hdus, overwrite=True)
@@ -82,7 +82,7 @@ def test_same_size_inplace_rewrite_inside_window_is_read_as_new_file(
             got.dtype, tuple(got.shape), got.flatten()[:3].tolist())
         assert torch.equal(got, torch.full((5, 20), 2.5)), got.flatten()[:3].tolist()
     # The native entry point directly.
-    got = bolide._native.read_image(p, 0)
+    got = torchfits._native.read_image(p, 0)
     assert got.dtype == torch.float32 and tuple(got.shape) == (5, 20), (
         got.dtype, tuple(got.shape))
     print("OK")

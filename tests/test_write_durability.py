@@ -9,7 +9,7 @@ import pytest
 import torch
 
 import torchfits
-from bolide import _native
+from torchfits import _native
 from torchfits._io_engine import _file_ops
 
 
@@ -20,7 +20,7 @@ def _fresh_reclaim_state(monkeypatch):
 
 def _record_publishes(monkeypatch):
     """What each native call that gives a file its name was asked: whether the
-    file and the entry of its directory are synced (which bolide tests)."""
+    file and the entry of its directory are synced (which tests/native tests)."""
     lasts: list[bool] = []
 
     def record(name):

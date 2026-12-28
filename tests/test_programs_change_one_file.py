@@ -1,6 +1,6 @@
 """Several programs that change one file at the same time.
 
-bolide locks a file while it changes it in its place. torchfits locks it as well while
+Native code locks a file while it changes it in its place. Python locks it as well while
 it makes a copy that takes its place, or a change that another program makes meanwhile
 would be gone with the old file.
 """
@@ -18,7 +18,6 @@ import torch
 
 import torchfits
 import torchfits.table as T
-from native_calls import IS_OLD
 from torchfits._io_engine import _file_ops
 
 TIMES = 10
@@ -56,9 +55,6 @@ def path(tmp_path) -> str:
 
 
 def test_no_change_of_another_program_is_lost(path):
-    changes = dict(CHANGES)
-    if IS_OLD:
-        del changes["in its place"]
     programs = [
         subprocess.Popen(
             [sys.executable, "-c", SCRIPT, path, str(TIMES), change],
@@ -67,7 +63,7 @@ def test_no_change_of_another_program_is_lost(path):
             stderr=subprocess.PIPE,
             text=True,
         )
-        for change in changes.values()
+        for change in CHANGES.values()
     ]
     for program in programs:
         assert program.stdout is not None
@@ -79,9 +75,7 @@ def test_no_change_of_another_program_is_lost(path):
     errors = [program.communicate(timeout=120)[1] for program in programs]
     assert not any(program.returncode for program in programs), "\n".join(errors)
 
-    expected = {-1, *range(100, 100 + TIMES)}
-    if not IS_OLD:
-        expected.update(range(TIMES))
+    expected = {-1, *range(TIMES), *range(100, 100 + TIMES)}
     rows = T.read(path, hdu=1)["N"].to_pylist()
     assert sorted(rows) == sorted(expected)
     header = torchfits.read_header(path)
@@ -170,7 +164,6 @@ def test_a_change_is_the_same_in_a_copy(path, name, tmp_path):
     assert sorted(os.listdir(tmp_path)) == ["file.fits", "other.fits"]
 
 
-@pytest.mark.skipif(IS_OLD, reason="this bolide does not take a change back")
 @pytest.mark.parametrize("name", ["append_rows", "insert_rows", "update_rows"])
 def test_a_change_without_room_leaves_the_file_as_it_was(tmp_path, name):
     resource = pytest.importorskip("resource")

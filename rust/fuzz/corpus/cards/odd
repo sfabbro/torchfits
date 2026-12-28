@@ -1,0 +1,16 @@
+KEY     = 'it''s'  / comment
+KEY     = 1.5D3 / c
+KEY     = (1.5, 2)
+KEY     = T
+KEY     = -12345678901234567890
+HIERARCH ESO DET CHIP = 1.5 / x
+LONG    = 'abc&'
+CONTINUE  'def&' / more
+CONTINUE  '' / end
+COMMENT hello
+HISTORY   x
+        blank
+KEY     = 'unclosed
+KEY     =
+KEY=5
+NAXIS1  = 0x10

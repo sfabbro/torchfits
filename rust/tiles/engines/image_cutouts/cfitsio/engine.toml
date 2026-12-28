@@ -1,0 +1,7 @@
+name = "cfitsio"
+operation = "image_cutouts"
+about = "The reference: CFITSIO through fitsio, one call per cutout."
+language = "python"
+needs = []
+module = "engine.py"
+packages = ["fitsio"]

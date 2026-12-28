@@ -1,0 +1,9 @@
+name = "scalar-c"
+operation = "rice_cells"
+about = "Decodes one cell at a time. Groups of codes share one fetch, and no branch depends on the data."
+language = "c"
+needs = []
+
+symbol = "rice_cells"
+build = "gcc -std=c17 -O3 -march=native -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -march=native -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

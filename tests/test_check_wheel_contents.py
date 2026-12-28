@@ -1,4 +1,4 @@
-"""``scripts/check_wheel_contents.py``: the wheel is Python alone, complete, and does not cap torch."""
+"""``scripts/check_wheel_contents.py``: the wheel is complete, for one platform, and does not cap torch."""
 
 from __future__ import annotations
 
@@ -29,9 +29,9 @@ Name: torchfits
 Version: {VERSION}
 License-Expression: MIT
 Requires-Python: >=3.11
-Requires-Dist: bolide<0.2,>=0.1.0
 Requires-Dist: torch>=2.12
 """
+PLATFORM = "manylinux_2_28_x86_64"
 
 
 @pytest.fixture(autouse=True)
@@ -44,16 +44,22 @@ def _problems(
     tmp_path: Path,
     change: dict[str, str | None] | None = None,
     metadata: str = METADATA,
-    name: str = f"torchfits-{VERSION}-py3-none-any.whl",
+    tag: str = f"cp311-abi3-{PLATFORM}",
+    native: str = "_native.abi3.so",
 ) -> str:
     """What is wrong with a good wheel after these files are changed, or taken out (None)."""
+    name = f"torchfits-{VERSION}-{tag}.whl"
     files: dict[str, str | None] = {
         "torchfits/__init__.py": "# torchfits\n",
+        f"torchfits/{native}": "",
+        "torchfits/_native.pyi": "",
         "torchfits/cli/main.py": "",
         "torchfits/py.typed": "",
         f"{INFO}/METADATA": metadata,
-        f"{INFO}/WHEEL": "Wheel-Version: 1.0\nTag: py3-none-any\n",
+        f"{INFO}/WHEEL": f"Wheel-Version: 1.0\nTag: {tag}\n",
         f"{INFO}/licenses/LICENSE": "MIT\n",
+        f"{INFO}/licenses/LICENSE-CFITSIO": "",
+        f"{INFO}/licenses/LICENSE-CRATES": "",
         **(change or {}),
     }
     with zipfile.ZipFile(tmp_path / name, "w") as archive:
@@ -67,6 +73,12 @@ def test_a_complete_wheel_passes(tmp_path: Path) -> None:
     assert _problems(tmp_path) == ""
 
 
+def test_a_wheel_for_windows_has_another_module(tmp_path: Path) -> None:
+    tag = "cp311-abi3-win_amd64"
+    assert _problems(tmp_path, tag=tag, native="_native.pyd") == ""
+    assert "torchfits/_native.pyd" in _problems(tmp_path, tag=tag)
+
+
 def test_the_expected_requirement_is_the_committed_floor() -> None:
     floor = release_lane.load_support()["torch_min"]
     assert COMMITTED_REQUIREMENT() == f">={floor}"
@@ -75,9 +87,13 @@ def test_the_expected_requirement_is_the_committed_floor() -> None:
 @pytest.mark.parametrize(
     "missing",
     [
+        "torchfits/_native.abi3.so",
+        "torchfits/_native.pyi",
         "torchfits/py.typed",
         "torchfits/cli/main.py",
         f"{INFO}/licenses/LICENSE",
+        f"{INFO}/licenses/LICENSE-CFITSIO",
+        f"{INFO}/licenses/LICENSE-CRATES",
         f"{INFO}/METADATA",
     ],
 )
@@ -92,7 +108,6 @@ def test_a_missing_file_is_named(tmp_path: Path, missing: str) -> None:
         "torchfits/cpp_src/bindings.cpp",
         "torchfits/__pycache__/io.cpython-313.pyc",
         "tests/test_io.py",
-        "bolide/__init__.py",
     ],
 )
 def test_a_foreign_file_is_named(tmp_path: Path, foreign: str) -> None:
@@ -106,7 +121,6 @@ def test_a_foreign_file_is_named(tmp_path: Path, foreign: str) -> None:
         ("Name: torchfits", "Name: other", "METADATA Name"),
         (">=3.11", ">=3.12", "METADATA Requires-Python"),
         ("License-Expression: MIT\n", "", "METADATA License-Expression"),
-        ("Requires-Dist: bolide<0.2,>=0.1.0\n", "", "does not require bolide"),
     ],
 )
 def test_wrong_metadata_is_named(
@@ -116,15 +130,9 @@ def test_wrong_metadata_is_named(
     assert message in _problems(tmp_path, metadata=METADATA.replace(old, new))
 
 
-def test_pypi_gets_no_wheel_that_asks_for_a_repository(tmp_path: Path) -> None:
-    address = "bolide @ git+https://github.com/astroai/bolide@main"
-    name = f"torchfits-{VERSION}-py3-none-any.whl"
-    assert not _problems(tmp_path)
-    assert not checker.problems_of(tmp_path / name, VERSION, for_pypi=True)
-    metadata = METADATA.replace("bolide<0.2,>=0.1.0", address)
-    assert not _problems(tmp_path, metadata=metadata)
-    problems = checker.problems_of(tmp_path / name, VERSION, for_pypi=True)
-    assert problems == ["bolide comes from a repository, which PyPI does not allow"]
+def test_no_requirement_has_an_address(tmp_path: Path) -> None:
+    metadata = METADATA + "Requires-Dist: other @ git+https://example.org/other\n"
+    assert "PyPI takes no requirement" in _problems(tmp_path, metadata=metadata)
 
 
 @pytest.mark.parametrize("torch", ["", "<2.15,>=2.12", ">=2.11", "==2.12.0"])
@@ -150,11 +158,11 @@ def test_a_marked_line_can_raise_the_floor(tmp_path: Path) -> None:
     assert _problems(tmp_path, metadata=metadata) == ""
 
 
-def test_a_wheel_of_one_platform_is_rejected(tmp_path: Path) -> None:
-    name = f"torchfits-{VERSION}-cp312-abi3-linux_x86_64.whl"
-    assert "the name is not" in _problems(tmp_path, name=name)
-    tag = {f"{INFO}/WHEEL": "Tag: cp312-abi3-linux_x86_64\n"}
-    assert "WHEEL tags" in _problems(tmp_path, tag)
+def test_a_wheel_of_one_python_is_rejected(tmp_path: Path) -> None:
+    for tag in (f"cp313-cp313-{PLATFORM}", "py3-none-any"):
+        assert "the name is not" in _problems(tmp_path, tag=tag)
+    other = {f"{INFO}/WHEEL": "Tag: cp311-abi3-linux_x86_64\n"}
+    assert "WHEEL tags" in _problems(tmp_path, other)
 
 
 def test_an_oversized_member_is_rejected_before_it_is_read(
@@ -176,7 +184,7 @@ def test_an_oversized_member_is_rejected_before_it_is_read(
         def read(self, *args: object) -> bytes:
             raise AssertionError("read must not be called")
 
-    wheel = tmp_path / f"torchfits-{VERSION}-py3-none-any.whl"
+    wheel = tmp_path / f"torchfits-{VERSION}-cp311-abi3-{PLATFORM}.whl"
     wheel.touch()
     monkeypatch.setattr(checker.zipfile, "ZipFile", lambda *args: Archive())
     assert "uncompressed size" in "\n".join(checker.problems_of(wheel, VERSION))

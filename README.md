@@ -10,8 +10,7 @@
 
 Read and write FITS files as PyTorch tensors and Arrow tables. Cutouts,
 `where=` filters, and a shell CLI are included. The files are read and written by
-[bolide](https://github.com/astroai/bolide), a library in Rust, which `pip`
-installs too. torchfits needs no CFITSIO.
+code in Rust that comes with the package, and torchfits needs no CFITSIO.
 Arrow columns are zero-copy views over the decoded buffers, and header or
 Arrow reads do not import PyTorch.
 
@@ -31,6 +30,7 @@ Files are decoded on the CPU, and `device="cuda"` / `"mps"` copies the tensor to
 |---|---|
 | Image → tensor | `torchfits.read("img.fits", device="cuda")` |
 | Many cutouts → one tensor | `torchfits.read_cutouts("img.fits", 0, corners, 64)` |
+| Cutouts from an open image, for PyTorch, JAX or NumPy | `torchfits.open_image("img.fits").cutouts(corners, 64, 64)` |
 | Write a tensor | `torchfits.write("out.fits", tensor)` |
 | Filter a catalog | `torchfits.table.read(..., where="MAG < 20")` |
 | Columns as tensors | `torchfits.table.read_torch(..., where=...)` |
