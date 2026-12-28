@@ -22,6 +22,7 @@ from . import tensors
 from .tensors import (
     CODES,
     TYPES,
+    View,
     integers,
     packed,
     should_have_numbers,
@@ -149,11 +150,11 @@ def cutouts(
             )
         dtype = dtypes[0]
     dtype = type_name(dtype)
-    made, to, _view, fill = first._room(dtype, (n, *box), out, fill)
+    made, to, _view, missing = first._room(dtype, (n, *box), out, fill)
     listed = handles, len(images), numbers.buffer_info()[0]
     boxes = where, n, (C.c_int64 * len(box))(*box)
     threads = 0 if threads is None else number_of(threads)
-    first._lib.bl_read_many(*listed, CODES[dtype], False, *boxes, threads, fill, to)
+    first._lib.bl_read_many(*listed, CODES[dtype], False, *boxes, threads, missing, to)
     return first._finished(made, out)
 
 
@@ -175,7 +176,8 @@ def built_in_kernels() -> str:
     """What the kernels that `open` uses on this processor are made for: "avx512",
     "avx2", "neon" or "scalar".
     """
-    return library().bl_built_in_kernels().decode()
+    name: bytes = library().bl_built_in_kernels()
+    return name.decode()
 
 
 class Image:
@@ -212,16 +214,16 @@ class Image:
 
     def __init__(
         self,
-        path,
-        hdu,
-        index,
-        cell_px,
-        keep,
-        readers,
-        gap,
-        header=None,
-        framework="torch",
-    ):
+        path: Any,
+        hdu: Any,
+        index: Any,
+        cell_px: Any,
+        keep: Any,
+        readers: Any,
+        gap: Any,
+        header: Any = None,
+        framework: Any = "torch",
+    ) -> None:
         self._handle, self._lib, about = None, library(), About()
         number, name, version = (-1, None, 0) if hdu is None else which(hdu)
         index = None if index is None else file_name(index, "index")
@@ -305,11 +307,11 @@ class Image:
     ) -> None:
         self.close()
 
-    def _should_be_open(self):
+    def _should_be_open(self) -> None:
         if self._handle is None:
             raise ValueError(CLOSED)
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[type[Image], tuple[Any, ...]]:
         """Another process, such as a worker of a DataLoader, opens the files again,
         with the built-in kernels.
         """
@@ -325,7 +327,7 @@ class Image:
         return f"<torchfits.image.Image {name}, HDU {self.hdu}: {sides} {self._values}, {self.compression or 'plain'}{state}>"
 
     @functools.cached_property
-    def _framework(self):
+    def _framework(self) -> ModuleType | None:
         """The module that makes tensors. Nothing imports it before the first one."""
         name = self._opened[-1]
         if name is None:
@@ -359,7 +361,7 @@ class Image:
     def header(self) -> str:
         text = C.c_char_p()
         self._lib.bl_header(self._handle, C.byref(text))
-        return text.value.decode()
+        return (text.value or b"").decode()
 
     def read(
         self,
@@ -392,7 +394,7 @@ class Image:
         if shape is None:
             if n is not None:
                 raise ValueError("boxes with many starts need a shape")
-            first = (*(C.c_int64 * len(self.shape)).from_address(where),)
+            first = (*(C.c_int64 * len(self.shape)).from_address(where or 0),)
             # With `fill`, the box can begin in front of the image, but it needs an end.
             if any(
                 at > max(side - 1, 0) or at < 0 and fill is None
@@ -460,7 +462,7 @@ class Image:
         box = self._box(height, width)
         return self._read(self._corners(corners), box, dtype, False, out, threads, fill)
 
-    def _box(self, height, width):
+    def _box(self, height: Any, width: Any) -> tuple[int, ...]:
         """The shape of a cutout on all axes."""
         if len(self.shape) < 2:
             raise ValueError(
@@ -468,11 +470,13 @@ class Image:
             )
         return *self.shape[:-2], whole(height, "height"), whole(width, "width")
 
-    def _corners(self, corners):
+    def _corners(self, corners: Any) -> tuple[Any, Any, Any]:
         """The start of each cutout on all axes."""
         return integers(corners, 2, "corners", zeros=max(len(self.shape) - 2, 0))
 
-    def _room(self, dtype, shape, out, fill):
+    def _room(
+        self, dtype: str, shape: tuple[int, ...], out: Any, fill: Any
+    ) -> tuple[Any, Any, View | None, bytes | None]:
         """Where pixels go, and what those outside get: a tensor, its address, what
         holds its memory, and the bytes of `fill`.
         """
@@ -488,14 +492,23 @@ class Image:
         view = tensors.output(out, dtype, shape)
         return out, view.address, view, fill
 
-    def _finished(self, made, out):
+    def _finished(self, made: Any, out: Any) -> Any:
         """The result, once the pixels are there.
 
         It is `out` if the caller has given one.
         """
         return out if out is not None else tensors.finished(self._framework, made)
 
-    def _read(self, starts, box, dtype, raw, out, threads, fill):
+    def _read(
+        self,
+        starts: tuple[Any, Any, Any],
+        box: tuple[int, ...],
+        dtype: str,
+        raw: bool,
+        out: Any,
+        threads: Any,
+        fill: Any,
+    ) -> Any:
         where, n, _ = starts
         sides = (C.c_int64 * len(box))(*box)
         try:
@@ -590,7 +603,7 @@ class Image:
         self._lib[f"bl_use_{operation}"](self._handle, C.cast(kernel, C.c_void_p))
 
 
-def which(hdu):
+def which(hdu: Any) -> tuple[int, bytes | None, int]:
     """An HDU as the core wants it: its number, its name and its EXTVER, or -1, None and
     0 where it is not given.
     """
@@ -608,7 +621,7 @@ def which(hdu):
         raise ValueError(f"{needed}, and not {reprlib.repr(hdu)}") from None
 
 
-def opened(images, number):
+def opened(images: Any, number: int) -> Image:
     """One of many images."""
     try:
         image = images[number]
@@ -623,7 +636,7 @@ def opened(images, number):
     return image
 
 
-def one_for_each(n, which):
+def one_for_each(n: int | None, which: Any) -> array.array[int]:
     """The number of the image of each cutout, as int64."""
     try:
         numbers = array.array(
@@ -641,16 +654,16 @@ def one_for_each(n, which):
     return numbers
 
 
-def name_of_module(framework):
+def name_of_module(framework: Any) -> str:
     try:
-        return framework.__name__
+        return str(framework.__name__)
     except AttributeError:
         raise TypeError(
             f"framework should be a module or its name, and not {reprlib.repr(framework)}"
         ) from None
 
 
-def source_of(path):
+def source_of(path: Any) -> str | int | View:
     """What a file is read from: its name from the root, the descriptor of one that is
     open, or the `View` of its bytes.
     """
@@ -658,7 +671,7 @@ def source_of(path):
         return file_name(path, "path")
     if hasattr(path, "fileno"):
         try:
-            return path.fileno()
+            return int(path.fileno())
         except (
             io.UnsupportedOperation,
             AttributeError,
@@ -671,7 +684,7 @@ def source_of(path):
     return view
 
 
-def file_name(path, name):
+def file_name(path: Any, name: str) -> str:
     """The name of a file from the root, which stays right when the process moves."""
     if not isinstance(path, str):
         try:
@@ -684,10 +697,11 @@ def file_name(path, name):
         raise ValueError(
             f"{name} should be the name of a file without null characters, and not {reprlib.repr(path)}"
         )
-    return path if path.startswith("/") or not path else os.path.abspath(path)
+    text: str = path
+    return text if text.startswith("/") or not text else os.path.abspath(text)
 
 
-def sides_of(shape, axes):
+def sides_of(shape: Any, axes: int) -> tuple[int, ...]:
     """The shape of a box in an image with so many axes."""
     try:
         sides = tuple(shape)
@@ -701,7 +715,7 @@ def sides_of(shape, axes):
     return tuple(whole(side, f"shape[{axis}]") for axis, side in enumerate(sides))
 
 
-def number_of(threads):
+def number_of(threads: Any) -> int:
     """As the core wants it. It never starts more of them than there are cores."""
     return min(whole(threads, "threads", least=1), MOST)
 
@@ -712,9 +726,10 @@ class Handle(C.c_void_p):
     It is closed when nobody has it any more, and so never in the middle of a call.
     """
 
-    bytes = None  # the memory of the file, which has to be there until then
+    # The memory of the file, which has to be there until then.
+    bytes: View | None = None
 
-    def __del__(self, is_finalizing=sys.is_finalizing):
+    def __del__(self, is_finalizing: Any = sys.is_finalizing) -> None:
         # When the interpreter ends, the image stays open, because other threads can
         # still be reading.
         if self and not is_finalizing():
@@ -776,16 +791,16 @@ KERNELS = "rice_cells", "to_float32", "hcompress_boxes"
 
 
 @functools.cache
-def library():
+def library() -> Any:
     """The functions of torchfits.h, which the compiled module of torchfits has for C as
     well.
     """
     from torchfits import _native
 
-    lib = C.CDLL(_native.__file__)
+    lib: Any = C.CDLL(_native.__file__)
     image, array, long, int_ = C.c_void_p, C.c_void_p, C.c_int64, C.c_int32
 
-    def check(code, function, arguments):
+    def check(code: int, function: Any, arguments: Any) -> None:
         if code != 0:
             error = {1: ValueError, 2: OSError}.get(
                 code, RuntimeError
@@ -793,6 +808,7 @@ def library():
             text = lib.bl_error().decode(errors="replace")
             raise error(CLOSED if text == "the image is NULL" else text)
 
+    function: Any
     for function, *arguments in (
         (lib.bl_open, C.c_char_p, C.POINTER(Options), C.POINTER(image)),
         (lib.bl_open_file, int_, C.POINTER(Options), C.POINTER(image)),

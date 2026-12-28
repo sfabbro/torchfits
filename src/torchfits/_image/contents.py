@@ -77,19 +77,17 @@ def info(path: str | os.PathLike[str] | IO[bytes] | Any) -> list[Hdu]:
     from torchfits import _native
 
     path = path.getvalue() if isinstance(path, io.BytesIO) else path
-    source = core.source_of(path)
-    name = source  # for errors
-    if isinstance(source, int):
-        name, source = (
-            str(getattr(path, "name", path)),
-            f"/dev/fd/{source}",
-        )  # which every system has for it
-    elif not isinstance(source, str):
-        name = source = (
-            path
-            if isinstance(path, bytes)
-            else ctypes.string_at(source.address, source.size)
-        )
+    opened = core.source_of(path)
+    source: str | bytes
+    if isinstance(opened, str):
+        source = name = opened  # the second one is for errors
+    elif isinstance(opened, int):
+        source = f"/dev/fd/{opened}"  # which every system has for it
+        name = str(getattr(path, "name", path))
+    elif isinstance(path, bytes):
+        source, name = path, ""
+    else:
+        source, name = ctypes.string_at(opened.address, opened.size), ""
     try:
         found, wrong = _native.contents(source)
     except (RuntimeError, ValueError) as why:

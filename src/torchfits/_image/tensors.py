@@ -83,13 +83,14 @@ def new(
 
     The numbers have to be there before `finished` makes a tensor of what this returns.
     """
+    tensor: Any
     name = framework.__name__ if framework is not None else None
-    if name == "torch":
+    if framework is not None and name == "torch":
         # The program can have chosen another device for new tensors, where no address
         # is one of the CPU.
         tensor = framework.empty(shape, dtype=getattr(framework, dtype), device="cpu")
         address, size = tensor.data_ptr(), tensor.nbytes
-    elif name == "numpy":
+    elif framework is not None and name == "numpy":
         tensor = framework.empty(shape, getattr(framework, dtype))
         size = tensor.nbytes
         address = C.addressof(C.c_char.from_buffer(tensor)) if size else None
@@ -133,7 +134,8 @@ class Numbers:
     KINDS = {"int": 0, "uint": 1, "float": 2}
     FREE = C.cast(free, C.c_void_p).value
 
-    _block = _capsule = None
+    _block: Any = None
+    _capsule: Any = None
 
     def __init__(self, dtype: str, shape: tuple[int, ...]) -> None:
         self.dtype, self.shape = dtype, tuple(shape)
@@ -142,7 +144,8 @@ class Numbers:
         self.size, block = math.prod(shape) * self._type[1] // 8, C.c_void_p()
         if allocate(C.byref(block), ALIGNED, self.HEAD + self.size):
             raise MemoryError(f"there is no room for {self.size:,} bytes")
-        self._block, self.address = block.value, block.value + self.HEAD
+        self._block = block.value
+        self.address: int = self._block + self.HEAD
 
     def __dlpack_device__(self) -> tuple[int, int]:
         return self.CPU, 0
@@ -184,7 +187,9 @@ class Numbers:
         self._capsule = capsule_of(self._block, self.NAMES[is_new], None)
         return self._capsule
 
-    def __del__(self, is_capsule=is_capsule, rename=rename, free=free):
+    def __del__(
+        self, is_capsule: Any = is_capsule, rename: Any = rename, free: Any = free
+    ) -> None:
         if self._capsule is not None:
             if not any(is_capsule(self._capsule, name) for name in self.NAMES):
                 return  # Whoever takes the memory over renames the capsule.
@@ -202,7 +207,7 @@ class Buffer:
         get_buffer(data, self._view, 0)  # BufferError if there are gaps
         self.address = self._view[0]
 
-    def __del__(self, release=release_buffer):
+    def __del__(self, release: Any = release_buffer) -> None:
         release(self._view)
 
 
@@ -237,7 +242,7 @@ class View:
         else:
             view = memoryview(tensor)
             self.shape, self.dtype, self.size = (
-                view.shape,
+                view.shape or (),
                 FORMATS.get(view.format, view.format),
                 view.nbytes,
             )
@@ -337,7 +342,7 @@ def integers(
     return flat.buffer_info()[0], n, flat
 
 
-def sides_of(tensor):
+def sides_of(tensor: Any) -> tuple[int, ...]:
     """Its shape, or () for whatever has none."""
     return tuple(getattr(tensor, "shape", ()))
 
@@ -354,10 +359,10 @@ def should_have_numbers(error: Exception, name: str) -> None:
         ) from None
 
 
-def but(numbers, axes, name):
+def but(numbers: Any, axes: int, name: str) -> str:
     """What is wrong with these rows of integers, for the end of an error."""
 
-    def is_wrong(row):
+    def is_wrong(row: Any) -> bool:
         try:
             return len(row) != axes or not array.array("q", row)
         except (TypeError, OverflowError):
@@ -373,7 +378,7 @@ def but(numbers, axes, name):
     elif isinstance(numbers, (list, tuple)) and any(
         hasattr(row, "__len__") for row in numbers
     ):
-        first = next(filter(lambda i: is_wrong(numbers[i]), range(len(numbers))))
+        first = next(i for i, row in enumerate(numbers) if is_wrong(row))
         text, are_two = (
             f", but {name}[{first}] is {reprlib.repr(numbers[first])}",
             len(numbers) == 2,
