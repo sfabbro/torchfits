@@ -55,7 +55,24 @@ def warned(function, *args, **options):
     return result, len(caught)
 
 
+def codes(data):
+    """What the old tool `compress` could have made of these bytes: each one as a number of 9 bits, and the list of what
+    has come so far is cleared before it needs numbers with 10 bits."""
+    out = b"\x1f\x9d\x90"
+    for start in range(0, len(data), 199):
+        numbers = [*data[start : start + 199], 256]
+        whole = sum(number << 9 * i for i, number in enumerate(numbers))
+        out += whole.to_bytes(-(-9 * len(numbers) // 8), "little")
+    return out
+
+
 NOISE = np.random.default_rng(1).integers(0, 1000, (2, 200, 300)).astype(">i2")
+
+
+def test_a_file_of_the_oldest_tool(tmp_path):
+    path = tmp_path / "image.fits.Z"
+    path.write_bytes(codes(file_of(*NOISE)))
+    assert np.array_equal(torchfits.read(str(path), hdu=1), NOISE[1])
 
 
 def test_a_cut_file_gives_what_is_there_and_one_warning(packed):

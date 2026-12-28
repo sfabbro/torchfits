@@ -141,6 +141,66 @@ fn a_damaged_card_is_not_a_missing_one() {
     }
 }
 
+/// What the header of a compressed table says about the one that it holds.
+#[test]
+fn a_compressed_table_has_the_header_of_the_other_one() {
+    let empty = hdu(
+        &[
+            "SIMPLE  =                    T",
+            "BITPIX  =                    8",
+            "NAXIS   =                    0",
+        ],
+        &[],
+    );
+    let packed = [
+        "XTENSION= 'BINTABLE'",
+        "BITPIX  =                    8",
+        "NAXIS   =                    2",
+        "NAXIS1  =                    8",
+        "NAXIS2  =                    1",
+        "PCOUNT  =                    4",
+        "GCOUNT  =                    1",
+        "TFIELDS =                    1",
+        "TTYPE1  = 'A       '",
+        "TFORM1  = '1PB(4)  '",
+        "EXTNAME = 'ROWS    '",
+        "ZTABLE  =                    T",
+        "ZTILELEN=                   50",
+        "ZNAXIS1 =                    4",
+        "ZNAXIS2 =                   50",
+        "ZPCOUNT =                    0",
+        "ZFORM1  = 'J       '",
+        "ZCTYP1  = 'GZIP_1  '",
+        "CHECKSUM= 'of what is packed'",
+        "DATASUM = '1       '",
+        "ZHECKSUM= 'of the other one'",
+        "ZDATASUM= '2       '",
+    ];
+    let (fits, _) = Fits::from_bytes(Arc::new([empty, hdu(&packed, &[0; 12])].concat())).unwrap();
+    let plain = fits.hdu(1, "a test").unwrap().unpacked().unwrap();
+    let text = |name: &str| {
+        plain
+            .string(name.as_bytes())
+            .map(|text| String::from_utf8(text).unwrap())
+    };
+    let whole = |name: &str| plain.integer(name.as_bytes());
+    assert_eq!(
+        (whole("NAXIS1"), whole("NAXIS2"), whole("PCOUNT")),
+        (Some(4), Some(50), Some(0))
+    );
+    assert_eq!(
+        (text("TFORM1").as_deref(), text("EXTNAME").as_deref()),
+        (Some("J"), Some("ROWS"))
+    );
+    assert_eq!(
+        (text("CHECKSUM").as_deref(), text("DATASUM").as_deref()),
+        (Some("of the other one"), Some("2"))
+    );
+    for card in &packed[11..18] {
+        assert_eq!(plain.value(card[..8].trim_end().as_bytes()), None, "{card}");
+    }
+}
+
 /// A path is no text, and nothing in it means an extension.
 #[test]
 fn a_path_can_have_any_bytes() {
