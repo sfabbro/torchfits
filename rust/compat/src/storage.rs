@@ -962,7 +962,7 @@ impl Storage {
         Ok(())
     }
 
-    /// Hear whether everything that is in the file [has a place](Disk::hand_over). This comes between
+    /// Hear whether everything that is in the file has a place (`Disk::hand_over`). This comes between
     /// [`Storage::settle`] and [`Storage::flush`], for somebody who does not close the file, but goes away.
     pub fn hand_over(&mut self) -> io::Result<()> {
         if let Place::Disk(disk) = &self.place {
