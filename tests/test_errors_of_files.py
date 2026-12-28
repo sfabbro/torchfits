@@ -139,14 +139,10 @@ def test_the_index_of_an_image_can_be_missing(image, tmp_path):
 
 # ``root`` may do anything, so that somebody else has to try.
 WITHOUT_PERMISSION = """
-import os, sys
+import os, shutil, sys, tempfile
 import numpy as np
 import torchfits
 from torchfits import table
-
-os.chdir(sys.argv[1])
-if os.geteuid() == 0:
-    os.setuid(65534)
 
 def values(path):
     with torchfits.open(path) as hdus:
@@ -156,7 +152,7 @@ def write_rows(path):
     with table.writer(path) as writer:
         writer.write({"X": np.arange(3)})
 
-for name, do in {
+calls = {
     "read": lambda: torchfits.read("secret.fits"),
     "open": lambda: values("secret.fits"),
     "open_image": lambda: torchfits.open_image("secret.fits"),
@@ -180,7 +176,21 @@ for name, do in {
     "write": lambda: torchfits.write("folder/new.fits", np.ones(3)),
     "table.write": lambda: table.write("folder/new.fits", {"X": [1]}),
     "table.writer": lambda: write_rows("folder/new.fits"),
-}.items():
+}
+if os.geteuid() == 0:
+    # What a first call imports can lie where only root may read, so each has one before.
+    with tempfile.TemporaryDirectory() as other:
+        os.chdir(shutil.copytree(sys.argv[1], other + "/copy"))
+        for do in calls.values():
+            try:
+                do()
+            except Exception:
+                pass
+        os.chdir("/")
+    os.setuid(65534)
+    tempfile.tempdir = None  # that of root need not be for everybody
+os.chdir(sys.argv[1])
+for name, do in calls.items():
     try:
         do()
     except Exception as error:
