@@ -303,6 +303,11 @@ def image_statistics(
     tuple[int, float | None, float | None, float | None, float | None, float | None]
     | None
 ): ...
+
+class HeldFile:
+    def release(self) -> None: ...
+
+def hold_file(path: str | PathLike[str], patience: float) -> HeldFile | None: ...
 def insert_rows(
     path: str,
     hdu: int,

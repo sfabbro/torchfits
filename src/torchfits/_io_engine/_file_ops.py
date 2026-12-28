@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any, Optional, TypeVar, Union, cast
 
-from torchfits import _posix
+from torchfits import _native, _posix
 from torchfits._compression import STREAMED, sniff
 from torchfits._env import durable
 from .caches import invalidate_path_caches
@@ -115,52 +115,15 @@ def locked(path: Any) -> Iterator[None]:
     the block may change this one: that would wait for the block. Nobody who only reads
     the file waits, and nobody at all if the file system has no locks.
     """
-    number = _lock(path)
+    try:
+        held = _native.hold_file(edit_path(path), PATIENCE_S)
+    except (TypeError, ValueError):
+        held = None  # the change says what is wrong with this name
     try:
         yield
     finally:
-        if number is not None:
-            # To close it is not enough if there is a child process, which has it too.
-            with contextlib.suppress(OSError):
-                _flock(number, unlock=True)
-            os.close(number)
-
-
-def _lock(path: Any) -> Optional[int]:
-    """The number of the open file that has the lock, or None if there is no lock."""
-    end = time.monotonic() + PATIENCE_S
-    pause = 0.001
-    while True:
-        try:
-            number = _posix.open(edit_path(path), os.O_RDWR)
-        except (OSError, TypeError, ValueError):
-            return None  # the change says what is wrong with it
-        try:
-            _flock(number)
-            # The one before may have put another file in the place of this one.
-            if os.path.samestat(os.fstat(number), os.stat(edit_path(path))):
-                return number
-        except BlockingIOError:
-            pass
-        except OSError:
-            os.close(number)
-            return None
-        os.close(number)
-        if time.monotonic() > end:
-            raise RuntimeError(
-                f"Could not change FITS file {path}: somebody else is changing it: "
-                "another program, or a stream that is still open"
-            )
-        time.sleep(pause)
-        pause = min(2 * pause, 0.01)
-
-
-def _flock(number: int, *, unlock: bool = False) -> None:
-    try:
-        import fcntl
-    except ImportError:  # pragma: no cover - Windows
-        raise OSError(errno.ENOSYS, "there are no locks") from None
-    fcntl.flock(number, fcntl.LOCK_UN if unlock else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if held is not None:
+            held.release()
 
 
 def in_a_copy(change: _Change) -> _Change:

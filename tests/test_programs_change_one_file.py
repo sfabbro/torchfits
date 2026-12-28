@@ -8,9 +8,12 @@ would be gone with the old file.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -18,6 +21,7 @@ import torch
 
 import torchfits
 import torchfits.table as T
+from torchfits import _native
 from torchfits._io_engine import _file_ops
 
 TIMES = 10
@@ -124,7 +128,6 @@ WITH_ATOMIC = {
 
 @pytest.mark.parametrize("name", [*IN_A_COPY, *WITH_ATOMIC])
 def test_a_change_in_a_copy_waits_for_others(path, name, monkeypatch):
-    fcntl = pytest.importorskip("fcntl")
     monkeypatch.setattr(_file_ops, "PATIENCE_S", 0.02)
 
     def change():
@@ -133,20 +136,57 @@ def test_a_change_in_a_copy_waits_for_others(path, name, monkeypatch):
         else:
             WITH_ATOMIC[name](path, atomic=True)
 
-    with open(path, "rb") as other:
-        before = other.read()
-        fcntl.flock(other, fcntl.LOCK_EX)
-        with pytest.raises(RuntimeError, match="somebody else is changing it"):
-            change()
-        assert os.listdir(os.path.dirname(path)) == ["file.fits"]
+    with open(path, "rb") as file:
+        before = file.read()
+    # What a program has while it changes the file in its place.
+    other = _native.hold_file(path, 0.0)
+    if other is None:
+        pytest.skip("this system has no locks")
+    with pytest.raises(RuntimeError, match="somebody else is changing it"):
+        change()
+    assert os.listdir(os.path.dirname(path)) == ["file.fits"]
+    with open(path, "rb") as file:
+        assert file.read() == before
+    other.release()
+    change()
+    # The file with the lock has gone, and the new one is free.
+    with open(path, "rb") as file:
+        assert file.read() != before
+    _native.hold_file(path, 0.0).release()
+
+
+IN_ITS_PLACE = {
+    "append_rows": lambda path: T.append_rows(path, {"C": [4]}, 2),
+    "update_rows": lambda path: T.update_rows(path, {"C": [4]}, slice(1, 2), 2),
+    "update_header": lambda path: torchfits.update_header(path, {"KEY": 1}, hdu=2),
+    "write_subset": lambda path: torchfits.write_subset(path, torch.ones(2, 2), (0, 1)),
+}
+
+
+@pytest.mark.parametrize("name", IN_ITS_PLACE)
+def test_a_change_in_its_place_waits_for_who_makes_a_copy(path, name):
+    """The two had different locks once. A change that came between the copy and the
+    moment when it took the place of the file was lost, about once in a thousand."""
+    if _native.hold_file(path, 0.0) is None:
+        pytest.skip("this system has no locks")
+    change = threading.Thread(target=IN_ITS_PLACE[name], args=(path,))
+    with open(path, "rb") as file:
+        before = file.read()
+    copy = path + ".new"
+    with _file_ops.locked(path):
+        change.start()
+        shutil.copy(path, copy)
+        time.sleep(0.05)
+        assert change.is_alive()
         with open(path, "rb") as file:
             assert file.read() == before
-        fcntl.flock(other, fcntl.LOCK_UN)
-        change()
-        # The file with the lock has gone, and the new one is free.
-        with open(path, "rb") as new:
-            assert new.read() != before
-            fcntl.flock(new, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Nobody who reads the file waits.
+        assert T.read(path, hdu=2)["C"].to_pylist() == [1, 2, 3]
+        os.replace(copy, path)
+    change.join(30)
+    assert not change.is_alive()
+    with open(path, "rb") as file:
+        assert file.read() != before
 
 
 @pytest.mark.parametrize("name", WITH_ATOMIC)

@@ -2,11 +2,14 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::Duration;
 
-use bolide_base::lock::process;
+use bolide_base::changing::{self, Changing};
+use bolide_base::lock::{Lock, process};
 use bolide_base::publish::Draft;
 use bolide_base::python::{View, os_error};
 use bolide_base::steady::steady;
@@ -60,8 +63,42 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(write_datasum, module)?)?;
     module.add_function(wrap_pyfunction!(changed_columns, module)?)?;
     module.add_function(wrap_pyfunction!(verify_checksums, module)?)?;
+    module.add_function(wrap_pyfunction!(hold_file, module)?)?;
+    module.add_class::<HeldFile>()?;
     module.add_class::<ImageStream>()?;
     module.add_class::<TableStream>()
+}
+
+// ---- one after the other ----
+
+/// Nobody else changes a file before this is released.
+#[pyclass(frozen)]
+struct HeldFile(Lock<Option<Changing>>);
+
+#[pymethods]
+impl HeldFile {
+    fn release(&self, py: Python<'_>) {
+        let held = self.0.lock().take();
+        py.detach(|| drop(held));
+    }
+}
+
+/// Keep all others who use this library from [changing a file](changing::open), for somebody who makes a new one that
+/// takes its place. So nobody may change this one here before `release()`. The result is None if this program cannot
+/// change the file, and the change itself says why.
+#[pyfunction]
+fn hold_file(py: Python<'_>, path: PathBuf, patience: f64) -> PyResult<Option<HeldFile>> {
+    let patience = Duration::try_from_secs_f64(patience).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    match py.detach(|| changing::hold(&path, patience)) {
+        Ok(held) => Ok(Some(HeldFile(Lock::new(Some(held))))),
+        Err(error) if error.kind() == ErrorKind::ResourceBusy => {
+            let path = path.display();
+            Err(PyRuntimeError::new_err(format!(
+                "Could not change FITS file {path}: {error}"
+            )))
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 // ---- keywords ----
