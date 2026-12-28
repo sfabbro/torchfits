@@ -59,16 +59,16 @@ def methods(kind: type) -> list[str]:
 
 
 def signature(name: str, function: Any) -> str:
-    """How to call it, with types and defaults, as one writes it in Python."""
+    """Its first lines, with types and defaults. A class has those of its instances."""
     shape = inspect.signature(function)
     arguments = [one for one in shape.parameters.values() if one.name != "self"]
-    has_end = shape.return_annotation not in (shape.empty, "None")
-    end = f" -> {shape.return_annotation}" if has_end else ""
-    line = f"{name}({', '.join(map(text_of, arguments))}){end}"
+    kind = name if inspect.isclass(function) else shape.return_annotation
+    end = f" -> {kind}: ..."
+    line = f"def {name}({', '.join(map(text_of, arguments))}){end}"
     if len(line) <= WIDTH:
         return line
     lines = [f"    {text_of(argument)}," for argument in arguments]
-    return "\n".join([f"{name}(", *lines, f"){end}"])
+    return "\n".join([f"def {name}(", *lines, f"){end}"])
 
 
 def text_of(argument: inspect.Parameter) -> str:
@@ -110,13 +110,13 @@ def filled(text: str, indent: str = "") -> str:
     return "\n".join(lines).replace("\0", " ")
 
 
-def section(name: str, thing: Any, instance: str = "") -> str:
-    """A function or a class, or a method, which is called with an instance."""
+def section(name: str, thing: Any, is_method: bool = False) -> str:
+    """A function, a class, or a method."""
     is_type = name in ("Image", "Hdu")  # which nobody makes on their own
-    call = signature(f"{instance}.{thing.__name__}" if instance else name, thing)
-    call = "" if is_type else f"```python\n{call}\n```\n\n"
+    call = "" if is_type else signature(name.rpartition(".")[2], thing)
+    call = f"```python\n{call}\n```\n\n" if call else ""
     title = name if inspect.isclass(thing) else f"{name}()"
-    level = "###" if instance else "##"
+    level = "###" if is_method else "##"
     return f"{level} `{title}`\n\n{call}{body(thing.__doc__)}\n"
 
 
@@ -125,7 +125,7 @@ def page() -> str:
     for name, thing in PUBLIC.items():
         parts.append(section(name, thing))
         for one in methods(thing) if inspect.isclass(thing) else ():
-            parts.append(section(f"{name}.{one}", getattr(thing, one), name.lower()))
+            parts.append(section(f"{name}.{one}", getattr(thing, one), is_method=True))
     return "\n".join(parts)
 
 

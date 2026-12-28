@@ -11,7 +11,7 @@ on the page [Core I/O](api-core-io.md).
 ## `torchfits.open_image()`
 
 ```python
-torchfits.open_image(
+def open_image(
     path: str | os.PathLike[str] | IO[bytes] | Any,
     hdu: SupportsIndex | str | tuple[str, SupportsIndex] | None = None,
     index: str | bytes | os.PathLike[str] | None = None,
@@ -21,7 +21,7 @@ torchfits.open_image(
     gap: SupportsIndex | None = None,
     header: SupportsIndex | None = None,
     framework: ModuleType | str | None = "torch",
-) -> Image
+) -> Image: ...
 ```
 
 Open an image with any number of axes.
@@ -92,7 +92,7 @@ all else that makes arrays of NumPy, such as Matplotlib.
 ### `Image.close()`
 
 ```python
-image.close()
+def close() -> None: ...
 ```
 
 Close the files and give back the memory, as soon as no other thread is in a call.
@@ -103,7 +103,7 @@ else describes the image.
 ### `Image.read()`
 
 ```python
-image.read(
+def read(
     start: Any = None,
     shape: Sequence[SupportsIndex] | None = None,
     dtype: Any = None,
@@ -111,7 +111,7 @@ image.read(
     out: Any = None,
     threads: SupportsIndex | None = None,
     fill: float | None = None,
-) -> Any
+) -> Any: ...
 ```
 
 Read the image or a part of it.
@@ -133,7 +133,7 @@ Read the image or a part of it.
 ### `Image.cutouts()`
 
 ```python
-image.cutouts(
+def cutouts(
     corners: Any,
     height: SupportsIndex,
     width: SupportsIndex,
@@ -141,7 +141,7 @@ image.cutouts(
     threads: SupportsIndex | None = None,
     dtype: Any = None,
     fill: float | None = None,
-) -> Any
+) -> Any: ...
 ```
 
 Read cutouts of height x width pixels as [n, height, width].
@@ -166,11 +166,11 @@ An image with more axes gives all of its planes, as [n, ..., height, width].
 ### `Image.explain()`
 
 ```python
-image.explain(
+def explain(
     corners: Any,
     height: SupportsIndex,
     width: SupportsIndex,
-) -> dict[str, int | float]
+) -> dict[str, int | float]: ...
 ```
 
 What `cutouts` with these arguments takes when the index is complete and the image is
@@ -187,7 +187,7 @@ To find out, tiles that the index does not know yet are added to it.
 ### `Image.build_index()`
 
 ```python
-image.build_index(threads: SupportsIndex | None = None)
+def build_index(threads: SupportsIndex | None = None) -> None: ...
 ```
 
 Complete the index at once, instead of tile by tile when they are needed.
@@ -197,7 +197,7 @@ None takes one thread.
 ### `Image.save_index()`
 
 ```python
-image.save_index(path: str | bytes | os.PathLike[str])
+def save_index(path: str | bytes | os.PathLike[str]) -> None: ...
 ```
 
 Complete the index and write it to a file.
@@ -211,7 +211,7 @@ file.
 ### `Image.use()`
 
 ```python
-image.use(operation: str, path: str | os.PathLike[str], symbol: str)
+def use(operation: str, path: str | os.PathLike[str], symbol: str) -> None: ...
 ```
 
 Take a function of another shared library to decode or to convert pixels, for whoever
@@ -225,7 +225,7 @@ works on a faster one.
 ## `torchfits.image.cutouts()`
 
 ```python
-torchfits.image.cutouts(
+def cutouts(
     images: Sequence[Image],
     which: Any,
     corners: Any,
@@ -235,7 +235,7 @@ torchfits.image.cutouts(
     threads: SupportsIndex | None = None,
     dtype: Any = None,
     fill: float | None = None,
-) -> Any
+) -> Any: ...
 ```
 
 Read cutouts from many images as [n, height, width], in the order of `corners`.
@@ -257,7 +257,7 @@ share the images. All other arguments are those of `Image.cutouts`.
 ## `torchfits.image.info()`
 
 ```python
-torchfits.image.info(path: str | os.PathLike[str] | IO[bytes] | Any) -> list[Hdu]
+def info(path: str | os.PathLike[str] | IO[bytes] | Any) -> list[Hdu]: ...
 ```
 
 All HDUs of a file.
@@ -289,7 +289,7 @@ One HDU of a file.
 ## `torchfits.image.keep_unpacked()`
 
 ```python
-torchfits.image.keep_unpacked(bytes: SupportsIndex)
+def keep_unpacked(bytes: SupportsIndex) -> None: ...
 ```
 
 Let all images of this process together keep no more than this many bytes of unpacked
@@ -305,7 +305,7 @@ process of its own.
 ## `Numbers`
 
 ```python
-Numbers(dtype: str, shape: tuple[int, ...])
+def Numbers(dtype: str, shape: tuple[int, ...]) -> Numbers: ...
 ```
 
 Memory for numbers in C order.
