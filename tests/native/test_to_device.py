@@ -392,14 +392,20 @@ def test_a_table_on_a_gpu_while_a_program_writes(gpu, tmp_path):
     table = _native.Table(str(path), 1)
     start = time.perf_counter()
     table.read(device="cuda")
-    # On a busy machine, a reader who never gets to the end between two writes gives up, and rightly so.
+    # A reader who never gets to the end between two writes gives up, and rightly so. Then the next one gets more time.
     pause = 3 * (time.perf_counter() - start)
     writer = threading.Thread(target=change)
     writer.start()
     try:
         found = set()
         for _ in range(60):
-            values = np.concatenate([np.frombuffer(bytes_of(x), "f4") for x in table.read(device="cuda").values()])
+            try:
+                columns = table.read(device="cuda").values()
+            except RuntimeError as error:
+                assert "changes the file all the time" in str(error)
+                pause *= 2
+                continue
+            values = np.concatenate([np.frombuffer(bytes_of(x), "f4") for x in columns])
             assert len(values) == 1_500_000
             found.add(tuple(np.unique(values).tolist()))
     finally:

@@ -4,10 +4,12 @@ import os
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
 torch = pytest.importorskip("torch")
+torchfits = pytest.importorskip("torchfits")
 
 pytestmark = pytest.mark.skipif(
     not hasattr(os, "sched_getaffinity") or len(os.sched_getaffinity(0)) < 3, reason="needs Linux and three cores"
@@ -37,7 +39,8 @@ def threads():
 def run(code, **environment):
     """What this program prints."""
     code = START + textwrap.dedent(code)
-    path = os.pathsep.join(filter(None, sys.path))
+    # The package that this process has comes first, whatever other tests have put there.
+    path = os.pathsep.join([str(Path(torchfits.__file__).parents[1]), *filter(None, sys.path)])
     names = ("OMP_PROC_BIND", "OMP_PLACES", "GOMP_CPU_AFFINITY", "KMP_AFFINITY")
     rest = {name: value for name, value in os.environ.items() if name not in names}
     done = subprocess.run(

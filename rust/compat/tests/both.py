@@ -311,7 +311,7 @@ class Both:
             return []
         # CFITSIO looks for these two columns, and tells everybody when an image does not need them.
         missing = [b"ffgcnn could not find column: " + name for name in (b"ZZERO", b"ZSCALE")]
-        return [text.replace(b"/R/", b"/C/") for text in libraries()[i].messages() if text not in missing]
+        return [re.sub(rb"(^|/)R(/|$)", rb"\1C\2", text) for text in libraries()[i].messages() if text not in missing]
 
     def members(self):
         """Compare the members of the open files that fitsio.h shows."""

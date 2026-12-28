@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 import pytest
 import torch
+from clock_ticks import wait_for_tick
 from torchfits import _native
 
 import torchfits
@@ -184,6 +185,7 @@ def _put(source: str, path: str, how: str) -> None:
         Path(path + ".new").write_bytes(data)
         os.replace(path + ".new", path)
     else:
+        wait_for_tick(path)
         Path(path).write_bytes(data)
 
 

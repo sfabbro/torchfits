@@ -6,6 +6,7 @@ import random
 
 import pytest
 import torch
+from clock_ticks import wait_for_tick
 
 import torchfits
 from torchfits import FileChangedError
@@ -79,6 +80,7 @@ def _rewrite(path, data):
     """Write another image over a file, as another program does it."""
     other = path.with_name("other.fits")
     torchfits.write(str(other), data, overwrite=True)
+    wait_for_tick(path)
     path.write_bytes(other.read_bytes())
 
 
