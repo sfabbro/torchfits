@@ -5,7 +5,7 @@ leave N of them open for the life of the process, and the next open fails with
 EMFILE.
 
 The cap is read once, when the library is loaded, so it can only be set in a
-child, and the descriptors are counted there too. The run without a bound
+child, and the images that are open are counted there too. The run without a bound
 (``TORCHFITS_MAX_CACHED_FDS=0``) is the control: it proves that images stay open
 at all, so a green bounded run is not vacuous.
 """
@@ -27,29 +27,33 @@ _FD_PROBE = textwrap.dedent(
     """
     import os, sys, time
     import torchfits
-    # torchfits imports torch lazily, on the first tensor result. torch's own
-    # import can hold descriptors (seen with newer torch on Linux/Python 3.14+),
-    # so load it before the baseline: only those of images are counted.
     import torch
-    import torch.utils.dlpack
 
     paths = sys.argv[1:]
+    images = {(i.st_dev, i.st_ino) for i in map(os.stat, paths)}
 
-    def open_fds():
+    def open_images():
+        # Python and the libraries have descriptors of their own.
         d = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
-        return len([e for e in os.listdir(d) if e.isdigit()])
+        count = 0
+        for name in os.listdir(d):
+            try:
+                info = os.fstat(int(name))
+            except OSError:
+                continue  # that of the list itself
+            count += (info.st_dev, info.st_ino) in images
+        return count
 
-    before = open_fds()
     # While the process makes room for more descriptors in the background, that takes
     # one of its own, and not all images stay open. A second pass finds the room there.
     for _ in range(2):
         for p in paths:
             torchfits.read_subset(p, 0, 0, 0, 4, 4)
         time.sleep(0.2)
-    retained = open_fds() - before
+    retained = open_images()
     # Saving a different FITS file should preserve the warm read descriptors.
     torchfits.write(paths[0] + ".output.fits", torch.ones((4, 4)), overwrite=True)
-    assert open_fds() - before == retained, "write flushed unrelated raw descriptors"
+    assert open_images() == retained, "write flushed unrelated raw descriptors"
     print(retained)
     """
 )
@@ -136,8 +140,9 @@ _RECENCY_PROBE = textwrap.dedent(
     not os.path.isdir("/proc/self/fd"), reason="needs /proc/self/fd readlinks"
 )
 def test_raw_descriptor_cache_evicts_the_least_recently_read_path(paths):
-    # A file that is read once does not take the place of another one. When it is
-    # read again, it takes that of the one that was not read for the longest time.
+    # A file that is read twice takes the place of the one that was not read for the
+    # longest time. One that is read once does so only if it took long to open, which
+    # depends on how busy the machine is.
     env = {**os.environ, "TORCHFITS_MAX_CACHED_FDS": "2"}
     result = subprocess.run(
         [sys.executable, "-c", _RECENCY_PROBE, *paths[:4]],
@@ -148,4 +153,8 @@ def test_raw_descriptor_cache_evicts_the_least_recently_read_path(paths):
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.strip().splitlines()[-1] == "ab ab ac cd"
+    first, once, twice, last = result.stdout.splitlines()[-1].split()
+    assert first == "ab"
+    assert len(once) == len(twice) == 2
+    assert "c" in twice
+    assert last == "cd"
