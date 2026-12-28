@@ -1,5 +1,8 @@
-"""The library as a program in C sees it, which has nothing but include/torchfits.h."""
+"""The library as a program in C sees it, which has nothing but include/torchfits.h. The module of the Python package has
+the same functions, but only Python itself can load it. So this needs cargo."""
 
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -7,9 +10,8 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from torchfits._image import core
-
-INCLUDE = Path(__file__).resolve().parents[2] / "rust/tiles/include"
+RUST = Path(__file__).resolve().parents[2] / "rust"
+INCLUDE = RUST / "tiles/include"
 START = """
 #include "torchfits.h"
 #include <stdio.h>
@@ -30,8 +32,19 @@ int main(int count, char **names) {
 """
 
 
+@pytest.fixture(scope="module")
+def library():
+    if shutil.which("cargo") is None:
+        pytest.skip("needs cargo")
+    subprocess.run("cargo build --quiet --release --package torchfits-tiles".split(), cwd=RUST, check=True)
+    folder = Path(os.environ.get("CARGO_TARGET_DIR", RUST / "target")) / "release"
+    return next(
+        folder / name for name in ("libtorchfits_tiles.so", "libtorchfits_tiles.dylib") if (folder / name).exists()
+    )
+
+
 @pytest.fixture(scope="module", params=["c", "c++"])
-def run(request, tmp_path_factory):
+def run(request, library, tmp_path_factory):
     """Runs the body of a main function, whose `path` is the last argument. Warnings are errors."""
     folder = tmp_path_factory.mktemp("programs")
     compiler = ["cc", "-std=c99"] if request.param == "c" else ["c++", "-std=c++11", "-x", "c++"]
@@ -40,7 +53,6 @@ def run(request, tmp_path_factory):
     def run(code, path):
         (folder / "main.c").write_text(START + code + "return 0; }\n")
         source = [folder / "main.c", "-x", "none"] if request.param == "c++" else [folder / "main.c"]
-        library = Path(core.library()._name)
         command = [*compiler, *warnings, f"-I{INCLUDE}", "-o", folder / "program", *source, library]
         subprocess.run([*command, f"-Wl,-rpath,{library.parent}"], check=True)
         done = subprocess.run([folder / "program", path], capture_output=True, text=True, timeout=60)
