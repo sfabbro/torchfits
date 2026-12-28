@@ -173,6 +173,23 @@ def test_random_files_equal_cfitsio(write, codec, tmp_path):
     assert compared > 20
 
 
+@pytest.mark.parametrize("dtype", ["f4", "f8"])
+@pytest.mark.parametrize("codec", ["RICE_1", "GZIP_2"])
+def test_zeros_stay_zeros_with_the_second_way_to_dither(codec, dtype, tmp_path):
+    """The file has the number -2147483646 for them. As any other number, that is far away from every pixel."""
+    rng, path = np.random.default_rng(5), tmp_path / "image.fits"
+    pixels = np.where(rng.random((90, 70)) < 0.3, 0, rng.normal(1000, 7, (90, 70))).astype(dtype)
+    options = {"qmethod": "SUBTRACTIVE_DITHER_2", "qlevel": 4, "dither_seed": 9}
+    fitsio.write(path, pixels, compress=codec, tile_dims=(7, 70), clobber=True, **options)
+    with fitsio.FITS(path) as file:
+        expected = file[1].read()
+    for wanted in "float32", "float64":
+        found = open_image(path).read(dtype=wanted)
+        assert ((found == 0) == (pixels == 0)).all()
+        np.testing.assert_allclose(found, expected, rtol=1e-6)
+    np.testing.assert_array_equal(open_image(path).read(), expected, strict=True)
+
+
 # ---- by hand ---------------------------------------------------------------------------------------------------------
 
 

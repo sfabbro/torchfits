@@ -318,6 +318,23 @@ def test_a_gap_before_the_heap(tmp_path, gap, change):
         file.verify("exception")
 
 
+@pytest.mark.parametrize("change", ["append", "insert", "update", "delete"])
+@pytest.mark.parametrize("gap", [0, 6, 4001])
+def test_checksums_know_of_bytes_behind_the_rows(tmp_path, gap, change):
+    """No column has arrays there, but PCOUNT counts them. They move with the rows, or go away. A sum has words of four
+    bytes, and hears nothing of a move by whole words."""
+    path, new = str(tmp_path / "a.fits"), {"I": np.array([7001, -8, 9], "i2")}
+    _native.write_table(path, {"I": np.arange(1, 6, dtype="i2")}, replace=True)
+    put_gap(tmp_path / "a.fits", gap, True)
+    _native.write_checksums(path, 1)
+    CHANGES[change](path, new)
+    assert _native.verify_checksums(path, 1) == (1, 1)
+    rows = {"append": [1, 2, 3, 4, 5, 7001, -8, 9], "insert": [1, 7001, -8, 9, 2, 3, 4, 5]}
+    rows |= {"update": [1, 7001, -8, 9, 5], "delete": [1, 3, 4, 5]}
+    with fits.open(path, checksum=True) as file:
+        assert file[1].data["I"].tolist() == rows[change]
+
+
 @pytest.mark.parametrize("heap", [b"", bytes(10)], ids=["no heap", "a heap"])
 @pytest.mark.parametrize("theap", [-5, 0, 3, 5000])
 def test_rows_belong_to_their_table_whatever_theap_says(tmp_path, theap, heap):

@@ -358,6 +358,25 @@ def wrong_ascii_columns():
         yield nan.astype(dtype), short, r"its TNULLn 'NO NUMBER' \(9 characters\) does not fit its 8-character field"
 
 
+@pytest.mark.parametrize("card", [{"bscale": 0.5}, {"bzero": 3.0}])
+def test_columns_with_a_scale_have_the_numbers_as_they_are(tmp_path, card):
+    """FITS has no letter for some types, and a TZERO of ours would be a second one."""
+    path, letters = str(tmp_path / "a.fits"), {"i1": "I", "u2": "J", "u4": "K", "u8": "K", "i4": "J", "u1": "B"}
+    for dtype, letter in letters.items():
+        numbers = np.array([1, 2, 100], dtype)
+        columns = {"I": numbers, "V": [numbers, numbers[:1], numbers]}
+        _native.write_table(path, columns, schema=dict.fromkeys("IV", card), replace=True)
+        with fits.open(path, disable_image_compression=True) as file:
+            header, raw = file[1].header, file[1].data
+        assert (header["TFORM1"], header["TFORM2"][:3]) == (f"1{letter}", f"1P{letter}"), dtype
+        cards = {"bscale": ("TSCAL", "TZERO"), "bzero": ("TZERO", "TSCAL")}[next(iter(card))]
+        for column in 1, 2:
+            assert header[f"{cards[0]}{column}"] == next(iter(card.values())) and f"{cards[1]}{column}" not in header
+        size = np.dtype({"B": ">u1", "I": ">i2", "J": ">i4", "K": ">i8"}[letter])
+        rows = raw.view(np.ndarray).view(np.uint8).reshape(3, -1)[:, : size.itemsize]
+        assert np.frombuffer(rows.tobytes(), size).tolist() == [1, 2, 100], dtype
+
+
 def test_ascii_tables(tmp_path):
     """The fields of an ASCII table are wide enough for every number of a type, and both readers get it back. The error
     for what it cannot have names the column or the type, and leaves no file."""

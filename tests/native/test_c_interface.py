@@ -231,6 +231,56 @@ def test_null_is_an_error_and_no_crash(run, path):
     )
 
 
+def test_a_tile_that_is_not_compressed_is_bytes_of_the_file(run, path):
+    """The image has 20 x 30 numbers of 2 bytes, which count from 0."""
+    run(
+        """
+    bl_options options = BL_OPTIONS_DEFAULT;
+    bl_image *image;
+    bl_tile tile;
+    uint8_t bytes[1200];
+    int number, next = 0;
+    options.hdu = 3;
+    CHECK(bl_open(path, &options, &image), BL_OK, "");
+    for (int64_t i = 0; next < 600; i++) {
+        CHECK(bl_describe_tile(image, i, &tile), BL_OK, "");
+        CHECK(tile.bytes == 2 * tile.pixels && tile.bytes <= 1200 && tile.cells == 0, 1, "");
+        CHECK(bl_read_tile(image, i, bytes), BL_OK, "");
+        for (number = 0; number < tile.pixels; number++, next++)
+            CHECK(bytes[2 * number] * 256 + bytes[2 * number + 1], next, "");
+    }
+    CHECK(next, 600, "");
+    bl_close(image);
+    """,
+        path,
+    )
+
+
+def test_numbers_as_rice_1(run, path):
+    """Blocks of a table have numbers of 1, 2 or 4 bytes, the first byte first."""
+    run(
+        """
+    (void)path;
+    uint8_t numbers[80], stream[BL_PACKED_ROOM(80)], back[80];
+    for (int i = 0; i < 80; i++) numbers[i] = i % 4 == 3 ? i : 0;
+    int64_t sizes[5];
+    for (int32_t bytepix = 1; bytepix <= 4; bytepix *= 2) {
+        CHECK(bl_rice_encode(numbers, 80, bytepix, stream, sizeof stream, &sizes[bytepix]), BL_OK, "");
+        memset(back, 1, sizeof back);
+        CHECK(bl_rice_decode(stream, sizes[bytepix], bytepix, back, 80), BL_OK, "");
+        CHECK(memcmp(numbers, back, 80), 0, "");
+        CHECK(bl_rice_encode(numbers, 80, bytepix, stream, sizes[bytepix] - 1, &sizes[3]), BL_ARGUMENT, "too small");
+    }
+    /* Whole numbers go up in even steps of 4, and their bytes do not. */
+    CHECK(sizes[4] < sizes[2] && sizes[2] < sizes[1], 1, "");
+    CHECK(bl_rice_encode(numbers, 78, 4, stream, sizeof stream, &sizes[3]), BL_ARGUMENT, "no 78 bytes with numbers of 4");
+    CHECK(bl_rice_encode(numbers, 9, 3, stream, sizeof stream, &sizes[3]), BL_ARGUMENT, "numbers of 3");
+    CHECK(bl_rice_decode(stream, 10, 2, back, 79), BL_ARGUMENT, "no 79 bytes with numbers of 2");
+    """,
+        path,
+    )
+
+
 def test_only_tiles_with_cells_have_states(run, path):
     run(
         """
