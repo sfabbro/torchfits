@@ -1264,6 +1264,10 @@ def _read_table_for_rewrite(path: str, hdu: int, columns: list[str]) -> dict[str
         string_cols = set(schema.get("string_columns", []))
         vla_cols = set(schema.get("vla_columns", []))
 
+        # Those of numbers come in one read, which takes far less time in a small table.
+        numbers = [n for n in columns if n not in vla_cols and n not in string_cols]
+        read = table_hdu.read(columns=numbers) if numbers else {}  # type: ignore[union-attr]
+
         out: dict[str, Any] = {}
         for name in columns:
             if name in vla_cols:
@@ -1271,7 +1275,7 @@ def _read_table_for_rewrite(path: str, hdu: int, columns: list[str]) -> dict[str
             elif name in string_cols:
                 out[name] = table_hdu.get_string_column(name)  # type: ignore[union-attr]
             else:
-                value = table_hdu[name]  # type: ignore[index]
+                value = read[name]
                 if isinstance(value, torch.Tensor):
                     t = value.detach()
                     if t.device.type != "cpu":
