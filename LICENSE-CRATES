@@ -1,5 +1,5 @@
-These packages of other people are compiled into the libraries of bolide's wheel. Rust's standard library is a part of
-them too, under the same licence as libc below (MIT), from the same authors.
+These packages of other people are compiled into the module `torchfits._native`. Rust's standard library is a part of
+it too, under the same licence as libc below (MIT), from the same authors.
 
 ==============================================================================
 bzip2 0.6.1 (MIT)

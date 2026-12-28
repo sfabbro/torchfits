@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "torchfits"
-version = "1.4.1"
+version = "2.0.0a0"
 description = "FITS I/O for PyTorch with native tensor reads, datasets, and transforms"
 authors = [{ name = "Seb Fabbro", email = "sebfabbro@gmail.com" }]
 readme = "README.md"

@@ -12,8 +12,10 @@ import json
 import subprocess
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-NOTICES = ROOT / "LICENSE-CRATES"
+RUST = Path(__file__).resolve().parent
+NOTICES = RUST.parent / "LICENSE-CRATES"
+# Its packages come from there too. It has the authors and the licence of torchfits.
+OURS = "git+https://github.com/astroai/bolide"
 
 # The licences that the wheel can have, and the files in a package that hold their texts.
 FILES = {
@@ -30,7 +32,7 @@ it too, under the same licence as libc below (MIT), from the same authors.
 
 def cargo(*args: str) -> str:
     command = ["cargo", *args, "--locked"]
-    return subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
+    return subprocess.run(command, cwd=RUST, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
 def linked_packages() -> list[dict]:
@@ -41,8 +43,8 @@ def linked_packages() -> list[dict]:
     )
     linked = {tuple(line.split()[:2]) for line in tree.splitlines() if line}
     packages = json.loads(cargo("metadata", "--format-version=1"))["packages"]
-    of_others = (p for p in packages if p["source"] is not None and (p["name"], f"v{p['version']}") in linked)
-    return sorted(of_others, key=lambda p: p["name"])
+    of_others = (p for p in packages if p["source"] is not None and not p["source"].startswith(OURS))
+    return sorted((p for p in of_others if (p["name"], f"v{p['version']}") in linked), key=lambda p: p["name"])
 
 
 def licence(package: dict) -> tuple[str, str]:
@@ -74,7 +76,7 @@ def main() -> int:
     if not args.check:
         NOTICES.write_text(text, encoding="utf-8")
     elif not NOTICES.is_file() or NOTICES.read_text(encoding="utf-8") != text:
-        print(f"{NOTICES} is out of date: run python crates/licences.py")
+        print(f"{NOTICES} is out of date: run python rust/licences.py")
         return 1
     return 0
 

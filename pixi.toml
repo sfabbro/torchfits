@@ -5,7 +5,7 @@ platforms = ["osx-arm64", "linux-64"]
 
 [package]
 name = "torchfits"
-version = "1.4.1"
+version = "2.0.0a0"
 description = "FITS I/O for PyTorch with native tensor reads, datasets, and transforms"
 authors = ["Seb Fabbro <sebfabbro@gmail.com>"]
 

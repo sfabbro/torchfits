@@ -1,5 +1,5 @@
 {
-  "torchfits_version": "1.4.1",
+  "torchfits_version": "2.0.0",
   "torch_min": "2.12",
   "torch_tested": "2.15"
 }

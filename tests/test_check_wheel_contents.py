@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -224,3 +227,17 @@ def test_zip_safety_rejects_duplicates_and_non_regular_members() -> None:
         "unsupported archive member type" in problem
         for problem in zip_safety_problems([link])
     )
+
+
+def test_the_list_of_licences_is_that_of_the_lock_file():
+    """The packages that are compiled into the wheel are named in LICENSE-CRATES."""
+    if shutil.which("cargo") is None:
+        pytest.skip("needs cargo")
+    environment = os.environ | {"CARGO_NET_OFFLINE": "true"}
+    program = ROOT / "rust" / "licences.py"
+    done = subprocess.run(
+        [sys.executable, program, "--check"], env=environment, capture_output=True
+    )
+    if b"CalledProcessError" in done.stderr:
+        pytest.skip("not all packages are here")
+    assert done.returncode == 0, done.stdout + done.stderr
