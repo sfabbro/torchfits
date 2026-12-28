@@ -27,6 +27,7 @@ from .._io_engine.one_version import (
     read_together,
     until_same,
 )
+from .._io_engine.paths import cfitsio_base_path, coerce_fits_path
 from .._io_engine.which_hdu import PLAIN_HDUS, as_hdu
 from .._worker_threads import share_cpus_in_worker
 from ._made import Ask, MadeBatch, asked_for_batch, asked_for_items
@@ -44,6 +45,9 @@ from .remote import (
 )
 from .._numpy import array_tensor, np, tensor_array
 
+# The name of a file, and the names that a dataset takes: one of them can be a pattern.
+Name = str | os.PathLike[str]
+Paths = Name | Sequence[Name]
 HduRef = int | str | tuple[str, int]
 HduSpec = HduRef | Sequence[HduRef]
 
@@ -352,24 +356,28 @@ def _each_file(
         yield item_of(idx, read(files[idx], find))
 
 
-def _resolve_paths(paths: str | list[str]) -> list[str]:
-    if isinstance(paths, str):
-        if is_remote_url(paths):
-            return [paths]
-        paths = sorted(_glob.glob(paths)) or [paths]
-    resolved = list(paths)
+def _resolve_paths(paths: Paths) -> list[str]:
+    """The names of the files that a dataset is for.
+
+    A single name can be a pattern. If no file matches it, nobody could train, so this
+    says it at once, and not the first worker that wants an item. An empty list is an
+    error for the same reason: ``make_loader(..., shuffle=False)`` would make a loader
+    without batches of it, and no error at all.
+    """
+    if isinstance(paths, (str, os.PathLike)):
+        name = coerce_fits_path(paths)
+        if is_remote_url(name):
+            return [name]
+        file = cfitsio_base_path(name)
+        if not _glob.has_magic(file) or os.path.exists(file):
+            return [name]
+        extension = name[len(file) :]
+        found = [match + extension for match in sorted(_glob.glob(file))]
+        if not found:
+            raise FileNotFoundError(f"no file matches {file}")
+        return found
+    resolved = [coerce_fits_path(path) for path in paths]
     if not resolved:
-        # Both siblings already refuse an empty selection: ``_as_hdu_list``
-        # raises "hdu sequence must be non-empty" and ``from_bands`` raises
-        # "no image bands found". Accepting one here built a dataset with zero
-        # files, and whether that was noticed then depended on a flag the
-        # caller happened to pass: torch's ``RandomSampler`` rejects
-        # ``num_samples == 0``, so ``make_loader(..., shuffle=True)`` failed
-        # loudly -- but ``SequentialSampler`` does not check, so
-        # ``shuffle=False`` built a loader that yielded zero batches and no
-        # error at all. A str never reaches here: a non-matching glob falls
-        # back to the literal pattern above, so it fails at read time with a
-        # real path in the message.
         raise ValueError("paths must be non-empty; got an empty list")
     return resolved
 
@@ -1487,7 +1495,7 @@ class FitsTensorDataset(Dataset[Any]):
 
     def __init__(
         self,
-        paths: str | list[str],
+        paths: Paths,
         hdu: HduSpec = 0,
         ivar_hdu: HduSpec | None = None,
         mask_hdu: HduSpec | None = None,
@@ -1649,7 +1657,7 @@ class FitsImageDataset(FitsTensorDataset):
 
     def __init__(
         self,
-        paths: str | list[str],
+        paths: Paths,
         hdu: HduSpec = 0,
         *,
         add_channel_dim: bool = True,
@@ -1660,7 +1668,7 @@ class FitsImageDataset(FitsTensorDataset):
     @classmethod
     def from_bands(
         cls,
-        paths: str | list[str],
+        paths: Paths,
         bands: Sequence[str] | None = None,
         *,
         ivar_suffixes: Sequence[str] = _IVAR_SUFFIXES,
@@ -1841,7 +1849,7 @@ class FitsCubeDataset(FitsTensorDataset):
 
     def __init__(
         self,
-        paths: str | list[str],
+        paths: Paths,
         hdu: HduSpec = 0,
         slice_index: int | None = None,
         spectral_slice: tuple[int, int] | None = None,
@@ -1909,7 +1917,7 @@ class FitsTensorIterableDataset(_EpochStream, IterableDataset[Any]):
 
     def __init__(
         self,
-        paths: str | list[str],
+        paths: Paths,
         hdu: HduSpec = 0,
         ivar_hdu: HduSpec | None = None,
         mask_hdu: HduSpec | None = None,
@@ -2018,7 +2026,7 @@ class FitsImageIterableDataset(FitsTensorIterableDataset):
 
     def __init__(
         self,
-        paths: str | list[str],
+        paths: Paths,
         hdu: HduSpec = 0,
         *,
         add_channel_dim: bool = True,
@@ -2043,7 +2051,7 @@ class FitsCubeIterableDataset(FitsTensorIterableDataset):
 
     def __init__(
         self,
-        paths: str | list[str],
+        paths: Paths,
         hdu: HduSpec = 0,
         slice_index: int | None = None,
         spectral_slice: tuple[int, int] | None = None,
@@ -2125,7 +2133,7 @@ class FitsSpectrumDataset(Dataset[Any]):
 
     def __init__(
         self,
-        paths: str | list[str],
+        paths: Paths,
         hdu: HduSpec = 0,
         ivar_hdu: HduSpec | None = None,
         mask_hdu: HduSpec | None = None,
@@ -2470,7 +2478,7 @@ class FitsSpectrumIterableDataset(_EpochStream, IterableDataset[Any]):
 
     def __init__(
         self,
-        paths: str | list[str],
+        paths: Paths,
         hdu: HduSpec = 0,
         ivar_hdu: HduSpec | None = None,
         mask_hdu: HduSpec | None = None,
@@ -2606,7 +2614,7 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
 
     def __init__(
         self,
-        paths: str | list[str],
+        paths: Paths,
         cutouts_per_file: int = 100,
         cutout_size: int | tuple[int, int] = 128,
         hdu: HduSpec = 0,

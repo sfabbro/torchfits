@@ -7,11 +7,13 @@ arrays, so what the table says about them is asked here first. A file written
 from such a table lost its units without a word, and rows in other units were
 appended as if they were in those of the file.
 
-Nothing here imports astropy or pyarrow: who has such a table has them already.
+Nothing here needs astropy or pyarrow. If astropy is there, it knows whether two units
+that are written in different ways are the same.
 """
 
 from __future__ import annotations
 
+import importlib
 import math
 import re
 from collections.abc import Iterable, Iterator, Mapping
@@ -170,9 +172,8 @@ def _is_same_unit(one: str, other: str) -> bool:
     if one == other:
         return True
     try:
-        from astropy.units import Unit  # type: ignore[import-untyped]
-
-        return bool(Unit(one, format="fits") == Unit(other, format="fits"))
+        unit = importlib.import_module("astropy.units").Unit
+        return bool(unit(one, format="fits") == unit(other, format="fits"))
     except Exception:  # no astropy, or nothing that it knows
         return one.replace(" ", "") == other.replace(" ", "")
 

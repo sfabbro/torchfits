@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from itertools import chain, islice
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Union, cast
@@ -53,7 +53,7 @@ class TableHDURef:
         header: Optional[Header] = None,
         source_path: Optional[str] = None,
         source_hdu: Optional[int] = None,
-        columns: Optional[List[str]] = None,
+        columns: str | Sequence[str] | None = None,
         row_slice: Optional[slice | tuple[int, int]] = None,
     ):
         # A ref built from its source alone reads the header on first use, so
@@ -66,6 +66,8 @@ class TableHDURef:
         # (_read_schema._validate_projection_columns), so accepting one here
         # made select([]) silently return the unprojected table while
         # ``columns`` reported all of them.
+        if isinstance(columns, str):
+            columns = (columns,)
         selected = tuple(columns) if columns is not None else None
         if selected is not None and not selected:
             raise ValueError(
@@ -188,7 +190,8 @@ class TableHDURef:
             ),
         )
 
-    def select(self, cols: List[str]) -> "TableHDURef":
+    def select(self, cols: str | List[str]) -> "TableHDURef":
+        cols = [cols] if isinstance(cols, str) else cols
         if not isinstance(cols, list) or not all(isinstance(c, str) for c in cols):
             raise TypeError("cols must be a list[str]")
         if not cols:
@@ -232,7 +235,7 @@ class TableHDURef:
     def read(
         self,
         *,
-        columns: Optional[List[str]] = None,
+        columns: str | Sequence[str] | None = None,
         row_slice: Optional[slice | tuple[int, int]] = None,
         mmap: bool = True,
         device: str = "cpu",

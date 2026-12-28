@@ -41,6 +41,9 @@ A section on a table (`cat.fits[1][1:100]`) is still an error; use
 command-line tools still read lists of paths from standard input
 ([`--stdin`](cli.md#global-options-flags)).
 
+`~` is the home folder in every function now. Those that write looked for a folder with
+the name `~`, and so did `open()`.
+
 ## Which HDU
 
 There is [one rule](api-core-io.md#which-hdu) now for all functions that take a path and
@@ -121,6 +124,8 @@ an `hdu`:
   HDU that has the first image.
 - `FitsImageDataset` and its relatives raise it too for an HDU without data. In 1.4
   their items were empty tensors, for example for `hdu=0` of a `.fits.fz` file.
+- A dataset for a pattern that no file matches, such as `FitsImageDataset("night1/*.fits")`,
+  raises `FileNotFoundError` at once. It had one item, whose read failed later.
 - `mmap=` has no effect any more, neither on images nor on tables. It is still accepted.
 - `TORCHFITS_NETWORK_FS` and `TORCHFITS_READ_BLOCK` are gone. torchfits finds out
   by itself how fast a file system answers.
@@ -157,6 +162,7 @@ an `hdu`:
 - A number that would be infinite in a column of `float32`, such as 1e300, is an error
   that names the column and the row. 1.4 wrote infinity. So is a text with a newline or
   another control character, which `append_rows()` and `update_rows()` accepted.
+- `columns="RA"` is one column. It was taken for the columns R and A.
 - A scan of a table raises `RuntimeError` if the header claims more than 33,554,432 rows
   that have no bytes. It would hardly ever end.
 - `TORCHFITS_TABLE_BUFFERED` is gone. There is one way to read tables.

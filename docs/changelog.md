@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** io: Open only files by name, and fetch every URL with torchfits' own sources
 
 ### Changed
+- `~` in a name is the home folder in every function, those that write included.
+- The datasets take `pathlib` names. A pattern that no file matches raises
+  `FileNotFoundError` when the dataset is made, and `night1/*.fits[SCI]` is the
+  extension SCI of all files.
+- `columns="RA"` is the column RA, and not the columns R and A.
 - `read(path)` without `hdu=` returns the first image that has pixels, or else the
   first table. It took HDU 0, which gave an empty tensor for a file from `fpack`.
 - An extension in the name of a file (`cat.fits[1]`, `mef.fits[SCI,2]`) works in every

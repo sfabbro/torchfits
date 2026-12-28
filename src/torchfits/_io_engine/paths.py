@@ -151,6 +151,12 @@ def file_url_local_path(url: str) -> str:
     return unquote(rest)
 
 
+def at_home(path: Any) -> Any:
+    """*path* with the folder of a user in the place of ``~`` or ``~name``."""
+    is_there = isinstance(path, str) and path.startswith("~")
+    return os.path.expanduser(path) if is_there else path
+
+
 def coerce_fits_path(path: Any) -> Any:
     """Normalize an ``os.PathLike`` path to ``str`` at the read boundary.
 
@@ -159,7 +165,8 @@ def coerce_fits_path(path: Any) -> Any:
     raised ``ValueError`` while ``torchfits.write(Path(...))`` worked. That is a
     sharp edge for the common ``for p in root.glob("*.fits")`` loop.
 
-    Strings pass through untouched, except two kinds of URL: a ``file:`` URL
+    Strings pass through untouched, except names that begin with ``~`` (the
+    folder of a user, as in a shell) and two kinds of URL: a ``file:`` URL
     becomes the local path it names (:func:`file_url_local_path`), and one the
     remote read path handles (:func:`is_remote_read_url`) loses CFITSIO's open
     prefix: the remote readers take ``" s3://b/k.fits"`` as
@@ -169,9 +176,9 @@ def coerce_fits_path(path: Any) -> Any:
     if isinstance(path, str):
         if path[:1] == " " and is_remote_read_url(path):
             return cfitsio_open_name(path)
-        return file_url_local_path(path)
+        return file_url_local_path(at_home(path))
     if isinstance(path, os.PathLike):
-        return os.fspath(path)
+        return at_home(os.fspath(path))
     if isinstance(path, (list, tuple)):
         return type(path)(coerce_fits_path(item) for item in path)
     return path
@@ -295,7 +302,7 @@ def guard_write_path(path: str | os.PathLike[str]) -> str:
     refuse_clobber_prefix(path, "; pass overwrite=True instead.")
     _refuse_write_sections(path)
     _guard_url(path)
-    return split_clobber_prefix(path)[1]
+    return str(at_home(split_clobber_prefix(path)[1]))
 
 
 def edit_path(path: Any) -> Any:

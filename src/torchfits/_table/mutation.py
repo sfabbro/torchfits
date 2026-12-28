@@ -830,12 +830,13 @@ def rename_columns(
 @one_change_at_a_time
 def drop_columns(
     path: str,
-    columns: list[str] | tuple[str, ...],
+    columns: str | list[str] | tuple[str, ...],
     hdu: int | str | tuple[str, int] = 1,
     *,
     atomic: bool = False,
 ) -> None:
     path = edit_path(path)
+    columns = [columns] if isinstance(columns, str) else columns
     if not isinstance(columns, (list, tuple)) or not columns:
         raise ValueError("columns must be a non-empty list of column names")
 

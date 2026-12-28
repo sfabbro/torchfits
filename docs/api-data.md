@@ -59,6 +59,21 @@ should branch on dict vs tensor if they need mask-aware wiring — see
 
 ---
 
+## Names of files
+
+The datasets take a name, or a list of names: strings or `pathlib` paths of
+files, and URLs. `~` is the home folder.
+
+- A single name can be a pattern, such as `"night1/*.fits"`. It stands for the
+  files that match, in the order of their names. If there are none, that is a
+  `FileNotFoundError` when the dataset is made.
+- A name or a pattern can end with an extension, such as
+  `"night1/*.fits[SCI]"` or `"night1/*.fits[SCI,2]"`, which takes the place of
+  `hdu=` ([Which HDU](api-core-io.md#which-hdu)).
+- A file has to be there when its item is read, and not before.
+
+---
+
 ## Cache: how and when
 
 | Cache | What it stores | How to clear / size |
@@ -100,7 +115,7 @@ loader = make_loader(ds, batch_size=32, num_workers=4)
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `paths` | `str` or `list[str]` | *(required)* | File paths, glob, or HTTP(S) URLs |
+| `paths` | name, or list of names | *(required)* | [Names of files](#names-of-files), a pattern, or URLs |
 | `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | Flux HDU(s); multi → channel stack |
 | `ivar_hdu` / `mask_hdu` | same arity as `hdu` | `None` | Companion HDUs (not flux channels) |
 | `label_key` | `str` or `None` | `None` | Header keyword for classification labels |
@@ -162,7 +177,7 @@ cubes = FitsCubeDataset("cubes/*.fits", hdu=0, slice_index=None)
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `paths` | `str` or `list[str]` | *(required)* | File paths, glob, or HTTP(S) URLs; must select at least one file |
+| `paths` | name, or list of names | *(required)* | [Names of files](#names-of-files), a pattern, or URLs; must select at least one file |
 | `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | Flux HDU(s); multi → channel stack; must be non-empty |
 | `add_channel_dim` | `bool` | `True` (Image) / `False` (Cube) | Prepend channel dim for rank-2 payloads |
 | `slice_index` | `int` or `None` | `None` (`Cube` only) | Index the leading (spectral) axis after read; must be `>= 0` |
@@ -170,10 +185,10 @@ cubes = FitsCubeDataset("cubes/*.fits", hdu=0, slice_index=None)
 | `ivar_hdu` / `mask_hdu` / `label_key` / `labels` / `transform` / `device` / `mmap` / `cache_dir` / `mask_is_dq` / `bad_bits` / `return_label` / `cache_layout` | — | see `FitsTensorDataset` | Keyword-only. Passed through unchanged |
 
 Every dataset in `torchfits.data` refuses an empty selection (`paths must be
-non-empty`, `hdu sequence must be non-empty`, `cutouts must be non-empty`);
-a glob that matches nothing fails at read time, naming the pattern. An image dataset
-that is pointed at an HDU without data, such as HDU 0 of a `.fits.fz` file, raises
-`HDUTypeError`, which names the HDU of the first image.
+non-empty`, `hdu sequence must be non-empty`, `cutouts must be non-empty`),
+and a pattern that no file matches. An image dataset that is pointed at an HDU
+without data, such as HDU 0 of a `.fits.fz` file, raises `HDUTypeError`, which
+names the HDU of the first image.
 
 **Returns per item:** same as `FitsTensorDataset` — `(payload, label)`, with
 `label == tensor(0)` when no labels are configured; `return_label=False`
@@ -304,7 +319,7 @@ legacy = FitsMultiBandDataset(samples, [g])
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `samples` | `str`, or a list of paths or `{key: path}` mappings | *(required)* | One entry per sample: a multi-extension file (path, glob or URL), or a mapping of the sample's files by key |
+| `samples` | name, or a list of names or `{key: name}` mappings | *(required)* | One entry per sample: a multi-extension file (path, glob or URL), or a mapping of the sample's files by key |
 | `bands` | `list[Band]` | *(required)* | One `Band` per output channel, in order |
 | `transform` | `callable` or `None` | `None` | Applied to each assembled payload |
 | `labels` | `list[int]` or `None` | `None` | One label per sample |
@@ -377,7 +392,7 @@ ds = FitsSpectrumDataset(
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `paths` | `str` or `list[str]` | *(required)* | File paths, glob, or HTTP(S) URLs |
+| `paths` | name, or list of names | *(required)* | [Names of files](#names-of-files), a pattern, or URLs |
 | `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | IMAGE flux HDU(s), one per arm |
 | `ivar_hdu` | same arity as `hdu` (one entry per arm) | `None` | Companion inverse-variance IMAGE HDUs; a single shared HDU raises `ValueError` |
 | `mask_hdu` | same arity as `hdu`, or one shared HDU | `None` | Companion mask IMAGE HDUs per arm |
@@ -418,7 +433,7 @@ ds = FitsSpectrumIterableDataset(
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `paths` | `str` or `list[str]` | *(required)* | File paths or URLs |
+| `paths` | name, or list of names | *(required)* | [Names of files](#names-of-files), a pattern, or URLs |
 | `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | Primary spectrum HDU(s) |
 | `ivar_hdu` | `int` or `str` or `sequence` or `None` | `None` | Companion inverse variance HDU(s) |
 | `mask_hdu` | `int` or `str` or `sequence` or `None` | `None` | Companion mask HDU(s) |
@@ -457,7 +472,7 @@ ds = FitsTensorIterableDataset(
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `paths` | `str` or `list[str]` | *(required)* | File paths, glob, or HTTP(S) URLs |
+| `paths` | name, or list of names | *(required)* | [Names of files](#names-of-files), a pattern, or URLs |
 | `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | Flux HDU(s) |
 | `ivar_hdu` / `mask_hdu` | same arity as `hdu` | `None` | Companion HDUs (not flux channels) |
 | `transform` | `callable` or `None` | `None` | Applied to each payload |
@@ -532,9 +547,9 @@ ds = FitsTableDataset(
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | *(required)* | FITS file path |
+| `path` | `str` or `Path` | *(required)* | FITS file path |
 | `hdu` | `int`, `str` or `(str, int)` | `1` | [Which HDU](api-core-io.md#which-hdu) |
-| `columns` | `list[str]` or `None` | `None` | Column names (None = all) |
+| `columns` | `str`, `list[str]` or `None` | `None` | Column names (None = all) |
 | `where` | `str` or `None` | `None` | SQL-like predicate for row filtering |
 | `labels` | `list[int]` or `None` | `None` | Per-row integer labels (default 0 when omitted); one per row that `row_slice=` and `where=` keep, else `ValueError` |
 | `transform` | `callable` or `None` | `None` | Applied to each row dict |
@@ -632,9 +647,9 @@ ds = FitsTableIterableDataset(
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | *(required)* | FITS file path |
+| `path` | `str` or `Path` | *(required)* | FITS file path |
 | `hdu` | `int`, `str` or `(str, int)` | `1` | [Which HDU](api-core-io.md#which-hdu) |
-| `columns` | `list[str]` or `None` | `None` | Column projection |
+| `columns` | `str`, `list[str]` or `None` | `None` | Column projection |
 | `where` | `str` or `None` | `None` | SQL-like predicate |
 | `batch_size` | `int` | `65536` | Rows per internal scan batch |
 | `as_batches` | `bool` | `False` | Keyword-only. Yield `dict[str, Tensor]` chunks of rows instead of one dict per row; character and bit columns are omitted |
@@ -995,7 +1010,7 @@ ds = FitsStagedCutoutIterableDataset(
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `paths` | `str` or `list[str]` | *(required)* | Mosaic file paths or remote URLs |
+| `paths` | name, or list of names | *(required)* | [Names of the mosaics](#names-of-files), a pattern, or URLs |
 | `cutouts_per_file` | `int` | `100` | Number of cutouts to sample per mosaic; must be `>= 1` |
 | `cutout_size` | `int` or `tuple[int, int]` | `128` | Output cutout dimensions `(H, W)`; positive |
 | `hdu` | `int`, `str`, `(str, int)` or a list of them | `0` | Primary/flux HDU(s); sequence stacks channels |

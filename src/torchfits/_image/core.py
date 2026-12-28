@@ -18,6 +18,7 @@ import reprlib
 import sys
 import warnings
 
+from .._io_engine.paths import at_home
 from .._io_engine.which_hdu import which_hdu
 from . import tensors
 from .tensors import (
@@ -65,8 +66,9 @@ def open(
 
     path: the name of a FITS file, a file that is open for reading in binary mode, or
         the bytes of a file. Nobody should change the bytes as long as the image exists.
-        The name can end with an HDU as in "image.fits[SCI,2]" in place of `hdu`. If gzip or bzip2 has packed the whole file, all of it is unpacked into memory at
-        once, and again in each process that opens it.
+        The name can end with an HDU as in "image.fits[SCI,2]" in place of `hdu`. If gzip
+        or bzip2 has packed the whole file, all of it is unpacked into memory at once,
+        and again in each process that opens it.
     hdu: the number of the HDU, counted from 0, or its name, which is EXTNAME or HDUNAME
         in letters of any size, or its name and its EXTVER as in ("SCI", 2), where 0
         stands for any version. The first image that fits counts. None takes the one
@@ -95,7 +97,7 @@ def open(
         `torchfits.image.Numbers`, for which this function of any library makes a
         tensor.
     """
-    path, hdu = which_hdu(path, hdu)
+    path, hdu = which_hdu(at_home(path), hdu)
     return Image(path, hdu, index, cell_px, keep, readers, gap, header, framework)
 
 
@@ -687,7 +689,8 @@ def source_of(path: Any) -> str | int | View:
 
 
 def file_name(path: Any, name: str) -> str:
-    """The name of a file from the root, which stays right when the process moves."""
+    """The name of a file from the root, which stays right when the process moves. As in
+    all functions of torchfits, `~` is the home folder."""
     if not isinstance(path, str):
         try:
             path = os.fsdecode(path)
@@ -695,6 +698,7 @@ def file_name(path: Any, name: str) -> str:
             raise TypeError(
                 f"{name} should be the name of a file, and not {reprlib.repr(path)}"
             ) from None
+    path = at_home(path)
     if "\0" in path:  # In C, it would be the name of another file.
         raise ValueError(
             f"{name} should be the name of a file without null characters, and not {reprlib.repr(path)}"

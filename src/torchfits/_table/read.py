@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from .time_columns import TimeColumnsSpec
     from .._io_engine.remote_partial import RemoteScan
 from .._string_decode import DecodeSpec
-from .._table.utils import _require_pyarrow
+from .._table.utils import Columns, _require_pyarrow, column_list
 from .._table_engine import validate_table_backend
 
 from .rows import OpenTable, Scan, Text, open_table, row_window, window_in
@@ -26,7 +26,7 @@ def _localize_remote_table(
     path: Any,
     hdu: Any,
     *,
-    columns: Optional[list[str]] = None,
+    columns: Columns | None = None,
     row_slice: Optional[slice | tuple[int, int]] = None,
     rows: Optional[list[int]] = None,
     where: Optional[str] = None,
@@ -187,7 +187,7 @@ class _Batches:
 def scan(
     path: str,
     hdu: int | str | tuple[str, int] = 1,
-    columns: Optional[list[str]] = None,
+    columns: Columns | None = None,
     row_slice: Optional[slice | tuple[int, int]] = None,
     where: Optional[str] = None,
     batch_size: int = 65536,
@@ -228,7 +228,7 @@ def scan(
 def _scan(
     path: Any,
     hdu: Any,
-    columns: Optional[list[str]],
+    columns: Columns | None,
     row_slice: Any,
     where: Optional[str],
     batch_size: int,
@@ -242,6 +242,7 @@ def _scan(
     """A batch without rows, and the batches."""
     share_cpus_in_worker()
     _require_pyarrow()
+    columns = column_list(columns)
     path = coerce_fits_path(path)
     guard_fits_path(path)
     options["time_columns"] = _time_spec(time_columns)
@@ -291,7 +292,7 @@ def _scan(
 def read(
     path: str,
     hdu: int | str | tuple[str, int] = 1,
-    columns: Optional[list[str]] = None,
+    columns: Columns | None = None,
     row_slice: Optional[slice | tuple[int, int]] = None,
     rows: Optional[list[int]] = None,
     where: Optional[str] = None,
@@ -317,6 +318,7 @@ def read(
     """
     share_cpus_in_worker()
     pa = _require_pyarrow()
+    columns = column_list(columns)
     path = coerce_fits_path(path)
     guard_fits_path(path)
     time_columns = _time_spec(time_columns)
@@ -350,7 +352,7 @@ def read(
 def read_torch(
     path: str,
     hdu: int | str | tuple[str, int] = 1,
-    columns: Optional[list[str]] = None,
+    columns: Columns | None = None,
     start_row: int = 1,
     num_rows: int = -1,
     device: str = "cpu",
@@ -400,6 +402,7 @@ def read_torch(
         start, stop = row_window(row_slice)
     else:
         start, stop = _window_of(start_row, num_rows)
+    columns = column_list(columns)
     path = coerce_fits_path(path)
     guard_fits_path(path)
     window = (start, stop) if stop is not None else slice(start, None)
@@ -440,7 +443,7 @@ def _window_of(start_row: int, num_rows: int) -> tuple[int, Optional[int]]:
 def scan_torch(
     path: str,
     hdu: int | str | tuple[str, int] = 1,
-    columns: Optional[list[str]] = None,
+    columns: Columns | None = None,
     row_slice: Optional[slice | tuple[int, int]] = None,
     batch_size: int = 65536,
     mmap: bool = True,
@@ -457,6 +460,7 @@ def scan_torch(
     wrong argument raises here, and not when the first batch is asked for.
     """
     share_cpus_in_worker()
+    columns = column_list(columns)
     path = coerce_fits_path(path)
     guard_fits_path(path)
     if batch_size <= 0:
@@ -488,7 +492,7 @@ def scan_torch(
 
 
 def tensor_reader(
-    columns: Optional[list[str]],
+    columns: Columns | None,
     *,
     where: Optional[str] = None,
     shape_cells: bool = False,
@@ -497,14 +501,16 @@ def tensor_reader(
     """What a :class:`Scan` needs to give rows as :func:`read_torch` does, without the
     parts in which no row passes the test."""
 
+    names = column_list(columns)
+
     def prepare(table: OpenTable) -> Callable[[int, int], dict[str, Any] | None]:
         from ._cell_shape import shape_torch_columns
 
-        table.tensors(columns, 0, 0, where=where)  # says what is wrong
-        shapes = _cell_shapes(table, columns) if shape_cells else {}
+        table.tensors(names, 0, 0, where=where)  # says what is wrong
+        shapes = _cell_shapes(table, names) if shape_cells else {}
 
         def read(first: int, last: int) -> dict[str, Any] | None:
-            batch = table.tensors(columns, first, last, where=where, **options)
+            batch = table.tensors(names, first, last, where=where, **options)
             if where is not None and not any(len(value) for value in batch.values()):
                 return None
             shaped: dict[str, Any] = shape_torch_columns(batch, shapes)
@@ -518,7 +524,7 @@ def tensor_reader(
 def reader(
     path: str,
     hdu: int | str | tuple[str, int] = 1,
-    columns: Optional[list[str]] = None,
+    columns: Columns | None = None,
     row_slice: Optional[slice | tuple[int, int]] = None,
     where: Optional[str] = None,
     batch_size: int = 65536,
@@ -566,7 +572,7 @@ def reader(
 def schema(
     path: str,
     hdu: int | str | tuple[str, int] = 1,
-    columns: Optional[list[str]] = None,
+    columns: Columns | None = None,
     where: Optional[str] = None,
     decode_bytes: bool = True,
     encoding: str = "ascii",
@@ -626,7 +632,7 @@ def _with_time_columns(columns: list[str], spec: Any) -> list[str]:
 def scanner(
     data: str | Any,
     *,
-    columns: Optional[list[str]] = None,
+    columns: Columns | None = None,
     where: Optional[str] = None,
     filter: Any = None,
     batch_size: int = 65536,
@@ -650,6 +656,8 @@ def scanner(
     if where is not None:
         kwargs = dict(kwargs)
         kwargs["where"] = where
+    if isinstance(columns, str):  # and not a dict of expressions
+        columns = [columns]
 
     if isinstance(data, str):
         if "time_columns" in kwargs:

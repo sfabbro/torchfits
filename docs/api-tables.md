@@ -105,7 +105,7 @@ torchfits.table.read(
 |---|---|---|---|
 | `path` | `str` | *(required)* | FITS file path or URL (`http(s)://` and object-store URLs are read partially; see *Remote tables* below) |
 | `hdu` | `int`, `str`, `(str, int)` or `None` | `1` | [Which HDU](api-core-io.md#which-hdu): its number, its name, or its name and version. `None` is the first table |
-| `columns` | `list[str]` or `None` | `None` | Columns to read (`None` = all) |
+| `columns` | `str`, `list[str]` or `None` | `None` | Columns to read (`None` = all) |
 | `row_slice` | `slice` or `tuple[int,int]` or `None` | `None` | Row range |
 | `rows` | `list[int]` or `None` | `None` | Specific row indices |
 | `where` | `str` or `None` | `None` | SQL-like row filter (full dialect) |
@@ -241,7 +241,7 @@ torchfits.table.read_torch(
 |---|---|---|---|
 | `path` | `str` | *(required)* | FITS file path or URL (remote URLs as for `table.read`) |
 | `hdu` | `int`, `str`, `(str, int)` or `None` | `1` | [Which HDU](api-core-io.md#which-hdu): its number, its name, or its name and version. `None` is the first table |
-| `columns` | `list[str]` or `None` | `None` | Columns to return (`None` = all) |
+| `columns` | `str`, `list[str]` or `None` | `None` | Columns to return (`None` = all) |
 | `row_slice` | `slice`, `(start, stop)` or `None` | `None` | 0-based row window, the same argument `table.read`, `table.scan`, `table.scan_torch` and `table.reader` take; a window past the last row is empty |
 | `start_row` | `int` | `1` | 1-based first row; `row_slice=(a, b)` equals `start_row=a+1, num_rows=b-a`; pass one or the other |
 | `num_rows` | `int` | `-1` | Row count (`-1` = through end; `0` returns every column empty, with its usual dtype, as a 0-row table does) |

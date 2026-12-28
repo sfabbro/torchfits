@@ -331,8 +331,8 @@ class TableHDU:
                 types[str(name)] = "categorical"
         return types
 
-    def select(self, cols: List[str]) -> "TableHDU":
-        wanted = {str(c) for c in cols}
+    def select(self, cols: str | List[str]) -> "TableHDU":
+        wanted = {cols} if isinstance(cols, str) else {str(c) for c in cols}
         missing = sorted(name for name in wanted if name not in self._raw_data)
         if missing:
             raise self._unknown(missing)

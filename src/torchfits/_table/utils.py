@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Optional
 
 from .. import fits_schema
 from .._numpy import arrow_array, arrow_dtype, in_one_piece, np
+
+
+# One column, or several.
+Columns = str | Sequence[str]
+
+
+def column_list(columns: Columns | None) -> list[str] | None:
+    """``columns=`` as a list. ``"RA"`` is the column RA, and not R and A."""
+    if columns is None:
+        return None
+    return [columns] if isinstance(columns, str) else list(columns)
 
 
 _TABLE_IO_KEYS = {

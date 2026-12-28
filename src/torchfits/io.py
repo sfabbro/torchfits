@@ -79,7 +79,7 @@ def read(
     raw_scale: bool = False,
     scale_on_device: bool = True,
     use_cache: bool | None = None,
-    columns: list[str] | None = None,
+    columns: str | Sequence[str] | None = None,
     start_row: int = 1,
     num_rows: int = -1,
     cache_capacity: int = 10,
@@ -105,6 +105,8 @@ def read(
     For explicit image tensors, prefer :func:`read_tensor`.
     """
     share_cpus_in_worker()
+    if columns is not None:
+        columns = [columns] if isinstance(columns, str) else list(columns)
     if row_slice is not None:
         if start_row != 1 or num_rows != -1:
             raise ValueError(

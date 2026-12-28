@@ -13,6 +13,7 @@ every error names the file, the HDU, the band and the plane involved.
 from __future__ import annotations
 
 import functools
+import os
 from collections.abc import Mapping
 from dataclasses import KW_ONLY, dataclass, replace
 from pathlib import Path
@@ -23,8 +24,10 @@ from torch.utils.data import Dataset
 
 from .._errors import HDUNotFoundError
 from .._io_engine.one_version import of_one_version, version_of
+from .._io_engine.paths import coerce_fits_path
 from .._io_engine.which_hdu import NamedHDU, as_hdu
 from .datasets import (
+    Name,
     _decoded_item,
     _item_read_path,
     _label_tensor,
@@ -204,7 +207,7 @@ class FitsMultiBandDataset(Dataset[Any]):
 
     def __init__(
         self,
-        samples: str | Sequence[str | Mapping[str, str]],
+        samples: Name | Sequence[Name | Mapping[str, Name]],
         bands: Sequence[Band],
         *,
         transform: Callable[..., Any] | None = None,
@@ -219,10 +222,15 @@ class FitsMultiBandDataset(Dataset[Any]):
         from .._decoded import check_layout
 
         self.cache_layout = check_layout(cache_layout)
-        if isinstance(samples, str):
+        if isinstance(samples, (str, os.PathLike)):
             resolved: list[str | Mapping[str, str]] = list(_resolve_paths(samples))
         else:
-            resolved = list(samples)
+            resolved = [
+                {key: coerce_fits_path(path) for key, path in sample.items()}
+                if isinstance(sample, Mapping)
+                else coerce_fits_path(sample)
+                for sample in samples
+            ]
             if not resolved:
                 raise ValueError("samples must be non-empty; got an empty list")
         self.bands = list(bands)

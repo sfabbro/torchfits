@@ -42,7 +42,9 @@ from .._io_engine.one_version import (
     require_open,
     until_same,
 )
+from .._io_engine.paths import coerce_fits_path
 from .datasets import (
+    Name,
     BandInfo,
     FitsCubeDataset,
     FitsCubeIterableDataset,
@@ -63,6 +65,7 @@ from .datasets import (
     discover_bands,
 )
 from .._table.read import tensor_reader
+from .._table.utils import Columns, column_list
 from .._table.rows import OpenTable, Scan, matching_rows, open_table, take_rows
 from .._worker_threads import share_cpus_in_worker
 from .collate import ShapeBucketBatchSampler, ShuffledSampler, fits_collate_fn
@@ -181,9 +184,9 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
 
     def __init__(
         self,
-        path: str,
+        path: Name,
         hdu: int | str | tuple[str, int] = 1,
-        columns: list[str] | None = None,
+        columns: Columns | None = None,
         where: str | None = None,
         labels: list[int] | None = None,
         transform: Callable[..., Any] | None = None,
@@ -200,8 +203,9 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
         from .._decoded import check_layout
 
         self._return_label = _check_return_label(return_label, labels)
+        columns = column_list(columns)
         self.cache_layout = check_layout(cache_layout)
-        self._source = str(path)
+        self._source = coerce_fits_path(path)
         self._path, blocks = _table_cache_source(self._source, self.cache_layout)
         self.hdu = hdu
         if blocks is not None and not _blocks_cover(blocks, hdu, columns, where):
@@ -1042,9 +1046,9 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
 
     def __init__(
         self,
-        path: str,
+        path: Name,
         hdu: int | str | tuple[str, int] = 1,
-        columns: list[str] | None = None,
+        columns: Columns | None = None,
         where: str | None = None,
         batch_size: int = 65536,
         transform: Callable[..., Any] | None = None,
@@ -1061,10 +1065,11 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
     ) -> None:
         from .._decoded import check_layout
 
+        columns = column_list(columns)
         self.cache_layout = check_layout(cache_layout)
         # (source, local copy): the decoded entry is re-resolved every epoch,
         # so a rewritten source is never served from a stale entry.
-        self._cache_source = self._source = str(path)
+        self._cache_source = self._source = coerce_fits_path(path)
         self._path, self._blocks_entry = _table_cache_source(
             self._cache_source, self.cache_layout
         )
@@ -1367,7 +1372,7 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
 # FitsCutoutDataset — patch training from cutout index table
 # ---------------------------------------------------------------------------
 
-CutoutSpec = tuple[str, int, int, int, int, int]
+CutoutSpec = tuple[Name, int | str | tuple[str, int], int, int, int, int]
 """(path, hdu, x1, y1, x2, y2) half-open [x1,x2)x[y1,y2) exclusive upper bounds (matches read_subset)."""
 
 
@@ -1394,7 +1399,9 @@ class FitsCutoutDataset(Dataset[Any]):
 
     def __init__(
         self,
-        cutouts: Sequence[CutoutSpec | tuple[str, int, int, int, int]],
+        cutouts: Sequence[
+            CutoutSpec | tuple[Name, int | str | tuple[str, int], int, int, int]
+        ],
         transform: Callable[..., Any] | None = None,
         device: str = "cpu",
         add_channel_dim: bool = True,
@@ -1403,11 +1410,12 @@ class FitsCutoutDataset(Dataset[Any]):
     ) -> None:
         normalized: list[CutoutSpec] = []
         for spec in cutouts:
+            path = coerce_fits_path(spec[0])
             if len(spec) == 5:
-                path, hdu, x, y, size = spec
+                _, hdu, x, y, size = spec
                 normalized.append((path, hdu, x, y, x + int(size), y + int(size)))
             elif len(spec) == 6:
-                normalized.append(tuple(spec))  # type: ignore[arg-type]
+                normalized.append((path, *spec[1:]))
             else:
                 raise ValueError(
                     "cutout must be (path, hdu, x, y, size) or "
@@ -1441,7 +1449,7 @@ class FitsCutoutDataset(Dataset[Any]):
         self.device = device
         self.add_channel_dim = add_channel_dim
         self.fill = fill
-        self.files = sorted({c[0] for c in self.cutouts})
+        self.files = sorted({str(c[0]) for c in self.cutouts})
         # Where each cutout path sits in ``files``: make_loader(stage=)
         # rewrites ``files``, and the read follows it.
         self._file_index = {f: i for i, f in enumerate(self.files)}
@@ -1499,7 +1507,7 @@ class FitsCutoutDataset(Dataset[Any]):
 
     def _window(self, idx: int) -> tuple[Any, Any, int, int, int, int]:
         path, hdu, x1, y1, x2, y2 = self.cutouts[idx]
-        path = self.files[self._file_index[path]]
+        path = self.files[self._file_index[str(path)]]
         return path, hdu, int(x1), int(y1), int(x2), int(y2)
 
     def _item(self, image: torch.Tensor) -> Any:

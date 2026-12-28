@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Optional
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 from .device import validate_device
 
@@ -53,17 +54,20 @@ class TableReaderHandle:
 
     def read_torch(
         self,
-        columns: Optional[list[str]] = None,
+        columns: str | Sequence[str] | None = None,
         start_row: int = 1,
         num_rows: int = -1,
         device: str = "cpu",
     ) -> dict[str, Any]:
         """Read rows for ``columns`` (all columns if ``None``) as tensors."""
         from .._table.read import _window_of
+        from .._table.utils import column_list
 
         start, stop = _window_of(start_row, num_rows)
         device = validate_device(device)
-        return self._ensure_open().tensors(columns, start, stop, device=device)
+        return self._ensure_open().tensors(
+            column_list(columns), start, stop, device=device
+        )
 
 
 def open_table_reader(
