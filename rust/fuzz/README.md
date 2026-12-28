@@ -3,8 +3,8 @@
 A file can be cut, a disk can lose a block, and somebody can write a header by hand. Then torchfits says what is wrong, and
 does not panic, does not take memory by the gigabyte, does not go in circles, and never gives other pixels without a
 word. The checks here take any bytes, make something damaged of them, and see that this holds. They also compare what
-does the same in two ways: the engines in C with the scalar one, a table as a whole with its parts, our DEFLATE with
-zlib, a file after a change with what it had before.
+does the same in two ways: the engines in C with the scalar one, a table as a whole with its parts, a file after a
+change with what it had before. The checks for DEFLATE, BZIP2 and other codecs for bytes are in bolide.
 
 | Folder | Content |
 | --- | --- |

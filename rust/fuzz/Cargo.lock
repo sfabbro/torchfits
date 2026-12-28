@@ -11,7 +11,7 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 [[package]]
 name = "bolide-base"
 version = "0.1.0"
-source = "git+https://github.com/astroai/bolide?rev=8a052c12c3e01146563aafb1881ee2da43e7b9b2#8a052c12c3e01146563aafb1881ee2da43e7b9b2"
+source = "git+https://github.com/astroai/bolide?rev=057bae3ea7beddaf318c1c14b838cf46cd09d186#057bae3ea7beddaf318c1c14b838cf46cd09d186"
 dependencies = [
  "bolide-map",
  "libc",
@@ -21,7 +21,7 @@ dependencies = [
 [[package]]
 name = "bolide-map"
 version = "0.1.0"
-source = "git+https://github.com/astroai/bolide?rev=8a052c12c3e01146563aafb1881ee2da43e7b9b2#8a052c12c3e01146563aafb1881ee2da43e7b9b2"
+source = "git+https://github.com/astroai/bolide?rev=057bae3ea7beddaf318c1c14b838cf46cd09d186#057bae3ea7beddaf318c1c14b838cf46cd09d186"
 dependencies = [
  "libc",
 ]
@@ -29,7 +29,7 @@ dependencies = [
 [[package]]
 name = "bolide-pack"
 version = "0.1.0"
-source = "git+https://github.com/astroai/bolide?rev=8a052c12c3e01146563aafb1881ee2da43e7b9b2#8a052c12c3e01146563aafb1881ee2da43e7b9b2"
+source = "git+https://github.com/astroai/bolide?rev=057bae3ea7beddaf318c1c14b838cf46cd09d186#057bae3ea7beddaf318c1c14b838cf46cd09d186"
 dependencies = [
  "bzip2",
  "crc32fast",
@@ -76,16 +76,6 @@ name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
-
-[[package]]
-name = "flate2"
-version = "1.1.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
-dependencies = [
- "crc32fast",
- "zlib-rs",
-]
 
 [[package]]
 name = "getrandom"
@@ -158,8 +148,6 @@ version = "0.1.0"
 dependencies = [
  "bolide-base",
  "bolide-pack",
- "bzip2",
- "flate2",
  "torchfits",
  "torchfits-compat",
  "torchfits-text",
@@ -215,12 +203,6 @@ checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
 dependencies = [
  "windows-link",
 ]
-
-[[package]]
-name = "zlib-rs"
-version = "0.6.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"

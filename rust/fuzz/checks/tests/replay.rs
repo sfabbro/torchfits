@@ -163,6 +163,6 @@ macro_rules! replay {
 }
 
 replay!(
-    rice states plio hcompress deflate deflate_together deflate_parts bzip2 packed_file floats cards headers names file compare image
+    rice states plio hcompress packed_file floats cards headers names file compare image
     parts section stacks index table seen packed_table created numbers formats conditions changes heap unpacked written
 );

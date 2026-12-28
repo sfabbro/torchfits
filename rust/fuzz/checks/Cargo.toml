@@ -13,8 +13,6 @@ workspace = "../.."
 [dependencies]
 bolide-base.workspace = true
 bolide-pack.workspace = true
-bzip2 = "0.6.1"
-flate2 = { version = "1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
 torchfits.workspace = true
 torchfits-compat.workspace = true
 torchfits-text.workspace = true
