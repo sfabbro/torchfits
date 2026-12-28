@@ -7,8 +7,10 @@ Pixi is the only supported way to run project code: `pixi run …` or
 ## Build and verify
 
 The package is written in Python, and in Rust where it reads and writes the files
-(`rust/`, compiled into `torchfits._native`). What is not about FITS there belongs in
-bolide, a library in a repository of its own: see `docs/contributing.md`.
+(`rust/`, compiled into `torchfits._native`). [`rust/README.md`](rust/README.md) has its
+crates and its rules. What is not about FITS there belongs in bolide, a library in a
+repository of its own: see `docs/contributing.md`. The inner loops are chosen by a judge
+that compares every bit and races them, in [`lab/`](lab/README.md).
 
 | When | Command |
 |---|---|
@@ -18,7 +20,10 @@ bolide, a library in a repository of its own: see `docs/contributing.md`.
 | Before push, PR or tag | `pixi run current-source-gate` |
 
 - `pixi run dev` compiles `rust/` and installs this checkout in editable mode.
-  `pixi run test` does it for you. `pixi run test-rust` runs the tests of the crates.
+  `pixi run test` does it for you. `pixi run test-rust` runs the tests of the crates,
+  and `pixi run test-native` those in `tests/native/`, which compare the compiled module
+  with astropy and CFITSIO. `pixi run test` leaves most of these out, because its
+  environment has neither, and its last lines name them.
 - `pixi run test` runs all of `tests/`; tests marked `performance` (the
   large-scale probes in `tests/test_scale_large.py`) skip unless pytest gets
   `--run-performance` (`pixi run test-scale`), and CI deselects the marker.
@@ -42,6 +47,7 @@ bolide, a library in a repository of its own: see `docs/contributing.md`.
 Never hand-edit these; regenerate them instead.
 
 - `docs/published-examples/` — synced from `examples/` during the docs build.
+- `docs/api-images.md` — made from docstrings by `scripts/make_images_reference.py`.
 - `docs/changelog.md` — assembled from commit subjects by
   `pixi run changelog-update`; `--release` stamps a version.
 
@@ -98,7 +104,8 @@ Releases: [`docs/release.md`](docs/release.md).
 Benchmarks, upstream parity, migration notes, and CANFAR evaluation live in
 [torchfits-harness](https://github.com/astroai/torchfits-harness). Do not import
 harness code from `src/torchfits`. Astropy and fitsio are not dependencies of
-this repo; `to_astropy` stays a lazy optional converter.
+the package, and only the pixi environment `test` has them, for `tests/native/` and
+`lab/`; `to_astropy` stays a lazy optional converter.
 
 ## Plans and backlog
 

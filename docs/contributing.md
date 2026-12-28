@@ -64,7 +64,7 @@ below, stop and add a `[dependencies]` entry in `pixi.toml` (or a feature's
 src/torchfits/          Python package
 rust/                   Everything that reads and writes the files, and the module of it
 lab/                    How the fastest kernels are found: judges, benchmarks, experiments
-tests/                  Unit and integration tests
+tests/                  Unit and integration tests; tests/native/ has those of the compiled module
 docs/                   Documentation (zensical)
 overrides/              Docs theme templates (zensical custom_dir)
 examples/               Runnable example scripts
@@ -89,7 +89,11 @@ each crate is for. `pixi run dev` compiles it into `src/torchfits/`. Tests and c
 ```bash
 pixi run test-rust
 pixi run lint-rust
+pixi run test-native
 ```
+
+The last one compares the compiled module with astropy, and with CFITSIO as fitsio has
+it. Those two are only in the environment `test`, which this task uses.
 
 Files, threads, memory and compression are not about FITS. They are in
 [bolide](https://github.com/astroai/bolide), a library of its own, which our readers of other
@@ -163,6 +167,11 @@ full gallery with downloads:
 ```bash
 pixi run python examples/test_examples.py
 ```
+
+The programs in `examples/open_images/` have their tests in
+`tests/native/test_examples.py`, and those on the pages about open images in
+`tests/native/test_guides.py`. `docs/api-images.md` comes from docstrings:
+`python scripts/make_images_reference.py` makes it again.
 
 `pixi run docs-contract` copies `examples/` into `docs/published-examples/`,
 builds the site and runs the docs tests; it does not run the examples.

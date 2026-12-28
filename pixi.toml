@@ -56,6 +56,9 @@ obstore = ">=0.12"
 # Compiles rust/ and puts the module next to the Python files in src/. What has not changed is not compiled again.
 dev = "pip install -e . --no-build-isolation --no-deps"
 test-rust = "cargo test --manifest-path rust/Cargo.toml --workspace"
+# Compares the compiled module with astropy, and with CFITSIO as fitsio has it. Most of it is left out without them, so
+# this runs in the environment that has both.
+test-native = { cmd = "pip install -e . --no-build-isolation --no-deps && KMP_DUPLICATE_LIB_OK=TRUE pytest tests/native -q -n 4", default-environment = "test" }
 build = "pixi build"
 # Install exactly the checked-in lock before the complete local gate.
 current-source-gate = "pixi install --locked && pixi run preflight-push && pixi run ci-local"
@@ -94,7 +97,11 @@ docs-links = "pixi run python scripts/check_docs_links.py"
 [feature.prod.dependencies]
 python = "3.13.*"
 
+# The package never needs these. tests/native/ compares with them, and so does the judge of the kernels in lab/.
 [feature.test.dependencies]
+astropy = ">=7"
+fitsio = ">=1.2.5"
+pytest-xdist = ">=3.6"
 
 [activation.env]
 # Keep the project env hermetic: user-site packages (e.g. an older pyarrow or

@@ -152,7 +152,7 @@ jobs:
           sudo apt-get install -y fitsverify
           python -m pip install --upgrade pip
           pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pytest psutil astropy fitsio
+          pip install numpy pytest pytest-xdist psutil astropy fitsio
           pip install -r .wheel/requirements.txt
       - name: Write validity
         env:
@@ -161,6 +161,9 @@ jobs:
         run: |
           fitsverify 2>&1 | head -3 || true
           pytest tests/test_write_validity.py -q -rs
+      # The compiled module against both, call by call. The matrix above has neither.
+      - name: Module against astropy and CFITSIO
+        run: pytest tests/native -q -n 4
 
   # The crates in rust/. Their tests also replay every case that random files have
   # led to, and make some thousand new ones.
