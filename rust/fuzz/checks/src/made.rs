@@ -403,6 +403,10 @@ fn header_of(old: &Fits, number: i64, made: &torchfits::tables::packed::Summary)
     if !(1..=columns).all(is_usual) {
         return None;
     }
+    // Nobody compresses a table with such a card, because all names that begin like THEAP say where the heap is.
+    if cards.iter().any(|card| card.starts_with(b"THEAP") && card[5] != b' ') {
+        return None;
+    }
     for (at, card) in cards.iter().enumerate() {
         let is_of_column = card[0] == b'T' && !card.starts_with(b"TFIELDS ") && !card.starts_with(b"THEAP ");
         if is_of_column && cards[..at].iter().any(|other| other[..8] == card[..8]) {

@@ -371,9 +371,10 @@ def compressed_cards(
     ncols = _int_value(out, "TFIELDS")
     naxis1 = _int_value(out, "NAXIS1")
     naxis2 = _int_value(out, "NAXIS2")
-    theap = _find(out, "THEAP")
+    # Any keyword that begins like this one says where the heap is, as for CFITSIO.
+    theap = next((i for i, c in enumerate(out) if c.startswith("THEAP")), -1)
     if theap >= 0:
-        if _int_value(out, "THEAP") != naxis1 * naxis2:
+        if _int_value(out[theap:], _key(out[theap])) != naxis1 * naxis2:
             raise ValueError(
                 "tables whose heap does not follow the rows (THEAP gap) cannot "
                 "be tile-compressed"

@@ -601,6 +601,28 @@ def _fpack_theap_layout(tmp_path, truncate=0):
     return plain, out
 
 
+def test_a_keyword_that_begins_like_theap_is_not_compressed(tmp_path):
+    # CFITSIO takes all of them for THEAP, and so do the readers here. A
+    # compressed table with one could be read, but not expanded again.
+    plain, packed = str(tmp_path / "plain.fits"), str(tmp_path / "packed.fits")
+    torchfits.table.write(plain, {"k": np.arange(100, dtype=np.int32)})
+    raw = Path(plain).read_bytes()
+    at = raw.rindex(b"END" + b" " * 77)
+    end = (at // 2880 + 1) * 2880
+
+    def with_card(card):
+        return raw[:at] + card.ljust(80) + raw[at : end - 80] + raw[end:]
+
+    for card in (b"THEAPS  =                    5", b"THEAPS"):
+        Path(plain).write_bytes(with_card(card))
+        with pytest.raises(ValueError, match="THEAP"):
+            ztable.compress_file(plain, packed)
+    Path(plain).write_bytes(with_card(b"THEAPS  =                  400"))
+    ztable.compress_file(plain, packed)
+    ztable.decompress_file(packed, plain)
+    assert torchfits.table.read(plain, 1)["k"].to_pylist() == list(range(100))
+
+
 def test_row_window_reads_only_its_tiles_variable_length_arrays(tmp_path):
     # A read of some tiles with a VLA column reads the heap ranges of their
     # arrays, not the whole heap: a file cut short in the last tile's bytes
