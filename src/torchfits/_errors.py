@@ -105,9 +105,10 @@ class FITSFileNotFoundError(FileNotFoundError, RuntimeError, TorchFitsError):
 
 
 class FITSPermissionError(PermissionError, RuntimeError, TorchFitsError):
-    """A write refused because the target directory is not writable.
+    """A file that the user may not read or change, or a folder without the right to
+    make files there.
 
-    A ``PermissionError`` that is also a ``RuntimeError``, the type the
+    A ``PermissionError`` that is also a ``RuntimeError``, the type that the readers and
     writers raised for it before, so ``except RuntimeError`` keeps working.
     """
 
@@ -364,6 +365,13 @@ class TruncatedFITSError(FITSFormatError):
     """
 
     hdu: Any = None
+
+
+class _DamagedTableError(ValueError, FITSFormatError):
+    """A compressed table with damaged tiles, or without a keyword that they need.
+
+    A ``ValueError`` as before, too, so that ``except ValueError`` keeps working.
+    """
 
 
 class UnsupportedURLSchemeError(ValueError, OSError, RuntimeError, TorchFitsError):

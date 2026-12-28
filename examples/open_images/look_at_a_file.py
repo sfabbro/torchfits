@@ -27,7 +27,7 @@ def look(path, hdu=None):
         print(f"{image.stored.__name__}, {image.compression or 'not compressed'}.")
 
         # The header of the image, also if the file has a table of its tiles instead
-        header = torchfits.read_header(path, image.hdu, decompress=True)
+        header = torchfits.read_header(path, image.hdu)
         for name in WANTED:
             if name in header:
                 print(f"{name:8} {header[name]}")

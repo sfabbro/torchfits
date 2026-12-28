@@ -232,7 +232,7 @@ def _remote_record(path: str, cards: dict[str, Any], *, source: str) -> dict[str
         naxis = int(cards.get("NAXIS", 0) or 0)
     except (TypeError, ValueError):
         naxis = 0
-    record["type"] = "IMAGE" if naxis > 0 else "UNKNOWN"
+    record["type"] = "IMAGE" if naxis > 0 else "EMPTY"
     if naxis >= 1:
         record["naxis1"] = cards.get("NAXIS1")
     if naxis >= 2:

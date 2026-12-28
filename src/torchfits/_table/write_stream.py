@@ -28,6 +28,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Callable, NoReturn, Optional, Self
 
+from .._errors import FITSPermissionError
 from .._io_engine._ragged import VLA_DTYPES, is_ragged, ragged
 from .._native_arrays import dtype_name, is_tensor
 from .._warn import warn_caller
@@ -401,7 +402,6 @@ class _StreamTableWriter(TableWriter):
         from .._io_engine.paths import edit_path, guard_edit_path, guard_write_path
 
         self._closed = True  # until the temp target is set up
-        path = os.fspath(path)
         # Appending to an existing file edits it, and an edit opens "!x.fits"
         # as a file of that name; anything else creates the file.
         if append and not overwrite and os.path.exists(edit_path(path)):
@@ -436,7 +436,7 @@ class _StreamTableWriter(TableWriter):
         # Appending to a file that does not exist yet creates it.
         append = bool(append) and os.path.exists(path)
         if append and not os.access(path, os.W_OK):
-            raise PermissionError(f"Cannot append to read-only FITS file: {path}")
+            raise FITSPermissionError(f"Cannot append to read-only FITS file: {path}")
         if not overwrite and not append and os.path.exists(path):
             raise FileExistsError(
                 f"File '{path}' already exists. Use overwrite=True to overwrite."
@@ -909,7 +909,8 @@ class _StreamTableWriter(TableWriter):
             if not isinstance(given, dict):
                 raise TypeError(
                     "each batch must be a pyarrow RecordBatch/Table, a column "
-                    f"dictionary, or a dataframe; got {type(batch).__name__}"
+                    "dictionary, a dataframe, or a NumPy array with named fields; "
+                    f"got {type(batch).__name__}"
                 )
             cols = {str(k): v for k, v in given.items()}
         names = list(cols)
@@ -1259,9 +1260,9 @@ class _StreamTableWriter(TableWriter):
             _caller_zeros,
             _can_use_cpp_table_writer,
             unwritable_columns_error,
-            _header_mapping,
             _normalize_cpp_table_data,
             _prepare_unsigned_table_data_for_write,
+            _replay_cards,
             _warn_clipped_string_columns,
             _without_unfit_column_cards,
             _write_boundary_header,
@@ -1340,14 +1341,13 @@ class _StreamTableWriter(TableWriter):
         _native.write_table(
             self._temp,
             data,
-            _header_mapping(header) if header else None,
             schema=schema or None,
             ascii=self._ascii,
+            cards=_replay_cards(header),
             logical_nulls=nulls,
         )
-        for cards in (header, replay_header):
-            if cards:
-                _write_header_cards_if_supported(self._temp, 1, cards)
+        if replay_header:
+            _write_header_cards_if_supported(self._temp, 1, replay_header)
 
         _, header_map, _, tforms = _resolve_table_hdu_index_and_columns(self._temp, 1)
         self._columns = list(cols)

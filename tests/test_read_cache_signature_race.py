@@ -52,7 +52,7 @@ def test_rewrite_during_read_is_not_pinned(tmp_path, monkeypatch):
     monkeypatch.setattr(_native, "FitsFile", _RewrittenAfterRead)
     old, header = torchfits.read(path, 1, return_header=True)
     assert _RewrittenAfterRead.fired and old.shape == (4, 4)
-    assert header["ZNAXIS1"] == 4
+    assert header["NAXIS1"] == 4
     monkeypatch.undo()
     new, header = torchfits.read(path, 1, return_header=True)
-    assert new.shape == (5, 5) and header["ZNAXIS1"] == 5
+    assert new.shape == (5, 5) and header["NAXIS1"] == 5

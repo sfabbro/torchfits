@@ -66,7 +66,7 @@ def main() -> None:
         )
         gz = torchfits.read(path("gzip.fits"), hdu=1)
         assert torch.allclose(gz, sky, rtol=0, atol=0, equal_nan=True)  # bit-exact
-        hdr = torchfits.read_header(path("gzip.fits"), hdu=1)
+        hdr = torchfits.read_header(path("gzip.fits"), hdu=1, decompress=False)
         assert (hdr["ZTILE1"], hdr["ZTILE2"]) == (128, 128)
         print(
             f"GZIP_1 128x128 tiles: {os.path.getsize(path('gzip.fits')):>9,} bytes (lossless)"
@@ -90,7 +90,7 @@ def main() -> None:
         assert torch.isnan(rice[10, 10])
         err = (rice - sky)[ok].abs().max().item()
         assert err < 5.0 / 16  # within one step (noise sigma 5 / q)
-        hdr = torchfits.read_header(path("rice_a.fits"), hdu=1)
+        hdr = torchfits.read_header(path("rice_a.fits"), hdu=1, decompress=False)
         assert hdr["ZQUANTIZ"] == "SUBTRACTIVE_DITHER_1" and hdr["ZDITHER0"] == 42
         print(
             f"RICE_1 q=16 seed=42:  {os.path.getsize(path('rice_a.fits')):>9,} bytes "
@@ -150,7 +150,7 @@ def main() -> None:
             "--dither-seed",
             "42",
         )
-        hdr = torchfits.read_header(path("cli.fits.fz"), hdu=1)
+        hdr = torchfits.read_header(path("cli.fits.fz"), hdu=1, decompress=False)
         assert (hdr["ZTILE1"], hdr["ZTILE2"]) == (256, 64)
         torchfits.write(path("counts.fits"), counts, overwrite=True)
         _cli(

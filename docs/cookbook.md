@@ -242,8 +242,7 @@ ra, dec = rng.uniform(9.91, 10.09, 1000), rng.uniform(40.93, 41.07, 1000)
 
     import torchfits
 
-    # decompress=True: the header of the image, not of the table of its tiles
-    wcs = WCS(torchfits.read_header("sky.fits.fz", 1, decompress=True))
+    wcs = WCS(torchfits.read_header("sky.fits.fz", 1))
     x, y = wcs.world_to_pixel_values(ra, dec)  # counted from 0, as in Python
     corners = np.stack([x, y], axis=1).round() - 32
 
@@ -373,9 +372,8 @@ Rows with `MAG < 18` and `CLASS == 1`, selected inside the reader.
 
 `where=` takes a SQL-style predicate (`AND`, `OR`, `NOT`, `IN`, `BETWEEN`,
 `IS NULL`; `&&` and `||` are accepted too) and works the same in
-`table.scan()`, `table.scan_torch()`, the table datasets and the CLI's
-`convert -w`; `table.read_torch()` takes only comparisons, `BETWEEN` and
-`AND`. Nulls follow SQL rules; see
+`table.read_torch()`, `table.scan()`, `table.scan_torch()`, the table datasets and
+the CLI's `convert -w`. Nulls follow SQL rules; see
 [Row filters](api-tables.md#row-filters-where).
 
 ## Convert

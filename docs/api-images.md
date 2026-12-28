@@ -34,9 +34,10 @@ are others. If another file gets the name of this one, the image stays with the 
 file. docs/image-errors.md names two ways of writing that nobody can see.
 
 - **`path`**: the name of a FITS file, a file that is open for reading in binary mode,
-  or the bytes of a file. Nobody should change the bytes as long as the image exists. If
-  gzip or bzip2 has packed the whole file, all of it is unpacked into memory at once,
-  and again in each process that opens it.
+  or the bytes of a file. Nobody should change the bytes as long as the image exists.
+  The name can end with an HDU as in "image.fits[SCI,2]" in place of `hdu`. If gzip or
+  bzip2 has packed the whole file, all of it is unpacked into memory at once, and again
+  in each process that opens it.
 - **`hdu`**: the number of the HDU, counted from 0, or its name, which is EXTNAME or
   HDUNAME in letters of any size, or its name and its EXTVER as in ("SCI", 2), where 0
   stands for any version. The first image that fits counts. None takes the one that the

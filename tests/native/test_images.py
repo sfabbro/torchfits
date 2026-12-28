@@ -4,6 +4,7 @@ ways through the code. With torchfits 1.4.1 in the place of the second one, it w
 import functools
 import math
 import os
+import resource
 import subprocess
 import sys
 import warnings
@@ -295,6 +296,8 @@ for path in sys.argv[1:]:
 def test_files_that_are_larger_than_the_memory(tmp_path):
     """Most of each is a hole, which takes no room on the disk. What they claim must not end the process."""
     paths = [tmp_path / name for name in ("end.fits", "bytes.fits", "tiles.fits", "damaged.fits")]
+    if 0 <= resource.getrlimit(resource.RLIMIT_FSIZE)[0] < 10**12:
+        pytest.skip("this process may not make files of that size")
     paths[0].write_bytes(b"SIMPLE  =                    T".ljust(80) + b"BITPIX  =                   16".ljust(2800))
     os.truncate(paths[0], 10**11)
     for path, (width, rows) in zip(paths[1:], [(10**6, 10**5), (8, 7 * 10**7), (8, 15 * 10**6)], strict=True):

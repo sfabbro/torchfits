@@ -159,7 +159,7 @@ def test_a_damaged_file_is_the_same_plain_and_packed(tmp_path):
         _native.read_num_hdus,
         _native.first_with_data,
         _native.read_places,
-        lambda path: [kind for kind, _header in _native.read_headers(path, header, card)],
+        lambda path: [kind for kind, *_ in _native.read_headers(path, header, card)],
         lambda path: _native.find_hdu(path, "nothing"),
         *(lambda path, hdu=hdu: _native.read_image(path, hdu).tolist() for hdu in range(4)),
     ]

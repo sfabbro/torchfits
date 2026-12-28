@@ -114,8 +114,12 @@ impl Codec {
     }
 }
 
-fn corrupt(what: impl std::fmt::Display) -> Error {
-    Error::Argument(format!("corrupt tile-compressed table: {what}"))
+/// How each error about a damaged table begins.
+pub const DAMAGED: &str = "corrupt tile-compressed table";
+
+/// What is wrong with a compressed table. Whoever knows the file puts its name in front.
+pub fn corrupt(what: impl std::fmt::Display) -> Error {
+    Error::File(format!("{DAMAGED}: {what}"))
 }
 
 /// Something is wrong with what a tile has for a column.
@@ -140,7 +144,7 @@ pub fn plain_cards(cards: &[Card]) -> Result<Vec<Card>> {
         cards::integer(&value).ok()
     };
     let needed = |wanted: &str| {
-        let without = || Error::Argument(format!("tile-compressed table without {wanted}"));
+        let without = || corrupt(format_args!("missing {wanted} keyword"));
         find(wanted.as_bytes()).ok_or_else(without)
     };
     let sizes = [("NAXIS1", needed("ZNAXIS1")?), ("NAXIS2", needed("ZNAXIS2")?)];
@@ -175,7 +179,7 @@ pub fn plain_cards(cards: &[Card]) -> Result<Vec<Card>> {
             },
             _ => match form {
                 Some(number) => {
-                    let without = || Error::Argument(format!("tile-compressed table without ZFORM{number}"));
+                    let without = || corrupt(format_args!("missing ZFORM{number} keyword"));
                     renamed(forms[number - 1].ok_or_else(without)?, name)
                 }
                 None => *card,

@@ -63,7 +63,10 @@ def _require_columns(x: Any, who: str) -> Any:
 def _read_image_header(
     path: str, hdu: int | str | tuple[str, int]
 ) -> Mapping[str, object]:
-    """``read_header(path, hdu)``, whose cards show a repeated BSCALE/BZERO.
+    """The header of an image, whose cards show a repeated BSCALE/BZERO.
+
+    It has the cards that are in the file, since those of a compressed image are read
+    by other rules.
 
     An unreadable file or a missing HDU raises (a ``RuntimeError``), never an
     identity scaling.
@@ -71,7 +74,7 @@ def _read_image_header(
     import torchfits
 
     try:
-        return torchfits.read_header(path, hdu)
+        return torchfits.read_header(path, hdu, decompress=False)
     except OSError as exc:
         if isinstance(exc, RuntimeError):
             raise

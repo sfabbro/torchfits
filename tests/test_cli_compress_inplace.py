@@ -25,7 +25,10 @@ def test_in_place_rewrites_each_input_under_its_name(tmp_path):
     before = [torchfits.read(str(p)) for p in paths]
     assert main(["compress", "-F", "--algorithm", "RICE_1", *map(str, paths)]) == 0
     for path, data in zip(paths, before):
-        assert torchfits.read_header(str(path), 1)["ZCMPTYPE"] == "RICE_1"
+        assert (
+            torchfits.read_header(str(path), 1, decompress=False)["ZCMPTYPE"]
+            == "RICE_1"
+        )
         assert torch.equal(torchfits.read(str(path), hdu=1), data)
     assert main(["decompress", "-F", *map(str, paths)]) == 0
     for path, data in zip(paths, before):
@@ -301,7 +304,12 @@ def test_url_inputs_compress_decompress_and_test(tmp_path, monkeypatch):
             == 0
         )
         assert main(["decompress", f"{base}/z.fits", str(tmp_path / "z.fits")]) == 0
-        assert torchfits.read_header(str(tmp_path / "z.fits"), 1)["NAXIS2"] == 500
+        assert (
+            torchfits.read_header(str(tmp_path / "z.fits"), 1, decompress=False)[
+                "NAXIS2"
+            ]
+            == 500
+        )
     finally:
         server.shutdown()
         server.server_close()

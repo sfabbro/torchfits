@@ -13,7 +13,7 @@ from .._fits_structure import axis_count
 from .._io_engine.device import to_device
 from .._io_engine.one_version import Changed, ScanWatch, until_same
 from ._repr import render_html_table
-from .dataview import DataView, _BITPIX_TO_KIND, decoded_kind
+from .dataview import DataView, _BITPIX_TO_KIND, _dtype, decoded_kind
 from .header import Header
 from .open_file import read_of
 
@@ -24,9 +24,9 @@ if TYPE_CHECKING:
 def _image_geometry_keys(header: Any) -> tuple[str, str]:
     """``("NAXIS", "BITPIX")``, or the ``Z`` cards of a tile-compressed image.
 
-    A tile-compressed image is stored as a ``BINTABLE`` of tiles whose plain
-    ``NAXISn`` / ``BITPIX`` describe that table; the image's own geometry is
-    in ``ZNAXISn`` / ``ZBITPIX``.
+    Those are for a header with the cards as they are in the file
+    (``read_header(path, hdu, decompress=False)``), where the image is a ``BINTABLE``
+    of tiles.
     """
     try:
         zimage = header.get("ZIMAGE")
@@ -49,8 +49,8 @@ class TensorHDU:
         lazy_handle: Any = None,
     ):
         self._data = data
-        if isinstance(header, (dict, list, tuple)) and not isinstance(header, Header):
-            # A dict or list of cards is read as cards (the writers and
+        if header is not None and not isinstance(header, Header):
+            # A dict, a list or a header of another library is read as cards (the writers and
             # the header caches read a Header's cards and version), once:
             # later changes to the caller's dict do not reach the HDU.
             header = Header(header or None)
@@ -66,6 +66,8 @@ class TensorHDU:
         )
         self._closed = False
         self._io_lock = threading.RLock()
+        # The codec of a compressed image, whose header does not name it.
+        self._codec: str | None = None
 
     def _ensure_data_view(self) -> DataView:
         """Open the shared file handle on first data access.
@@ -91,6 +93,7 @@ class TensorHDU:
                     self._hdu_index,
                     header=self._header,
                     opened=self._lazy_handle,
+                    compressed=self._compression() is not None,
                 )
             return self._data_view
 
@@ -99,9 +102,43 @@ class TensorHDU:
         view = self._data_view
         return self._ensure_data_view() if view is None else view
 
+    @data.setter
+    def data(self, pixels: Any) -> None:
+        raise AttributeError(
+            "the pixels of an HDU are not replaced through hdu.data: "
+            "torchfits.replace_hdu(path, n, pixels) does that in the file, and "
+            "TensorHDU(pixels, header=hdu.header) makes a new HDU"
+        )
+
     @property
     def header(self) -> Header:
         return self._header
+
+    @property
+    def name(self) -> str:
+        """``EXTNAME``, or ``"PRIMARY"`` for a primary HDU without one, and ``""`` for
+        an extension without one."""
+        return self._display_name()
+
+    @property
+    def shape(self) -> Tuple[int, ...]:
+        """The shape of :meth:`to_tensor`, from the header: nothing is read."""
+        if self._data is not None:
+            return tuple(self._data.shape)
+        naxis_key, _ = _image_geometry_keys(self.header)
+        naxis = axis_count(self.header.get(naxis_key, 0), naxis_key)
+        sides = [self.header[f"{naxis_key}{at}"] for at in range(naxis, 0, -1)]
+        return tuple(map(int, sides))
+
+    @property
+    def dtype(self) -> Any:
+        """The type of :meth:`to_tensor`, from the header: nothing is read."""
+        if self._data is not None:
+            return self._data.dtype
+        kind = self._get_dtype_str()
+        if not kind.isidentifier() or kind == "unknown":
+            raise ValueError(f"an image cannot have the type {kind} (BITPIX)")
+        return _dtype(kind)
 
     def mark_closed(self) -> None:
         """Detach file-backed state; safe to call from HDUList.close()."""
@@ -239,7 +276,8 @@ class TensorHDU:
                 return "unknown"
             if bitpix in _BITPIX_TO_KIND:
                 # The dtype to_tensor() returns, not the storage kind.
-                return decoded_kind(bitpix, self.header)
+                compressed = self._compression() is not None
+                return decoded_kind(bitpix, self.header, compressed=compressed)
             return str(bitpix)
         return "unknown"
 
@@ -255,6 +293,8 @@ class TensorHDU:
 
     def _compression(self) -> str | None:
         """``ZCMPTYPE`` of a tile-compressed image (``RICE_1``, ...), else None."""
+        if self._codec is not None:
+            return self._codec
         if _image_geometry_keys(self.header)[0] != "ZNAXIS":
             return None
         codec = self.header.get("ZCMPTYPE")

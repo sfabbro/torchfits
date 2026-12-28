@@ -51,7 +51,7 @@ def test_truncated_rice_tile_is_an_error(tmp_path: Path, dtype, keep) -> None:
         int(info.min), int(info.max), size=(8, 64), dtype=dtype, endpoint=True
     )
     torchfits.write(str(path), x, compress="RICE_1", overwrite=True)
-    header = torchfits.read_header(str(path), 1)
+    header = torchfits.read_header(str(path), 1, decompress=False)
     tforms = [
         str(header[f"TFORM{i}"]).strip() for i in range(1, int(header["TFIELDS"]) + 1)
     ]

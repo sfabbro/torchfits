@@ -178,7 +178,7 @@ def _write_single_table(
 
     from .._io_engine._ragged import join_rows
     from ._cell_shape import fill_table_cell_nulls
-    from .described import header_of, with_notes
+    from .described import header_of, no_table, with_notes
 
     # Its units and keywords, before the columns are plain arrays.
     schema = with_notes(schema, data)
@@ -189,9 +189,7 @@ def _write_single_table(
     data, schema = fill_table_cell_nulls(data, schema)
     data = _normalize_table_input(data, ragged=True)
     if not isinstance(data, dict) or not data:
-        raise ValueError(
-            "data must be a non-empty dictionary or table/dataframe object"
-        )
+        raise no_table(data, "data")
     from ._schema_keys import warn_unknown_schema_columns
 
     warn_unknown_schema_columns(schema, data)
@@ -284,6 +282,7 @@ def _write_single_table(
             _replay_cards,
             _without_unfit_column_cards,
             _write_boundary_header,
+            is_unnamed_table,
         )
 
         # The cards torchfits.write keeps: a header copied from another table
@@ -306,6 +305,7 @@ def _write_single_table(
                 cards=_replay_cards(header_obj),
                 checksum=checksum,
                 logical_nulls=nulls,
+                unnamed=is_unnamed_table(hdr),
             )
         invalidate_path_caches(path)
         return
@@ -573,7 +573,7 @@ class _CompressingTableWriter(TableWriter):
 
         # The inner writer only sees the temp file: check the target here,
         # before any byte is written, as every other writer does.
-        path = guard_write_path(os.fspath(path))
+        path = guard_write_path(path)
         _check_compressed_target(path, overwrite)
         self._path = path
         self._overwrite = overwrite
@@ -1184,6 +1184,8 @@ def _rewrite_table_hdu_with_schema(
         # Replayed card by card: the mapping write path re-emits HISTORY and
         # COMMENT as valued cards and collapses repeated lines.
         _write_header_cards_if_supported(tmp_path, 1, header)
+        if "EXTNAME" not in header:
+            _delete_header_key_if_supported(tmp_path, 1, "EXTNAME")
         for pos, col_name in enumerate(data, start=1):
             if col_name not in (source_ttypes or {}) or col_name != f"COL{pos}":
                 continue

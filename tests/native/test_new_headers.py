@@ -89,15 +89,22 @@ def test_cards_alone_give_the_same_file_as_with_their_values(tmp_path, write):
 
 
 @pytest.mark.parametrize("write, hdu", [(write_image, 0), (write_rice, 1), (write_table, 1), (write_text_table, 1)])
-def test_values_come_before_the_text(tmp_path, write, hdu):
+def test_text_stays_between_the_same_values(tmp_path, write, hdu):
     write(tmp_path / "file", cards=CARDS)
-    names = ["OBSERVER", "EXPTIME", "ESO DET ID", "SEEING", "GUIDED", "AIRMASS", "BIG"]
-    assert [name for name in values_of(tmp_path / "file", hdu) if name in names] == names
-    cards = [card.rstrip() for card in cards_of(tmp_path / "file", hdu)]
-    last = cards.index("BIG     = 10000000000000000000000000")
-    texts = ["HISTORY bias removed", "        a blank keyword", "COMMENT one", "COMMENT two"]
-    places = [cards.index(text) for text in texts]
-    assert last < places[0] and places == sorted(places)
+    starts = [
+        "OBSERVER=",
+        "HISTORY bias",
+        "EXPTIME",
+        "        a",
+        "HIERARCH ESO",
+        "COMMENT one",
+        "COMMENT two",
+        "SEEING",
+    ]
+    starts += ["GUIDED", "AIRMASS", "BIG"]
+    cards = cards_of(tmp_path / "file", hdu)
+    places = [[at for at, card in enumerate(cards) if card.startswith(start)] for start in starts]
+    assert all(len(place) == 1 for place in places) and places == sorted(places), places
 
 
 def test_comments_and_numbers(tmp_path):
@@ -291,7 +298,7 @@ def test_texts_of_a_mapping_are_texts(tmp_path):
     cards = [("HISTORY", "one"), ("HISTORY", "of a mapping"), ("A", 1)]
     _native.write_file(path, [Hdu(data=IMAGE, header={"HISTORY": "of a mapping", "A": 1}, cards=cards)], replace=True)
     lines = [card.rstrip() for card in cards_of(path)]
-    assert lines[-4:] == ["A       =                    1", "HISTORY one", "HISTORY of a mapping", "END"]
+    assert lines[-4:] == ["HISTORY one", "HISTORY of a mapping", "A       =                    1", "END"]
 
 
 # What cannot be a card, and what the error says.

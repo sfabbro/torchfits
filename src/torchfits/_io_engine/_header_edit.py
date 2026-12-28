@@ -24,7 +24,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from torchfits import _native
 
 from .._compression import sniff
-from .._errors import FITSFileNotFoundError
+from .._errors import FITSFileNotFoundError, FITSPermissionError
 from .._hdu.card import written_key_name
 from .._hdu.header import Header, _normalize_header_value
 from ._file_ops import one_change_at_a_time
@@ -51,6 +51,8 @@ _COMPRESSION_CARDS = ("ZCMPTYPE", "ZBITPIX", "ZNAXIS", "ZTILE1")
 _SHORT_KEY = re.compile(r"[A-Z0-9_-]{1,8}")
 _HIERARCH_KEY = re.compile(r"[A-Z0-9_.-]+(?: +[A-Z0-9_.-]+)*")
 _NOT_VALUED = frozenset({"HISTORY", "COMMENT", "CONTINUE"})
+# Deleting one of these takes away all of its lines.
+_TEXTS = frozenset({"HISTORY", "COMMENT"})
 
 
 def _refuse_unprintable_keyword(raw: str) -> None:
@@ -175,13 +177,7 @@ def _header_key(header: Any, key: str) -> str | None:
     :func:`normalize_keyword` spells long keys ``HIERARCH X``, but a parsed
     header stores a HIERARCH card under its bare name ``X``.
     """
-    if key in header:
-        return key
-    if key.upper().startswith("HIERARCH "):
-        bare = key[len("HIERARCH ") :].strip()
-        if bare in header:
-            return bare
-    return None
+    return header._name_of(key) if key in header else None
 
 
 @dataclass(frozen=True)
@@ -245,7 +241,10 @@ def prepare_edit(
     validated one by one (see :func:`prepare_ordered_op`).
     """
     ordered_ops = tuple(prepare_ordered_op(op) for op in ordered)
-    del_keys = tuple(normalize_keyword(raw) for raw in deletes)
+    del_keys = tuple(
+        text if (text := str(raw).strip().upper()) in _TEXTS else normalize_keyword(raw)
+        for raw in deletes
+    )
     rename_pairs: list[tuple[str, str]] = []
     for old_raw, new_raw in renames:
         old_key, new_key = normalize_keyword(old_raw), normalize_keyword(new_raw)
@@ -341,7 +340,8 @@ def plan_edit(path: str, hdus: Sequence[int], edit: HeaderEdit) -> list[HduPlan]
 
     plans: list[HduPlan] = []
     for hdu in hdus:
-        original = get_header(path, hdu, autodetect_hdu=autodetect_hdu)
+        # The edit is one of the cards that are in the file.
+        original = get_header(path, hdu, autodetect_hdu=autodetect_hdu, stored=True)
         header = Header(original)
         where = f"{path}[{hdu}]"
         # An HDU that carried CHECKSUM/DATASUM gets them brought up to date after the
@@ -509,7 +509,7 @@ def require_editable_file(path: str, *, writable: bool = True) -> None:
             "recompress it"
         )
     if writable and not os.access(name, os.W_OK):
-        raise PermissionError(f"{path}: the file is not writable")
+        raise FITSPermissionError(f"{path}: the file is not writable")
 
 
 def _card_updates(

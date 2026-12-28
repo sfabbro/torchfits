@@ -358,6 +358,17 @@ def wrong_ascii_columns():
         yield nan.astype(dtype), short, r"its TNULLn 'NO NUMBER' \(9 characters\) does not fit its 8-character field"
 
 
+def test_the_text_of_a_null_may_fill_its_field(tmp_path):
+    """And a shorter one gets spaces."""
+    path, numbers = str(tmp_path / "a.fits"), np.array([1.5, np.nan, 2.5])
+    for null in "MISSING!", "NONE":
+        schema = {"c": {"format": "F8.2", "null": null}}
+        _native.write_table(path, {"c": numbers}, schema=schema, ascii=True, replace=True)
+        content = open(path, "rb").read()
+        assert content[-2880:][:24] == b"    1.50" + null.encode().ljust(8) + b"    2.50"
+        assert np.array_equal(_native.Table(path, 1).read()["c"], numbers, equal_nan=True)
+
+
 @pytest.mark.parametrize("card", [{"bscale": 0.5}, {"bzero": 3.0}])
 def test_columns_with_a_scale_have_the_numbers_as_they_are(tmp_path, card):
     """FITS has no letter for some types, and a TZERO of ours would be a second one."""

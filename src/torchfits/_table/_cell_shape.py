@@ -309,23 +309,21 @@ def _string_cells_dim(name: str, value: Any, meta: Mapping[str, Any]) -> Optiona
     return "(" + ",".join(str(d) for d in (each, *reversed(shape))) + ")"
 
 
-def shape_string_cells_for_write(
+def shape_rows_for_write(
     data: dict[str, Any],
 ) -> tuple[dict[str, Any], Optional[dict[str, dict[str, Any]]]]:
-    """The string cells of *data* (numpy ``U``/``S`` arrays of two or more
-    axes) as one string per row, with the schema entries that store them
-    (``format``, ``dim``), as ``table.write`` stores them
-    (:func:`shape_cells_for_write`); *data* and None without such a column.
-    The writers that take no ``schema=`` (``torchfits.write``, ``HDUList``)
-    handed the array to the native writer, which failed with
-    ``std::bad_cast``."""
-    cells = {
-        name: value
-        for name, value in data.items()
-        if isinstance(value, np.ndarray)
-        and value.dtype.kind in "US"
-        and value.ndim >= 2
-    }
+    """The columns of *data* whose cells the native writer does not take, for the
+    writers without ``schema=`` (``torchfits.write``, ``HDUList``), with the schema
+    entries that store them as ``table.write`` does (:func:`shape_cells_for_write`):
+    numbers in cells of two or more axes, and strings in cells of any. *data* and None
+    without such a column."""
+
+    def needs_shape(value: Any) -> bool:
+        if isinstance(value, np.ndarray) and value.dtype.kind in "US":
+            return bool(value.ndim >= 2)
+        return hasattr(value, "dtype") and _ndim(value) >= 3
+
+    cells = {name: value for name, value in data.items() if needs_shape(value)}
     if not cells:
         return data, None
     shaped, schema = shape_cells_for_write(cells, None)

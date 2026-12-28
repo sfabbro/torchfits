@@ -115,6 +115,35 @@ an `hdu`:
   line only, and a file that was written with it lost the others.
 - `torchfits header` shows these lines as they are in the file. It put one more blank
   before the text.
+- The header of a compressed image or table is the one that it had before, for
+  `read_header()`, `read_keys()`, `read(..., return_header=True)`, `open()` and
+  `torchfits header`. In 1.4 it was that of the table that holds the tiles, so
+  `header["NAXIS1"]` was the width of that table, and a WCS had a wrong size.
+  `read_header(..., decompress=False)` and `torchfits header --compressed` show the cards
+  about the compression, such as `ZCMPTYPE`.
+- `read(..., return_header=True)` and `table.read_torch(..., return_header=True)` give the
+  same header as `read_header()`. Theirs had one more entry for each comment, such as
+  `EXPTIME_COMMENT`: that is `header.comments("EXPTIME")[0]` now. The writers took such an
+  entry for the comment of `EXPTIME`, and now it is a keyword like any other.
+- `header["EXPTIME"] = 600.0` keeps the comment of the card, as in Astropy.
+- `header["exptime"]` finds `EXPTIME`, also with `get()`, `in`, `del` and `pop()`, and
+  `header["HIERARCH ESO DET TEMP"]` finds `ESO DET TEMP`. In 1.4 these were other
+  keywords.
+- `COMMENT`, `HISTORY` and blank cards stay between the same two keywords when a header is
+  written. 1.4 put all of them behind the last keyword.
+- `header=` takes a header of Astropy or fitsio with its comments. In 1.4 it failed, or
+  lost the comments and all but one line of `HISTORY`.
+- A table without `EXTNAME` stays without one when its file is changed or copied. In 1.4
+  it got the name `Table`. A table in a new file still has that name.
+
+## Errors
+
+- A file that you may not read or change raises `PermissionError`, whichever function
+  meets it, and one that ends too early `TruncatedFITSError`, also if it is a `.fits.gz`.
+  Both were a bare `RuntimeError` in some functions. They are still a `RuntimeError`, so
+  that `except RuntimeError` keeps working.
+- An open file or a `BytesIO` instead of a name raises `TypeError`, which says so. Only
+  `open_image()` reads from them.
 
 ## Reading images
 
@@ -143,6 +172,11 @@ an `hdu`:
 ## Tables
 
 - `where=` takes `=` as well as `==`.
+- `table.write()`, `append_rows()` and the others take NumPy arrays with named fields,
+  such as those of fitsio, and a `FITS_rec` of Astropy with its units and nulls. 1.4
+  refused them.
+- Text columns whose cells have as many characters as they need (`PA`, `QA`) are strings
+  in the readers for Arrow, as those of fixed width. In 1.4 they were lists of numbers.
 - The [units, nulls and keywords](api-tables.md#units-nulls-and-keywords) of an astropy
   table, and of an Arrow table that was read with `include_fits_metadata=True`, go into
   the file. 1.4 left them out without a word.

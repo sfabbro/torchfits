@@ -104,11 +104,9 @@ class TableHDURef:
     def header(self) -> Header:
         if self._header is None:
             if self._source_path and self._source_hdu is not None:
-                from .._table.ztable import stored_table_header
+                from ..io import read_header
 
-                self._header = stored_table_header(
-                    self._source_path, int(self._source_hdu)
-                )
+                self._header = read_header(self._source_path, int(self._source_hdu))
             else:
                 self._header = Header()
         return self._header
@@ -121,6 +119,11 @@ class TableHDURef:
         if not self._source_path or self._source_hdu is None:
             raise RuntimeError("This TableHDURef is not associated with a FITS file")
         return self._source_path, int(self._source_hdu)
+
+    @property
+    def name(self) -> str:
+        """``EXTNAME``, or ``""`` without one."""
+        return str(self.header.get("EXTNAME", ""))
 
     @property
     def num_rows(self) -> int:

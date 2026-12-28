@@ -2172,8 +2172,6 @@ class FitsSpectrumDataset(Dataset[Any]):
         self.hdus = _as_hdu_list(hdu)
         if column is not None and len(self.hdus) > 1:
             raise ValueError("table column spectra only support a single arm")
-        if column is not None and not isinstance(self.hdus[0], int):
-            raise ValueError("table spectrum path requires integer hdu index")
         self.ivar_hdus = None if ivar_hdu is None else _as_hdu_list(ivar_hdu)
         self.mask_hdus = None if mask_hdu is None else _as_hdu_list(mask_hdu)
         if self.ivar_hdus is not None and len(self.ivar_hdus) != len(self.hdus):

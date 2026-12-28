@@ -120,7 +120,7 @@ def test_a_compressed_table_header_keeps_the_file_readable(tmp_path, kwargs):
     torchfits.table.write(
         src, {"a": np.arange(100, dtype=np.int32), "b": np.arange(100.0)}, compress=True
     )
-    copied = torchfits.read_header(src, hdu=1)
+    copied = torchfits.read_header(src, hdu=1, decompress=False)
     assert copied.get("ZTABLE") is True
     path = str(tmp_path / "t.fits")
     torchfits.table.write(path, {"x": np.arange(3.0)}, header=copied, **kwargs)

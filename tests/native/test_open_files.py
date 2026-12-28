@@ -100,25 +100,32 @@ def test_an_open_file_says_what_astropy_says(path):
 def test_headers_say_what_astropy_says(path):
     with _native.FitsFile(path) as file, fits.open(path, disable_image_compression=True) as expected:
         headers = _native.read_headers(path, Header, Card)
-        assert [kind for kind, _ in headers] == [file.hdu_type(number) for number in range(len(expected))]
+        assert [codec for *_, codec in headers] == [None] * 5 + ["GZIP_1"]
+        assert [kind for kind, *_ in headers] == [file.hdu_type(number) for number in range(len(expected))]
         for number, hdu in enumerate(expected):
             text = file.header_text(number)
             assert text == _native.read_header_string(path, number)
             assert (text, file.version()) == _native.read_header_and_version(path, number)
             assert len(text) % 80 == 0 and fits.Header.fromstring(text) == hdu.header
-            made = _native.read_header(path, number, Header, Card)
-            assert type(made) is Header and made == headers[number][1]
+            made = _native.read_header(path, number, Header, Card, stored=True)
+            shown = _native.read_header(path, number, Header, Card)
+            assert type(shown) is Header and shown == headers[number][1] == file.header(number, Header, Card)
+            assert (shown == made) == (number < 5)
             assert {type(card) for card in made._cards} == {Card}
             assert [card[0] for card in made._cards if card[0]] == list(hdu.header)
             wanted = {key: hdu.header[key] for key in hdu.header if key != "HISTORY"}
             assert {key: made[key] for key in wanted} == wanted
+            if number == 5:
+                assert shown["NAXIS1"] == 4 and wanted["ZNAXIS1"] == 4
+                assert not any(key.startswith(("Z", "T")) for key in shown)
+                wanted = shown
             assert file.keywords(number, list(wanted)) == _native.read_keys(path, number, list(wanted)) == wanted
             texts = file.header_values(number)
             assert texts == {key: value for key, value, _ in _native.read_header_dict(path, number)}
             assert texts["NAXIS"] == str(hdu.header["NAXIS"])
             # Whoever gets a header can change it, and nobody else sees that.
-            made["NAXIS"] = "changed"
-            assert _native.read_header(path, number, Header, Card)["NAXIS"] == hdu.header["NAXIS"]
+            shown["NAXIS"] = "changed"
+            assert _native.read_header(path, number, Header, Card)["NAXIS"] == hdu.header["NAXIS"] == 2 or number < 5
         assert _native.read_header(path, 0, Header, Card)["HISTORY"] == "two"
 
 
@@ -129,7 +136,7 @@ def test_everybody_gets_cards_of_his_own_class(tmp_path):
     time.sleep(3.1)  # nothing is kept about a file that has just changed
     for kind in (Card, OtherCard, Card):
         assert {type(card) for card in _native.read_header(path, 0, Header, kind)._cards} == {kind}
-        assert {type(card) for _, header in _native.read_headers(path, Header, kind) for card in header._cards} == {
+        assert {type(card) for _, header, _ in _native.read_headers(path, Header, kind) for card in header._cards} == {
             kind
         }
         _, headers = _native.read_images_and_headers(path, [1, 1], Header, kind)

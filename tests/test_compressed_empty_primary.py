@@ -71,8 +71,8 @@ def test_zero_size_image_hdu_is_stored_uncompressed(tmp_path, compress):
     )
     assert torchfits.read(path, hdu=2).shape == (3, 0, 12)
     assert torchfits.read(path, hdu=4).shape == (0, 7)
-    assert "ZIMAGE" not in torchfits.read_header(path, 2)
-    assert torchfits.read_header(path, 3).get("ZIMAGE") is True
+    assert "ZIMAGE" not in torchfits.read_header(path, 2, decompress=False)
+    assert torchfits.read_header(path, 3, decompress=False).get("ZIMAGE") is True
     assert torch.equal(torchfits.read(path, hdu=3), data)
 
     cube = str(tmp_path / "cube.fits")

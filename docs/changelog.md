@@ -29,18 +29,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   function that takes `hdu=`, and in `torchfits.open(path)["SCI", 2]`.
   [Which HDU](api-core-io.md#which-hdu) has the one rule for all of them.
 - Every build reads `.fits.bz2` files, and reads and writes `BZIP2_1` tiles.
-- table: Accept the equals sign of SQL in where=
 - `atomic=True` makes any change of rows, columns, a header or checksums in a copy of the
   file, which then replaces it. Until now, only `write_subset()` had it.
 - Programs that change the same file at the same time wait for each other, for up to ten
   seconds, so that no change is lost.
-- cli: Cut out of the first image of a file by default
-- data: Cut windows over the edges with FitsCutoutDataset(fill=)
 - **Breaking:** Read and write all files with bolide, without CFITSIO
 - **Breaking:** io: Open only files by name, and fetch every URL with torchfits' own sources
 
 ### Changed
 - `~` in a name is the home folder in every function, those that write included.
+- The header of a compressed image or table is the one that it had before, in every
+  function. `read_header(..., decompress=False)` and `torchfits header --compressed` give
+  the cards that are in the file.
+- The header of `read(..., return_header=True)` is that of `read_header()`, without
+  entries such as `EXPTIME_COMMENT` for the comments.
+- A new value for a keyword of a `Header` keeps the comment of its card.
+- The case of a keyword of a `Header` does not count, and neither does `HIERARCH` in
+  front of it: `header["exptime"]` is `EXPTIME`.
+- `COMMENT`, `HISTORY` and blank cards stay between the same two keywords when a header is
+  written, also into compressed images and by `table.writer()`. All of them went behind
+  the last keyword.
+- Every `header=` takes a header of Astropy or fitsio with its comments and `HISTORY`.
+- Tables can be NumPy arrays with named fields, such as those of fitsio, and a `FITS_rec`
+  of Astropy, for all writers and for `append_rows()` and its relatives.
+- `numpy.asarray()`, `torch.from_dlpack()`, `len()` and `ndim` work with `hdul[0].data`,
+  and an image HDU has `shape`, `dtype` and `name`.
+- A table without `EXTNAME` stays without one when its file is changed or copied. It got
+  the name `Table`, which only tables in new files have now.
+- Text columns whose cells have as many characters as they need (`PA`, `QA`) are strings in
+  the readers for Arrow, and not lists of numbers. `append_rows()` and its relatives
+  take strings for them.
+- One kind of trouble with a file gives one exception in every function: `PermissionError`
+  for a file that you may not read or change, `TruncatedFITSError` for one that ends too
+  early, also in a `.fits.gz`, and `FITSFormatError` for damaged tiles. Each is still a
+  `RuntimeError`, and for a damaged table a `ValueError`. All of them name the file.
+- `torchfits diff` pairs the cards of two headers by their keywords. A card that only one
+  of them has is one line, and not a difference of each card behind it.
+- `torchfits info` and the other commands leave the name of an HDU empty that has none
+  (it was `HDU2`), and the type of an HDU without data is `EMPTY` and not `UNKNOWN`.
+- `update_header(delete="HISTORY")` removes all lines of `HISTORY`, and `"COMMENT"` those
+  of `COMMENT`.
+- `FitsSpectrumDataset(column=)` takes the name of an HDU, too.
+- An open file or a `BytesIO` instead of the name of a file raises a `TypeError` that says
+  what to do.
 - The datasets take `pathlib` names. A pattern that no file matches raises
   `FileNotFoundError` when the dataset is made, and `night1/*.fits[SCI]` is the
   extension SCI of all files.

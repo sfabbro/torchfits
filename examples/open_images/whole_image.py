@@ -69,7 +69,7 @@ def scores_of(image, network, device):
 def search(path, hdu=None, least=6):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     with torchfits.open_image(path, hdu=hdu) as image:
-        header = torchfits.read_header(path, image.hdu, decompress=True)
+        header = torchfits.read_header(path, image.hdu)
         wcs = WCS(image.header)
         scores = scores_of(image, filter_for_stars().to(device), device)
     torchfits.write("score.fits", scores, header=header, overwrite=True)

@@ -179,74 +179,6 @@ def is_ztable_header(header: Any) -> bool:
     return isinstance(value, str) and value.strip().upper() in {"T", "TRUE"}
 
 
-def uncompressed_cards(cards: Sequence[str]) -> list[str]:
-    """The header ``funpack`` (``fits_uncompress_table``) restores."""
-    out = list(cards)
-    for plain, packed in (("NAXIS1", "ZNAXIS1"), ("NAXIS2", "ZNAXIS2")):
-        src = _find(out, packed)
-        dst = _find(out, plain)
-        if src < 0 or dst < 0:
-            raise ValueError(f"tile-compressed table without {packed}")
-        out[dst] = _renamed(out[src], plain)
-    src = _find(out, "ZPCOUNT")
-    dst = _find(out, "PCOUNT")
-    if src >= 0 and dst >= 0:
-        out[dst] = _renamed(out[src], "PCOUNT")
-    ncols = _int_value(out, "TFIELDS", 0)
-    for n in range(1, ncols + 1):
-        zform = _find(out, f"ZFORM{n}")
-        tform = _find(out, f"TFORM{n}")
-        if zform < 0 or tform < 0:
-            raise ValueError(f"tile-compressed table without ZFORM{n}")
-        out[tform] = _renamed(out[zform], f"TFORM{n}")
-    drop = set(_DROPPED) | {"CHECKSUM", "DATASUM"}
-    drop |= {f"ZFORM{n}" for n in range(1, ncols + 1)}
-    drop |= {f"ZCTYP{n}" for n in range(1, ncols + 1)}
-    if _find(out, "THEAP") >= 0:
-        try:
-            theap = _int_value(out, "THEAP")
-        except ValueError:
-            theap = None  # the reads report it
-        if theap is not None and theap < _int_value(out, "NAXIS1") * _int_value(
-            out, "NAXIS2"
-        ):
-            # A THEAP inside the stored rows places the compressed table's
-            # heap, not the restored one's (which then follows its rows).
-            drop.add("THEAP")
-    out = [c for c in out if _key(c) not in drop]
-    for i, card in enumerate(out):
-        if _key(card) == "ZHECKSUM":
-            out[i] = _renamed(card, "CHECKSUM")
-        elif _key(card) == "ZDATASUM":
-            out[i] = _renamed(card, "DATASUM")
-    return out
-
-
-def stored_table_header(path: str, hdu: int) -> Any:
-    """``read_header(path, hdu)``, except that a tile-compressed table is
-    described by the header of the table it stores, as funpack restores it
-    (what every reader of its columns expects: TFORMn, TNULLn, NAXISn)."""
-    from .. import _core_api as core
-    from .._hdu.header import Header
-    from .._io_engine._hdu_lookup import call_with_lookup
-    from .._io_engine.hdu_api import localize_metadata
-
-    path, hdu = localize_metadata(path, hdu)
-    text = call_with_lookup(path, hdu, core.read_header_string, path, hdu)
-    return Header._from_text(uncompressed_header_text(text))
-
-
-def uncompressed_header_text(text: str) -> str:
-    """:func:`uncompressed_cards` on a header string (cards + ``END``)."""
-    cards = _cards(text)
-    if not is_ztable_cards(cards):
-        return text
-    try:
-        return "".join(uncompressed_cards(cards)) + "END".ljust(80)
-    except ValueError:
-        return text  # a damaged ZTABLE header: its reads report the damage
-
-
 # ---------------------------------------------------------------------------
 # codecs
 # ---------------------------------------------------------------------------
@@ -671,7 +603,4 @@ __all__ = [
     "is_ztable_cards",
     "is_ztable_header",
     "resolve_codecs",
-    "uncompressed_cards",
-    "stored_table_header",
-    "uncompressed_header_text",
 ]

@@ -78,6 +78,11 @@ torchfits.table.read("dup.fits", columns=["COL2"])  # the second 'AA'
 Read a FITS table as a `pyarrow.Table`, with optional `where=` and column
 projection. `table.read_arrow` is the same function under another name.
 
+In a file, a tile-compressed image is a binary table with a row for each tile. The
+functions for tables give that table, with columns such as `COMPRESSED_DATA`, and
+`read_nrows` the number of its tiles. For the pixels, use
+[`torchfits.read`](api-core-io.md) or `open_image`.
+
 ```python
 torchfits.table.read(
     path,
@@ -123,7 +128,8 @@ torchfits.table.read(
 
 **Returns:** `pyarrow.Table`
 
-String (`A`) columns are decoded with `encoding` (FITS strings are ASCII).
+String columns (`A`, and `PA` or `QA`, whose cells have as many characters as they
+need) are decoded with `encoding` (FITS strings are ASCII).
 By default a byte the encoding cannot decode raises `UnicodeDecodeError`
 naming the column, on every read path and in `where=` string comparisons.
 Pass the encoding the file really uses (for example `encoding="latin-1"`),
@@ -168,12 +174,11 @@ returns to `S`, `U` and `V` columns.
 `table.read` and the other Arrow readers (`scan`, `reader`, `schema`,
 `read_polars`, `read_astropy`, `to_pandas`, ...) raise `NotImplementedError`
 naming it, unless `columns=` leaves it out. `table.read_torch` and
-`table.scan_torch` return it as a `complex64` / `complex128` tensor.
-Variable-length complex and bit columns (`PC`, `PM`, `PX` and their `Q`
-forms) are refused by every reader; leave them out with `columns=`.
-`table.write` still writes complex cells as `PC` / `PM` (valid FITS, read
-by astropy and fitsio), so such a table does not read back with torchfits;
-real cells given a `PC` / `PM` format are complex cells with a zero
+`table.scan_torch` return it as a `complex64` / `complex128` tensor. The same
+holds for variable-length complex columns (`PC`, `PM` and their `Q` forms):
+`table.write` writes them, and the readers for tensors give a tensor per row.
+Variable-length bit columns (`PX`, `QX`) are refused by every reader; leave
+them out with `columns=`. In the writers, real cells given a `PC` / `PM` format are complex cells with a zero
 imaginary part, their NaN the complex null.
 Every writer, column write and row mutation writes real values given a
 complex `format` (`C`, `M`, in `schema=` or `format=`) as complex values
@@ -558,7 +563,7 @@ torchfits.table.write(path, data, *, schema=None, header=None,
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | *(required)* | Output path |
-| `data` | `dict`, `Table`, DataFrame, or batch stream | *(required)* | Column dictionary (NumPy arrays, tensors, lists, pandas or polars Series, Arrow arrays), Astropy Table, PyArrow Table/RecordBatch, or DataFrame; or a stream of batches -- a `pyarrow.RecordBatchReader`, or an iterable / generator of `RecordBatch`, `pyarrow.Table` or column dicts -- written incrementally (see [`table.writer()`](#tablewriter)) |
+| `data` | `dict`, `Table`, DataFrame, NumPy array with named fields, or batch stream | *(required)* | Column dictionary (NumPy arrays, tensors, lists, pandas or polars Series, Arrow arrays), NumPy array with named fields such as fitsio's, Astropy Table or `FITS_rec`, PyArrow Table/RecordBatch, or DataFrame; or a stream of batches -- a `pyarrow.RecordBatchReader`, or an iterable / generator of `RecordBatch`, `pyarrow.Table` or column dicts -- written incrementally (see [`table.writer()`](#tablewriter)) |
 | `schema` | `dict[str, dict[str, Any]]` or `None` | `None` | Per-column FITS layout overrides, each by its short or its card name: `format`/`tform` (e.g. `{"bits": {"format": "4X"}}`), `unit`/`tunit`, `null`/`tnull`, `bscale`/`tscal`, `bzero`/`tzero`, `dim`/`tdim`. A setting given as `None` is no setting. Any other key raises `ValueError` naming the column and the key, as does one setting given under both its names with different values; an entry that is not a `dict` raises `TypeError`. An entry for a column the data does not have warns (`UserWarning`; names match exactly) and is not applied |
 | `header` | `dict` or `None` | `None` | FITS header key-value pairs (a repeated keyword is written as [`write()`](api-core-io.md#write) writes it) |
 | `extname` | `str` or `None` | `None` | `EXTNAME` for the written table HDU (merged into `header`, overriding an `EXTNAME` there). With neither, the HDU is named `Table` |
@@ -579,6 +584,7 @@ or `header=` says something else:
 |---|---|---|---|
 | astropy `Table`, `QTable` | of its columns | | its `meta`, if there is no `header=` |
 | dict with astropy `Column` or `Quantity` values | of its values | | |
+| `FITS_rec` of `astropy.io.fits` | of its columns | its masked integers become nulls | |
 | Arrow table, batch or stream that was read with `include_fits_metadata=True` | of its fields | of its fields | |
 | anything else, such as tensors, pandas and polars | | | |
 
@@ -691,8 +697,8 @@ null of the written column:
   under that `TZEROn`, and drops it on any other: an `int16` column's
   `TNULL1 = -1` made a valid -1 null in an `int32` column written in its
   place, and 32767 null in a `uint16` one (stored under `TZERO = 32768`).
-  A header read from a tile-compressed table (`ZTABLE = T`) gives the
-  column's type as `ZFORMn`; its `TFORMn` is the compressed tile column.
+  In a header with the cards of a compressed table as they are in the file
+  (`decompress=False`), `ZFORMn` is the column's type.
   A header without `TFORMn` gives an integer column its `TNULLn` as is.
 - An ASCII table's `TNULLn` is the string a null field holds and goes with
   any field, except that the integer `TNULLn` of a header integer column
@@ -918,7 +924,9 @@ variable-length character column (`schema={"S": {"format": "PA"}}`, or
 `int8`, `uint16`, `uint32` and `uint64` cells are stored in their dtype's
 offset convention, as a fixed-width column is (`1PB` with `TZERO = -128`;
 `1PI`, `1PJ`, `1PK` with `TZERO` = 2^15, 2^31, 2^63), and read back in
-that dtype. An Arrow, polars or pandas (Arrow-backed) list column of no
+that dtype. Not every program knows this convention for variable-length
+cells: astropy 7 gives large `uint16` values as negative numbers, and fitsio
+refuses them. For files that others read, write `int32` cells instead. An Arrow, polars or pandas (Arrow-backed) list column of no
 rows -- a table read with no rows, or sliced to none -- is the column of
 cells of its element type, on every writer and column write (a list of
 `uint16` is `1PI` with `TZERO = 32768`); a list of an element type no FITS
@@ -1151,9 +1159,10 @@ column-major order and compressed on its own with `ZCTYPn`: `GZIP_1`,
 `TableHDURef`, `FitsTableDataset`, the interop readers and the CLI -- reads a
 compressed table exactly as the table it stores, including scaled, unsigned,
 `TNULL`, logical, bit, string, `TDIM`, complex and variable-length columns.
-`HDUList` and `read_nrows` / `read_table_info` describe the stored table
-(`NAXIS2` rows, the original `TFORMn`), while `read_header` returns the
-cards as stored (`ZTABLE`, `ZFORMn`, `ZCTYPn`, ...), as for compressed images.
+`read_header`, `HDUList` and `read_nrows` / `read_table_info` describe the table
+that you read (`NAXIS2` rows, the original `TFORMn`).
+`read_header(..., decompress=False)` gives the cards that are in the file
+(`ZTABLE`, `ZFORMn`, `ZCTYPn`, ...), as for compressed images.
 
 A read decodes only the row tiles its `row_slice` / `rows` /
 `start_row`–`num_rows` window touches and the columns it projects (plus its
@@ -1166,7 +1175,8 @@ window costs the whole tiles it touches: write with a smaller `tile_rows`
 when random row access matters more than the last few percent of ratio. Mutations
 (`append_rows`, `insert_column`, ...) refuse a compressed table with
 `ValueError`: expand it with `torchfits decompress` first. Corrupt tiles
-raise `ValueError` naming the tile and column. `fpack -table` output of a
+raise `FITSFormatError`, which is a `ValueError` too, naming the file, the tile and
+the column. `fpack -table` output of a
 table that has a `THEAP` card keeps that `THEAP` and writes the heap there
 without counting the gap in `PCOUNT` (not standard, but what `funpack`
 reads): torchfits reads it too, with the heap bounded by the end of the file.

@@ -96,6 +96,17 @@ into one command (`-J`) rather than one command per file, and use the
 in-process Python API ([Python workflows](python-workflows.md)) inside
 loops such as dataset iterators.
 
+### Output files {#output-files}
+
+A command that writes a file replaces one that has this name already, without a
+question: `copy`, `cutout`, `convert`, `arith`, `transform`, `compress` and `decompress`
+do that, and those with `--out-dir` do it for each file. The new file takes the place of
+the old one when it is complete, so a command that fails or is interrupted leaves the old
+one as it was. In a script that must not replace anything, test for the file first:
+`[ -e out.fits ] || torchfits copy in.fits out.fits`. The functions of the
+[Python library](api-core-io.md#write) refuse to replace a file unless they get
+`overwrite=True`.
+
 ---
 
 ## Exit Codes
@@ -185,7 +196,13 @@ torchfits header *.fits --keyword-table -k OBJECT -k FILTER -k EXPTIME
 
 # Show extensions with INHERIT = T merged with the primary header
 torchfits header science.fits -e 1 --inherit
+
+# Show how an image is compressed: ZCMPTYPE, ZTILEn, ZQUANTIZ, ...
+torchfits header science.fits.fz -e 1 -k 'Z*' --compressed
 ```
+
+The header of a compressed image or table is the one that it had before, as in Astropy's
+`fitsheader`. `-c` / `--compressed` shows the cards that are in the file instead.
 
 ---
 
@@ -273,7 +290,14 @@ and comments must match (transient `CHECKSUM`/`DATASUM` cards are ignored).
 Image HDUs are compared pixel by pixel (shape, dtype, and every value exactly;
 `NaN`, including `BLANK` pixels read as `NaN`, equals `NaN`), and table HDUs
 row by row in every column. Returns exit code `0` only if headers and data are
-identical, `1` if anything differs; each difference is listed on stderr.
+identical, `1` if anything differs; each difference is listed on stderr. A card
+that only one header has is one line, and one with another value or comment is
+one, too:
+
+```text
+HDU 0 card 7: ('EXPTIME', 30.0, 's') vs ('EXPTIME', 60.0, 's')
+HDU 0 card 9: None vs ('AIRMASS', 1.2, '')
+```
 
 ```bash
 # Compare two files

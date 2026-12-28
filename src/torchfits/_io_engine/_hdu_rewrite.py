@@ -95,6 +95,7 @@ from ._write_helpers import (
     _write_boundary_header,
     _without_unfit_column_cards,
     _write_header_cards_if_supported,
+    is_unnamed_table,
 )
 from .._numpy import np
 
@@ -203,6 +204,7 @@ class _TableWriteProxy:
         "_schema",
         "_replay",
         "_cards",
+        "_unnamed",
     )
 
     def __init__(
@@ -211,6 +213,7 @@ class _TableWriteProxy:
         header: Header,
         schema: Optional[Dict[str, Dict[str, Any]]] = None,
         logical_nulls: Optional[Dict[str, Any]] = None,
+        unnamed: bool = False,
     ):
         from ._write_helpers import split_logical_nulls
 
@@ -226,6 +229,7 @@ class _TableWriteProxy:
         # The native writers write these with the table (see
         # _image_hdu_dict_for_fits_write), compressed images beside it or not.
         self._cards = _replay_cards(header)
+        self._unnamed = unnamed
 
 
 def _is_table_hdu_instance(hdu: Any) -> bool:
@@ -303,6 +307,7 @@ def _prepare_table_hdu_for_payload(hdu: Any) -> Optional[_TableWriteProxy]:
             hdu._replay,
             hdu._schema,
             getattr(hdu, "_logical_nulls", None),
+            getattr(hdu, "_unnamed", False),
         )
 
     if _is_table_hdu_instance(hdu) or (
@@ -315,9 +320,9 @@ def _prepare_table_hdu_for_payload(hdu: Any) -> Optional[_TableWriteProxy]:
         # The header's TZEROn decides an unsigned column's storage, as
         # TableHDU.to_fits (table.write) decides it. String cells are one
         # string per row under a TDIM, as table.write stores them.
-        from .._table._cell_shape import shape_string_cells_for_write
+        from .._table._cell_shape import shape_rows_for_write
 
-        raw_data, cell_schema = shape_string_cells_for_write(raw_data)
+        raw_data, cell_schema = shape_rows_for_write(raw_data)
         raw_data, schema, _ = _prepare_unsigned_table_data_for_write(
             raw_data, cell_schema, header=source
         )
@@ -347,7 +352,8 @@ def _prepare_table_hdu_for_payload(hdu: Any) -> Optional[_TableWriteProxy]:
         )
         raw_data = _normalize_cpp_table_data(raw_data, fixed_strings=True)
         header = _without_unfit_column_cards(header, raw_data, schema, source=source)
-        return _TableWriteProxy(raw_data, header, schema)
+        unnamed = is_unnamed_table(source)
+        return _TableWriteProxy(raw_data, header, schema, unnamed=unnamed)
 
     return None
 
@@ -504,12 +510,11 @@ def _write_hdus_with_optional_compression(
 
     ``options`` (tile geometry, ...) apply to every image HDU written.
 
-    Like the uncompressed writer, the dict writers get commentary-free header
-    mappings and the full card list is replayed once per image (at index
-    j+1: the compressed writer always emits its own empty primary). A table
-    has its cards from the start.
-    The replay also restores BSCALE/BZERO/BLANK that the compressed mapping
-    deliberately omits.
+    Like the uncompressed writer, the native writer gets commentary-free header
+    mappings and the cards. BSCALE and BZERO, which the mapping of a compressed
+    image omits, because the writer would scale the pixels with them, are written
+    behind the others when the pixels are in the file (at index j+1: the compressed
+    writer always emits its own empty primary).
     """
     guard_fits_path(path)
     algorithm = _resolve_compression_algorithm(compress)
@@ -537,8 +542,7 @@ def _write_hdus_with_optional_compression(
         # image extensions; skip this placeholder to avoid duplicating it.
         if _is_skippable_empty_primary(idx, hdu):
             # Its user cards still belong on the primary the writer emits,
-            # through the boundary every other header takes (the KEY_COMMENT
-            # entries of a read header went out as cards of their own).
+            # through the boundary every other header takes.
             given = getattr(hdu, "header", None)
             primary_header = _write_boundary_header(given) if given else None
             continue
@@ -560,7 +564,13 @@ def _write_hdus_with_optional_compression(
         )
         replay_header = _payload_replay_header(hdu_dict)
         if replay_header is not None:
-            hdu_dict["header"] = _sanitize_header_for_compressed_write(replay_header)
+            header = _sanitize_header_for_compressed_write(replay_header) or {}
+            now: list[Any] = []
+            later: list[Any] = []
+            for card in _replay_cards(replay_header) or ():
+                goes = card[0] in header or card[0] in ("COMMENT", "HISTORY", "")
+                (now if goes else later).append(card)
+            hdu_dict.update(header=header, _cards=now, _later=later)
         if algorithm and algorithm.upper() in {"P", "PLIO", "PLIO_1"}:
             d: Any = hdu_dict.get("data")
             if hasattr(d, "dtype") and is_floating(d):
@@ -628,9 +638,8 @@ def _write_hdus_with_optional_compression(
     for j, item in enumerate(payload):
         if isinstance(item, _TableWriteProxy):
             continue  # its ``_cards`` are in the file already
-        _write_header_cards_if_supported(
-            path, j + 1, _payload_replay_header(item), invalidate=False
-        )
+        if item.get("_later"):
+            _native.write_cards(path, j + 1, item["_later"])
     invalidate_path_caches(path)
 
 

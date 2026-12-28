@@ -430,7 +430,7 @@ class Story:
                 if hdu.values() is hdu.pixels or hdu.values().dtype.kind == "f":
                     one["header"] = {name: value for name, value, usual in names if value != usual}
             hdu.has_sums = has_sums
-            hdu.set_cards(cards if one.get("header") else in_order(cards))
+            hdu.set_cards(cards)
             given.append(one)
             self.hdus.append(hdu)
         return given
@@ -449,7 +449,7 @@ class Story:
             columns, schema, nulls = self.as_arguments(table)
             cards = self.new_cards()
             table.set_cards([] if any(card[0] == "EXTNAME" for card in cards) else [("EXTNAME", "Table", "")])
-            table.set_cards(in_order(cards))
+            table.set_cards(cards)
             table.has_sums = has_sums
             self.hdus = [Image(None, has_sums=has_sums), table]
             options |= {"schema": schema, "cards": cards, "ascii": table.is_ascii, "logical_nulls": nulls}
@@ -741,12 +741,16 @@ class Story:
             self.call("delete_key", self.path, number, self.pick([key, key.lower()]), **self.how())
             del hdu.cards[hdu.place(key)]
 
+    def cards_of_file(self, number):
+        """All cards as they are in the file, also if the HDU is compressed."""
+        return _native.parse_header(_native.read_header_string(self.path, number), tuple, {})
+
     def write_sums(self):
         number, hdu = self.any_of(Hdu)
         self.call("write_checksums", self.path, number, only_header=self.chance(), **self.how())
         if hdu.has_sums:
-            sum = _native.read_keys(self.path, number, ["DATASUM"])["DATASUM"]
-            self.call("write_datasum", self.path, number, str(sum), **self.how())
+            sums = [value for key, value, _ in self.cards_of_file(number) if key == "DATASUM"]
+            self.call("write_datasum", self.path, number, str(sums[0]), **self.how())
         hdu.has_sums = True
 
     def write_box(self):
@@ -942,11 +946,6 @@ class Story:
 def name_of(ending):
     """The name of a file in a call."""
     return f"path + {ending!r}" if ending else "path"
-
-
-def in_order(cards):
-    """Cards of a new HDU. The ones with values come first."""
-    return [card for card in cards if card[0] not in NOTES] + [card for card in cards if card[0] in NOTES]
 
 
 def width_of(column):

@@ -322,7 +322,8 @@ def _uncompressed(path: str, hdu: int, folder: str) -> tuple[str, int]:
     """The table, or a copy of it in ``folder`` if it is compressed."""
     from torchfits._table import ztable
 
-    if not ztable.is_ztable_header(torchfits.read_header(path, hdu)):
+    stored = torchfits.read_header(path, hdu, decompress=False)
+    if not ztable.is_ztable_header(stored):
         return path, hdu
     return ztable.plain_copy(path, hdu, folder), hdu
 

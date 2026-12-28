@@ -423,9 +423,7 @@ def read_torch(
                 data = shape_torch_columns(data, _cell_shapes(table, columns))
             if not return_header:
                 return data
-            from .._io_engine.hdu_api import header_with_comments
-
-            return data, header_with_comments(table.native.header_text())
+            return data, table.header()
 
     return until_same(path, read_both)
 

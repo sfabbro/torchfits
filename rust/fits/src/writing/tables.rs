@@ -314,7 +314,8 @@ pub fn add(
         .collect();
     let cannot = |fail| failed("Failed to create table", fail);
     let kind = if is_ascii { ASCII_TBL } else { BINARY_TBL };
-    tables::create(file, kind, rows as i64, &table, b"Table").map_err(cannot)?;
+    let name: &[u8] = if header.is_unnamed { b"" } else { b"Table" };
+    tables::create(file, kind, rows as i64, &table, name).map_err(cannot)?;
     // Not every format that can be written can be read, and nothing below works without the columns.
     file.kind().map_err(cannot)?;
 

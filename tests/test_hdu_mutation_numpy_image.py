@@ -43,9 +43,11 @@ def test_a_numpy_image_is_tile_compressed_on_request(tmp_path):
         assert hdul[1].data.tolist() == image.tolist()
 
 
-def test_a_structured_array_is_still_refused(tmp_path):
+def test_a_structured_array_is_a_table(tmp_path):
     path = str(tmp_path / "s.fits")
     torchfits.write(path, np.zeros(2, np.float32), overwrite=True)
-    records = np.zeros(2, dtype=[("a", "i4"), ("b", "f8")])
-    with pytest.raises(ValueError, match="Unsupported HDU data type"):
-        torchfits.insert_hdu(path, records, index=1)
+    records = np.array([(1, 0.5), (2, 1.5)], dtype=[("a", "i4"), ("b", "f8")])
+    torchfits.insert_hdu(path, records, index=1)
+    with fits.open(path) as got:
+        assert [column.format for column in got[1].columns] == ["J", "D"]
+        assert [tuple(row) for row in got[1].data] == records.tolist()

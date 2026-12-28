@@ -193,10 +193,8 @@ def test_a_lookup_of_many_keywords_reads_the_keys_once(lookup):
     # A wide table asks for TZERO1 ... TZEROn. One str.count per keyword
     # over the keys of a large header cost each such table write
     # milliseconds: 999 keywords took about 400 times as long as one.
-    header = Header(
-        [(f"HIERARCH ESO INS DET{i:04d} PARAM NAME", i, "") for i in range(1200)]
-        + [("TZERO1", 0, ""), ("tzero7", 5, "")]
-    )
+    header = {f"HIERARCH ESO INS DET{i:04d} PARAM NAME": i for i in range(1200)}
+    header |= {"TZERO1": 0, "tzero7": 5}
     many = frozenset(f"TZERO{n}" for n in range(1, 1000))
     one = frozenset({"TZERO1"})
     assert lookup(header, many) == (

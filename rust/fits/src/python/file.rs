@@ -7,10 +7,10 @@ use bolide_base::{Array, Version, pool, steady};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
-use pyo3::types::{PyDict, PyList, PySlice, PyTuple};
+use pyo3::types::{PyDict, PyList, PySlice, PyTuple, PyType};
 use torchfits_tiles::Image;
 
-use super::headers::{card_texts, keywords, table_info};
+use super::headers::{Headers, card_texts, keywords, table_info};
 use super::images::{give, integer};
 use super::tables::Table;
 use super::{VersionTuple, away, from_files, raised, version_tuple, warn};
@@ -203,7 +203,7 @@ impl PyFile {
     }
 
     fn table_info<'py>(&self, py: Python<'py>, hdu: i64) -> PyResult<Bound<'py, PyDict>> {
-        table_info(py, &*self.at(py, hdu)?)
+        table_info(py, "", &*self.at(py, hdu)?)
     }
 
     fn keywords<'py>(&self, py: Python<'py>, hdu: i64, keys: Vec<String>) -> PyResult<Bound<'py, PyDict>> {
@@ -228,6 +228,18 @@ impl PyFile {
         Ok(values)
     }
 
+    /// The header as an object of `header`, see [`Headers::of`].
+    fn header<'py>(
+        &self,
+        hdu: i64,
+        header: &Bound<'py, PyType>,
+        card: &Bound<'py, PyType>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let (fits, hdu) = self.with(header.py(), |fits| Ok((fits.clone(), fits.hdu(hdu, "read_header")?)))?;
+        Headers::new(header, card).of(&fits, &hdu)
+    }
+
+    /// The text of all cards as they are in the file.
     fn header_text(&self, py: Python<'_>, hdu: i64) -> PyResult<String> {
         Ok(cards::whole_text(self.at(py, hdu)?.header.cards()))
     }

@@ -16,7 +16,7 @@ from torchfits.cli.main import main
 
 
 def _ztile(path, hdu=1) -> tuple[int, ...]:
-    header = torchfits.read_header(str(path), hdu)
+    header = torchfits.read_header(str(path), hdu, decompress=False)
     naxis = int(header["ZNAXIS"])
     return tuple(int(header[f"ZTILE{axis}"]) for axis in range(1, naxis + 1))
 
@@ -187,7 +187,7 @@ def test_cli_tile_usage_errors(tmp_path, capsys, argv, message):
 
 
 def _zcards(path, hdu=1) -> dict:
-    header = torchfits.read_header(str(path), hdu)
+    header = torchfits.read_header(str(path), hdu, decompress=False)
     return {key: header.get(key) for key in ("ZQUANTIZ", "ZDITHER0", "ZBITPIX")}
 
 
@@ -457,7 +457,7 @@ def test_int_to_float_quantizes_within_step(tmp_path, dtype, base, algorithm):
         "ZDITHER0": 11,
         "ZBITPIX": -32,
     }
-    header = torchfits.read_header(str(path), 1)
+    header = torchfits.read_header(str(path), 1, decompress=False)
     assert "BZERO" not in header and "BSCALE" not in header
     got = torchfits.read(str(path), hdu=1)
     assert got.dtype == torch.float32
@@ -498,7 +498,7 @@ def test_int_to_float_applies_scale_and_blank(tmp_path):
         int_to_float=True,
         quantize_level=-0.01,
     )
-    header = torchfits.read_header(str(path), 1)
+    header = torchfits.read_header(str(path), 1, decompress=False)
     assert header.get("OBJECT") == "M31"
     assert not {"BSCALE", "BZERO", "BLANK"} & set(header.keys())
     got = torchfits.read(str(path), hdu=1)
@@ -534,7 +534,10 @@ def test_int_to_float_applies_a_scale_card_named_as_the_writers_read_it(
             path, raw.shape, raw.dtype, header=header, **options
         ) as w:
             w.write(raw)
-    names = {key.strip().upper() for key in torchfits.read_header(str(path), 1)}
+    names = {
+        key.strip().upper()
+        for key in torchfits.read_header(str(path), 1, decompress=False)
+    }
     assert "OBJECT" in names and not {"BSCALE", "BZERO", "BLANK"} & names
     got = torchfits.read(str(path), hdu=1)
     assert torch.isnan(got[0, 0])
@@ -855,7 +858,7 @@ def test_write_compresses_the_image_hdus_and_leaves_a_table_as_it_is(tmp_path):
     for header in tables:
         assert header["XTENSION"] == "BINTABLE" and "ZTABLE" not in header
         assert header["NAXIS2"] == 4
-    assert torchfits.read_header(mixed, 1)["ZIMAGE"] is True
+    assert torchfits.read_header(mixed, 1, decompress=False)["ZIMAGE"] is True
     for path, hdu in ((alone, 1), (mixed, 2)):
         back = torchfits.table.read(path, hdu=hdu)
         assert back.column("a").to_pylist() == [0, 1, 2, 3]

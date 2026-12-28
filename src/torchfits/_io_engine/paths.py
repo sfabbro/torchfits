@@ -157,6 +157,17 @@ def at_home(path: Any) -> Any:
     return os.path.expanduser(path) if is_there else path
 
 
+def refuse_contents(path: Any) -> None:
+    """Refuse an open file, and the bytes of one, where the name of a file belongs."""
+    if isinstance(path, (bytes, bytearray, memoryview)) or (
+        hasattr(path, "read") and not isinstance(path, os.PathLike)
+    ):
+        raise TypeError(
+            f"this takes the name of a file, not {type(path).__name__}. Only "
+            "torchfits.open_image reads from an open file or from bytes"
+        )
+
+
 def coerce_fits_path(path: Any) -> Any:
     """Normalize an ``os.PathLike`` path to ``str`` at the read boundary.
 
@@ -170,7 +181,8 @@ def coerce_fits_path(path: Any) -> Any:
     becomes the local path it names (:func:`file_url_local_path`), and one the
     remote read path handles (:func:`is_remote_read_url`) loses CFITSIO's open
     prefix: the remote readers take ``" s3://b/k.fits"`` as
-    ``"s3://b/k.fits"``. Non-path values are returned as-is so the existing
+    ``"s3://b/k.fits"``. Open files and bytes are refused
+    (:func:`refuse_contents`), and other values are returned as-is so the existing
     argument validation still produces its own error.
     """
     if isinstance(path, str):
@@ -181,6 +193,7 @@ def coerce_fits_path(path: Any) -> Any:
         return at_home(os.fspath(path))
     if isinstance(path, (list, tuple)):
         return type(path)(coerce_fits_path(item) for item in path)
+    refuse_contents(path)
     return path
 
 
@@ -219,12 +232,15 @@ def guard_fits_path(path: str) -> str:
     and the section of an image (``file.fits[SCI,1][1:100,1:200]``): the
     message names the option to use instead.
     """
-    if _native.is_plain(path):
-        return path
     if isinstance(path, os.PathLike):
         path = os.fspath(path)
     if not isinstance(path, str):
+        refuse_contents(path)
         return path  # refused by the caller's own validation
+    if _native.is_plain(path):
+        return path
+    if not path:
+        raise ValueError("Path must be a non-empty string")
     _guard_url(path)
     name = file_url_local_path(path)
     if has_cfitsio_filter(name):
@@ -298,6 +314,7 @@ def guard_write_path(path: str | os.PathLike[str]) -> str:
     atomic writer takes the name literally, so ``c.fits[compress]`` became a
     file of that name rather than a compressed ``c.fits``.
     """
+    refuse_contents(path)
     path = os.fspath(path)
     refuse_clobber_prefix(path, "; pass overwrite=True instead.")
     _refuse_write_sections(path)
@@ -325,6 +342,7 @@ def edit_path(path: Any) -> Any:
 def guard_edit_path(path: str | os.PathLike[str]) -> str:
     """:func:`edit_path` after the checks a write takes, without the refusal
     of a leading ``!`` that only a create needs."""
+    refuse_contents(path)
     path = os.fspath(path)
     _refuse_write_sections(path)
     _guard_url(path)

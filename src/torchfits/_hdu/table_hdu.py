@@ -8,7 +8,13 @@ import torch
 from torch import Tensor
 
 
-from .._errors import ColumnExistsError, FITSFileNotFoundError, UnknownColumnError
+from .._errors import (
+    ColumnExistsError,
+    FITSFileNotFoundError,
+    FITSPermissionError,
+    TruncatedFITSError,
+    UnknownColumnError,
+)
 from ._repr import render_html_table
 from .header import Header, naxis2_row_count
 from .._numpy import array_tensor, np
@@ -142,8 +148,8 @@ class TableHDU:
         self._raw_data = dict(tensor_dict) if tensor_dict else {}
         self._source_path = source_path
         self._source_hdu = source_hdu
-        if isinstance(header, (dict, list, tuple)) and not isinstance(header, Header):
-            # A dict or list of cards is read as cards (the writers and
+        if header is not None and not isinstance(header, Header):
+            # A dict, a list or a header of another library is read as cards (the writers and
             # the header caches read a Header's cards and version), once:
             # later changes to the caller's dict do not reach the HDU.
             header = Header(header or None)
@@ -279,6 +285,11 @@ class TableHDU:
 
     # ⚡ Bolt: Cache row count extraction to prevent scanning all column tensors
     # and re-evaluating shapes on every length check.
+    @property
+    def name(self) -> str:
+        """``EXTNAME``, or ``""`` without one."""
+        return str(self.header.get("EXTNAME", ""))
+
     @property
     def num_rows(self) -> int:
         # Cached through _cached so it is keyed on the header exactly like every
@@ -746,6 +757,8 @@ class TableHDU:
                 source_path=file_path,
                 source_hdu=hdu_index,
             )
+        except (FITSPermissionError, TruncatedFITSError):
+            raise
         except (IOError, RuntimeError) as e:
             from ..logging import logger
 
@@ -784,13 +797,9 @@ class TableHDU:
                     value, encoding="ascii", strip=True, column=name
                 )
 
-        from .._io_engine._write_helpers import _fold_key_comments
         from .card import written_cards
 
-        # from_fits keeps read_torch's KEY_COMMENT entries: they become card
-        # comments before the cards are renumbered, so each moves with its
-        # card (an entry named for the old column number went to another).
-        header = _fold_key_comments(self.header)
+        header = self.header
         header = header if isinstance(header, Header) else Header(header or None)
         # A keyword in two spellings becomes the one card the writers leave:
         # the column cards are renumbered under their written names, and of

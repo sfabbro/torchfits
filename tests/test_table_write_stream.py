@@ -508,9 +508,9 @@ def test_variable_length_string_column_streams_text_cells(tmp_path, compress):
         w.write({"S": [np.frombuffer(b"yz", np.uint8)], "I": np.arange(1)})
     cells = torchfits.table.read_torch(str(path), hdu=1)["S"]
     assert [bytes(c.tolist()) for c in cells] == [b"ab", b"cde", b"", b"x", b"yz"]
-    assert torchfits.read_header(str(path), 1)["TFORM1"].startswith(
-        "1QB" if compress else "PA"
-    )
+    assert torchfits.read_header(str(path), 1)["TFORM1"].startswith("PA")
+    stored = torchfits.read_header(str(path), 1, decompress=False)
+    assert stored["TFORM1"].startswith("1QB" if compress else "PA")
 
 
 def test_text_cells_need_a_character_vla_format(tmp_path):

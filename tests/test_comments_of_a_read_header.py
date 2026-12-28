@@ -1,10 +1,8 @@
-"""Writers take a read header's ``KEY_COMMENT`` entries as card comments.
+"""The header of ``read(..., return_header=True)`` has the comments of its cards, and
+whoever writes it back writes them, too.
 
-``read(..., return_header=True)`` (and ``table.read_torch``) give each card
-comment as a ``KEY_COMMENT`` entry next to ``KEY``. Handed back to a writer,
-every entry was written as a ``HIERARCH KEY_COMMENT`` card -- one per card
-of the source header, ``TableHDU.from_fits(...).to_fits(...)`` included --
-and the cards themselves lost their comments.
+It once had an entry ``KEY_COMMENT`` beside each ``KEY`` with a comment, which the
+writers had to take for what it was. A keyword of that name is one like any other now.
 """
 
 from __future__ import annotations
@@ -22,7 +20,8 @@ def _image_header(tmp_path):
     src = str(tmp_path / "src_image.fits")
     torchfits.write(src, torch.ones(2, 2), header={"OBJECT": OBJECT})
     data, header = torchfits.read(src, return_header=True)
-    assert header["OBJECT_COMMENT"] == "the target"
+    assert header.comments("OBJECT") == ["the target"]
+    assert dict(header) == dict(torchfits.read_header(src))
     return data, header
 
 
@@ -66,7 +65,8 @@ def test_hdu_edits_write_a_read_header_s_comments(tmp_path, op):
 def test_a_table_header_read_back_writes_its_comments(tmp_path, writer):
     src = _table_source(tmp_path)
     cols, header = torchfits.table.read_torch(src, return_header=True)
-    assert header["XTENSION_COMMENT"] == "binary table extension"
+    assert header.comments("XTENSION") == ["binary table extension"]
+    assert dict(header) == dict(torchfits.read_header(src, 1))
     out = str(tmp_path / "out.fits")
     if writer == "table.write":
         torchfits.table.write(out, cols, header=header)
@@ -92,19 +92,6 @@ def test_a_card_s_own_comment_comes_first(tmp_path):
     assert (card.value, card.comment) == ("M32", "edited")
 
 
-def test_a_comment_entry_without_its_card_is_a_keyword(tmp_path):
-    # No NOTE card next to it: a keyword of its own, written as given.
-    out = str(tmp_path / "out.fits")
-    torchfits.write(out, torch.ones(2), header={"NOTE_COMMENT": "kept"})
-    assert torchfits.read_header(out)["NOTE_COMMENT"] == "kept"
-
-
-# A writer that drops cards before the write boundary (the old storage's
-# BITPIX/BSCALE/BZERO under new pixels, TDIMn in an ASCII table, a quantized
-# column's TNULLn, the cards random groups derive) left their entries without
-# a card to fold into, written as cards of their own.
-
-
 def _scaled_image(tmp_path):
     # int16 storage with BSCALE/BZERO: read() returns the physical floats.
     src = str(tmp_path / "scaled.fits")
@@ -119,7 +106,7 @@ def _scaled_image(tmp_path):
     )
     data, header = torchfits.read(src, return_header=True)
     assert data.dtype == torch.float32
-    assert header["BSCALE_COMMENT"] == "linear factor"
+    assert header.comments("BSCALE") == ["linear factor"]
     return data, header
 
 
@@ -128,7 +115,7 @@ def _unsigned_image_as_floats(tmp_path):
     pixels = torch.arange(16, dtype=torch.int32).reshape(4, 4).to(torch.uint16)
     torchfits.write(src, pixels, header={"OBJECT": OBJECT})
     data, header = torchfits.read(src, return_header=True)
-    assert data.dtype == torch.uint16 and "BITPIX_COMMENT" in header
+    assert data.dtype == torch.uint16
     return data.to(torch.float32) * 1.5, header
 
 
@@ -162,47 +149,12 @@ def test_new_pixels_under_a_read_header_leave_no_comment_cards(
     assert torch.equal(torchfits.read(out, hdu=hdu), data)
 
 
-@pytest.mark.parametrize("writer", ["table.write", "writer"])
-@pytest.mark.parametrize("case", ["ascii", "quantize"])
-def test_a_table_card_the_writer_drops_takes_its_comment_entry(tmp_path, writer, case):
-    src = str(tmp_path / "src.fits")
-    torchfits.table.write(
-        src,
-        {"v": np.zeros((3, 2, 2), np.float32), "f": np.arange(3, dtype=np.float32)},
-        header={"OBJECT": OBJECT},
-    )
-    # The writers give a float column no TNULLn; a file may carry one.
-    torchfits.update_header(src, {"TNULL2": (7, "null code")}, hdu=1)
-    cols, header = torchfits.table.read_torch(src, return_header=True)
-    assert header["TNULL2_COMMENT"] == "null code"
-    # The entry read() gives for a TDIM1 card with a comment.
-    header["TDIM1_COMMENT"] = "cell shape"
-    if case == "ascii":
-        # An ASCII table has no TDIMn: f's is dropped (with a warning). v's
-        # TDIM1 goes with v, which is not written.
-        header["TDIM2"] = "(1)"
-        header["TDIM2_COMMENT"] = "cell shape"
-        data, options = {"f": cols["f"]}, {"table_type": "ascii"}
-    else:
-        # The quantizer writes its own null code: TNULL2 is dropped.
-        data, options = dict(cols), {"quantize": {"f": "robust"}}
-    out = str(tmp_path / "out.fits")
-    with pytest.warns(UserWarning, match="TDIM" if case == "ascii" else "TNULL2"):
-        if writer == "table.write":
-            torchfits.table.write(out, data, header=header, **options)
-        else:
-            with torchfits.table.writer(out, header=header, **options) as stream:
-                stream.write(data)
-    _check(out, 1)
-
-
 def test_random_groups_under_an_image_s_read_header_leave_no_comment_cards(
     tmp_path,
 ):
     from torchfits.hdu import RandomGroups
 
     _, header = _image_header(tmp_path)
-    assert "SIMPLE_COMMENT" in header
     groups = RandomGroups(
         torch.arange(12, dtype=torch.float32).reshape(3, 2, 2),
         torch.arange(6, dtype=torch.float32).reshape(3, 2),
@@ -217,9 +169,6 @@ def test_random_groups_under_an_image_s_read_header_leave_no_comment_cards(
 def test_a_table_hdu_with_columns_renumbered_keeps_each_comment_on_its_column(
     tmp_path, edit
 ):
-    # to_fits renumbered the column cards of TableHDU.from_fits's header
-    # before its entries were folded: TUNIT3's entry came out as a card of
-    # its own, and column b's unit (now TUNIT1) took column a's comment.
     src = str(tmp_path / "src.fits")
     torchfits.table.write(
         src,
@@ -247,21 +196,22 @@ def test_a_table_hdu_with_columns_renumbered_keeps_each_comment_on_its_column(
 
 
 @pytest.mark.parametrize("payload", ["list", "hdulist"])
-def test_a_compressed_write_folds_a_skipped_empty_primary_s_entries(tmp_path, payload):
+def test_a_compressed_write_keeps_the_comments_of_a_skipped_empty_primary(
+    tmp_path, payload
+):
     # A compressed write skips an empty primary and replays its header on
-    # the primary it writes: that header went out as given, every entry of
-    # a read header as a card of its own.
+    # the primary it writes.
     src = str(tmp_path / "src.fits")
     image = torch.arange(16, dtype=torch.float32).reshape(4, 4)
     torchfits.write(src, [torch.empty(0), image], header={"OBJECT": OBJECT})
     _, primary = torchfits.read(src, hdu=0, return_header=True)
-    assert primary["OBJECT_COMMENT"] == "the target"
+    assert primary.comments("OBJECT") == ["the target"]
     out = str(tmp_path / "out.fits")
     if payload == "list":
         torchfits.write(out, [torch.empty(0), image], header=primary, compress="GZIP_1")
     else:
-        # A header-only HDU takes no NAXIS cards (nor their entries).
-        cards = {k: v for k, v in primary.items() if not k.startswith("NAXIS")}
+        # A header-only HDU takes no NAXIS cards.
+        cards = [card for card in primary.cards if not card.key.startswith("NAXIS")]
         hdus = torchfits.HDUList(
             [torchfits.TensorHDU(header=cards), torchfits.TensorHDU(image)]
         )
@@ -273,27 +223,25 @@ def test_a_compressed_write_folds_a_skipped_empty_primary_s_entries(tmp_path, pa
 @pytest.mark.parametrize(
     "key", ["HIERARCH OBJECT", "OBJECT  "], ids=["hierarch", "padded"]
 )
-def test_an_entry_leaves_the_first_card_s_own_comment(tmp_path, key):
-    # The entry went onto the later spelling of OBJECT, whose update (in
-    # place, on the first card) replaced the comment the first card gives.
-    # The first card's own comment comes first, and the entry goes.
+def test_another_spelling_leaves_the_first_card_s_own_comment(tmp_path, key):
     from torchfits import Header
 
     cards = [
         ("OBJECT", "M31", "own"),
         (key, "M33", ""),
-        ("OBJECT_COMMENT", "entry", ""),
+        ("OBJECT_COMMENT", "a keyword", ""),
     ]
     out = str(tmp_path / "out.fits")
     torchfits.write(out, torch.zeros(2, 2), header=Header(cards))
     header = torchfits.read_header(out)
     assert (header["OBJECT"], header.comments("OBJECT")) == ("M33", ["own"])
-    assert "OBJECT_COMMENT" not in header
+    assert header["OBJECT_COMMENT"] == "a keyword"
 
 
 @pytest.mark.parametrize(
     "cards",
     [
+        [("OBS", "x", ""), ("OBS_COMMENT", "a real value", "")],
         [("OBS", "x", ""), ("OBS_COMMENT", "a real value", "real kw")],
         [("OBS", "x", ""), ("HIERARCH OBS_COMMENT", "a real value", "")],
         [("OBS", "x", ""), ("OBS_COMMENT  ", "a real value", "")],
@@ -302,15 +250,11 @@ def test_an_entry_leaves_the_first_card_s_own_comment(tmp_path, key):
             ("HIERARCH ESO OBS NAME_COMMENT", "a real value", ""),
         ],
     ],
-    ids=["own-comment", "hierarch", "padded", "eso"],
+    ids=["plain", "own-comment", "hierarch", "padded", "eso"],
 )
-@pytest.mark.parametrize("compress", [False, True], ids=["plain", "compressed"])
+@pytest.mark.parametrize("compress", [False, True], ids=["image", "compressed"])
 def test_a_real_key_comment_keyword_is_written_back(tmp_path, cards, compress):
-    # Only a card spelled as read(..., return_header=True) spells an entry,
-    # with no comment of its own, is the comment of its card. A real
-    # OBS_COMMENT keyword -- with its comment, as read_header gives it, or
-    # spelled with a HIERARCH token or padding -- was taken for the comment
-    # of OBS and left the file.
+    # Such a keyword was taken for the comment of the one before it, and left the file.
     from torchfits import Header
 
     out = str(tmp_path / "out.fits")
@@ -329,11 +273,7 @@ def test_a_real_key_comment_keyword_is_written_back(tmp_path, cards, compress):
 @pytest.mark.parametrize(
     "how", ["image", "compressed", "hdulist", "table", "writer", "insert"]
 )
-def test_a_stale_entry_beside_a_commented_card_goes(tmp_path, how):
-    # header[key] = (value, comment) on a header from read(...,
-    # return_header=True) leaves the old comment as the OBJECT_COMMENT
-    # entry. It was written as a HIERARCH OBJECT_COMMENT card beside the
-    # card's new comment.
+def test_a_new_comment_replaces_the_one_that_was_read(tmp_path, how):
     data, header = _image_header(tmp_path)
     header["OBJECT"] = ("M33", "new target")
     out = str(tmp_path / "out.fits")
@@ -359,7 +299,7 @@ def test_a_stale_entry_beside_a_commented_card_goes(tmp_path, how):
     assert (back["OBJECT"], back.comments("OBJECT")) == ("M33", ["new target"])
 
 
-def test_a_read_header_updated_from_read_header_writes_no_entry(tmp_path):
+def test_a_read_header_updated_from_read_header_stays_the_same(tmp_path):
     from torchfits import Header
 
     data, header = _image_header(tmp_path)
@@ -370,15 +310,42 @@ def test_a_read_header_updated_from_read_header_writes_no_entry(tmp_path):
     _check(out, 0)
 
 
-def test_a_stale_entry_of_a_long_string_goes(tmp_path):
-    src = str(tmp_path / "src.fits")
-    torchfits.write(src, torch.ones(2), header={"LONGKEY": ("L" * 150, "long comment")})
-    data, header = torchfits.read(src, return_header=True)
-    assert header["LONGKEY_COMMENT"] == "long comment"
-    header["LONGKEY"] = ("M" * 150, "own")
+def test_a_new_value_keeps_the_comment(tmp_path):
+    # As in Astropy, and as for update_header(): only a new comment replaces the old one.
+    path = str(tmp_path / "in.fits")
+    cards = {
+        "OBJECT": OBJECT,
+        "GAIN": (1.5, "electrons"),
+        "LONGKEY": ("L" * 150, "own"),
+    }
+    torchfits.write(path, torch.ones(2), header=cards)
+    data, header = torchfits.read(path, return_header=True)
+    header["OBJECT"] = "M33"
+    header.update({"GAIN": 2.0})
+    header["LONGKEY"] = "M" * 150
+    header["NEW"] = 1
     out = str(tmp_path / "out.fits")
     torchfits.write(out, data, header=header)
     back = torchfits.read_header(out)
-    assert [c.key for c in back.cards if c.key.endswith("_COMMENT")] == []
-    assert back["LONGKEY"] == "M" * 150
-    assert back.comments("LONGKEY") == ["own"]
+    changed = [tuple(back.card(key)) for key in ("OBJECT", "GAIN", "LONGKEY", "NEW")]
+    assert changed == [
+        ("OBJECT", "M33", "the target"),
+        ("GAIN", 2.0, "electrons"),
+        ("LONGKEY", "M" * 150, "own"),
+        ("NEW", 1, ""),
+    ]
+    for comment in ("", None):
+        header["OBJECT"] = ("M34", comment)
+        assert tuple(header.card("OBJECT")) == ("OBJECT", "M34", "")
+
+
+@pytest.mark.parametrize("key", ["GAIN", "gain", "HIERARCH GAIN"])
+def test_a_header_beside_that_of_an_hdu_keeps_its_comments(tmp_path, key):
+    header = {"GAIN": (1.5, "electrons"), "OBJECT": OBJECT}
+    out = str(tmp_path / "out.fits")
+    hdu = {"data": torch.ones(2), "header": header}
+    torchfits.write(out, hdu, header={key: 2.0})
+    back = torchfits.read_header(out)
+    assert tuple(back.card("GAIN")) == ("GAIN", 2.0, "electrons")
+    torchfits.write(out, hdu, header={key: (3.0, "other")}, overwrite=True)
+    assert tuple(torchfits.read_header(out).card("GAIN")) == ("GAIN", 3.0, "other")

@@ -85,7 +85,7 @@ def read_batch(
             if strict:
                 raise
             log.debug("read_batch: %r failed: %s", path, exc, exc_info=True)
-            if isinstance(exc, (HDUNotFoundError, FileNotFoundError)):
+            if isinstance(exc, (HDUNotFoundError, FileNotFoundError, PermissionError)):
                 # Lookup failures keep their type (the message already names
                 # the path); only the batch position is added.
                 exc.add_note(

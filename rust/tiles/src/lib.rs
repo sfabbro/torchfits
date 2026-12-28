@@ -38,7 +38,7 @@ pub mod blocks;
 #[allow(unsafe_code)]
 #[cfg(feature = "c")]
 mod c_api;
-mod cards;
+pub mod cards;
 pub mod disk;
 pub mod dither;
 mod edges;

@@ -281,7 +281,7 @@ def _compressed_read_header(tmp_path, values, null):
     compressed tile column ('1QB(...)'), its ``ZFORM1`` the column's own."""
     src = str(tmp_path / "zsrc.fits")
     table.write(src, {"a": values}, schema={"a": {"null": null}}, compress=True)
-    header = torchfits.read_header(src, hdu=1)
+    header = torchfits.read_header(src, hdu=1, decompress=False)
     assert header["ZTABLE"] is True
     assert str(header["TFORM1"]).startswith("1Q")
     assert header.get("TNULL1") is not None
@@ -327,7 +327,7 @@ def test_a_compressed_tables_moved_columns_keep_their_headers_tnull(
     src = str(tmp_path / "zsrc.fits")
     values = {"a": np.int32([1, 2, 3]), "g": np.uint8([1, 255, 3])}
     table.write(src, values, schema={"g": {"null": 255}}, compress=True)
-    header = torchfits.read_header(src, hdu=1)
+    header = torchfits.read_header(src, hdu=1, decompress=False)
     out = str(tmp_path / "out.fits")
     _WRITERS[how](out, {name: values[name].copy() for name in order}, header)
     assert _written_column(out, "g") == [1, None, 3]
@@ -346,7 +346,7 @@ def test_a_compressed_tables_moved_column_of_another_layout_drops_its_tnull(
         schema={"x": {"null": -1}},
         compress=True,
     )
-    header = torchfits.read_header(src, hdu=1)
+    header = torchfits.read_header(src, hdu=1, decompress=False)
     out = str(tmp_path / "out.fits")
     _WRITERS[how](out, {"y": np.int32([4, 5, 6]), "x": np.int32([-1, 7, 8])}, header)
     assert _written_column(out, "x") == [-1, 7, 8]

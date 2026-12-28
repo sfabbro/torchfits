@@ -159,72 +159,17 @@ def selected_hdu_indices(
     return wanted
 
 
-_COMPRESSION_CARDS = ("ZIMAGE", "ZCMPTYPE", "ZBITPIX", "ZNAXIS", "ZTILE1")
-
-
-def _header_truthy(value: Any) -> bool:
-    """FITS logical truthiness: ``T``/``TRUE``/``1``/``YES``/``Y``, else False."""
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().upper() in {"T", "TRUE", "1", "YES", "Y"}
-    try:
-        return bool(int(value))
-    except (TypeError, ValueError):
-        return bool(value)
-
-
-def is_compressed_image_header(header: Any) -> bool:
-    """True when *header* marks a tile-compressed image (``ZIMAGE`` / ZCARDS).
-
-    A tile-compressed image is stored as a ``BINTABLE`` of tiles, so the
-    ``XTENSION`` test alone reports it as a catalog. The rest of the package
-    already separates the two by looking for ``ZIMAGE`` and the ``ZCMPTYPE`` /
-    ``ZBITPIX`` / ``ZNAXIS`` / ``ZTILE1`` cards (see ``data.datasets``); the
-    CLI needs the same discriminator or it labels science images as tables.
-    """
-    try:
-        if _header_truthy(header.get("ZIMAGE")):
-            return True
-    except AttributeError:
-        return False
-    return any(card in header for card in _COMPRESSION_CARDS[1:])
-
-
-def compressed_image_geometry(header: Any) -> tuple[tuple[int, ...], str] | None:
-    """``(shape, dtype_name)`` of the *image* a compressed HDU stores.
-
-    A tile-compressed HDU's ordinary ``NAXIS*`` / ``BITPIX`` describe the tile
-    table, so an inventory that trusted them would report the tile geometry
-    for a science image. The image geometry lives in ``ZNAXIS*`` / ``ZBITPIX``.
-    The shape is row-major (``ZNAXISn`` first, ``ZNAXIS1`` last), the same
-    order as ``read_tensor`` and uncompressed HDUs' shapes.
-    Returns ``None`` for a header that is not a compressed image or whose Z
-    cards are incomplete, so callers keep their existing fallback.
-    """
-    if not is_compressed_image_header(header):
-        return None
-    from .._hdu.dataview import _BITPIX_TO_KIND
-
-    try:
-        naxis = int(header.get("ZNAXIS", 0))
-        if naxis < 1:
-            return None
-        shape = tuple(int(header[f"ZNAXIS{axis}"]) for axis in range(naxis, 0, -1))
-        dtype = _BITPIX_TO_KIND.get(int(header.get("ZBITPIX")))
-    except (KeyError, TypeError, ValueError):
-        return None
-    if dtype is None:
-        return None
-    return shape, dtype
+def is_compressed_image(hdu: Any) -> bool:
+    """Whether an HDU of ``torchfits.open`` holds a tile-compressed image."""
+    codec = getattr(hdu, "_compression", None)
+    return callable(codec) and codec() is not None
 
 
 def hdu_type_name(header: Any, hdu_obj: Any) -> str:
     from .._hdu.table_hdu_ref import TableHDURef
 
-    # ZIMAGE is definitive, so it outranks both the TableHDURef test and
-    # XTENSION=BINTABLE: torchfits.read_tensor decompresses such an HDU.
-    if is_compressed_image_header(header):
+    # If its header is damaged, it is the one of the table that holds the tiles.
+    if is_compressed_image(hdu_obj):
         return "IMAGE"
     if isinstance(hdu_obj, TableHDURef):
         return "TABLE"
@@ -239,18 +184,19 @@ def hdu_type_name(header: Any, hdu_obj: Any) -> str:
         return "RANDOM_GROUPS"
     naxis = header.get("NAXIS")
     try:
-        if naxis is not None and int(naxis) > 0:
-            return "IMAGE"
+        if naxis is not None:
+            return "IMAGE" if int(naxis) > 0 else "EMPTY"
     except (TypeError, ValueError):
         pass
     return "UNKNOWN"
 
 
 def header_extname(header: Any, index: int) -> str:
+    """The name of an HDU, or nothing if it has none."""
     name = header.get("EXTNAME")
     if name:
         return str(name)
-    return "PRIMARY" if index == 0 else f"HDU{index}"
+    return "PRIMARY" if index == 0 else ""
 
 
 def json_default(value: Any) -> Any:

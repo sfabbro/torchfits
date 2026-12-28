@@ -34,16 +34,10 @@ _CHECKSUM_KEYS = ("CHECKSUM", "DATASUM")
 
 
 def _file_header(path: str, index: int) -> Header:
-    """The header of one HDU as ``torchfits.open`` shows it: a tile-compressed
-    table has that of the table it stores."""
+    """The header of one HDU as ``torchfits.open`` shows it."""
     from .. import _core_api as core
-    from .._table.ztable import is_ztable_header, uncompressed_header_text
 
-    header = core.read_header(path, index)
-    if is_ztable_header(header):
-        text = core.read_header_string(path, index)
-        header = Header._from_text(uncompressed_header_text(text))
-    return Header(header)
+    return Header(core.read_header(path, index))
 
 
 def _file_hdus(path: str) -> List[Tuple[int, int, int, bytes]]:

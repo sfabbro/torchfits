@@ -415,14 +415,11 @@ import torchfits.table as T
 path = sys.argv[1]
 limit = os.path.getsize(path) + 100
 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-resource.setrlimit(resource.RLIMIT_FSIZE, (limit, resource.RLIM_INFINITY))
+limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limits[1]))
 # Lift the limit again before exit: a coverage build dumps its .gcda
 # files then, and a file cut short at the limit corrupts them.
-atexit.register(
-    resource.setrlimit,
-    resource.RLIMIT_FSIZE,
-    (resource.RLIM_INFINITY, resource.RLIM_INFINITY),
-)
+atexit.register(resource.setrlimit, resource.RLIMIT_FSIZE, limits)
 try:
     T.append_rows(path, {"ID": np.arange(1)})  # one block, below stdio's buffer
 except RuntimeError as exc:
@@ -469,7 +466,9 @@ def test_any_zdither0_decodes_inside_the_dither_table(tmp_path, stored, equivale
     raw[at + 10 : at + 30] = f"{stored:>20d}".encode()
     hostile = tmp_path / "hostile.fits"
     hostile.write_bytes(bytes(raw))
-    assert torchfits.read_header(str(hostile), 1)["ZDITHER0"] == stored
+    assert (
+        torchfits.read_header(str(hostile), 1, decompress=False)["ZDITHER0"] == stored
+    )
     for _ in range(20):  # the overflow crashed intermittently
         assert torch.equal(
             torchfits.read(str(hostile), hdu=1), torchfits.read(str(ref), hdu=1)

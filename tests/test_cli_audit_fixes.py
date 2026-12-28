@@ -313,7 +313,9 @@ def test_decompress_restores_primary_image_layout(tmp_path):
     packed = tmp_path / "prim.fits.fz"
     restored = tmp_path / "restored.fits"
     assert main(["compress", str(src), str(packed)]) == 0
-    assert torchfits.read_header(str(packed), 1).get("ZSIMPLE") is True
+    assert (
+        torchfits.read_header(str(packed), 1, decompress=False).get("ZSIMPLE") is True
+    )
     assert main(["decompress", str(packed), str(restored)]) == 0
     assert _layout(restored) == _layout(src)
     assert torch.equal(torchfits.read_tensor(str(restored), hdu=0), image)
@@ -352,7 +354,10 @@ def test_compressed_primary_image_expands_with_funpack(tmp_path):
     torchfits.write(str(src), image, header={"OBJECT": "M31"})
     packed = tmp_path / "prim.fits.fz"
     assert main(["compress", str(src), str(packed)]) == 0
-    keys = [card[0] for card in torchfits.read_header(str(packed), 1).cards]
+    keys = [
+        card[0]
+        for card in torchfits.read_header(str(packed), 1, decompress=False).cards
+    ]
     assert keys.index("ZSIMPLE") + 1 == keys.index("ZBITPIX")
     funpack = shutil.which("funpack") or next(
         (
@@ -412,7 +417,7 @@ def test_compress_keeps_checksums_like_fpack(tmp_path):
         # 0: new empty primary, 1: the moved primary image, 2: image without
         # checksums, 3: the table.
         assert sums == {0: "ok", 1: "ok", 2: "no_checksums", 3: "ok"}, sums
-        moved = torchfits.read_header(str(packed), 1)
+        moved = torchfits.read_header(str(packed), 1, decompress=False)
         assert moved["ZHECKSUM"] == original["CHECKSUM"]
         assert str(moved["ZDATASUM"]) == str(original["DATASUM"])
         restored = tmp_path / f"back{len(flags)}.fits"
@@ -458,7 +463,7 @@ def test_decompress_keeps_empty_primary_of_mef(tmp_path):
     packed = tmp_path / "mef.fits.fz"
     restored = tmp_path / "restored.fits"
     assert main(["compress", str(src), str(packed)]) == 0
-    assert "ZSIMPLE" not in torchfits.read_header(str(packed), 1)
+    assert "ZSIMPLE" not in torchfits.read_header(str(packed), 1, decompress=False)
     assert main(["decompress", str(packed), str(restored)]) == 0
     assert len(_layout(restored)) == 3
     assert torch.equal(torchfits.read_tensor(str(restored), hdu=2), torch.zeros(3, 3))

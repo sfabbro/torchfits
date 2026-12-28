@@ -195,15 +195,7 @@ impl Header {
 
     pub fn integer(&self, name: &str) -> Result<Option<i64>> {
         let Some(text) = self.text(name) else { return Ok(None) };
-        // Some writers put a decimal point behind whole numbers.
-        let whole = |number: &f64| number.fract() == 0.0;
-        let number = text
-            .parse()
-            .ok()
-            .or_else(|| text.parse().ok().filter(whole).map(|number| number as i64));
-        number
-            .map(Some)
-            .ok_or_else(|| file_error!("{name} should be an integer, but it is {text:?}"))
+        integer(name, text).map(Some)
     }
 
     /// An integer that cannot be negative, and that must be there when it has no default.
@@ -303,6 +295,15 @@ impl Header {
     }
 }
 
+/// The integer that is on the card with this name.
+pub(crate) fn integer(name: &str, text: &str) -> Result<i64> {
+    // Some writers put a decimal point behind whole numbers.
+    let whole = |number: &f64| number.fract() == 0.0;
+    let number = text.parse().ok();
+    let number = number.or_else(|| text.parse().ok().filter(whole).map(|number| number as i64));
+    number.ok_or_else(|| file_error!("{name} should be an integer, but it is {text:?}"))
+}
+
 /// Whether the first card of a header says that this is one of a table. The name can be without quotes, but a quote
 /// only at its end belongs to the name.
 fn is_table(card: &Card) -> bool {
@@ -311,7 +312,7 @@ fn is_table(card: &Card) -> bool {
 }
 
 /// Text without the quotes around it. Its end can be missing.
-fn unquoted(value: &str) -> &str {
+pub(crate) fn unquoted(value: &str) -> &str {
     let text = value.strip_prefix('\'');
     text.map_or(value, |text| text.strip_suffix('\'').unwrap_or(text))
 }

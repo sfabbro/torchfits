@@ -13,9 +13,12 @@ from torch import Tensor
 from .._errors import (
     HDUNotFoundError,
     HDUTypeError,
+    TruncatedFITSError,
     UnknownColumnError,
     path_text,
 )
+from .._hdu.card import Card
+from .._hdu.header import Header
 from ._hdu_lookup import (
     raise_hdu_index_error,
     raise_lookup_failure,
@@ -29,7 +32,7 @@ from .caches import (
     store_cached_read,
 )
 from .device import batch_to_device, move_table_columns, to_device, validate_device
-from .hdu_api import autodetect_hdu, header_with_comments
+from .hdu_api import autodetect_hdu
 from .one_version import (
     Changed,
     Watch,
@@ -424,7 +427,7 @@ def _read_open(
         return data, header, version
     data = _as_half(file.read_image(number, raw=options.raw_scale), options)
     if return_header:
-        header = header_with_comments(file.header_text(number))
+        header = file.header(number, Header, Card)
     return data, header, version
 
 
@@ -463,6 +466,8 @@ def _read_rows(
         table = OpenTable(file.table(hdu), path)
         window = _window_of(options.start_row, options.num_rows)
         return table, table.tensors(options.columns, *window)
+    except TruncatedFITSError:
+        raise
     except (RuntimeError, TypeError, ValueError) as exc:
         raise RuntimeError(f"Failed to read table extension: {exc}") from exc
 

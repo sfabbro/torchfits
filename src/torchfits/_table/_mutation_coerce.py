@@ -1209,7 +1209,7 @@ def _logical_null_masks(path: str, hdu: int, names: list[str]) -> dict[str, Any]
     from ..fits_schema import iter_table_columns
     import torchfits
 
-    header = torchfits.read_header(path, hdu)
+    header = torchfits.read_header(path, hdu, decompress=False)
     if str(header.get("XTENSION", "")).strip().upper() != "BINTABLE" or header.get(
         "ZTABLE"
     ):
@@ -1305,8 +1305,9 @@ def _coerce_rows_from_arrow(rows: Any) -> Any:
     an astropy Table as ``table.write`` takes it (``_normalize_table_input``;
     nulls per column, see :func:`_split_null_cells`). Any other value comes
     back as given."""
-    if not isinstance(rows, dict) and type(rows).__module__.startswith(
-        ("pandas", "polars", "astropy")
+    if not isinstance(rows, dict) and (
+        type(rows).__module__.startswith(("pandas", "polars", "astropy"))
+        or getattr(getattr(rows, "dtype", None), "names", None)
     ):
         from .._io_engine._write_helpers import _normalize_table_input
 
@@ -1559,6 +1560,8 @@ def _coerce_table_vla_values(
     parts (``nan+0j`` before), as ``table.write`` writes it."""
     _ensure_dtype_maps()
     code = base_code.upper()
+    if code == "A":
+        return _characters_of_rows(name, value, expected_rows)
     if code not in _VLA_DTYPE_MAP:
         raise TypeError(f"Column '{name}' VLA code '{code}' is not supported")
     dtype = np.dtype(_VLA_DTYPE_MAP[code] if dtype is None else dtype)
@@ -1618,6 +1621,39 @@ def _coerce_table_vla_values(
 
         cells = _complex_cells(cells, "C" if dtype.itemsize == 8 else "M")
     return [_writable_contiguous(cell, dtype) for cell in cells]
+
+
+def _characters_of_rows(
+    name: str, value: Any, expected_rows: Optional[int]
+) -> "list[np.ndarray]":
+    """The bytes of each text for a column whose cells have as many characters as they
+    need. The texts can also be bytes already, as ``table.read_torch`` gives them."""
+    cells = value if isinstance(value, np.ndarray) else _cell_list(value)
+    if isinstance(cells, list) and cells and all(map(_is_character_codes, cells)):
+        texts = [np.asarray(cell).astype(np.uint8) for cell in cells]
+        if expected_rows is not None and len(texts) != expected_rows:
+            raise ValueError(
+                f"Column '{name}' has {len(texts)} rows, expected {expected_rows}"
+            )
+        return [_writable_contiguous(text) for text in texts]
+    for cell in cells if isinstance(cells, list) else ():
+        if not (
+            cell is None
+            or isinstance(cell, (str, bytes, bytearray))
+            or type(cell).__name__ == "NAType"
+        ):
+            raise TypeError(
+                f"Column '{name}' is a FITS string column and takes text, not a cell of "
+                f"type {type(cell).__name__}"
+            )
+    words = _coerce_table_string_values(name, value, expected_rows=expected_rows)
+    return [np.frombuffer(word.encode(), np.uint8).copy() for word in words]
+
+
+def _is_character_codes(cell: Any) -> bool:
+    if isinstance(cell, (np.ndarray, torch.Tensor)):
+        return cell.ndim == 1 and str(cell.dtype).endswith("uint8")
+    return False
 
 
 def _coerce_vla_rows(

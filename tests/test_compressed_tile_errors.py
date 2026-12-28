@@ -29,7 +29,7 @@ def _rice_file(tmp_path) -> tuple[str, bytearray, int]:
     path = str(tmp_path / "rice.fits")
     data = torch.arange(64, dtype=torch.int16).reshape(8, 8)
     torchfits.write(path, data, compress="RICE_1")
-    assert torchfits.read_header(path, 1)["TFORM1"].startswith("1P")
+    assert torchfits.read_header(path, 1, decompress=False)["TFORM1"].startswith("1P")
     raw = bytearray(open(path, "rb").read())
     return path, raw, _hdu1_data_start(bytes(raw))
 

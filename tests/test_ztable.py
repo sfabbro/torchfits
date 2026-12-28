@@ -129,7 +129,7 @@ def _same_torch(a, b):
 
 def test_compressed_header_layout(pair):
     _plain, packed = pair
-    header = torchfits.read_header(packed, 2)
+    header = torchfits.read_header(packed, 2, decompress=False)
     assert header["ZTABLE"] is True
     assert header["ZTILELEN"] == TILE
     assert header["ZNAXIS2"] == N
@@ -400,7 +400,7 @@ def test_codec_choices(tmp_path):
     path = str(tmp_path / "c.fits")
 
     def codecs():
-        h = torchfits.read_header(path, 1)
+        h = torchfits.read_header(path, 1, decompress=False)
         return [h[f"ZCTYP{i}"] for i in range(1, 5)]
 
     torchfits.table.write(path, data, compress="GZIP_2", overwrite=True)
@@ -439,7 +439,7 @@ def test_streaming_writer_compresses(tmp_path):
         for start in range(0, 30, 7):
             w.write(pa.table({"x": np.arange(start, start + 7, dtype=np.int32)}))
         assert w.num_rows == 35
-    assert torchfits.read_header(path, 1)["ZTABLE"] is True
+    assert torchfits.read_header(path, 1, decompress=False)["ZTABLE"] is True
     assert torchfits.table.read(path, "S").column("x").to_pylist() == list(range(35))
     # The documented TableWriter attributes, compressed or not, on one
     # public type that both writers share.
@@ -449,7 +449,7 @@ def test_streaming_writer_compresses(tmp_path):
     assert isinstance(plain, torchfits.table.TableWriter)
     assert plain.closed and plain.num_rows == 2
     assert (w.path, w.num_rows, w.hdu, w.closed) == (path, 35, 1, True)
-    assert torchfits.read_header(path, w.hdu)["ZTABLE"] is True
+    assert torchfits.read_header(path, w.hdu, decompress=False)["ZTABLE"] is True
     leftovers = [f for f in os.listdir(tmp_path) if f.startswith(".torchfits")]
     assert leftovers == []
     w = torchfits.table.writer(str(tmp_path / "a.fits"), compress=True)
@@ -464,7 +464,7 @@ def test_stream_input_compresses(tmp_path):
     path = str(tmp_path / "st.fits")
     batches = (pa.record_batch({"v": np.arange(i, i + 5.0)}) for i in range(0, 20, 5))
     torchfits.table.write(path, batches, compress="GZIP_1")
-    assert torchfits.read_header(path, 1)["ZCTYP1"] == "GZIP_1"
+    assert torchfits.read_header(path, 1, decompress=False)["ZCTYP1"] == "GZIP_1"
     assert torchfits.table.read(path, 1).column("v").to_pylist() == list(
         np.arange(20.0)
     )
@@ -556,7 +556,7 @@ def test_fpack_output_reads_identically(tmp_path):
     torchfits.table.write(plain, data, schema=schema)
     packed = str(tmp_path / "plain.fits.fz")
     subprocess.run([fpack, "-table", plain], check=True, capture_output=True)
-    header = torchfits.read_header(packed, 1)
+    header = torchfits.read_header(packed, 1, decompress=False)
     assert header["ZTABLE"] is True
     assert torchfits.table.read(packed, 1, columns=ARROW_COLS).equals(
         torchfits.table.read(plain, 1, columns=ARROW_COLS)
@@ -735,7 +735,7 @@ def test_fpack_output_of_a_table_with_theap_reads(tmp_path):
         f.write(blob[:hstart] + head + blob[dstart:end])
     packed = str(tmp_path / "plain.fits.fz")
     subprocess.run([fpack, "-table", plain], check=True, capture_output=True)
-    assert torchfits.read_header(packed, 1)["THEAP"] == nbytes
+    assert torchfits.read_header(packed, 1, decompress=False)["THEAP"] == nbytes
     _same_torch(
         torchfits.table.read_torch(plain, 1), torchfits.table.read_torch(packed, 1)
     )
@@ -996,14 +996,20 @@ def mixed(tmp_path):
 def test_cli_compress_table_only_round_trips_byte_exactly(mixed, tmp_path, capsys):
     packed = tmp_path / "packed.fits"
     assert _cli("compress", "--table-only", "--table-rows", "500", mixed, packed) == 0
-    assert torchfits.read_header(str(packed), 1)["ZTABLE"] is True
-    assert torchfits.read_header(str(packed), 1)["ZTILELEN"] == 500
-    assert "ZIMAGE" not in torchfits.read_header(str(packed), 2)
+    assert torchfits.read_header(str(packed), 1, decompress=False)["ZTABLE"] is True
+    assert torchfits.read_header(str(packed), 1, decompress=False)["ZTILELEN"] == 500
+    assert "ZIMAGE" not in torchfits.read_header(str(packed), 2, decompress=False)
     capsys.readouterr()
     assert _cli("info", "--json", packed) == 0
     assert '"nrows": 3000' in capsys.readouterr().out
     assert _cli("header", "-e", "1", packed) == 0
-    assert "ZTABLE  =" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "ZTABLE  =" not in shown and ["NAXIS2", "=", "3000"] in [
+        line.split()[:3] for line in shown.splitlines()
+    ]
+    for option in ("-c", "--compressed"):
+        assert _cli("header", "-e", "1", option, packed) == 0
+        assert "ZTABLE  =" in capsys.readouterr().out
     out = tmp_path / "out.fits"
     assert _cli("decompress", packed, out) == 0
     with open(mixed, "rb") as a, open(out, "rb") as b:
@@ -1020,16 +1026,16 @@ def test_cli_compress_table_only_round_trips_byte_exactly(mixed, tmp_path, capsy
 def test_cli_compress_table_with_images(mixed, tmp_path):
     packed = tmp_path / "both.fits"
     assert _cli("compress", "--table", mixed, packed) == 0
-    assert torchfits.read_header(str(packed), 1).get("ZIMAGE") is True
-    assert torchfits.read_header(str(packed), 2)["ZTABLE"] is True
-    assert torchfits.read_header(str(packed), 3).get("ZIMAGE") is True
+    assert torchfits.read_header(str(packed), 1, decompress=False).get("ZIMAGE") is True
+    assert torchfits.read_header(str(packed), 2, decompress=False)["ZTABLE"] is True
+    assert torchfits.read_header(str(packed), 3, decompress=False).get("ZIMAGE") is True
     out = tmp_path / "back.fits"
     assert _cli("decompress", packed, out) == 0
     assert _cli("diff", mixed, out) == 0
     # Without --table, an already compressed table stays compressed.
     again = tmp_path / "again.fits"
     assert _cli("compress", packed, again) == 0
-    assert torchfits.read_header(str(again), 2)["ZTABLE"] is True
+    assert torchfits.read_header(str(again), 2, decompress=False)["ZTABLE"] is True
     assert torchfits.table.read(str(again), "T").equals(
         torchfits.table.read(mixed, "T")
     )

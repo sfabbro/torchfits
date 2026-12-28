@@ -26,7 +26,7 @@ def test_compressed_image_hdu_reports_image_shape_and_dtype(tmp_path) -> None:
 
     with torchfits.open(path) as hdul:
         hdu = hdul[1]
-        assert hdu.header.get("XTENSION") == "BINTABLE"  # tile storage
+        assert hdu.header["XTENSION"] == "IMAGE" and hdu.header["NAXIS1"] == 50
         assert hdu.shape_str == "(30, 50)"
         assert hdu.dtype_str == "int16"
         assert repr(hdu) == (
@@ -76,7 +76,7 @@ def test_hostile_axis_count_is_refused_before_looping(tmp_path) -> None:
     from torchfits.cli.cmds_compress import _image_shape
 
     with pytest.raises(FitsStructureError):
-        _image_shape({"ZIMAGE": True, "ZNAXIS": 2**31, "ZBITPIX": 32})
+        _image_shape({"NAXIS": 2**31, "BITPIX": 32})
     cards = [
         "ZIMAGE  =                    T".ljust(80),
         "ZBITPIX =                   32".ljust(80),

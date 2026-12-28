@@ -5,8 +5,8 @@ use std::ffi::c_int;
 use std::sync::Arc;
 
 use bolide_base::files::Fact;
-use bolide_base::intern;
 use bolide_base::lock::Lock;
+use bolide_base::{Error, intern};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyComplex, PyDict, PyInt, PyList, PyString, PyTuple, PyType};
@@ -16,6 +16,7 @@ use torchfits_compat::cards as raw;
 use super::file::Name;
 use super::{VersionTuple, away, detached, from_files, from_headers, hdu_of, raised, version_tuple, warn};
 use crate::cards::{self, Entry, Value};
+use crate::tables::packed;
 use crate::{Fits, Hdu, Which, about, cut, names, stacks};
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -226,27 +227,19 @@ fn parse_header<'py>(
 /// Keywords with their values, and all cards.
 type Contents = (Py<PyDict>, Py<PyTuple>);
 
+/// The number of an HDU, and whether this is about the cards as they are in the file.
+type Place = (usize, bool);
+
+/// The type of an HDU, its header, and the codec of a compressed one.
+type About<'py> = (&'static str, Bound<'py, PyAny>, Option<String>);
+
 /// The headers of a file that somebody asked for, as objects of Python, with the class of the cards.
 #[derive(Default)]
-struct Parsed(Lock<HashMap<usize, (Py<PyType>, Contents)>>);
+struct Parsed(Lock<HashMap<Place, (Py<PyType>, Contents)>>);
 
 impl Fact for Parsed {
     fn memory(&self) -> usize {
         // The cards are not counted, because that needs Python. A usual header has some hundred.
-        self.0.lock().len() * 50_000
-    }
-}
-
-/// What a function of the caller has made of the texts of the headers of a file: that function, the class of what it
-/// gave, and the contents.
-type Made = (Py<PyAny>, Py<PyType>, Contents);
-
-/// The same for each HDU that somebody asked for.
-#[derive(Default)]
-struct AllMade(Lock<HashMap<usize, Made>>);
-
-impl Fact for AllMade {
-    fn memory(&self) -> usize {
         self.0.lock().len() * 50_000
     }
 }
@@ -276,34 +269,6 @@ fn new_header<'py>(
     Ok(out)
 }
 
-/// The header that `make` gives for the text of an HDU, for a caller who can change it. It is an object of a subclass
-/// of dict with its cards as `_cards`, of which this makes a tuple. `make` is called once for each header.
-pub(super) fn header_by<'py>(make: &Bound<'py, PyAny>, fits: &Fits, hdu: &Hdu) -> PyResult<Bound<'py, PyAny>> {
-    let py = make.py();
-    let all = fits.file().map(|file| file.known::<AllMade>());
-    let known = all.as_ref().and_then(|all| {
-        let all = all.0.lock();
-        let (_, class, (mapping, cards)) = all.get(&hdu.index).filter(|(by, ..)| by.is(make))?;
-        Some((class.clone_ref(py), mapping.clone_ref(py), cards.clone_ref(py)))
-    });
-    if let Some((class, mapping, cards)) = known {
-        return new_header(class.bind(py), mapping.bind(py), cards.into_bound(py));
-    }
-    let header = make.call1((cards::whole_text(hdu.header.cards()),))?;
-    let mapping = header.cast::<PyDict>()?.copy()?;
-    let name = intern!(py, "_cards");
-    let cards = header.getattr(name)?.try_iter()?.collect::<PyResult<Vec<_>>>()?;
-    let cards = PyTuple::new(py, cards)?;
-    header.setattr(name, &cards)?;
-    if let Some(all) = all {
-        let contents = (mapping.unbind(), cards.unbind());
-        let made = (make.clone().unbind(), header.get_type().unbind(), contents);
-        let old = all.0.lock().insert(hdu.index, made);
-        drop(old);
-    }
-    Ok(header)
-}
-
 /// Makes headers of a class, with cards of another one.
 pub(super) struct Headers<'a, 'py> {
     header: &'a Bound<'py, PyType>,
@@ -315,22 +280,35 @@ impl<'a, 'py> Headers<'a, 'py> {
         Headers { header, card }
     }
 
+    /// The header of the image or the table that a user reads, see [`about::cards_of`].
     pub(super) fn of(&self, fits: &Fits, hdu: &Hdu) -> PyResult<Bound<'py, PyAny>> {
+        self.get(fits, hdu, false)
+    }
+
+    /// The same, or the cards as they are in the file if they are to be `stored` ones.
+    fn get(&self, fits: &Fits, hdu: &Hdu, stored: bool) -> PyResult<Bound<'py, PyAny>> {
         let py = self.header.py();
         let parsed = fits.file().map(|file| file.known::<Parsed>());
+        let place = (hdu.index, stored);
         let kept = parsed.as_ref().and_then(|parsed| {
             let parsed = parsed.0.lock();
-            let (_, (mapping, cards)) = parsed.get(&hdu.index).filter(|(card, _)| card.is(self.card))?;
+            let (_, (mapping, cards)) = parsed.get(&place).filter(|(card, _)| card.is(self.card))?;
             Some((mapping.clone_ref(py).into_bound(py), cards.clone_ref(py).into_bound(py)))
         });
         let (mapping, cards) = match kept {
             Some(kept) => kept,
             None => {
+                let in_file = hdu.header.cards();
+                let shown = if stored {
+                    in_file.into()
+                } else {
+                    about::cards_of(hdu).map_err(raised)?
+                };
                 let mapping = PyDict::new(py);
-                let cards = fill(&cards::text(hdu.header.cards()), self.card.clone(), &mapping)?.to_tuple();
+                let cards = fill(&cards::text(&shown), self.card.clone(), &mapping)?.to_tuple();
                 if let Some(parsed) = parsed {
                     let kept = (mapping.clone().unbind(), cards.clone().unbind());
-                    let old = parsed.0.lock().insert(hdu.index, (self.card.clone().unbind(), kept));
+                    let old = parsed.0.lock().insert(place, (self.card.clone().unbind(), kept));
                     drop(old);
                 }
                 (mapping, cards)
@@ -340,30 +318,34 @@ impl<'a, 'py> Headers<'a, 'py> {
     }
 }
 
-/// The header of an HDU, which its number or its name says, as an object of `header`.
+/// The header of an HDU, which its number or its name says, as an object of `header`. That of a compressed image or table
+/// is the one that it had before, unless the cards are to be the `stored` ones.
 #[pyfunction]
+#[pyo3(signature = (filename, hdu, header, card, stored=false))]
 fn read_header<'py>(
     py: Python<'py>,
     filename: &str,
     hdu: Which,
     header: &Bound<'py, PyType>,
     card: &Bound<'py, PyType>,
+    stored: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let (fits, hdu) = from_headers(py, filename, |fits| {
         let hdu = fits.hdu(fits.number(&hdu)?, "read_header")?;
         Ok((fits.clone(), hdu))
     })?;
-    Headers::new(header, card).of(&fits, &hdu)
+    Headers::new(header, card).get(&fits, &hdu, stored)
 }
 
-/// The type and the header of every HDU of a file.
+/// The type and the header of every HDU of a file, and the codec of a compressed image or table. A damaged header of a
+/// compressed one is the one that is in the file, so that the others are there.
 #[pyfunction]
 fn read_headers<'py>(
     py: Python<'py>,
     filename: &str,
     header: &Bound<'py, PyType>,
     card: &Bound<'py, PyType>,
-) -> PyResult<Vec<(&'static str, Bound<'py, PyAny>)>> {
+) -> PyResult<Vec<About<'py>>> {
     let (fits, hdus) = from_headers(py, filename, |fits| {
         let hdus = (0..).map_while(|number| fits.hdu_if_there(number).transpose());
         let hdus = hdus.collect::<bolide_base::Result<Vec<_>>>()?;
@@ -373,8 +355,12 @@ fn read_headers<'py>(
     })?;
     let headers = Headers::new(header, card);
     let hdus = hdus.iter();
-    hdus.map(|hdu| Ok((about::kind(hdu), headers.of(&fits, hdu)?)))
-        .collect()
+    let about_each = |hdu: &Arc<Hdu>| {
+        let header = headers.get(&fits, hdu, false);
+        let header = header.or_else(|_| headers.get(&fits, hdu, true))?;
+        Ok((about::kind(hdu), header, about::codec(hdu)))
+    };
+    hdus.map(about_each).collect()
 }
 
 /// All cards of a header as text, without types: (keyword, value, comment).
@@ -477,7 +463,7 @@ fn read_hdu_type(py: Python<'_>, filename: &str, hdu: Which) -> PyResult<&'stati
 #[pyfunction]
 fn read_nrows(py: Python<'_>, filename: &str, hdu: Which) -> PyResult<i64> {
     let hdu = hdu_of(py, filename, &hdu, "read_nrows")?;
-    about::rows(&hdu, "read_nrows").map_err(raised)
+    about::rows(&hdu, "read_nrows").map_err(|error| raised(in_table(filename, error)))
 }
 
 #[pyfunction]
@@ -486,16 +472,22 @@ fn read_colnames<'py>(py: Python<'py>, filename: &str, hdu: Which) -> PyResult<B
     PyList::new(py, &about::columns(&hdu, "read_colnames").map_err(raised)?.names)
 }
 
-pub(super) fn table_info<'py>(py: Python<'py>, hdu: &Hdu) -> PyResult<Bound<'py, PyDict>> {
-    let rows = about::rows(hdu, "read_nrows").map_err(raised)?;
+/// What is wrong with a compressed table, with the name of its file.
+fn in_table(file: &str, error: Error) -> Error {
+    let is_damaged = error.text().starts_with(packed::DAMAGED) && !file.is_empty();
+    if is_damaged { error.at(file) } else { error }
+}
+
+/// `file` is its name for errors, or empty.
+pub(super) fn table_info<'py>(py: Python<'py>, file: &str, hdu: &Hdu) -> PyResult<Bound<'py, PyDict>> {
+    let rows = about::rows(hdu, "read_nrows").map_err(|error| raised(in_table(file, error)))?;
     let columns = about::columns(hdu, "read_table_info").map_err(raised)?;
     if let Some(at) = columns.formats.iter().position(String::is_empty)
         && about::is_packed(hdu)
     {
         let (number, name) = (at + 1, &columns.names[at]);
-        let text =
-            format!("corrupt tile-compressed table: no ZFORM{number} card (the format of column {number}, {name:?})");
-        return Err(PyValueError::new_err(text));
+        let what = format_args!("no ZFORM{number} card (the format of column {number}, {name:?})");
+        return Err(raised(in_table(file, packed::corrupt(what))));
     }
     let out = PyDict::new(py);
     out.set_item(intern!(py, "nrows"), rows)?;
@@ -507,7 +499,7 @@ pub(super) fn table_info<'py>(py: Python<'py>, hdu: &Hdu) -> PyResult<Bound<'py,
 /// `nrows`, `colnames` and `tforms` of a table.
 #[pyfunction]
 fn read_table_info<'py>(py: Python<'py>, filename: &str, hdu: Which) -> PyResult<Bound<'py, PyDict>> {
-    table_info(py, &*hdu_of(py, filename, &hdu, "read_table_info")?)
+    table_info(py, filename, &*hdu_of(py, filename, &hdu, "read_table_info")?)
 }
 
 pub(super) fn keywords<'py>(
@@ -517,7 +509,7 @@ pub(super) fn keywords<'py>(
     missing_ok: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-    let text = about::text_with(hdu.header.cards(), &keys);
+    let text = about::text_with(&about::cards_of(hdu).map_err(raised)?, &keys);
     let out = PyDict::new(py);
     for (key, entry) in about::keywords(&text, &keys, missing_ok).map_err(raised)? {
         out.set_item(key, python_value(py, &entry.value)?)?;

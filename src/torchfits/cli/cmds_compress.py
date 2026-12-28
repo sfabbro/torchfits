@@ -40,10 +40,9 @@ from .common import (
     configure_torch_jobs,
     ensure_unique_basenames,
     _hdu_width,
-    _header_truthy,
     ensure_unique_split_stems,
     hdu_type_name,
-    is_compressed_image_header,
+    is_compressed_image,
     reject_same_path,
     reject_input_output_overlap,
     staged_output,
@@ -244,21 +243,6 @@ def _resolve_file_pairs(
     )
 
 
-# Cards a tile-compressed HDU uses to remember the uncompressed HDU's
-# required keywords (CFITSIO imcomp_copy_comp2img). They mean nothing in an
-# uncompressed HDU and must not leak into decompressed output.
-_RESTORE_CARDS = (
-    "ZSIMPLE",
-    "ZTENSION",
-    "ZEXTEND",
-    "ZBLOCKED",
-    "ZPCOUNT",
-    "ZGCOUNT",
-    "ZHECKSUM",
-    "ZDATASUM",
-)
-
-
 def _naxis_has_data(header: Any) -> bool:
     try:
         naxis = int(header.get("NAXIS", 0))
@@ -270,7 +254,7 @@ def _naxis_has_data(header: Any) -> bool:
 
 
 def _refresh_checksums(path: str, hdu: int) -> None:
-    header = torchfits.read_header(path, hdu)
+    header = torchfits.read_header(path, hdu, decompress=False)
     if "CHECKSUM" in header or "DATASUM" in header:
         torchfits.write_checksums(path, hdu)
         torchfits.io._invalidate_path_caches(path)
@@ -357,11 +341,11 @@ def _compressed_table_indices(path: str) -> list[int]:
     """HDU indices of the tile-compressed tables (ZTABLE) in ``path``."""
     from torchfits import _core_api as core
 
-    headers = enumerate(core.read_headers(path))
     return [
         index
-        for index, (_, header) in headers
-        if index > 0 and ztable.is_ztable_header(header)
+        for index, (kind, _, _) in enumerate(core.read_headers(path))
+        if kind == "BINARY_TABLE"
+        and ztable.is_ztable_header(core.read_header(path, index, stored=True))
     ]
 
 
@@ -428,7 +412,7 @@ def _table_hdus(hdul: Any) -> set[int]:
         for index in range(1, len(hdul))
         if str(hdul[index].header.get("XTENSION", "")).strip().upper()
         in _TABLE_XTENSIONS
-        and not is_compressed_image_header(hdul[index].header)
+        and not is_compressed_image(hdul[index])
     }
 
 
@@ -505,8 +489,8 @@ def _restamp_checksums(
     targets: list[int] = []
     for index, (checksum, datasum) in sorted(sums.items()):
         out = index + shift
-        header = torchfits.read_header(path, out)
-        if is_compressed_image_header(header):
+        header = torchfits.read_header(path, out, decompress=False)
+        if header.get("ZIMAGE") is True:
             cards: dict[str, Any] = {}
             if checksum is not None:
                 cards["ZHECKSUM"] = (str(checksum), "original HDU checksum")
@@ -530,7 +514,7 @@ def _mark_moved_primary(output_path: str) -> bool:
         moved = (
             len(out) > 1
             and not _naxis_has_data(out[0].header)
-            and is_compressed_image_header(out[1].header)
+            and is_compressed_image(out[1])
         )
     if moved:
         torchfits.io._write_header_cards_if_supported(
@@ -585,9 +569,7 @@ def _decompress_file(input_path: str, output_path: str) -> None:
             ztable.decompress_file(_plain_fits(input_path, plain), stage)
             inputs.check()
             with torchfits.open(stage) as hdul:
-                images = any(
-                    is_compressed_image_header(hdul[i].header) for i in range(len(hdul))
-                )
+                images = any(is_compressed_image(hdu) for hdu in hdul)
             if images:
                 _decompress_to(stage, temp_path)
             else:
@@ -603,31 +585,21 @@ def _decompress_file(input_path: str, output_path: str) -> None:
 def _decompress_to(input_path: str, output_path: str) -> None:
     with torchfits.open(input_path) as hdul:
         hdus = [hdul[index] for index in range(len(hdul))]
-        compressed = [is_compressed_image_header(hdu.header) for hdu in hdus]
+        compressed = [is_compressed_image(hdu) for hdu in hdus]
         # funpack layout restore: a compressed HDU 1 flagged ZSIMPLE behind an
         # empty primary was the original primary image.
         restore_primary = (
             len(hdus) > 1
             and compressed[1]
             and not _naxis_has_data(hdus[0].header)
-            and _header_truthy(hdus[1].header.get("ZSIMPLE"))
+            and "SIMPLE" in hdus[1].header
         )
         tables = _table_hdus(hdul)
         if restore_primary:
             hdus = hdus[1:]
-            compressed = compressed[1:]
-        # Which HDUs carried checksums: a plain HDU its CHECKSUM/DATASUM, a
-        # compressed image the original's ZHECKSUM/ZDATASUM (fpack's cards).
+        # Which HDUs carried checksums, a compressed image before it was compressed.
         # The rewrite drops them; funpack writes fresh ones, and so do we.
-        stamp = [
-            any(
-                key in hdu.header
-                for key in (
-                    ("ZHECKSUM", "ZDATASUM") if comp else ("CHECKSUM", "DATASUM")
-                )
-            )
-            for hdu, comp in zip(hdus, compressed)
-        ]
+        stamp = ["CHECKSUM" in hdu.header or "DATASUM" in hdu.header for hdu in hdus]
         # Tables are copied from the input, never read (see _interleave_tables).
         offset = 1 if restore_primary else 0
         torchfits.io.write(
@@ -641,23 +613,9 @@ def _decompress_to(input_path: str, output_path: str) -> None:
     _interleave_tables(
         input_path, output_path, tables, head=(2, 1) if restore_primary else (1, 1)
     )
-    for index, was_compressed in enumerate(compressed):
-        if not was_compressed:
-            if stamp[index]:
-                torchfits.write_checksums(output_path, index)
-            continue
-        header = torchfits.read_header(output_path, index)
-        leaked = [key for key in _RESTORE_CARDS if key in header]
-        # fpack names an unnamed image 'COMPRESSED_IMAGE'; CFITSIO (funpack,
-        # imcopy) treats that EXTNAME as compression bookkeeping and drops it.
-        if str(header.get("EXTNAME", "")).strip() == "COMPRESSED_IMAGE":
-            leaked.append("EXTNAME")
-        for key in leaked:
-            torchfits.io._delete_header_key_if_supported(output_path, index, key)
-        if stamp[index]:
+    for index, had_checksums in enumerate(stamp):
+        if had_checksums:
             torchfits.write_checksums(output_path, index)
-        elif leaked:
-            _refresh_checksums(output_path, index)
     torchfits.io._invalidate_path_caches(output_path)
 
 
@@ -822,11 +780,10 @@ def _rewrite_split_hdu(
 
 
 def _image_shape(header: Any) -> tuple[int, ...]:
-    """Image shape (tensor order) from a plain or tile-compressed header."""
-    prefix = "ZNAXIS" if is_compressed_image_header(header) else "NAXIS"
-    naxis = axis_count(header.get(prefix, 0) or 0, prefix)
+    """The shape of an image (tensor order) from its header."""
+    naxis = axis_count(header.get("NAXIS", 0) or 0, "NAXIS")
     return tuple(
-        int(header.get(f"{prefix}{axis}", 0) or 0) for axis in range(naxis, 0, -1)
+        int(header.get(f"NAXIS{axis}", 0) or 0) for axis in range(naxis, 0, -1)
     )
 
 
@@ -849,7 +806,7 @@ def _validate_compression_inputs(
                     shape = _image_shape(header)
                     if not shape or 0 in shape:
                         continue  # empty primary: nothing to compress
-                    bitpix = int(header.get("ZBITPIX", header.get("BITPIX", 0)) or 0)
+                    bitpix = int(header.get("BITPIX", 0) or 0)
                     if algorithm == "PLIO_1" and bitpix < 0:
                         raise UsageError(
                             f"PLIO_1 does not support floating-point image data: {path}:{index}"
@@ -1004,7 +961,7 @@ def _test_source(path: str, scratch: str) -> str:
     The ratios -T reports are against this file's size."""
     plain = _plain_fits(path, os.path.join(scratch, "plain.fits"))
     with torchfits.open(plain) as hdul:
-        images = any(is_compressed_image_header(hdu.header) for hdu in hdul)
+        images = any(is_compressed_image(hdu) for hdu in hdul)
     if not images:
         return plain
     expanded = os.path.join(scratch, "input.fits")

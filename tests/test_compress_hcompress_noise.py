@@ -39,6 +39,6 @@ def test_full_range_noise_round_trips(tmp_path, dtype, shape, tile):
     path = str(tmp_path / "noise.fits")
     data = _noise(np.dtype(dtype), shape)
     torchfits.write(path, data, compress="HCOMPRESS_1", tile_shape=tile)
-    assert torchfits.read_header(path, 1)["ZCMPTYPE"] == "HCOMPRESS_1"
+    assert torchfits.read_header(path, 1, decompress=False)["ZCMPTYPE"] == "HCOMPRESS_1"
     out = torchfits.read(path, hdu=1)
     assert torch.equal(out, torch.from_numpy(data))

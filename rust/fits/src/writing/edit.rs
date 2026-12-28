@@ -141,8 +141,12 @@ impl Edit {
             return names::refuse(path, why);
         }
         let begin = Instant::now();
-        let cannot = |why: &dyn Display| Error::Internal(format!("Could not open FITS file {what}: {path}: {why}"));
-        let change = changing::open(name.path.as_ref(), PATIENCE).map_err(|error| cannot(&error))?;
+        let about = |why: &dyn Display| format!("Could not open FITS file {what}: {path}: {why}");
+        let cannot = |why: &dyn Display| Error::Internal(about(why));
+        let change = changing::open(name.path.as_ref(), PATIENCE).map_err(|error| match error.kind() {
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => Error::Forbidden(about(&error)),
+            _ => cannot(&error),
+        })?;
         // The change before this one can have moved the HDU with this name.
         let hdu = if name.rest.is_empty() {
             hdu

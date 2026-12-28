@@ -401,10 +401,14 @@ def test_every_read_path_agrees(tmp_path, name):
     # The parsers behind read(return_header=True) and read_header.
     assert _typed(_without_comment_keys(fast_parse_header(text))) == want
     assert [tuple(c) for c in fast_parse_header_cards(text)] == cards
-    assert _typed(Header(fast_parse_header_cards(text))) == want
+    # A header made of cards has the names that a writer writes.
+    assert _typed(Header(fast_parse_header_cards(text))) == {
+        key.upper(): value for key, value in want.items()
+    }
 
     _data, from_read = torchfits.read(path, return_header=True)
-    assert _typed(_without_comment_keys(from_read)) == want
+    assert _typed(from_read) == want
+    assert [tuple(c) for c in from_read.cards] == cards
     # Through the unified-reader fallback, which built its header from
     # CFITSIO's card list.
     _data, from_fallback = torchfits.read(
@@ -431,10 +435,10 @@ def test_every_read_path_agrees(tmp_path, name):
 
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_dict_parser_comments_agree(tmp_path, name):
-    """read(return_header=True) gives KEY_COMMENT the comment of the card
-    read_header shows for KEY: with its CONTINUE cards' comments joined on,
-    a HIERARCH card's too, and none once a later COMMENT or HISTORY line
-    without one is shown."""
+    """The dict of fast_parse_header, which has no cards, gives KEY_COMMENT the
+    comment of the card read_header shows for KEY: with its CONTINUE cards'
+    comments joined on, a HIERARCH card's too, and none once a later COMMENT or
+    HISTORY line without one is shown. No Header has such entries."""
     path = _write(tmp_path / f"{name}.fits", CASES[name])
     header = torchfits.read_header(path)
     want = {}
@@ -443,8 +447,8 @@ def test_dict_parser_comments_agree(tmp_path, name):
         comment = comments[-1] if key in ("COMMENT", "HISTORY") else comments[0]
         if comment:
             want[f"{key}_COMMENT"] = comment
-    _data, from_read = torchfits.read(path, return_header=True)
-    assert {k: v for k, v in from_read.items() if k.endswith("_COMMENT")} == want
+    parsed = fast_parse_header(core.read_header_string(path, 0))
+    assert {k: v for k, v in parsed.items() if k.endswith("_COMMENT")} == want
 
 
 @pytest.mark.parametrize("name", sorted(CASES))

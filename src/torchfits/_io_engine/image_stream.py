@@ -247,7 +247,7 @@ class ImageWriter:
         self._shape: tuple[int, ...] = ()
         self._dtype: Any = None
         self._algorithm: Optional[str] = None
-        path = guard_write_path(os.fspath(path))
+        path = guard_write_path(path)
         if str(path).rstrip().lower().endswith(".bz2"):
             raise ValueError(
                 "Writing bzip2-wrapped FITS files ('.bz2') is not supported; "

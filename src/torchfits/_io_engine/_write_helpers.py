@@ -243,6 +243,16 @@ def _is_indexed_header_key(key: str, prefixes: tuple[str, ...]) -> bool:
     return 1 <= len(key) - len(stem) <= 3 and stem in prefixes
 
 
+def is_unnamed_table(header: Any) -> bool:
+    """Whether *header* is that of a table in a file, which has no name. A copy of the
+    table has none either: a new table without a name gets "Table", as from CFITSIO."""
+    if not header:
+        return False
+    given = header if isinstance(header, dict) else Header(header)
+    names = {written_key_name(str(key)) for key in given}
+    return "XTENSION" in names and "EXTNAME" not in names
+
+
 def _write_boundary_header(header: Any) -> Header:
     """Write-boundary header for one HDU.
 
@@ -252,11 +262,10 @@ def _write_boundary_header(header: Any) -> Header:
     table and the table column descriptors (TTYPE/TFORM/TSCAL/TZERO/TBCOL).
     HISTORY/COMMENT cards are kept here (the replay step writes them
     faithfully). Rewrites re-add the source TFORM spelling per column via
-    _preserved_table_tform_cards. The ``KEY_COMMENT`` entries of a header
-    from ``read(..., return_header=True)`` become their cards' comments.
+    _preserved_table_tform_cards.
     """
     kept = _filter_header_cards(
-        _fold_key_comments(header),
+        _as_card_header(header),
         _WRITE_BOUNDARY_DROP_KEYS,
         _WRITE_BOUNDARY_DROP_PREFIXES,
     )
@@ -285,100 +294,6 @@ def _as_card_header(header: Any) -> Any:
     ):
         return header
     return Header(header)
-
-
-def _comment_entry_keyword(card: Any) -> Optional[str]:
-    """The keyword whose comment *card*, a ``KEY_COMMENT`` entry, gives; or
-    None for any other card.
-
-    An entry is spelled as ``read(..., return_header=True)`` spells one:
-    ``KEY_COMMENT`` in any letter case, with no padding and no ``HIERARCH``
-    token, a text value and no comment of its own. Any other card so named
-    (``"HIERARCH OBS_COMMENT"``, or ``OBS_COMMENT`` with a comment, as
-    ``read_header`` gives a real keyword) is a keyword of its own.
-    """
-    if card.comment or not isinstance(card.value, str):
-        return None
-    name = written_key_name(card.key)
-    if (
-        str(card.key).upper() != name
-        or len(name) <= len("_COMMENT")
-        or not name.endswith("_COMMENT")
-    ):
-        return None
-    return name[: -len("_COMMENT")]
-
-
-def _fold_key_comments(header: Any) -> Any:
-    """*header* with each ``KEY_COMMENT`` entry taken as the comment of its
-    ``KEY`` card.
-
-    ``read(..., return_header=True)`` gives every card comment as a
-    ``KEY_COMMENT`` entry next to ``KEY`` (``_comment_entry_keyword``).
-    Written back as cards, a header read that way gained a
-    ``HIERARCH KEY_COMMENT`` card for every card of the source, while the
-    cards themselves lost their comments.
-
-    An entry is the comment of the first card of its keyword, by the
-    keyword the writers write (``written_key_name``): a ``header=`` overlay
-    card spelled ``"HIERARCH ESO DET DIT"`` takes the place of the read
-    ``"ESO DET DIT"`` card and takes its comment (given to a later spelling,
-    it replaced the comment of the first card). A comment of the card's own
-    comes first, and the entry goes either way: it is then the stale comment
-    of a card set as ``header[key] = (value, comment)``, or of a card that
-    an overlay card with a comment replaced. An entry with no card of its
-    keyword stays a card, as does any card so named that is not an entry
-    (``_comment_entry_keyword``), such as a real ``OBS_COMMENT`` keyword
-    with a comment of its own.
-
-    Every helper that reads or drops cards of a caller's header before the
-    write boundary folds first, so an entry leaves with its card, and reads
-    the header as ``_as_card_header`` gives it. A header with no entry
-    comes back as that.
-    """
-    if not header:
-        return header
-    header = _as_card_header(header)
-    # One pass over the distinct keywords for the usual header, which has
-    # no such entry (a Header or dict iterates its keywords).
-    if "_COMMENT" not in "\n".join(map(str, header)).upper():
-        return header
-    source = header if isinstance(header, Header) else Header(header)
-    cards = source.cards
-    entries: Dict[int, str] = {}
-    for index, card in enumerate(cards):
-        if not card.key.upper().endswith("_COMMENT"):
-            continue
-        keyword = _comment_entry_keyword(card)
-        if keyword is not None:
-            entries[index] = keyword
-    if not entries:
-        return source
-    wanted = set(entries.values())
-    first: Dict[str, int] = {}
-    for index, card in enumerate(cards):
-        name = written_key_name(card.key)
-        if name in wanted and name not in first and name not in _COMMENTARY_HEADER_KEYS:
-            first[name] = index
-    comments: Dict[int, str] = {}
-    taken: set[str] = set()
-    for index, keyword in entries.items():
-        target = first.get(keyword)
-        if target is None or keyword in taken:
-            continue
-        taken.add(keyword)
-        if not cards[target].comment:
-            comments[target] = cards[index].value
-    if not taken:
-        return source
-    folded = []
-    for index, card in enumerate(cards):
-        if entries.get(index) in taken:
-            continue
-        if index in comments:
-            card = card._replace(comment=comments[index])
-        folded.append(card)
-    return Header(folded)
 
 
 def _header_with_extname(header: Any, extname: Any) -> Header:
@@ -1194,7 +1109,8 @@ def _merged_write_header(base: Any, overlay: Any) -> Header:
 
     Overlay value cards replace the base's cards of their keyword in every
     spelling (:func:`written_key_name`); HISTORY/COMMENT and CONTINUE cards
-    append (see ``_NOT_UPDATED_KEYS``). Card order and comments are kept.
+    append (see ``_NOT_UPDATED_KEYS``). Card order and comments are kept, and an
+    overlay card without a comment takes that of the card it replaces.
 
     An overlay "object" card stayed beside the base's "OBJECT", and the
     replay (one card per upper-cased key) wrote the base's value; an
@@ -1213,6 +1129,8 @@ def _merged_write_header(base: Any, overlay: Any) -> Header:
         name = written_key_name(card.key)
         if name not in _NOT_UPDATED_KEYS:
             for key in spellings.pop(name, ()):
+                if not card.comment:
+                    card = card._replace(comment=merged.card(key).comment)
                 merged.remove(key, ignore_missing=True, remove_all=True)
         merged.append(card)
     return merged
@@ -1606,8 +1524,8 @@ def _all_null_list_cells(pa: Any, column: Any) -> Optional[List[Any]]:
 
 
 def _normalize_table_input(data: Any, *, ragged: bool = False) -> Any:
-    """Normalize Table/DataFrame inputs (Astropy, Arrow, Polars, Pandas) into a
-    columnar dict. In a dict, a pandas or polars Series and an Arrow array
+    """Normalize Table/DataFrame inputs (Astropy, Arrow, Polars, Pandas) and NumPy
+    arrays with named fields into a columnar dict. In a dict, a pandas or polars Series and an Arrow array
     become what a DataFrame's or an Arrow table's column does
     (:func:`_dict_column`); a dict with neither comes back as given. With
     *ragged*, Arrow lists of different lengths become :class:`Ragged` columns."""
@@ -1622,6 +1540,24 @@ def _normalize_table_input(data: Any, *, ragged: bool = False) -> Any:
     # Astropy Table / QTable
     if hasattr(data, "colnames") and hasattr(data, "columns"):
         return {str(col): data[col] for col in data.colnames}
+    # A NumPy array with named fields, as fitsio returns a table, and the FITS_rec
+    # of Astropy, whose columns have their scale and their booleans applied.
+    fields = getattr(getattr(data, "dtype", None), "names", None)
+    if fields:
+        if len(data.shape) != 1:
+            raise ValueError(
+                "a table is an array of rows, and this one with the fields "
+                f"{', '.join(map(str, fields))} has the shape {tuple(data.shape)}"
+            )
+        from .._table.described import nulls_of
+
+        nulls = nulls_of(data)
+        return {
+            str(name): np.ma.masked_equal(data[name], nulls[name])
+            if name in nulls and (data[name] == nulls[name]).any()
+            else data[name]
+            for name in fields
+        }
     # PyArrow Table / RecordBatch
     if hasattr(data, "column_names") and hasattr(data, "column"):
         _refuse_duplicate_names(list(data.column_names))
@@ -1958,7 +1894,7 @@ def _drop_stale_integer_scale_cards(
     """
     if header is None:
         return header
-    header = _fold_key_comments(header)
+    header = _as_card_header(header)
     header = blank_as_stored_code(header, tensor)
     name = dtype_name(tensor)
     floating = is_floating(tensor)
@@ -4858,7 +4794,7 @@ def _ascii_table_header(header: Any) -> Any:
     (a header copied from a binary table has them); warns when it drops one."""
     if not header:
         return header
-    header = _fold_key_comments(header)
+    header = _as_card_header(header)
     # TDIMn as written: "HIERARCH TDIM1000" (no column has that index) is a
     # card of its own, and "TDIM\u0661" is refused by the writers (str.isdigit
     # took both for a TDIM card).
@@ -5136,8 +5072,7 @@ def _aligned_table_header(header: Any, columns: List[Any]) -> Any:
         # written back as read). Cards past the last column the writers drop
         # (_without_unfit_column_cards).
         return header
-    folded = _fold_key_comments(header)
-    source = folded if isinstance(folded, Header) else Header(folded)
+    source = header if isinstance(header, Header) else Header(header)
     cards = source.cards
     # Only the column cards move: every other card stays as given, for the
     # writers to write as they write a header returned above. Rebuilding
@@ -5532,9 +5467,9 @@ class _TableHDUWriteProxy:
         header = _aligned_table_header(header, list(raw_data))
         # The caller's TZEROn decides an unsigned column's storage, as in
         # table.write (see _write_dict_table).
-        from .._table._cell_shape import shape_string_cells_for_write
+        from .._table._cell_shape import shape_rows_for_write
 
-        shaped, cell_schema = shape_string_cells_for_write(dict(raw_data))
+        shaped, cell_schema = shape_rows_for_write(dict(raw_data))
         prepared, schema, _ = _prepare_unsigned_table_data_for_write(
             shaped, cell_schema, header=header
         )
@@ -5565,6 +5500,7 @@ class _TableHDUWriteProxy:
         )
         self._replay = full
         self.header = _header_mapping(full)
+        self._unnamed = is_unnamed_table(header)
 
     def _with_header(self, header: Any) -> "_TableHDUWriteProxy":
         """The proxy of the same columns under *header* (never mutates the

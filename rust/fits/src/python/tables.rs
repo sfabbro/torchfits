@@ -409,6 +409,7 @@ impl Table {
 #[pymethods]
 impl Table {
     #[new]
+    #[pyo3(signature = (path, hdu=None))]
     fn new(py: Python<'_>, path: &str, hdu: Option<Which>) -> PyResult<Table> {
         let (fits, number) = from_file(py, path, |fits| {
             let number = match &hdu {

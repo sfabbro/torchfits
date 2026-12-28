@@ -442,20 +442,28 @@ def _moved(value: Any, device: Any, **moves: bool) -> Any:
 
 def _decoded(pa: Any, batch: Any, text: Text) -> Any:
     """Decode the text that the native library has left as bytes."""
-    if not any(pa.types.is_fixed_size_binary(typ) for typ in batch.schema.types):
+
+    def is_bytes(typ: Any) -> bool:
+        tests = (
+            pa.types.is_fixed_size_binary,
+            pa.types.is_binary,
+            pa.types.is_large_binary,
+        )
+        return any(test(typ) for test in tests)
+
+    if not any(map(is_bytes, batch.schema.types)):
         return batch
     columns = [
-        decode(pa, column, text, name)
-        if pa.types.is_fixed_size_binary(column.type)
-        else column
+        decode(pa, column, text, name) if is_bytes(column.type) else column
         for name, column in zip(batch.schema.names, batch.columns)
     ]
     return pa.RecordBatch.from_arrays(columns, batch.schema.names)
 
 
 def decode(pa: Any, cells: Any, text: Text, name: str) -> Any:
-    """Strings from a ``fixed_size_binary`` column."""
-    width, codec = cells.type.byte_width, text.codec
+    """Strings from a column of bytes, whose cells can have the same length or not."""
+    codec, is_fixed = text.codec, pa.types.is_fixed_size_binary(cells.type)
+    width = cells.type.byte_width if is_fixed else 0
     if codec in _NATIVE_ENCODINGS and len(cells) and width:
         start = cells.offset * width
         data = memoryview(cells.buffers()[1])[start : start + len(cells) * width]

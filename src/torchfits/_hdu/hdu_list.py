@@ -18,6 +18,7 @@ from torchfits._io_engine.paths import (
 from .._errors import (
     FileChangedError,
     FITSFileNotFoundError,
+    FITSPermissionError,
     HDUNotFoundError,
     path_text,
 )
@@ -68,22 +69,11 @@ def _image_format(hdu: Any) -> str:
     return f"{dtype} ({codec})" if codec else dtype
 
 
-def _read_headers(path: str) -> tuple[Watch, list[tuple[str, Header]], dict[int, Any]]:
-    """The type and the header of each HDU, and the headers of the tables that are stored
-    in compressed ones, as funpack restores them."""
+def _read_headers(path: str) -> tuple[Watch, list[tuple[str, Header, str | None]]]:
+    """The type, the header and the codec of each HDU."""
     from torchfits import _core_api as core
-    from torchfits._table.ztable import is_ztable_header, uncompressed_header_text
 
-    watch = Watch(path)
-    hdus = core.read_headers(path)
-    stored = {
-        i: Header._from_text(uncompressed_header_text(core.read_header_string(path, i)))
-        for i, (kind, header) in enumerate(hdus)
-        if kind == "BINARY_TABLE" and is_ztable_header(header)
-    }
-    if stored:
-        watch.check()
-    return watch, hdus, stored
+    return Watch(path), core.read_headers(path)
 
 
 def _display_name(idx: int, hdu: Any) -> str:
@@ -130,8 +120,8 @@ class HDUList:
         try:
             # The headers need neither torch nor an open file; the handle is
             # opened lazily by the first HDU that touches its data.
-            watch, hdus, stored = until_same(path, partial(_read_headers, path))
-            lazy = OpenFile(path, watch, [header for _, header in hdus])
+            watch, hdus = until_same(path, partial(_read_headers, path))
+            lazy = OpenFile(path, watch, [header for _, header, _ in hdus])
             hdul._lazy_handle = lazy
 
             from .._io_engine.caches import _register_open_hdulist
@@ -139,8 +129,7 @@ class HDUList:
             _register_open_hdulist(path, lazy, hdul)
 
             primary_header: Header | None = None
-            for i, (hdu_type, header) in enumerate(hdus):
-                header = stored.get(i, header)
+            for i, (hdu_type, header, codec) in enumerate(hdus):
                 if inherit and i > 0:
                     if primary_header is None:
                         primary_header = hdus[0][1]
@@ -153,6 +142,7 @@ class HDUList:
                         source_path=path,
                         lazy_handle=lazy,
                     )
+                    hdu._codec = codec
                 elif hdu_type == "RANDOM_GROUPS":
                     from .groups import GroupsHDU
 
@@ -173,7 +163,7 @@ class HDUList:
         except Exception as e:
             # Translation boundary: every open failure is reported as the
             # documented RuntimeError naming the file.
-            if isinstance(e, FileChangedError):
+            if isinstance(e, (FileChangedError, FITSPermissionError)):
                 raise
             from .._io_engine._hdu_lookup import format_error
 

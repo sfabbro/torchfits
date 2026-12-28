@@ -271,22 +271,23 @@ def test_compress_publishes_zsimple(tmp_path):
     dest = tmp_path / "dest.fits"
     _seed(dest)
     assert main(["compress", str(src), str(dest), "-J", "1"]) == 0
-    assert torchfits.read_header(str(dest), 1).get("ZSIMPLE") is True
+    assert torchfits.read_header(str(dest), 1, decompress=False).get("ZSIMPLE") is True
     assert torch.equal(torchfits.read_tensor(str(dest), hdu=1), torch.full((4, 4), 3.0))
 
 
 def test_decompress_post_edit_failure_keeps_destination(tmp_path, monkeypatch):
     src = tmp_path / "src.fits"
     _image(src)
+    torchfits.write_checksums(str(src))
     packed = tmp_path / "packed.fits"
     assert main(["compress", str(src), str(packed), "-J", "1"]) == 0
     dest = tmp_path / "dest.fits"
     _seed(dest)
 
-    def failing_read_header(*args, **kwargs):
+    def failing_checksums(*args, **kwargs):
         raise _Boom("injected failure")
 
-    monkeypatch.setattr(torchfits, "read_header", failing_read_header)
+    monkeypatch.setattr(torchfits, "write_checksums", failing_checksums)
     assert main(["decompress", str(packed), str(dest), "-J", "1"]) == 3
     _assert_intact(dest)
 

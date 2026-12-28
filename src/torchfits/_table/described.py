@@ -25,6 +25,16 @@ _UNIT, _NULL = b"fits_tunit", b"fits_tnull"
 _SCALING = (b"fits_tscal", 1.0), (b"fits_tzero", 0.0)
 
 
+def no_table(data: Any, name: str) -> ValueError:
+    """What is wrong if the argument *name* of a writer has no columns."""
+    given = "one without columns" if isinstance(data, dict) else type(data).__name__
+    return ValueError(
+        f"{name} must be a table with at least one column, not {given}: a dict of "
+        "columns, a NumPy array with named fields, or a table of Astropy, Arrow, "
+        "pandas or polars"
+    )
+
+
 def unit_text(unit: Any) -> str | None:
     """A unit as ``TUNITn`` has it, or None if there is none."""
     if unit is None:
@@ -65,6 +75,9 @@ def units_of(data: Any) -> dict[str, str]:
         columns = data.items()
     elif hasattr(data, "colnames") and hasattr(data, "columns"):
         columns = ((name, data[name]) for name in data.colnames)
+    elif _is_fits_rec(data):
+        units = ((column.name, unit_text(column.unit)) for column in data.columns)
+        return {name: unit for name, unit in units if unit}
     else:
         found = (
             (name, notes[_UNIT].decode("utf-8", "replace").strip())
@@ -72,13 +85,26 @@ def units_of(data: Any) -> dict[str, str]:
             if _UNIT in notes
         )
         return {name: unit for name, unit in found if unit}
-    units = ((str(name), unit_of(values)) for name, values in columns)
-    return {name: unit for name, unit in units if unit}
+    pairs = ((str(name), unit_of(values)) for name, values in columns)
+    return {name: unit for name, unit in pairs if unit}
 
 
-def _nulls_of(data: Any) -> dict[str, int]:
-    """The ``TNULLn`` that an Arrow table names for columns of plain integers."""
+def _is_fits_rec(data: Any) -> bool:
+    """Whether this is a table as ``astropy.io.fits`` returns it."""
+    return type(data).__name__ == "FITS_rec" and hasattr(data, "columns")
+
+
+def nulls_of(data: Any) -> dict[str, int]:
+    """The ``TNULLn`` that an Arrow table, or a table of ``astropy.io.fits``, names for
+    columns of plain integers."""
     nulls = {}
+    if _is_fits_rec(data):
+        for column in data.columns:
+            scale = (column.bscale or 1, column.bzero or 0)  # None or "" without one
+            is_integer = data.dtype[column.name].base.kind in "iu"
+            if type(column.null) is int and scale == (1, 0) and is_integer:
+                nulls[column.name] = column.null
+        return nulls
     for name, notes, kind in _fields(data):
         if _NULL not in notes or not str(kind).startswith("int"):
             continue
@@ -135,7 +161,7 @@ def with_notes(
 ) -> dict[str, dict[str, Any]] | None:
     """``schema=`` of a writer, with what *data* says about its columns where the
     caller says nothing."""
-    units, nulls = units_of(data), _nulls_of(data)
+    units, nulls = units_of(data), nulls_of(data)
     if not units and not nulls:
         return schema
     merged = {name: dict(entry) for name, entry in (schema or {}).items()}

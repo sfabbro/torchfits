@@ -41,16 +41,18 @@ pub(crate) fn about_pixels(hdu: impl std::fmt::Display, path: Option<&Path>) -> 
     format!("{ABOUT_PIXELS}{hdu}{}", path.unwrap_or_default())
 }
 
+/// What an error says about tiles that nobody can unpack.
+pub(crate) const DAMAGED: &str = "compressed tile data is truncated or corrupt";
+
 /// Why the pixels of an image could not be read, for somebody who reads thousands of files.
 pub(crate) fn failed(image: &Image, error: &torchfits_tiles::Error) -> Error {
     let layout = image.layout();
     let about = about_pixels(layout.hdu, image.disk().path());
-    let what = if layout.is_compressed {
-        "compressed tile data is truncated or corrupt: "
+    if layout.is_compressed {
+        Error::File(format!("{about}: {DAMAGED}: {error}"))
     } else {
-        ""
-    };
-    Error::File(format!("{about}: {what}{error}"))
+        Error::File(format!("{about}: {error}"))
+    }
 }
 
 /// The same error with the name of its file in front, if it does not say that by itself.

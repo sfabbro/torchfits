@@ -268,14 +268,17 @@ pub struct Header<'a> {
     /// Keywords with values. What follows from the data stays as it is. If there are none, these are the ones of
     /// `cards`.
     pub keys: &'a [Entry],
-    /// Whole cards, with comments and with those that have no value, which come after the others.
+    /// Whole cards, with comments and with those that have no value.
     pub cards: &'a [Entry],
     /// Whether the image is compressed, or the keywords may come from one that was.
     pub was_compressed: bool,
+    /// Whether a table without `EXTNAME` stays without a name. Otherwise it gets one, as CFITSIO gives it.
+    pub is_unnamed: bool,
 }
 
 /// Write the keywords with values of a new HDU. A card that repeats one gives it its comment, and is done with that.
-/// The others are left for [`put_all`].
+/// HISTORY, COMMENT and cards without a keyword stay where they are between the others. The rest is left for
+/// [`put_all`].
 pub(super) fn put_keys<'a>(file: &mut File, header: Header<'a>) -> Result<Vec<&'a Entry>> {
     let is_table = file.kind().is_ok_and(|kind| kind != IMAGE_HDU);
     let columns = file.columns.len();
@@ -299,7 +302,13 @@ pub(super) fn put_keys<'a>(file: &mut File, header: Header<'a>) -> Result<Vec<&'
     let mut keys = header.keys.iter();
     loop {
         while let Some(card) = cards.next_if(|card| is_text(&card.key)) {
-            left.push(card);
+            // It stays between the same two keywords. The text of a keyword would go on in CONTINUE, so that this one
+            // comes behind all others.
+            if card.key == "CONTINUE" {
+                left.push(card);
+            } else {
+                put_all(file, [card])?;
+            }
         }
         // Both are usually made of the same header, so that the next card with a value belongs to this keyword.
         let (entry, card) = if header.keys.is_empty() {
@@ -413,10 +422,16 @@ pub fn is_same_layout(a: &[u8], b: &[u8], is_ascii: bool) -> bool {
     is_same
 }
 
-/// Remove a keyword.
+/// Remove a keyword, or all lines of COMMENT or HISTORY.
 pub fn remove(file: &mut File, key: &str) -> Result<()> {
     let at = file.find(key, 0);
-    let at = at.ok_or_else(|| Error::Internal(format!("Header keyword not found: {key}")))?;
-    let done = remove_rest(file, at).and_then(|()| file.remove(at));
-    done.map_err(|fail| failed(format_args!("Failed to delete FITS header keyword: {key}"), fail))
+    let mut at = at.ok_or_else(|| Error::Internal(format!("Header keyword not found: {key}")))?;
+    let cannot = |fail| failed(format_args!("Failed to delete FITS header keyword: {key}"), fail);
+    loop {
+        remove_rest(file, at).and_then(|()| file.remove(at)).map_err(cannot)?;
+        match file.find(key, at) {
+            Some(next) if matches!(key, "COMMENT" | "HISTORY") => at = next,
+            _ => return Ok(()),
+        }
+    }
 }

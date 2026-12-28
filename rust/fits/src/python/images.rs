@@ -13,7 +13,7 @@ use pyo3::types::{PyInt, PyList, PyString, PyTuple, PyType};
 use pyo3::wrap_pyfunction;
 use torchfits_tiles::Image;
 
-use super::headers::{Headers, header_by};
+use super::headers::Headers;
 use super::{VersionTuple, away, detached, from_file, from_files, raised, version_tuple};
 use crate::images::{self, Cutouts};
 use crate::stacks::{self, Hdus, Padded, Rows, Stack, Window};
@@ -269,13 +269,14 @@ fn read_if_image<'py>(
     array.map(|array| give(py, array)).transpose()
 }
 
-/// The same with the header that `make` gives for its text, as [`header_by`] says. There is nothing for a compressed
-/// image either, because it can be quicker to keep its pixels.
+/// The same with the header, an object of `header` with cards of `card`. There is nothing for a compressed image either,
+/// because it can be quicker to keep its pixels.
 #[pyfunction]
 fn read_image_and_header<'py>(
     filename: &Bound<'py, PyAny>,
     hdu: &Bound<'py, PyAny>,
-    make: &Bound<'py, PyAny>,
+    header: &Bound<'py, PyType>,
+    card: &Bound<'py, PyType>,
 ) -> PyResult<Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)>> {
     let Ok(name) = filename.cast_exact::<PyString>().map(|name| name.to_str()) else {
         return Ok(None);
@@ -296,7 +297,7 @@ fn read_image_and_header<'py>(
     let Ok((fits, hdu, array)) = detached(py, || steady(read))? else {
         return Ok(None);
     };
-    Ok(Some((give(py, array)?, header_by(make, &fits, &hdu)?)))
+    Ok(Some((give(py, array)?, Headers::new(header, card).of(&fits, &hdu)?)))
 }
 
 /// The HDU that an object names. The inner value is None if that is the first one with data, for None or "auto", and

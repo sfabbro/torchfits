@@ -437,7 +437,8 @@ def fail_everywhere(folder, hook):
             for number in range(1, count + 1):
                 error = disk.run(change, number)
                 what = kind, name, number, error
-                assert error, what
+                # As in `die`: another way to the disk that seems quicker now can have fewer writes.
+                assert error or disk.count < number, what
                 # The last one closes the file, and the header is not what it was any more.
                 assert disk.check(error, after) or not is_behind_all or number == count, what
                 if is_behind_all:

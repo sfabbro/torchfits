@@ -22,6 +22,7 @@ from .._compression import READABLE, wrapper_of
 from .._errors import (
     FITSFileNotFoundError,
     FITSFormatError,
+    FITSPermissionError,
     HDUNotFoundError,
     HDUTypeError,
     TruncatedFITSError,
@@ -259,6 +260,8 @@ def raise_lookup_failure(
     """
     if isinstance(exc, (HDUNotFoundError, FileNotFoundError)):
         return
+    if isinstance(exc, FITSPermissionError):
+        raise exc  # as it is, and not as the RuntimeError of the caller
     # Only the native layer's error types can hide a lookup failure; a
     # TypeError/ValueError is an argument error and keeps its type.
     if not isinstance(exc, (RuntimeError, OSError)):
@@ -268,11 +271,14 @@ def raise_lookup_failure(
     error = missing_file_error(path)
     if error is not None:
         raise error from exc
-    if isinstance(exc, FITSFormatError):
+    if isinstance(exc, FITSFormatError) and not isinstance(exc, TruncatedFITSError):
         return
     format_problem = format_error(path, hdu)
     if format_problem is not None:
         raise format_problem from exc
+    if isinstance(exc, TruncatedFITSError):
+        exc.path = path  # a file that is packed as a whole
+        raise exc
     if expect is not None and not isinstance(exc, HDUTypeError):
         kind_problem = hdu_kind_error(path, hdu, expect)
         if kind_problem is not None:

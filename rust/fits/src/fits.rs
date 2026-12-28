@@ -46,6 +46,8 @@ const MOST_BLOCKS: u64 = 64;
 /// Most headers are not longer than this.
 const MOST_HEADERS: u64 = 1 << 14;
 const NO_HDU: &str = "Could not move to HDU";
+/// How the text about a file begins that ends too early.
+pub(crate) const CUT_OFF: &str = "it is truncated: its header declares";
 /// What comes first for somebody who opens a file. The first image is never compressed, so no table follows its header,
 /// and a part of it can be anywhere.
 fn first_reads(hdu: i64, needs: Needs) -> &'static [Range<u64>] {
@@ -376,6 +378,11 @@ impl Fits {
         let Some(file) = &self.file else {
             return made;
         };
+        // What finds a table damaged does not know in which file it is.
+        let made = made.map_err(|error| match &error {
+            Error::File(text) if text.starts_with(tables::packed::DAMAGED) => error.at(file.path().display()),
+            _ => error,
+        });
         let added = self.known.facts.lock().added;
         if !file.is_unchanged() {
             return file.check().and(made);
@@ -832,7 +839,7 @@ impl Fits {
         let about = images::about_pixels(number, self.file.as_ref().map(|file| file.path()));
         if end > size as i64 {
             return Error::File(format!(
-                "{about}: it is truncated: its header declares {declared} data bytes through offset {end} but the file \
+                "{about}: {CUT_OFF} {declared} data bytes through offset {end} but the file \
                  holds only {size} bytes; the copy is incomplete or the header is corrupt"
             ));
         }
@@ -1366,9 +1373,7 @@ impl Hdu {
         errors::clear();
         hdu.map_err(|Fail(code)| {
             let what = status::text(code);
-            Error::Argument(format!(
-                "corrupt tile-compressed table: its columns make no table ({what})"
-            ))
+            tables::packed::corrupt(format_args!("its columns make no table ({what})"))
         })
     }
 

@@ -10,7 +10,6 @@ from torchfits import _native
 
 from .. import _core_api
 from ..hdu import Card, HDUList, Header
-from .._hdu.header import _COMMENTARY_KEYS
 from .._errors import (
     FITSFileNotFoundError,
     FITSFormatError,
@@ -61,29 +60,6 @@ def localize_metadata(path: Any, hdu: Any = None) -> tuple[Any, Any]:
     return _localize(path, hdu)
 
 
-def header_with_comments(text: str) -> Header:
-    """The header that read(return_header=True) returns: the cards of
-    read_header, with the comment of the card that a keyword shows as
-    ``KEY_COMMENT``.
-    """
-    cards: list[Card] = []
-    # The comment of the last line of COMMENT and HISTORY, which almost none has.
-    of_lines: dict[str, str] = {}
-    seen = set()
-    for card in _native.parse_header(text, Card, {}):
-        key, value, comment = card
-        if key in _COMMENTARY_KEYS:
-            of_lines[key] = comment
-        elif key not in seen:
-            seen.add(key)
-            if comment:
-                cards.append(Card(key, value))
-                card = Card(f"{key}_COMMENT", comment)
-        cards.append(card)
-    cards += (Card(f"{key}_COMMENT", last) for key, last in of_lines.items() if last)
-    return Header._from_cards(cards)
-
-
 def autodetect_hdu(path: str) -> int:
     """Return the first HDU with payload, preferring image/compressed-image HDUs."""
     # No HDU with data is no error: the first one says so.
@@ -102,9 +78,7 @@ def open_hdulist(path: str, mode: str = "r", *, inherit: bool = False) -> HDULis
 
     try:
         return HDUList.fromfile(path, mode, inherit=inherit)
-    except PermissionError:
-        raise PermissionError(f"Permission denied accessing file: {path}")
-    except (ValueError, FileNotFoundError, KeyError, FITSFormatError):
+    except (ValueError, PermissionError, FileNotFoundError, KeyError, FITSFormatError):
         # Argument errors (unsupported mode=, bad path) keep their type.
         raise
     except Exception as exc:
@@ -227,7 +201,7 @@ def _missing_keywords_error(
     """Re-check a failed ``read_keys``: which of ``keys`` are absent, if any."""
     try:
         found = _core_api.read_keys(path, hdu_index, keys, missing_ok=True)
-        cards = _core_api.read_header_dict(path, hdu_index)
+        header = _core_api.read_header(path, hdu_index)
     except Exception:
         return None  # diagnostic only: the caller re-raises its own error
     present = {str(k).upper() for k in found}
@@ -236,7 +210,7 @@ def _missing_keywords_error(
         return None
     error = KeywordNotFoundError.for_keys(
         missing,
-        [card[0] for card in cards],
+        header.keys(),
         path=path,
         hdu=hdu_index,
         hint="read the header (torchfits.read_header) and use header.get(key) "
@@ -362,11 +336,12 @@ def get_header(
     hdu: int | str | tuple[str, int] | None = None,
     *,
     autodetect_hdu: Callable[[str], int],
+    stored: bool = False,
 ) -> Header:
-    """Get the header of a FITS file."""
+    """The header of an HDU, as ``_core_api.read_header`` has it."""
     if is_plain(path) and _is_exact(hdu):
         try:
-            header: Header = _native.read_header(path, hdu, Header, Card)
+            header: Header = _native.read_header(path, hdu, Header, Card, stored)
             return header
         except Exception:
             pass  # the long way says what is wrong
@@ -375,7 +350,9 @@ def get_header(
 
     def read(path: str, index: int) -> Header:
         try:
-            return _core_api.read_header(path, index)
+            return _core_api.read_header(path, index, stored=stored)
+        except OSError:
+            raise
         except RuntimeError as exc:
             # The documented error for a file that cannot be read.
             raise OSError(str(exc)) from exc

@@ -19,14 +19,12 @@ SHAPES = [(11,), (9, 7), (3, 9, 7), (2, 3, 5, 6)]
 KINDS = [torch.int16, torch.uint16, torch.float32, torch.float64, torch.uint8]
 
 
+class Card(tuple):
+    """The keyword, the value and the comment of a card."""
+
+
 class Header(dict):
-    """What somebody makes of the text of a header."""
-
-
-def make(text):
-    header = Header(lines=len(text) // 80)
-    header._cards = [text[at : at + 80] for at in range(0, len(text), 80)]
-    return header
+    """The values of all keywords, with the cards as `_cards`."""
 
 
 def wait():
@@ -165,35 +163,26 @@ def test_windows_of_many_images(tmp_path):
 def test_an_image_comes_with_its_header(tmp_path):
     pixels = torch.arange(6, dtype=torch.int16).reshape(2, 3)
     path = write(tmp_path / "file.fits", pixels, OBJECT="M31")
-    seen = []
-
-    def noted(text):
-        seen.append(text)
-        return make(text)
-
     for hdu in (0, None, "auto", " Auto "):
-        image, header = _native.read_image_and_header(path, hdu, noted)
+        image, header = _native.read_image_and_header(path, hdu, Header, Card)
         assert torch.equal(image, pixels)
-        assert type(header) is Header and header == {"lines": len(header._cards)}
-        assert any(card.startswith("OBJECT  = 'M31") for card in header._cards)
+        assert type(header) is Header and header == _native.read_header(path, 0, Header, Card)
+        assert header["OBJECT"] == "M31" and {type(card) for card in header._cards} == {Card}
         # Each caller can change what it gets.
         header["more"] = 1
         image += 1
-    assert set(seen) == {_native.read_header_string(path, 0)}
     write(path, pixels + 1, OBJECT="M32")
-    image, header = _native.read_image_and_header(path, 0, noted)
-    assert torch.equal(image, pixels + 1) and "'M32" in seen[-1]
+    image, header = _native.read_image_and_header(path, 0, Header, Card)
+    assert torch.equal(image, pixels + 1) and header["OBJECT"] == "M32"
 
 
 def test_a_header_is_made_once():
     # Nobody can know yet whether a new file has changed, so this takes an old one.
     path = str(Path(fits.__file__).parent / "tests" / "data" / "arange.fits")
-    seen, others = [], []
-    first, second = (lambda text, texts=texts: texts.append(text) or make(text) for texts in (seen, others))
-    headers = [_native.read_image_and_header(path, 0, maker)[1] for maker in [first, first, second, second]]
-    assert (len(seen), len(others)) == (1, 1) and seen == others
-    assert all(header == headers[0] and header._cards == headers[0]._cards for header in headers)
-    assert len({id(header) for header in headers}) == 4
+    headers = [_native.read_image_and_header(path, 0, Header, Card)[1] for _ in range(2)]
+    headers.append(_native.read_header(path, 0, Header, Card))
+    assert all(header == headers[0] and header._cards is headers[0]._cards for header in headers)
+    assert len({id(header) for header in headers}) == 3
 
 
 def test_only_a_plain_image_comes_with_its_header(tmp_path):
@@ -201,13 +190,11 @@ def test_only_a_plain_image_comes_with_its_header(tmp_path):
     path = write(tmp_path / "file.fits", pixels)
     packed = write(tmp_path / "packed.fits", pixels, "RICE_1")
     for name, hdu in [(packed, 1), (path, 1), (path, -1), (path, 0.0), (path + "[0]", 0), (path + "x", 0)]:
-        assert _native.read_image_and_header(name, hdu, make) is None
-    assert _native.read_image_and_header(tmp_path / "file.fits", 0, make) is None
-    with pytest.raises(ZeroDivisionError):
-        _native.read_image_and_header(path, 0, lambda text: 1 / 0)
-    for wrong, error in [(lambda text: 1, TypeError), (lambda text: {}, AttributeError), (1, TypeError)]:
+        assert _native.read_image_and_header(name, hdu, Header, Card) is None
+    assert _native.read_image_and_header(tmp_path / "file.fits", 0, Header, Card) is None
+    for wrong, error in [((list, Card), ValueError), ((Header, dict), ValueError), ((dict, Card), AttributeError)]:
         with pytest.raises(error):
-            _native.read_image_and_header(path, 0, wrong)
+            _native.read_image_and_header(path, 0, *wrong)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="other systems do not say it here")

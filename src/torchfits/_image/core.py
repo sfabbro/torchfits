@@ -18,6 +18,13 @@ import reprlib
 import sys
 import warnings
 
+from .._errors import (
+    FileChangedError,
+    FITSFileNotFoundError,
+    FITSFormatError,
+    FITSPermissionError,
+    TruncatedFITSError,
+)
 from .._io_engine.paths import at_home
 from .._io_engine.which_hdu import which_hdu
 from . import tensors
@@ -254,13 +261,7 @@ class Image:
         source = source_of(path)
         if isinstance(source, str):
             path = source
-            try:
-                self._lib.bl_open(os.fsencode(path), *where)
-            except OSError:
-                for file in (path, index):
-                    if file is not None:
-                        os.stat(file)  # raises FileNotFoundError or PermissionError
-                raise
+            self._lib.bl_open(os.fsencode(path), *where)
         elif isinstance(source, int):
             self._lib.bl_open_file(source, *where)
         else:
@@ -698,13 +699,15 @@ def file_name(path: Any, name: str) -> str:
             raise TypeError(
                 f"{name} should be the name of a file, and not {reprlib.repr(path)}"
             ) from None
+    if not path:
+        raise ValueError(f"{name} should be the name of a file, and it is empty")
     path = at_home(path)
     if "\0" in path:  # In C, it would be the name of another file.
         raise ValueError(
             f"{name} should be the name of a file without null characters, and not {reprlib.repr(path)}"
         )
     text: str = path
-    return text if text.startswith("/") or not text else os.path.abspath(text)
+    return text if text.startswith("/") else os.path.abspath(text)
 
 
 def sides_of(shape: Any, axes: int) -> tuple[int, ...]:
@@ -796,6 +799,21 @@ class Tile(C.Structure):
 KERNELS = "rice_cells", "to_float32", "hcompress_boxes"
 
 
+def about_file(text: str) -> OSError:
+    """The exception for something wrong with a file, which is that of all functions."""
+    for part, kind in (
+        ("(os error 2)", FITSFileNotFoundError),
+        ("(os error 13)", FITSPermissionError),
+        ("(os error", OSError),
+        ("another program has written to the file", FileChangedError),
+        ("the file ends at byte", TruncatedFITSError),
+        ("there is no memory", OSError),
+    ):
+        if part in text:
+            return kind(text)
+    return FITSFormatError(text)
+
+
 @functools.cache
 def library() -> Any:
     """The functions of torchfits.h, which the compiled module of torchfits has for C as
@@ -808,11 +826,10 @@ def library() -> Any:
 
     def check(code: int, function: Any, arguments: Any) -> None:
         if code != 0:
-            error = {1: ValueError, 2: OSError}.get(
-                code, RuntimeError
-            )  # BL_ARGUMENT, BL_FILE, BL_INTERNAL
             text = lib.bl_error().decode(errors="replace")
-            raise error(CLOSED if text == "the image is NULL" else text)
+            if code == 1:  # BL_ARGUMENT
+                raise ValueError(CLOSED if text == "the image is NULL" else text)
+            raise about_file(text) if code == 2 else RuntimeError(text)  # BL_FILE
 
     function: Any
     for function, *arguments in (

@@ -118,3 +118,35 @@ def test_card_value_type_differs(tmp_path, capsys, card_a, card_b):
     err = capsys.readouterr().err
     key = card_a.split()[0]
     assert err.count(key) == 2, err
+
+
+def test_a_card_that_one_header_has_is_one_line(tmp_path, capfd):
+    # The cards were paired by their places, so that one more card made
+    # a difference of each card behind it.
+    a, b = tmp_path / "a.fits", tmp_path / "b.fits"
+    header = torchfits.Header({f"KEY{i}": i for i in range(30)})
+    header.add_history("the first step")
+    header.add_history("the second step")
+    torchfits.write(str(a), torch.zeros(2, 2), header=header)
+    torchfits.update_header(str(a), {"KEY7": 70})
+    more = torchfits.Header(header.cards)
+    more.insert(3, ("NEW", 1.5, "of b alone"))
+    more.add_history("the third step")
+    torchfits.write(str(b), torch.zeros(2, 2), header=more)
+    assert main(["diff", str(a), str(b)]) == 1
+    lines = capfd.readouterr().err.splitlines()
+    assert len(lines) == 3, lines
+    assert "None vs ('NEW', 1.5, 'of b alone')" in lines[0]
+    assert "('KEY7', 70, '') vs ('KEY7', 7, '')" in lines[1]
+    assert "/" in lines[1].split(":")[0]  # The card has another place in b.
+    assert "None vs ('HISTORY', 'the third step', '')" in lines[2]
+
+
+def test_cards_in_another_order_differ(tmp_path, capfd):
+    a, b = tmp_path / "a.fits", tmp_path / "b.fits"
+    torchfits.write(str(a), torch.zeros(2, 2), header={"ONE": 1, "TWO": 2, "SIX": 6})
+    torchfits.write(str(b), torch.zeros(2, 2), header={"TWO": 2, "ONE": 1, "SIX": 6})
+    assert main(["diff", str(a), str(b)]) == 1
+    lines = capfd.readouterr().err.splitlines()
+    assert len(lines) == 2
+    assert sum("None vs" in line for line in lines) == 1

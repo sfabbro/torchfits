@@ -78,7 +78,7 @@ PAIRS = [
         {"a": ["ab", "cde"]},
         {"format": "PA"},
         {"tform": "PA"},
-        [[97, 98], [99, 100, 101]],
+        ["ab", "cde"],
     ),
     (
         "dim/tdim",

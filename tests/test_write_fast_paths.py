@@ -136,8 +136,8 @@ def test_header_cards_and_checksums_are_written_in_one_handle(tmp_path, monkeypa
     assert cards["OBJECT"] == "M31" and cards["LONGSTR"] == "x" * 150
     assert "calibrated" in str(cards.get("HISTORY"))
     keys = [str(card.key) for card in cards.cards]
-    # Value cards first, then the commentary, then the checksum pair.
-    assert keys.index("LONGSTR") < keys.index("HISTORY") < keys.index("CHECKSUM")
+    # In the order of the header, and then the checksum pair.
+    assert keys.index("HISTORY") < keys.index("LONGSTR") < keys.index("CHECKSUM")
     assert keys[-2:] == ["CHECKSUM", "DATASUM"]
     assert torch.equal(torchfits.read(str(path)), image)
     for p, nhdu in ((path, 1), (hdul_path, 2)):

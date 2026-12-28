@@ -32,6 +32,16 @@ both. This page lists what changes besides the calls.
   and the signed-byte and unsigned conventions as `int8` / `uint16` /
   `uint32` / `uint64`.
   `raw_scale=True` keeps the stored integers.
+- **Pixels of an open file are lazy.** `hdul[1].data` reads nothing yet.
+  `hdul[1].data[y1:y2, x1:x2]` reads a window and `hdul[1].data[...]` all of it, each as
+  a tensor. `np.asarray(hdul[1].data)` works too. To compute with the pixels, take
+  `hdul[1].to_tensor()`.
+- **Headers go both ways.** Every `header=` takes an `astropy.io.fits.Header` as it is,
+  with its comments and `HISTORY`, and so does `torchfits.Header(...)`. The way back is
+  `astropy.io.fits.Header(header.cards)`. A keyword is found in any case, as in astropy.
+  If one stands in a header several times, `header[key]` is the first value, and
+  `header.cards` has all of them. `header.get_history()` and `header.get_comment()` give
+  the lines that `header["HISTORY"]` and `header["COMMENT"]` give in astropy.
 - **Cutout boxes are `(x1, y1, x2, y2)`.** `read_subset()` takes the column
   range first, 0-based and half-open; astropy's `section[...]` takes rows
   first.
@@ -46,7 +56,11 @@ both. This page lists what changes besides the calls.
 - **Writes are atomic and refuse to overwrite.** Every whole-file write goes
   to a temp file renamed into place when complete; in-place edits are the
   exceptions listed under [Atomic writes](api-core-io.md#atomic-writes).
-  `overwrite=False` is the default, as in astropy.
+  `overwrite=False` is the default, as in astropy. The
+  [command line](cli.md#output-files) is different: it replaces its output file.
+- **Names of files, not open files.** Only `torchfits.open_image()` reads from an open
+  file or from bytes, such as a `BytesIO`. All others take a name, a `pathlib.Path` or a
+  URL.
 - **Checksums return a verdict.** `verify_checksums()` returns
   `{"ok": ..., "status": ...}` instead of emitting a warning on open.
 - **Errors are typed.** A missing extension raises

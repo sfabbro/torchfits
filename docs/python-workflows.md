@@ -221,9 +221,6 @@ ra_tensor = tensors["RA"]  # torch.Tensor
 flux_tensor = tensors["FLUX"]  # torch.Tensor
 ```
 
-`read_torch`'s `where=` takes comparisons, `BETWEEN` and `AND` only; for `OR`,
-`IN`, `NOT` or `IS NULL`, use `table.read` or `table.scan_torch`.
-
 ### Streaming Large Catalogs {#streaming-large-catalogs}
 
 For catalogs that exceed available RAM, `torchfits.table.scan` iterates over batches of rows without loading the entire catalog:

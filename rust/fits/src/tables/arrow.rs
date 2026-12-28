@@ -66,6 +66,9 @@ pub fn column(column: &Column, values: Values, rows: usize, wishes: Wishes, thre
                 made.in_lists_of(column.repeat, rows)
             }
         }
+        Values::Ragged { values, offsets } if column.element == Element::Character => {
+            return texts_of_any_length(&column.name, values, offsets, wishes, threads);
+        }
         Values::Ragged { values, offsets } => {
             let count = values.shape()[0];
             let child = arrow::Column {
@@ -206,6 +209,62 @@ pub fn text(name: &str, cells: Array, wishes: Wishes, threads: usize) -> Result<
         ("U", texts.join::<i64>(rows)?)
     };
     Ok(make(format.into(), vec![None, Some(offsets), Some(text)]))
+}
+
+/// The strings of a column whose cells have as many characters as they need. If they stay bytes, they are those of the
+/// file.
+fn texts_of_any_length(
+    name: &str,
+    values: Array,
+    offsets: Array,
+    wishes: Wishes,
+    threads: usize,
+) -> Result<arrow::Column> {
+    let bytes = values.bytes();
+    let ends = offsets.numbers::<i64>();
+    let cells = || ends.windows(2).map(|ends| &bytes[ends[0] as usize..ends[1] as usize]);
+    let is_ascii = bytes.is_ascii();
+    let is_text = wishes
+        .text
+        .is_some_and(|encoding| is_ascii || cells().all(|cell| encoding.has(cell, cell.len())));
+    let is_same = |cell: &[u8]| shown(cell, wishes.strips).len() == cell.len();
+    let is_wider = !is_ascii && wishes.text == Some(Encoding::Latin1);
+    let (values, offsets) = if is_text && (is_wider || !cells().all(is_same)) {
+        let (mut text, mut ends) = (String::new(), vec![0]);
+        for cell in cells() {
+            let cell = shown(cell, wishes.strips);
+            match str::from_utf8(cell).ok().filter(|_| !is_wider) {
+                Some(cell) => text.push_str(cell),
+                None => text.extend(cell.iter().map(|&c| char::from(c))),
+            }
+            ends.push(text.len() as i64);
+        }
+        let mut offsets = Array::new(DType::Int64, &[ends.len()])?;
+        offsets.numbers_mut::<i64>().copy_from_slice(&ends);
+        let mut values = Array::new(DType::UInt8, &[text.len()])?;
+        values.bytes_mut().copy_from_slice(text.as_bytes());
+        (values, offsets)
+    } else {
+        (values, offsets)
+    };
+    let is_short = values.bytes().len() <= MOST;
+    let format = match (is_text, is_short) {
+        (true, true) => "u",
+        (true, false) => "U",
+        (false, true) => "z",
+        (false, false) => "Z",
+    };
+    let length = offsets.shape()[0] - 1;
+    let offsets = if is_short { short(&offsets, threads)? } else { offsets };
+    Ok(arrow::Column {
+        name: name.to_owned(),
+        format: format.into(),
+        notes: Vec::new(),
+        length,
+        missing: 0,
+        buffers: vec![None, Some(offsets), Some(values)],
+        children: Vec::new(),
+    })
 }
 
 /// Cells of the same width that are text.

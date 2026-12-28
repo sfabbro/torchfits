@@ -1,5 +1,6 @@
 //! Questions about an HDU.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 
 use bolide_base::{Error, Result};
@@ -9,6 +10,7 @@ use torchfits_tiles::layout::MOST_AXES;
 
 use crate::cards::{self, Entry, Raw};
 use crate::fits::{Fits, Hdu, Kind};
+use crate::tables::packed;
 
 /// The type of an HDU, as torchfits calls it.
 pub fn kind(hdu: &Hdu) -> &'static str {
@@ -64,6 +66,40 @@ pub fn is_packed(hdu: &Hdu) -> bool {
             .is_some_and(|value| raw::logical(&value).unwrap_or(false))
 }
 
+/// The cards of the image or the table that a user reads, without END. In the file, a compressed one is a table that has
+/// cards for itself too, and other names for some of those that it was made from.
+pub fn cards_of(hdu: &Hdu) -> Result<Cow<'_, [Card]>> {
+    let cards = hdu.header.cards();
+    let restored = if hdu.kind == Kind::CompressedImage {
+        torchfits_tiles::cards::of_image(cards)
+            .map_err(|why| Error::Argument(format!("corrupt compressed image: {why}")))
+    } else if is_packed(hdu) {
+        packed::plain_cards(cards)
+    } else {
+        return Ok(cards.into());
+    };
+    restored.map(Cow::from).map_err(|why| {
+        Error::Argument(format!(
+            "the header of HDU {} is damaged ({}): decompress=False gives its cards as they are in the file",
+            hdu.index,
+            why.text()
+        ))
+    })
+}
+
+/// The codec of a compressed image, as its header says, or those of the columns of a compressed table.
+pub fn codec(hdu: &Hdu) -> Option<String> {
+    let text = |name: &str| Some(printable(&hdu.string(name.as_bytes())?));
+    if hdu.kind == Kind::CompressedImage {
+        return text("ZCMPTYPE");
+    }
+    let columns = if is_packed(hdu) { hdu.columns.len() } else { 0 };
+    let codecs: BTreeSet<_> = (1..=columns)
+        .filter_map(|column| text(&format!("ZCTYP{column}")))
+        .collect();
+    Some(codecs.into_iter().collect::<Vec<_>>().join(", ")).filter(|codecs| !codecs.is_empty())
+}
+
 /// How many rows a table has. A compressed one has those of the table that it holds.
 pub fn rows(hdu: &Hdu, reader: &str) -> Result<i64> {
     let stored = table(hdu, reader)?.rows;
@@ -71,7 +107,7 @@ pub fn rows(hdu: &Hdu, reader: &str) -> Result<i64> {
         return Ok(stored);
     }
     let rows = hdu.integer(b"ZNAXIS2").filter(|&rows| rows >= 0);
-    rows.ok_or_else(|| Error::Argument("corrupt tile-compressed table: missing ZNAXIS2 keyword".into()))
+    rows.ok_or_else(|| packed::corrupt("missing ZNAXIS2 keyword"))
 }
 
 /// The number of the HDU that a user wants to see who does not say which one: the first with pixels, or the first
@@ -137,17 +173,13 @@ pub fn contents(fits: &Fits) -> Result<(Vec<Content>, Option<String>)> {
 }
 
 fn content(fits: &Fits, number: i64, hdu: &Hdu) -> Result<Content> {
-    let text = |name: &str| Some(printable(&hdu.string(name.as_bytes())?));
-    let (mut values, mut codec) = (None, None);
+    let (mut values, mut codec) = (None, codec(hdu));
     let shape = if hdu.is_image() {
         let is_empty = hdu.axes.contains(&0);
         let known = if is_empty { None } else { fits.type_of_values(number)? };
-        codec = known
-            .and_then(|(_, codec)| codec)
-            .map(|codec| codec.to_string_lossy().into_owned());
-        values = known.map(|(values, _)| values.to_string());
-        if known.is_none() && hdu.kind == Kind::CompressedImage {
-            codec = text("ZCMPTYPE");
+        if let Some((of_pixels, tiles)) = known {
+            codec = tiles.map(|codec| codec.to_string_lossy().into_owned());
+            values = Some(of_pixels.to_string());
         }
         if is_empty {
             Vec::new()
@@ -156,12 +188,6 @@ fn content(fits: &Fits, number: i64, hdu: &Hdu) -> Result<Content> {
         }
     } else {
         let columns = columns(hdu, "read_table_info")?.names.len();
-        if is_packed(hdu) {
-            let codecs: BTreeSet<_> = (1..=columns)
-                .filter_map(|column| text(&format!("ZCTYP{column}")))
-                .collect();
-            codec = Some(codecs.into_iter().collect::<Vec<_>>().join(", ")).filter(|codecs| !codecs.is_empty());
-        }
         vec![rows(hdu, "read_nrows")?, columns as i64]
     };
     Ok(Content {

@@ -66,7 +66,7 @@ def test_plain_read_with_its_header_skips_full_dispatch(tmp_path, monkeypatch):
         assert torch.equal(first, data)
         assert type(got) is torchfits.Header
         assert dict(got) == dict(wanted) and got.cards == wanted.cards
-        assert got["OBJECT_COMMENT"] == "a galaxy" and got["COMMENT"] == "two"
+        assert got.comments("OBJECT") == ["a galaxy"] and got["COMMENT"] == "two"
         # Whoever changes what it gets does not change what the next one gets.
         first += 1
         got["OBJECT"] = "M32"

@@ -14,16 +14,16 @@ the built-in types shown, so an `except` clause on any of them catches it:
 | Exception | Raised when | Also a |
 |---|---|---|
 | `FileNotFoundError` | a local path does not exist, or a write's directory does not | `OSError`, `RuntimeError`, `TorchFitsError` |
-| `PermissionError` | a write's directory is not writable | `OSError`, `RuntimeError`, `TorchFitsError` |
+| `PermissionError` | you may not read or change the file, or make new ones in the directory of a write | `OSError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.HDUNotFoundError` | an EXTNAME or index the file does not have | `KeyError`, `IndexError`, `ValueError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.HDUTypeError` | an image HDU given to a table call (`read_nrows`, `read_colnames`, `read_table_info`, `table.*`, `read(mode="table")`) or a table HDU given to an image call (`read_shape`, `read_tensor`, `read_subset`, `read_cutouts`, `read(mode="image")`), or an HDU without data given to a cutout or an image dataset | `TypeError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.KeywordNotFoundError` | `read_keys`, `header[key]` or `update_header(delete=/rename=)` names a keyword the HDU does not carry | `KeyError`, `RuntimeError`, `TorchFitsError` |
-| `torchfits.FITSFormatError` | the file is empty, does not start with `SIMPLE`, has an unparseable header, or is compressed as a whole with something else than gzip, bzip2 or `compress` (zip, pack, LZH), or is a directory | `OSError`, `RuntimeError`, `TorchFitsError` |
+| `torchfits.FITSFormatError` | the file is empty, does not start with `SIMPLE`, has an unparseable header or damaged tiles, or is compressed as a whole with something else than gzip, bzip2 or `compress` (zip, pack, LZH), or is a directory | `OSError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.TruncatedFITSError` | the file ends inside a header or data unit (an interrupted download or copy); an edit made in place of such a data unit raises it before it writes. A file that ends inside the fill after its last data unit holds all its data, reads and takes edits | `FITSFormatError` |
 | `torchfits.FileChangedError` | another program changes the file for two seconds while torchfits reads it, or it has changed since a scan, a stream or `open()` gave the first part of it: see [Files that stay open](architecture.md#files-that-stay-open). `path` names the file | `OSError`, `RuntimeError`, `TorchFitsError` |
 | `torchfits.UnknownColumnError` / `torchfits.ColumnExistsError` | see [Column errors](api-tables.md#column-errors) | `KeyError`, `ValueError`, `TorchFitsError` |
 | `UnsupportedURLSchemeError` | a `scheme://` path that torchfits does not read (`ftp://`, `sftp://`, a typo); the message names the scheme and the supported ones. Not exported: catch `ValueError` | `ValueError`, `OSError`, `RuntimeError`, `TorchFitsError` |
-| `torchfits.TorchFitsError` | the base of every exception on this page; catches any error torchfits raises on purpose | `Exception` |
+| `torchfits.TorchFitsError` | the base of every exception on this page; catches whatever is wrong with a file | `Exception` |
 | `torchfits.QuantizeError` | an invalid `quantize=` specification, or a column `quantize=` cannot apply to | `ValueError`, `TorchFitsError` |
 | `torchfits.TransientFetchError` | a remote read still failing after its retries (a dropped connection, a timeout, or a retryable status such as `429` or `503`: see [Integrity and failures](api-remote.md#integrity-and-failures)); `retry_after` holds a server-requested delay | `OSError`, `TorchFitsError` |
 | `torchfits.SourceAuthError` | a remote source rejected the credentials (missing or expired) | `PermissionError`, `TorchFitsError` |
@@ -31,8 +31,10 @@ the built-in types shown, so an `except` clause on any of them catches it:
 | `torchfits.OfflineError`, `torchfits.CacheFullError`, `torchfits.IntegrityError` | remote sources and the cache (also importable from `torchfits.cache`); see [Errors of remote reads](api-remote.md#errors-of-remote-reads) | `OSError`, `TorchFitsError` |
 
 Every exception above and `torchfits.transforms.DataStateError` subclass
-`torchfits.TorchFitsError`, so one clause catches any error torchfits raises
-on purpose. The exceptions pickle, so they cross `DataLoader` worker
+`torchfits.TorchFitsError`, so one clause catches what can be wrong with a file or a
+server. Mistakes in a call are Python's own exceptions: `ValueError` and `TypeError` for
+an argument, `FileExistsError` for a file that a write would replace. So is an error of
+the disk while it is read, which is an `OSError`. The exceptions pickle, so they cross `DataLoader` worker
 processes intact.
 
 ```python
@@ -211,7 +213,7 @@ torchfits.read(
 | `start_row` | `int` | `1` | 1-based first table row; invalid with `mode="image"` |
 | `num_rows` | `int` | `-1` | Number of table rows (`-1` reads through the end; `0` returns every column empty, with its usual dtype); invalid with `mode="image"` |
 | `cache_capacity` | `int` | `10` | How many results the read cache keeps, each from its second read on; `0` disables it |
-| `fast_header` | `bool` | `True` | `False` reads through the unified-reader fallback; the header is the same either way: `read_header`'s values, plus each card comment as `KEY_COMMENT` |
+| `fast_header` | `bool` | `True` | `False` reads through the unified-reader fallback; the header is that of `read_header()` either way |
 | `row_slice` | `slice`, `(start, stop)` or `None` | `None` | 0-based table row window, the same `row_slice=` as `table.read` and the table datasets (`(a, b)` is `start_row=a + 1, num_rows=b - a`; a window past the last row is clipped, a negative start or a step other than 1 is a `ValueError`); pass it or `start_row`/`num_rows`, not both (`ValueError`). It selects the rows of one table HDU: an image HDU or a list of HDUs is a `ValueError` |
 
 **Returns:** `torch.Tensor` (images), a column mapping for tables (scalar
@@ -657,7 +659,9 @@ of `read()`: `data[...]` is the whole image, `data[y1:y2, x1:x2]` a window
 (on a cube, the window of every plane), and on a 1-D image such as a
 spectrum `data[i:j]` a range. An integer index keeps its axis with length 1
 (`data[0]` has shape `(1, n)`), and slices take no step; use `read()` for
-NumPy indexing.
+NumPy indexing. `data.shape`, `data.ndim`, `data.dtype` and `len(data)` come from the
+header. `np.asarray(data)` and `torch.from_dlpack(data)` read all pixels. To compute with
+them, take `sci.to_tensor()`: `data + 1` is an error that says so.
 
 The headers are those at the time of `open()`. If another program gives an HDU another
 header before its data are read, reading them raises `FileChangedError`. See
@@ -724,7 +728,7 @@ name, `hdul["SCI"]` is the first one, and `hdul["SCI", 2]` the one with
 Read only the FITS header from an HDU.
 
 ```python
-torchfits.read_header(path, hdu=0, *, inherit=False, decompress=False)
+torchfits.read_header(path, hdu=0, *, inherit=False, decompress=True)
 ```
 
 **Returns:** `Header` (dict-like). Default `hdu=0`; pass `hdu=None` / `"auto"`
@@ -733,6 +737,27 @@ to autodetect.
 ```python
 header = torchfits.read_header("image.fits", hdu=0)
 print(header["EXPTIME"])  # e.g. 300.0
+print(header.comments("EXPTIME"))  # e.g. ['exposure time in seconds']
+header["EXPTIME"] = 600.0  # keeps its comment
+header["EXPTIME"] = (600.0, "sum of two exposures")
+```
+
+A header is a `dict` with the cards of the file as `header.cards`. Changing it does not
+change the file: hand it to [`write()`](#write), or see
+[`update_header()`](#update_header).
+
+The case of a keyword does not count: `header["exptime"]`, `"exptime" in header` and
+`header.get("ExpTime")` find `EXPTIME`. Nor does `HIERARCH` in front of it. Of a keyword
+that a file repeats, `header[key]` is the first value, and `header.cards` has every card.
+`header.get_history()` and `header.get_comment()` are the lines of `HISTORY` and `COMMENT`.
+
+`Header(...)` and every `header=` take a header of Astropy or fitsio, too:
+
+```python
+from astropy.io import fits
+
+header = torchfits.Header(fits.getheader("image.fits"))  # with comments and HISTORY
+back = fits.Header(header.cards)
 ```
 
 **`INHERIT` convention.** With `inherit=True`, an extension header that has
@@ -753,22 +778,19 @@ hdr = torchfits.read_header("hst_flt.fits", "SCI", inherit=True)
 hdr["TELESCOP"]  # from the primary header
 ```
 
-**Tile-compressed images.** A tile-compressed image is stored as a
-`BINTABLE` of tiles, and its stored header says so: `ZIMAGE = T`, `BITPIX`
-and `NAXISn` of the tile table, the image's own in `ZBITPIX` and `ZNAXISn`.
-That is what `read_header()` returns by default. With `decompress=True` it
-returns the image's header as funpack restores it: `XTENSION = 'IMAGE'`,
-`BITPIX`/`NAXISn` of the image, `PCOUNT = 0`, `GCOUNT = 1`, every other card
-in order without the table and compression cards (`ZIMAGE`, `ZCMPTYPE`,
-`ZTILEn`, `TTYPEn`, ...) and without the default `EXTNAME =
-'COMPRESSED_IMAGE'`; `ZHECKSUM`/`ZDATASUM` come back as `CHECKSUM`/`DATASUM`.
-Build a WCS or size a cutout from this header: `astropy.wcs.WCS(header)` takes it as
-it is ([Cut out sky positions](cookbook.md#cut-out-sky-positions)). Other HDUs read
-the same either way.
+**Compressed images and tables.** The header is that of the image or the table that you
+read, as funpack restores it, and as `astropy.io.fits.getheader` gives it for an image:
+`BITPIX` and `NAXISn` belong to the pixels, and nothing in it is about the compression.
+`open(path)[1].header`, `read(..., return_header=True)` and `read_keys()` have the same
+one, and a WCS or the size of a cutout can be made from it. In the file, the image is a
+`BINTABLE` of tiles with keywords of its own. `decompress=False` gives these cards, such
+as `ZCMPTYPE`, `ZTILE1` or `ZQUANTIZ`.
 
 ```python
-hdr = torchfits.read_header("calexp.fits.fz", 1, decompress=True)
+hdr = torchfits.read_header("calexp.fits.fz", 1)
 hdr["NAXIS1"], hdr["NAXIS2"]  # the image's width and height
+stored = torchfits.read_header("calexp.fits.fz", 1, decompress=False)
+stored["ZCMPTYPE"], stored["NAXIS1"]  # its codec, and the bytes of a row of the table
 ```
 
 For bloated headers when you only need a few cards or the row count, prefer
@@ -911,8 +933,8 @@ torchfits.write(
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` or `PathLike` | *(required)* | Output path |
-| `data` | `Tensor`, numpy array, `dict`, table, `HDUList` or `RandomGroups` | *(required)* | Data to write. A tensor or numpy array writes an image HDU, and a list of tensors one HDU each (the first is the primary). A `dict` of columns, an Arrow table or record batch, a pandas or polars DataFrame, or an astropy `Table` writes a binary table after an empty primary; a `dict` with a `"data"` key is instead the image form `{"data": tensor, "header": ...}`. An `HDUList` writes its HDUs; a [`RandomGroups`](#random-groups), a random-groups primary. |
-| `header` | `dict`, `Header`, list of cards or `None` | `None` | FITS header cards: a dict of values or `(value, comment)` pairs, a `Header`, or a list of `Card`s or `(key, value, comment)` tuples. Cards that would contradict the data are not written: `BSCALE`/`BZERO` on an unsigned or `int8` image (its storage convention's own cards win) and `BLANK` on a float image (not allowed by FITS; dropped with a `UserWarning`); in a table, a copied `TDIMn` that does not describe its column's cells, and the `TDIMn`, `TNULLn`, `TUNITn` and other per-column cards of a column past the last one written. A table header that names its columns (`TTYPEn`) gives each written column the cards of the header column of its name, as [`table.write()`](api-tables.md#tablewrite) does. A keyword a `Header` repeats is written once, with its first value (the one `read_header` and `header[key]` give); every `HISTORY`, `COMMENT` and blank-keyword card is written. A `KEY_COMMENT` entry next to a `KEY` card (how `read(..., return_header=True)` gives card comments: text with no comment of its own) is written as that card's comment, or dropped if the card has a comment of its own. |
+| `data` | `Tensor`, numpy array, `dict`, table, `HDUList` or `RandomGroups` | *(required)* | Data to write. A tensor or numpy array writes an image HDU, and a list of tensors one HDU each (the first is the primary). A `dict` of columns, a numpy array with named fields (such as fitsio's), an Arrow table or record batch, a pandas or polars DataFrame, or an astropy `Table` writes a binary table after an empty primary; a `dict` with a `"data"` key is instead the image form `{"data": tensor, "header": ...}`. An `HDUList` writes its HDUs; a [`RandomGroups`](#random-groups), a random-groups primary. |
+| `header` | `dict`, `Header`, list of cards or `None` | `None` | FITS header cards: a dict of values or `(value, comment)` pairs, a `Header`, a header of astropy or fitsio, or a list of `Card`s or `(key, value, comment)` tuples. Cards that would contradict the data are not written: `BSCALE`/`BZERO` on an unsigned or `int8` image (its storage convention's own cards win) and `BLANK` on a float image (not allowed by FITS; dropped with a `UserWarning`); in a table, a copied `TDIMn` that does not describe its column's cells, and the `TDIMn`, `TNULLn`, `TUNITn` and other per-column cards of a column past the last one written. A table header that names its columns (`TTYPEn`) gives each written column the cards of the header column of its name, as [`table.write()`](api-tables.md#tablewrite) does. A keyword a `Header` repeats is written once, with its first value (the one `read_header` and `header[key]` give); every `HISTORY`, `COMMENT` and blank-keyword card is written, between the same keywords as in the `Header`. |
 | `overwrite` | `bool` | `False` | Overwrite an existing file. With `False`, an existing file, or one that appears while writing, is left untouched and `FileExistsError` is raised. A leading `!` (CFITSIO clobber syntax) in `path` raises `ValueError`. |
 | `compress` | `bool` or `str` | `False` | codec name or `True` (`RICE_1`) for the image HDUs; see [Tile-compression controls](#tile-compression-controls). A table is written uncompressed, as `fpack` leaves one without `-table`: [`table.write(compress=)`](api-tables.md#tile-compressed-tables) writes a tile-compressed table |
 | `quantize` | `None` or `str` or `dict` | `None` | Opt-in robust `BITPIX=16` pack for float images (`"robust"` or `{"lo_q", "hi_q", "keep_zero"}`). Default keeps native float. |
@@ -977,8 +999,9 @@ torchfits.write(
     A header value may be `str`, `bool`, `int` (any size: an integer beyond
     64 bits is written as its exact literal), `float`, `complex`, or `None`
     (an undefined-value card) — every type `read_header` returns, so
-    `write(path, data, header=read_header(src))` round-trips. Anything else
-    raises `RuntimeError: Unsupported FITS header value type`.
+    `write(path, data, header=read_header(src))` keeps every keyword, its
+    value and its comment, apart from the later cards of a keyword that
+    repeats. Anything else raises `RuntimeError: Unsupported FITS header value type`.
 
 !!! note "Header text must be printable ASCII"
     FITS restricts header values, comments and keywords to codes 32–126.
@@ -1496,7 +1519,7 @@ torchfits.update_header(
   string over 68 characters becomes a `CONTINUE` chain (with `LONGSTRN`
   declared once); a keyword longer than 8 characters or containing spaces
   is written as an upper-cased `HIERARCH` card.
-- `delete` removes keywords, `rename` maps `OLD` to `NEW` (value and
+- `delete` removes keywords (of `HISTORY` and `COMMENT` all lines), `rename` maps `OLD` to `NEW` (value and
   comment kept), and `history` / `comment` append `HISTORY` / `COMMENT`
   lines (one string or a list). The edits run in that order: delete,
   rename, set, history, comment.

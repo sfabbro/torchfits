@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 # therefore cheap even though most of its calls are not.
 from torchfits import _native
 
+from ._hdu.card import Card as _Card
+from ._hdu.header import Header as _Header
 from ._io_engine.caches import (
     cache_lock as _cache_lock,
     cache_stats as _cache_stats,
@@ -43,7 +45,6 @@ from ._io_engine.device import to_device as _to_device
 from ._io_engine.device import validate_device as _validate_device
 from ._io_engine.hdu_api import autodetect_hdu as _autodetect_hdu_impl
 from ._io_engine.hdu_api import get_header as _get_header_impl
-from ._io_engine.hdu_api import header_with_comments as _header_with_comments
 from ._io_engine.hdu_api import open_hdulist as _open_hdulist_impl
 from ._io_engine.hdu_api import read_colnames as _read_colnames_impl
 from ._io_engine.hdu_api import read_extname as _read_extname_impl
@@ -161,7 +162,7 @@ def read(
             device = _validate_device(device)
         there = None
         if return_header:
-            both = _native.read_image_and_header(path, hdu, _header_with_comments)
+            both = _native.read_image_and_header(path, hdu, _Header, _Card)
             image, header = both or (None, None)
         else:
             there = device if device.startswith("cuda") else None
@@ -636,7 +637,7 @@ def delete_hdu(
 
 
 def read_header(
-    path: str, hdu: Any = 0, *, inherit: bool = False, decompress: bool = False
+    path: str, hdu: Any = 0, *, inherit: bool = False, decompress: bool = True
 ) -> Header:
     """Read the FITS header for the given HDU as a Header dict-like object.
 
@@ -645,18 +646,16 @@ def read_header(
     with ``INHERIT = T`` also carries the primary header's keywords (its own
     values win; mandatory/structural keywords, ``CHECKSUM``/``DATASUM`` and
     ``COMMENT``/``HISTORY`` are not inherited) and reads back ``INHERIT = F``.
-    ``decompress=True`` returns a tile-compressed image's own header (the
-    one funpack restores: ``BITPIX``/``NAXISn`` of the image, no table or
-    compression cards) instead of the stored ``BINTABLE`` header; other HDUs
-    are unaffected.
+    The header of a tile-compressed image or table is the one that funpack
+    restores, with the ``BITPIX`` and ``NAXISn`` of the pixels and rows that the
+    readers return. ``decompress=False`` gives the cards as they are in the
+    file, where it is a ``BINTABLE`` with cards about its compression.
     """
 
     def read() -> Header:
-        header = _get_header_impl(path, hdu, autodetect_hdu=_autodetect_hdu_impl)
-        if decompress:
-            from ._hdu.header import decompressed_image_header
-
-            header = decompressed_image_header(header)
+        header = _get_header_impl(
+            path, hdu, autodetect_hdu=_autodetect_hdu_impl, stored=not decompress
+        )
         if inherit and "XTENSION" in header:
             from ._hdu.header import _header_flag, merge_inherited
 
@@ -739,8 +738,6 @@ def _write_header_cards_if_supported(
     """
     if not header:
         return
-    from .hdu import Header as _Header
-
     header_obj = header if isinstance(header, _Header) else _Header(header)
     if not header_obj.cards:
         return

@@ -6,6 +6,9 @@ catalog with its table in HDU 1, `mef.fits` a multi-extension image file.
 Every flag is in the [CLI reference](cli.md); the same tasks from Python are
 in the [Cookbook](cookbook.md).
 
+Unlike the tools of CFITSIO, which refuse a name that exists unless it begins with `!`,
+`torchfits` [replaces an output file](cli.md#output-files) without a question.
+
 ## fpack / funpack (CFITSIO)
 
 | Task | Classic command | torchfits |

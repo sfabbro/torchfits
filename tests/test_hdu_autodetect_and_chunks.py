@@ -96,9 +96,10 @@ def test_chunks_of_a_compressed_cube_follow_the_first_axis(tmp_path):
     torchfits.write(path, data, compress="RICE_1")
     with torchfits.open(path) as hdul:
         hdu = hdul[len(hdul) - 1]
-        assert hdu.header["NAXIS"] == 2 and hdu.header["ZNAXIS"] == 3
+        assert hdu.header["NAXIS"] == 3
         chunks = list(hdu.chunks((2,)))
-    # NAXIS = 2 sent the cube to the 2-D reader: two (3, 2, 5) slabs.
+    # The table of its tiles has NAXIS = 2, which sent the cube to the 2-D reader: two
+    # (3, 2, 5) slabs.
     assert [tuple(c.shape) for c in chunks] == [(2, 4, 5), (1, 4, 5)]
     assert torch.equal(torch.cat(chunks), data)
 

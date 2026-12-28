@@ -402,6 +402,25 @@ def test_astropy_writes_a_truth_value_for_smooth(smooth, tmp_path):
     check(path, cfitsio(path, 1), np.random.default_rng(2))
 
 
+@pytest.mark.parametrize("scale", [20, 100, 400, 3000])
+def test_smoothing_between_steep_and_flat_pixels(scale, tmp_path):
+    """Each of the limits within which a coefficient may move counts somewhere: the coarser the scale is, the more of
+    them are put to use. The images have slopes, edges, stars and noise."""
+    path, rng = tmp_path / "image.fits", np.random.default_rng(scale)
+    y, x = np.mgrid[:120, :136]
+    for turn in range(3):
+        waves = sum(np.sin(y * a + x * b + c) * d for a, b, c, d in rng.uniform(0, 0.4, (5, 4)) * [1, 1, 9, 9 * scale])
+        stars = sum(np.exp(-((y - a) ** 2 + (x - b) ** 2) / c) * 30 * scale for a, b, c in rng.uniform(3, 120, (9, 3)))
+        steps = rng.integers(-3, 4, (15, 17)).repeat(8, 0).repeat(8, 1) * scale
+        pixels = (waves + stars + steps * turn + rng.normal(0, scale, y.shape)).astype("i4")
+        path.unlink(missing_ok=True)
+        options = {"hcomp_scale": scale, "hcomp_smooth": True, "qlevel": 0}
+        fitsio.write(path, pixels, compress="HCOMPRESS_1", tile_dims=(60, 136), **options)
+        expected = cfitsio(path, 1)
+        assert (np.abs(expected - pixels) > scale / 10).any()
+        assert same_bits(open_image(path).read(dtype="float32"), expected).all(), turn
+
+
 def test_lossy_tiles_can_leave_the_range_of_their_type(tmp_path):
     """int16 then gets the nearest number, as in CFITSIO, and other types are an error that says how to read them."""
     path, rng = tmp_path / "image.fits", np.random.default_rng(1)

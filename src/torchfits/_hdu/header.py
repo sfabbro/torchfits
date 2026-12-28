@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from operator import itemgetter
+from types import NoneType
 from typing import Any
 
 from torchfits import _native
 
 from ._repr import render_html_table
-from .card import Card
+from .card import Card, written_key_name
 from .._numpy import np
 
 # HISTORY / COMMENT carry no value: they legitimately repeat, and the mapping
 # view tracks the most recent line (see .cards / get_comment / get_history for
 # the lossless list).
 _COMMENTARY_KEYS = frozenset({"HISTORY", "COMMENT"})
+_NEVER_JOINED = _COMMENTARY_KEYS | {"", "CONTINUE"}
 
 
 def _normalize_header_value(value: Any) -> Any:
@@ -65,12 +68,70 @@ def _commentary_lines(value: Any, key: str = "HISTORY/COMMENT") -> list[Any]:
     return [norm if norm is None else str(norm)]
 
 
+def _cards_of_another(header: Any) -> list[tuple[str, Any, str]]:
+    """The cards of a header of Astropy or fitsio, neither of which is imported here."""
+    if hasattr(header, "cards"):  # astropy.io.fits.Header
+        return [_card_of_astropy(card) for card in header.cards]
+    if hasattr(header, "records"):  # fitsio.FITSHDR
+        return [
+            # A blank keyword has its text as the comment.
+            (record["name"] or "", record["value"], record.get("comment") or "")
+            if record["name"]
+            else ("", record.get("comment") or "", "")
+            for record in header.records()
+        ]
+    kind = type(header)
+    where = "" if kind.__module__ == "builtins" else f"{kind.__module__}."
+    raise TypeError(
+        f"cannot build a Header from {where}{kind.__qualname__}; expected a Header, "
+        "a dict, a list of cards, or a header of astropy or fitsio"
+    )
+
+
+def _card_of_astropy(card: Any) -> tuple[str, Any, str]:
+    # The raw ones are those of the file, if the card has a field of its own
+    # ("DP1.AXIS.1"), and the same as the others for all other cards.
+    keyword = getattr(card, "rawkeyword", card.keyword)
+    value = getattr(card, "rawvalue", card.value)
+    if type(value).__name__ == "Undefined":
+        value = None
+    return keyword, value, card.comment
+
+
+def _in_one_spelling(cards: Iterable[Any]) -> list[Card]:
+    """*cards* with their keywords as the writers write them.
+
+    A later spelling of a keyword (``"object"`` after ``"OBJECT"``) gives the first card
+    its value, and its comment if it has one. That is what a dict does and what was in
+    the file when the writers got both. Two cards of the same spelling stay two.
+    """
+    out: list[Card] = []
+    first: dict[str, int] = {}
+    seen: set[str] = set()
+    for card in cards:
+        key, value, comment = Header._raw_card(card)
+        name = written_key_name(key)
+        if name not in _NEVER_JOINED:
+            at = first.setdefault(name, len(out))
+            if at < len(out) and key not in seen:
+                seen.add(key)
+                out[at] = Card(name, value, comment or out[at].comment)
+                continue
+            seen.add(key)
+        out.append(Card(name, value, comment))
+    return out
+
+
+# What no header has as a value.
+_ABSENT: Any = object()
+
 # Types of values that a card takes as they are.
 _PLAIN = frozenset({str, bool, int, float})
 
 
-def _value_and_comment(value: Any) -> tuple[Any, str]:
-    """The value and comment a mapping entry gives its card.
+def _value_and_comment(value: Any) -> tuple[Any, str | None]:
+    """The value and comment a mapping entry gives its card, or None if it says nothing
+    about a comment.
 
     A 2-tuple is ``(value, comment)``, under HISTORY/COMMENT too (only a
     list or a longer tuple is several lines). A ``None`` comment is no
@@ -79,10 +140,17 @@ def _value_and_comment(value: Any) -> tuple[Any, str]:
     if isinstance(value, tuple) and len(value) == 2:
         card_value, comment = value
         return card_value, "" if comment is None else str(comment)
-    return value, ""
+    return value, None
 
 
 class Header(dict[str, Any]):
+    """The cards of an HDU, in their order, and a dict of their values.
+
+    Keywords have no case, and a long one is found with ``HIERARCH`` before it, too:
+    ``header["exptime"]`` is ``header["EXPTIME"]``. ``Header(cards)`` takes another
+    Header, a dict, a list of cards, or a header of Astropy or fitsio.
+    """
+
     # The number of changes. This is the one of a header that nobody has changed.
     _version = 0
     # A header from a file shares its tuple with all others of that file, until it
@@ -92,6 +160,8 @@ class Header(dict[str, Any]):
     def __init__(self, cards: Any = None) -> None:
         super().__init__()
         self._cards = []
+        if not isinstance(cards, (dict, list, tuple, NoneType)):
+            cards = _cards_of_another(cards)
         if cards:
             if isinstance(cards, Header) and isinstance(cards._cards, tuple):
                 # Nobody has changed that header.
@@ -100,7 +170,10 @@ class Header(dict[str, Any]):
             elif isinstance(cards, Header):
                 self._take(list(cards._cards))
             elif isinstance(cards, dict) and all(
-                type(k) is str and type(v) in _PLAIN and k not in _COMMENTARY_KEYS
+                type(k) is str
+                and type(v) in _PLAIN
+                and k not in _COMMENTARY_KEYS
+                and written_key_name(k) == k
                 for k, v in cards.items()
             ):
                 # Each of them is one card, and needs no change.
@@ -111,7 +184,7 @@ class Header(dict[str, Any]):
                     key = str(k)
                     value, comment = _value_and_comment(v)
                     self._set_card(key, value, comment, bump=False)
-            elif isinstance(cards, (list, tuple)):
+            else:
                 # One path for tuples and Card-likes alike: the mapping update
                 # goes through _set_mapping_for_card, so a header built here and
                 # one built with add_comment/add_history agree on what the
@@ -120,11 +193,17 @@ class Header(dict[str, Any]):
                 # 100k HISTORY cards are built here).
                 card_list = self._own_cards()
                 set_mapping = super().__setitem__
+                is_there = super().__contains__
+                if not all(
+                    type(card) in (tuple, Card) and written_key_name(card[0]) == card[0]
+                    for card in cards
+                ):
+                    cards = _in_one_spelling(cards)
                 for card in cards:
                     if type(card) is tuple and len(card) == 3:
                         key, value, comment = card
                         parsed = Card(
-                            key if type(key) is str else str(key),
+                            key,
                             value
                             if type(value) in _PLAIN
                             else _normalize_header_value(value),
@@ -149,15 +228,8 @@ class Header(dict[str, Any]):
                     card_list.append(parsed)
                     # Commentary keys map to their latest line, value keys to
                     # their first occurrence (see _set_mapping_for_card).
-                    if parsed.key in _COMMENTARY_KEYS or parsed.key not in self:
+                    if parsed.key in _COMMENTARY_KEYS or not is_there(parsed.key):
                         set_mapping(parsed.key, parsed.value)
-            else:
-                # Anything else (generator, bare string, scalar) used to fall
-                # through every branch and silently build an empty header.
-                raise TypeError(
-                    f"cannot build a Header from {type(cards).__name__}; "
-                    "expected a Header, dict, or card sequence"
-                )
 
     # dict's own pickle/copy protocol rebuilds a subclass by replaying the
     # mapping into an instance whose __init__ never ran (no ``_cards``) and
@@ -230,9 +302,30 @@ class Header(dict[str, Any]):
         merged.update(self)
         return merged
 
+    def _name_of(self, key: Any) -> str:
+        """How this header spells a keyword: as it is given if there is one of exactly
+        these letters (a file can have one in small letters), and otherwise as a
+        writer writes it."""
+        name = str(key)
+        return name if super().__contains__(name) else written_key_name(name)
+
+    def __contains__(self, key: object) -> bool:
+        return self.get(key, _ABSENT) is not _ABSENT
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        value = dict.get(self, key, _ABSENT)
+        if value is _ABSENT and isinstance(key, str):
+            value = dict.get(self, written_key_name(key), _ABSENT)
+        return default if value is _ABSENT else value
+
     def __missing__(self, key: str) -> Any:
         # dict.__getitem__ calls this only for an absent key: the hit path
-        # pays nothing. A KeyError subclass with a sentence and a close match.
+        # pays nothing.
+        if isinstance(key, str):
+            name = written_key_name(key)
+            if super().__contains__(name):
+                return super().__getitem__(name)
+        # A KeyError subclass with a sentence and a close match.
         from .._errors import KeywordNotFoundError
 
         raise KeywordNotFoundError.for_keys([key], self.keys())
@@ -263,6 +356,10 @@ class Header(dict[str, Any]):
         for arg in args:
             if isinstance(arg, Header):
                 cardwise.extend(arg.cards)
+            elif not isinstance(arg, dict) and (
+                hasattr(arg, "cards") or hasattr(arg, "records")
+            ):
+                cardwise.extend(Header(arg).cards)
             else:
                 plain.update(arg)
         plain.update(kwargs)
@@ -284,7 +381,7 @@ class Header(dict[str, Any]):
         """
         seen: set[str] = set()
         for card in cards:
-            key = str(card.key)
+            key = written_key_name(card.key)
             if key not in _COMMENTARY_KEYS:
                 if key in seen:
                     continue
@@ -299,7 +396,7 @@ class Header(dict[str, Any]):
     def pop(self, *args: Any) -> Any:
         if not args:
             raise TypeError("pop expected at least 1 argument")
-        key = str(args[0])
+        key = self._name_of(args[0])
         if key not in self:
             if len(args) > 1:
                 return args[1]
@@ -318,7 +415,7 @@ class Header(dict[str, Any]):
         return key_s, value
 
     def setdefault(self, key: str, default: Any = None) -> Any:
-        key_s = str(key)
+        key_s = self._name_of(key)
         if key_s in self:
             res = self[key_s]
         else:
@@ -380,7 +477,7 @@ class Header(dict[str, Any]):
         ignore_missing: bool = False,
         remove_all: bool = False,
     ) -> None:
-        key_s = str(key)
+        key_s = self._name_of(key)
         matches = [idx for idx, card in enumerate(self._cards) if card.key == key_s]
         if not matches:
             if ignore_missing:
@@ -395,50 +492,43 @@ class Header(dict[str, Any]):
         self._version += 1
 
     def card(self, key: str) -> Card:
-        key_s = str(key)
+        key_s = self._name_of(key)
         for card in self._cards:
             if card.key == key_s:
                 return card
         raise KeyError(key)
 
     def comments(self, key: str) -> list[str]:
-        key_s = str(key)
+        key_s = self._name_of(key)
         return [card.comment for card in self._cards if card.key == key_s]
 
     @staticmethod
-    def _coerce_card(card: Card | tuple[str, Any] | tuple[str, Any, str]) -> Card:
-        if isinstance(card, Card):
-            # As a (key, value, comment) tuple is read: a numpy scalar value
-            # becomes a Python scalar, and a None or non-str comment or key
-            # text (the native writers take each as text, so
-            # Card("OBJECT", "M31", None) failed with an opaque error).
-            key, value, comment = card
-            norm = _normalize_header_value(value)
-            key_s = key if type(key) is str else str(key)
-            comment_s = (
-                ""
-                if comment is None
-                else comment
-                if type(comment) is str
-                else str(comment)
-            )
-            if norm is not value or key_s is not key or comment_s is not comment:
-                return Card(key_s, norm, comment_s)
-            return card
+    def _coerce_card(card: Any) -> Card:
+        """A Card of what somebody gives for one, with the name that the writers write."""
+        raw = Header._raw_card(card)
+        name = written_key_name(raw.key)
+        return raw if raw.key == name else raw._replace(key=name)
+
+    @staticmethod
+    def _raw_card(card: Any) -> Card:
+        """The same with the keyword as it was given."""
         if not isinstance(card, (list, tuple)):
-            raise TypeError("card must be a Card or tuple")
-        if len(card) == 3:
-            key, value, comment = card
-        elif len(card) == 2:
-            key, value = card
-            comment = ""
-        else:
+            if not (hasattr(card, "keyword") and hasattr(card, "comment")):
+                raise TypeError(
+                    f"a card is a Card or a tuple (keyword, value, comment), not {card!r}"
+                )
+            card = _card_of_astropy(card)
+        if len(card) not in (2, 3):
             raise ValueError("card tuples must have 2 or 3 items")
-        return Card(
-            str(key),
-            _normalize_header_value(value),
-            "" if comment is None else str(comment),
-        )
+        # A numpy scalar value becomes a Python scalar, and a None or non-str
+        # comment or key text (the native writers take each as text, so
+        # Card("OBJECT", "M31", None) failed with an opaque error).
+        key, value = card[0], _normalize_header_value(card[1])
+        comment = card[2] if len(card) == 3 else ""
+        if isinstance(card, Card) and value is card[1]:
+            if type(key) is str and type(comment) is str:
+                return card
+        return Card(str(key), value, "" if comment is None else str(comment))
 
     def _own_cards(self) -> list[Card]:
         """The cards as a list that belongs to this header alone, to change it."""
@@ -456,20 +546,26 @@ class Header(dict[str, Any]):
         if bump:
             self._version += 1
 
-    def _set_card(self, key: str, value: Any, comment: str, *, bump: bool) -> None:
+    def _set_card(
+        self, key: str, value: Any, comment: str | None, *, bump: bool
+    ) -> None:
+        """Set a keyword. Without a *comment*, a card that is there keeps its own."""
+        key = self._name_of(key)
         if key in _COMMENTARY_KEYS:
             for line in _commentary_lines(value, key):
                 self._append_card(
-                    Card(key, line, comment), update_mapping=True, bump=bump
+                    Card(key, line, comment or ""), update_mapping=True, bump=bump
                 )
             return
 
         value = _normalize_header_value(value)
-        card = Card(key, value, comment)
+        card = Card(key, value, comment or "")
 
         if key in self:
             for idx, existing in enumerate(self._cards):
                 if existing.key == key:
+                    if comment is None:
+                        card = existing._replace(value=value)
                     self._own_cards()[idx] = card
                     break
         else:
@@ -604,61 +700,6 @@ def _header_flag(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().upper() in {"T", "TRUE"}
     return False
-
-
-def decompressed_image_header(header: Header) -> Header:
-    """The image header of a tile-compressed HDU, as funpack restores it.
-
-    A tile-compressed image is stored as a ``BINTABLE`` of tiles: its
-    ``BITPIX``/``NAXISn`` describe the tile table and the image's own live in
-    ``ZBITPIX``/``ZNAXISn`` (FITS 4.0 section 10.1). The result has
-    ``XTENSION = 'IMAGE'``, ``BITPIX = ZBITPIX``, ``NAXISn = ZNAXISn``,
-    ``PCOUNT = 0`` and ``GCOUNT = 1``, then every other card in order except
-    the table and compression cards (CFITSIO ``imcomp_copy_comp2img``, the
-    rule the decoded cache uses) and the default ``EXTNAME =
-    'COMPRESSED_IMAGE'``; ``ZHECKSUM``/``ZDATASUM`` come back as
-    ``CHECKSUM``/``DATASUM``. A header without ``ZIMAGE = T`` is returned as
-    a copy. Raises ``ValueError`` when ``ZBITPIX`` or a ``ZNAXISn`` is
-    missing or not an integer.
-    """
-    if not _header_flag(header.get("ZIMAGE")):
-        return Header(header)
-    from .._decoded import _dropped
-
-    try:
-        bitpix = int(header["ZBITPIX"])
-        naxis = int(header["ZNAXIS"])
-        axes = [int(header[f"ZNAXIS{axis}"]) for axis in range(1, naxis + 1)]
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(
-            f"tile-compressed HDU without valid ZBITPIX/ZNAXISn cards ({exc})"
-        ) from None
-    cards = [
-        Card("XTENSION", "IMAGE", "IMAGE extension"),
-        Card("BITPIX", bitpix, "number of bits per data pixel"),
-        Card("NAXIS", naxis, "number of data axes"),
-    ]
-    cards += [
-        Card(f"NAXIS{axis}", length, f"length of data axis {axis}")
-        for axis, length in enumerate(axes, start=1)
-    ]
-    cards += [
-        Card("PCOUNT", 0, "required keyword; must = 0"),
-        Card("GCOUNT", 1, "required keyword; must = 1"),
-    ]
-    restored = {"ZHECKSUM": "CHECKSUM", "ZDATASUM": "DATASUM"}
-    sums = []
-    for card in header.cards:
-        key = str(card.key)
-        if key in restored:
-            sums.append(Card(restored[key], card.value, card.comment))
-            continue
-        if _dropped(key):
-            continue
-        if key == "EXTNAME" and str(card.value).strip() == "COMPRESSED_IMAGE":
-            continue
-        cards.append(card)
-    return Header(cards + sums)
 
 
 def merge_inherited(primary: Any, extension: Header) -> Header:

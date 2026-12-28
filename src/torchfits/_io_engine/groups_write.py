@@ -113,7 +113,6 @@ def write_random_groups(
     """Write *data* (``RandomGroups`` or a groups ``HDUList``) to *path*."""
     from ._write_helpers import (
         _convention_storage,
-        _fold_key_comments,
         _merged_write_header,
     )
 
@@ -222,14 +221,8 @@ def write_random_groups(
     if bzero is not None:
         cards.append(_card("BZERO", bzero, "data offset (unsigned convention)"))
 
-    # Fold the KEY_COMMENT entries of a read() header first: an entry whose
-    # card is dropped here would be written as a card of its own.
     user = Header(
-        [
-            c
-            for c in _fold_key_comments(merged).cards
-            if not _DERIVED.match(written_key_name(c.key))
-        ]
+        [c for c in merged.cards if not _DERIVED.match(written_key_name(c.key))]
     )
     scratch = f"{path}.groups-scratch.fits"
     from .write_api import _write_new_file

@@ -437,7 +437,7 @@ and `get_num_threads()`, and `transforms.ivar_from()` and `sigma_from()`.
 - Every writer writes a repeated keyword once, with its first value, the one
   `read_header` shows; 1.4.0 wrote the last. Every `HISTORY` and `COMMENT`
   card is still written.
-- A `KEY_COMMENT` entry of `read(..., return_header=True)` holds the comment
+- In 1.4.1 (version 2.0 has no such entries), a `KEY_COMMENT` entry of `read(..., return_header=True)` holds the comment
   of the card the mapping shows, with a long string's `CONTINUE` comments
   joined. Every writer takes such an entry back as the comment of its
   `KEY` card; a comment the card has of its own comes first, and the entry

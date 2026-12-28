@@ -157,7 +157,18 @@ def early_in_a_second():
 
 
 def in_a_child(work, seconds=20, memory=2**31):
-    """What `work` returns or raises in a process of its own, as a text, or None if the process did not get that far."""
+    """What `work` returns or raises in a process of its own, as a text, or None if the process did not get that far.
+
+    A child of a process with several threads can wait forever for a lock that one of the others had, so that a child
+    which takes too long gets a second chance."""
+    text, how = one_child(work, seconds, memory)
+    if how == signal.SIGALRM:
+        text, how = one_child(work, seconds, memory)
+    return text if how == 0 else None
+
+
+def one_child(work, seconds, memory):
+    """The text, and how the process has ended."""
     end, start = os.pipe()
     child = os.fork()
     if child == 0:
@@ -176,7 +187,7 @@ def in_a_child(work, seconds=20, memory=2**31):
     os.close(start)
     with open(end) as pipe:
         text = pipe.read()
-    return text if os.waitpid(child, 0)[1] == 0 else None
+    return text, os.waitpid(child, 0)[1]
 
 
 def test_every_function_is_here():

@@ -169,7 +169,7 @@ SIZE = 64
 catalog = torchfits.table.read(
     "tractor.fits", columns=["ra", "dec", "type"], where="flux_r > 1"
 )
-header = torchfits.read_header("image-r.fits.fz", 1, decompress=True)
+header = torchfits.read_header("image-r.fits.fz", 1)
 x, y = WCS(header).world_to_pixel_values(
     catalog["ra"].to_numpy(), catalog["dec"].to_numpy()
 )

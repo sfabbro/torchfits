@@ -14,7 +14,7 @@ use bolide_base::publish::Draft;
 use bolide_base::python::{View, os_error};
 use bolide_base::steady::steady;
 use bolide_base::{DType, Error, Numbers, files, intern, pool};
-use pyo3::exceptions::{PyFileNotFoundError, PyOSError, PyPermissionError, PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyFileNotFoundError, PyOSError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyComplex, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 use pyo3::wrap_pyfunction;
@@ -658,7 +658,8 @@ fn finish(py: Python<'_>, mut file: Edit, path: &str, lasts: bool, what: &str) -
 ///
 /// Each has the pixels of an image in `data`, or what its method `to_tensor()` returns, or the columns of a table in
 /// `_raw_data`, with `_schema` and `_logical_nulls`. `header` has its keywords, and `_cards` more of them with their
-/// comments. With an algorithm, images are compressed as `_compression` says, and an empty HDU comes before all others.
+/// comments. A table with `_unnamed` and without `EXTNAME` gets no name. With an algorithm, images are compressed as
+/// `_compression` says, and an empty HDU comes before all others.
 #[pyfunction]
 #[expect(clippy::too_many_arguments, reason = "all but two have names in Python")]
 #[pyo3(signature = (path, hdus, *, checksum=false, algorithm=None, replace=None, lasts=false, at_end=false))]
@@ -696,6 +697,7 @@ fn write_file(
             keys: &keys,
             cards: &cards,
             was_compressed: codec.is_some(),
+            is_unnamed: hdu.get("_unnamed")?.is_some_and(|it| it.is_truthy().unwrap_or(false)),
         };
         let threads = pool::available();
         if let Some(columns) = hdu.mapping("_raw_data")? {
@@ -764,7 +766,7 @@ fn write_box(
 fn about_file(error: Error) -> PyErr {
     match error {
         Error::Missing(text) => PyFileNotFoundError::new_err(text),
-        Error::Forbidden(text) => PyPermissionError::new_err(text),
+        error @ Error::Forbidden(_) => raised(error),
         Error::File(text) => PyOSError::new_err(text),
         error => raised(error),
     }
@@ -777,9 +779,11 @@ fn about_file(error: Error) -> PyErr {
 /// The values are the numbers that the file stores, whatever `bscale` and `bzero` say. Only under the letters S, U, V
 /// and W, which CFITSIO has for types that FITS lacks, they are those that a reader finds. Without any of that, each
 /// type comes back as it is. `append_rows` says what happens to values that the format cannot hold.
+///
+/// A table without `EXTNAME` in its header gets the name "Table", as from CFITSIO, unless it is `unnamed`.
 #[pyfunction]
 #[pyo3(signature = (path, columns, header=None, *, schema=None, ascii=false, cards=None, checksum=false,
-                    logical_nulls=None, replace=None, lasts=false))]
+                    logical_nulls=None, replace=None, lasts=false, unnamed=false))]
 #[expect(clippy::too_many_arguments, reason = "all but two have names in Python")]
 fn write_table(
     py: Python<'_>,
@@ -793,6 +797,7 @@ fn write_table(
     logical_nulls: Option<&Bound<'_, PyDict>>,
     replace: Option<bool>,
     lasts: bool,
+    unnamed: bool,
 ) -> PyResult<()> {
     let (keys, cards) = (keys(header)?, self::cards(cards)?);
     let table = Table::new(columns, logical_nulls, schema, ascii)?;
@@ -803,6 +808,7 @@ fn write_table(
             keys: &keys,
             cards: &cards,
             was_compressed: false,
+            is_unnamed: unnamed,
         };
         table.write(file, header, ascii, checksum)
     })?;
@@ -1335,6 +1341,7 @@ impl ImageStream {
             keys: &keys,
             cards: &[],
             was_compressed: true,
+            is_unnamed: false,
         };
         let stream = away(py, || Stream::create(path, dtype, &shape, &how, header, reserve))?;
         Ok(ImageStream {

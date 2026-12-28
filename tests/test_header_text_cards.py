@@ -69,7 +69,8 @@ def test_the_header_of_read_has_every_card(tmp_path, table):
     assert header.get_history() == expected.get_history()
     assert header.get_comment() == expected.get_comment()
     assert header["GAIN"] == 1.5
-    assert header["GAIN_COMMENT"] == "electrons per count"
+    assert header.comments("GAIN")[0] == "electrons per count"
+    assert header.cards == expected.cards and dict(header) == dict(expected)
     assert header["HISTORY"] == "end"
     assert [value for key, value, _ in header.cards if key == "GAIN"] == [1.5, 2.5]
 

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Tuple, cast
 from ..header_parser import _parse_fits_number
 from .header import Header
 from .open_file import OpenFile, read_of
+from .._numpy import tensor_array
 
 if TYPE_CHECKING:
     import torch
@@ -171,11 +172,12 @@ def _scale(value: Any, default: float, compressed: bool) -> float:
     return default if number is None else number
 
 
-def decoded_kind(bitpix: int, header: Any) -> str:
+def decoded_kind(bitpix: int, header: Any, *, compressed: bool = False) -> str:
     """Name of the dtype an image read decodes storage ``bitpix`` to.
 
     ``bitpix`` is one of the six FITS values; ``header`` (``None``: the
-    storage dtype) supplies BSCALE / BZERO / BLANK.
+    storage dtype) supplies BSCALE / BZERO / BLANK. The header of a *compressed* image
+    does not say that it was one, unless it is the one in the file.
     """
     base = _BITPIX_TO_KIND[bitpix]
     # Respect the FITS integer conventions so metadata matches the
@@ -184,8 +186,10 @@ def decoded_kind(bitpix: int, header: Any) -> str:
     if header is None or bitpix not in (8, 16, 32, 64):
         return base
     zimage = header.get("ZIMAGE")
-    compressed = zimage is True or (
-        isinstance(zimage, str) and zimage.strip().upper() in {"T", "TRUE"}
+    compressed = (
+        compressed
+        or zimage is True
+        or (isinstance(zimage, str) and zimage.strip().upper() in {"T", "TRUE"})
     )
     bscale_card, bzero_card = scale_card_values(header, compressed=compressed)
     bscale = _scale(bscale_card, 1.0, compressed)
@@ -248,14 +252,28 @@ def _normalize_index(s: Any, dim: int) -> tuple[int, int]:
     raise TypeError("Slice spec must be int or slice")
 
 
+def _refuse(self: Any, *_: Any) -> Any:
+    raise TypeError(
+        "hdu.data reads pixels from the file each time that it is asked for some, and "
+        "is no array itself: calculate with hdu.data[...] or hdu.to_tensor()"
+    )
+
+
 class DataView:
+    """The pixels of an image in a file, which are read when somebody asks for some:
+    ``hdu.data[10:20, 5:9]`` reads a part, and ``hdu.data[...]`` or
+    ``numpy.asarray(hdu.data)`` all of them.
+    """
+
     def __init__(
         self,
         file_handle: Any,
         hdu_index: int,
         header: Any = None,
         opened: OpenFile | None = None,
+        compressed: bool = False,
     ):
+        self._compressed = compressed
         self._handle = file_handle
         self._opened = opened
         self._index = hdu_index
@@ -280,6 +298,62 @@ class DataView:
         return shape
 
     @property
+    def ndim(self) -> int:
+        return len(self.shape)
+
+    def __len__(self) -> int:
+        if not self.shape:
+            raise TypeError("an HDU without pixels has no length")
+        return self.shape[0]
+
+    def __array__(self, dtype: Any = None, copy: bool | None = None) -> Any:
+        """All pixels for ``numpy.asarray``, which each call reads again."""
+        if copy is False:
+            raise ValueError(
+                "an array of these pixels is always a new one, so copy should not be "
+                "False"
+            )
+        pixels = tensor_array(self._whole())
+        return pixels if dtype is None else pixels.astype(dtype, copy=False)
+
+    def __dlpack__(self, **options: Any) -> Any:
+        """All pixels for ``torch.as_tensor``, which each call reads again."""
+        return self._whole().__dlpack__(**options)
+
+    def __dlpack_device__(self) -> Any:
+        return self._whole().__dlpack_device__()
+
+    def _whole(self) -> Tensor:
+        if not self.shape:
+            raise ValueError("The HDU has no data (NAXIS = 0): nothing to read")
+        read = partial(self._handle.read_image, self._index)
+        return cast("Tensor", self._read(read))
+
+    def __getattr__(self, name: str) -> Any:
+        message = f"'DataView' object has no attribute {name!r}"
+        if not name.startswith("_"):
+            message += (
+                ". hdu.data reads pixels when it is asked for some: hdu.data[...] or "
+                f"hdu.to_tensor() has all of them, and may have {name!r}"
+            )
+        raise AttributeError(message)
+
+    def __setitem__(self, place: Any, pixels: Any) -> None:
+        raise TypeError(
+            "hdu.data does not write to the file. torchfits.write_subset(path, pixels, "
+            "start, hdu=n) writes a part of an image, and torchfits.replace_hdu(path, n, "
+            "pixels) the whole one"
+        )
+
+    # Python looks for these in the class, and not with __getattr__.
+    __add__ = __radd__ = __sub__ = __rsub__ = __mul__ = __rmul__ = _refuse
+    __truediv__ = __rtruediv__ = __floordiv__ = __rfloordiv__ = _refuse
+    __mod__ = __pow__ = __matmul__ = __neg__ = __abs__ = _refuse
+    __lt__ = __le__ = __gt__ = __ge__ = _refuse
+    # Without this, an array of NumPy would read the pixels for each calculation.
+    __array_ufunc__ = None
+
+    @property
     def dtype(self) -> torch.dtype:
         opened = self._opened
         bitpix = self._bitpix
@@ -288,7 +362,8 @@ class DataView:
             self._bitpix = bitpix
         if bitpix not in _BITPIX_TO_KIND:
             return _dtype("float32")
-        return _dtype(decoded_kind(bitpix, self._header))
+        kind = decoded_kind(bitpix, self._header, compressed=self._compressed)
+        return _dtype(kind)
 
     def __getitem__(self, slice_spec: Any) -> Tensor:
         """Read a rectangular cutout: a range of a 1-D image, or a 2-D window.

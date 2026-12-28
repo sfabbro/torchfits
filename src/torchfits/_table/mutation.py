@@ -68,7 +68,7 @@ from ._mutation_coerce import (
     _replacement_column_layout,
     _update_column_codes,
 )
-from .described import check_units, unit_of, units_of
+from .described import check_units, no_table, unit_of, units_of
 from .._numpy import np
 
 
@@ -533,11 +533,12 @@ def append_rows(
     units = units_of(rows)
     rows = _coerce_rows_from_arrow(rows)
     if not isinstance(rows, dict) or not rows:
-        raise ValueError("rows must be a non-empty dictionary")
+        raise no_table(rows, "rows")
     from torchfits import _native
 
     number = hdu if type(hdu) is int and hdu >= 0 else None
-    if number is not None and not atomic and plain_layout(rows) is not None:
+    is_plain = not units and plain_layout(rows) is not None
+    if number is not None and not atomic and is_plain:
         _mutation_cache_barrier(path)
         plain = {
             name: value if type(value) is np.ndarray else value.detach().cpu()
@@ -593,7 +594,7 @@ def insert_rows(
     units = units_of(rows)
     rows = _coerce_rows_from_arrow(rows)
     if not isinstance(rows, dict) or not rows:
-        raise ValueError("rows must be a non-empty dictionary")
+        raise no_table(rows, "rows")
     if not isinstance(row, int) or row < 0:
         raise ValueError("row must be a non-negative integer")
 
@@ -705,7 +706,7 @@ def update_rows(
     units = units_of(rows)
     rows = _coerce_rows_from_arrow(rows)
     if not isinstance(rows, dict) or not rows:
-        raise ValueError("rows must be a non-empty dictionary")
+        raise no_table(rows, "rows")
     if row_slice is None:
         raise ValueError("row_slice is required for update_rows")
 

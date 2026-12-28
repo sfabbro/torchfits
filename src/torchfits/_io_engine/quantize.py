@@ -493,9 +493,9 @@ def without_quantized_column_cards(
     """
     if not header:
         return header
-    from ._write_helpers import _fold_key_comments
+    from ._write_helpers import _as_card_header
 
-    header = _fold_key_comments(header)
+    header = _as_card_header(header)
     owned = {
         f"{card}{index}"
         for index, name in enumerate(columns, start=1)

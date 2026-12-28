@@ -6,6 +6,7 @@ import argparse
 import fnmatch
 import math
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,6 +17,9 @@ import torchfits.io
 
 from .common import EXIT_DIFF, EXIT_OK, IoError, UsageError, hdu_type_name
 
+
+# The name of a keyword, its value and its comment.
+_HeaderCard = tuple[str, Any, str]
 
 _SKIP_HEADER_KEYS = frozenset({"CHECKSUM", "DATASUM"})
 
@@ -124,9 +128,7 @@ def _matches(key: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatchcase(upper, pattern) for pattern in patterns)
 
 
-def _header_cards(
-    header: Any, options: _Options = _Options()
-) -> list[tuple[str, Any, str]]:
+def _header_cards(header: Any, options: _Options = _Options()) -> list[_HeaderCard]:
     return [
         (
             card.key,
@@ -318,8 +320,8 @@ def _values_equal(a: Any, b: Any, options: _Options = _Options()) -> bool:
 
 
 def _cards_equal(
-    card_a: tuple[str, Any, str] | None,
-    card_b: tuple[str, Any, str] | None,
+    card_a: _HeaderCard | None,
+    card_b: _HeaderCard | None,
     options: _Options = _Options(),
 ) -> bool:
     if card_a is None or card_b is None:
@@ -329,6 +331,39 @@ def _cards_equal(
         and _values_equal(card_a[1], card_b[1], options)
         and card_a[2] == card_b[2]
     )
+
+
+def _paired(
+    cards_a: list[_HeaderCard], cards_b: list[_HeaderCard]
+) -> Iterator[tuple[str, _HeaderCard | None, _HeaderCard | None]]:
+    """The cards of two headers that belong together, with their places. A card that
+    only one of them has stands alone, and those behind it still find their partners."""
+
+    def names(cards: list[_HeaderCard]) -> list[Any]:
+        # Lines of text have one name, so that the text says which is which.
+        return [
+            (key, str(value)) if key in ("COMMENT", "HISTORY", "") else key
+            for key, value, _ in cards
+        ]
+
+    names_a, names_b = names(cards_a), names(cards_b)
+    if names_a == names_b:
+        for number, (card_a, card_b) in enumerate(zip(cards_a, cards_b), 1):
+            yield f"{number}", card_a, card_b
+        return
+    from difflib import SequenceMatcher
+
+    match = SequenceMatcher(None, names_a, names_b)
+    for what, start_a, stop_a, start_b, stop_b in match.get_opcodes():
+        if what == "equal":
+            for a, b in zip(range(start_a, stop_a), range(start_b, stop_b)):
+                place = f"{a + 1}" if a == b else f"{a + 1}/{b + 1}"
+                yield place, cards_a[a], cards_b[b]
+            continue
+        for a in range(start_a, stop_a):
+            yield f"{a + 1}", cards_a[a], None
+        for b in range(start_b, stop_b):
+            yield f"{b + 1}", None, cards_b[b]
 
 
 def _diff_pair(path_a: str, path_b: str, options: _Options = _Options()) -> list[str]:
@@ -351,13 +386,11 @@ def _diff_pair(path_a: str, path_b: str, options: _Options = _Options()) -> list
                     diffs.append(f"{label} type: {type_a} vs {type_b}")
                 cards_a = _header_cards(header_a, options)
                 cards_b = _header_cards(header_b, options)
-                for position in range(max(len(cards_a), len(cards_b))):
-                    card_a = cards_a[position] if position < len(cards_a) else None
-                    card_b = cards_b[position] if position < len(cards_b) else None
-                    if not _cards_equal(card_a, card_b, options):
-                        diffs.append(
-                            f"{label} card {position + 1}: {card_a!r} vs {card_b!r}"
-                        )
+                diffs.extend(
+                    f"{label} card {place}: {card_a!r} vs {card_b!r}"
+                    for place, card_a, card_b in _paired(cards_a, cards_b)
+                    if not _cards_equal(card_a, card_b, options)
+                )
                 if type_a != type_b:
                     continue
                 changed = _changed_columns(path_a, index, path_b, index_b)

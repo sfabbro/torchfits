@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+from collections.abc import Iterator
 from typing import Any
 
 import torchfits
@@ -55,6 +56,15 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         help=(
             "merge the primary header into extensions with INHERIT = T "
             "(FITS INHERIT convention)"
+        ),
+    )
+    parser.add_argument(
+        "-c",
+        "--compressed",
+        action="store_true",
+        help=(
+            "show the cards of a compressed image or table as they are in the "
+            "file (ZIMAGE, ZNAXISn, ZCMPTYPE, ...), not those that it had before"
         ),
     )
     add_emit_format_args(parser)
@@ -196,24 +206,19 @@ def _format_card_line(card: Any) -> str:
     return body
 
 
-def _stored_header(
-    path: str, index: int, hdu_obj: Any, *, inherit: bool = False
-) -> Any:
-    """The header as stored in the file.
-
-    An HDUList describes a tile-compressed table (ZTABLE) by the header of
-    the table it holds; this command shows the stored cards (ZTABLE, ZFORMn,
-    ZCTYPn, ...), as it does for compressed images.
-    """
-    if not hasattr(hdu_obj, "header"):
-        return torchfits.read_header(path, index, inherit=inherit)
-    if type(hdu_obj).__name__ == "TableHDURef":
-        from torchfits._table.ztable import is_ztable_header
-
-        stored = torchfits.read_header(path, index, inherit=inherit)
-        if is_ztable_header(stored):
-            return stored
-    return hdu_obj.header
+def _headers(
+    paths: list[str], hdu: str | None, *, inherit: bool, stored: bool
+) -> Iterator[tuple[str, int, Any]]:
+    """``(path, index, header)`` of every HDU that was asked for."""
+    for path, index, hdu_obj in iter_file_hdu_pairs(paths, hdu, inherit=inherit):
+        if stored:
+            yield (
+                path,
+                index,
+                torchfits.read_header(path, index, inherit=inherit, decompress=False),
+            )
+        else:
+            yield path, index, hdu_obj.header
 
 
 def _print_headers_text(
@@ -222,10 +227,10 @@ def _print_headers_text(
     *,
     keywords: list[str] | None,
     inherit: bool = False,
+    stored: bool = False,
 ) -> None:
     first_block = True
-    for path, index, hdu_obj in iter_file_hdu_pairs(paths, hdu, inherit=inherit):
-        header = _stored_header(path, index, hdu_obj, inherit=inherit)
+    for path, index, header in _headers(paths, hdu, inherit=inherit, stored=stored):
         cards = list(header.cards)
         if keywords:
             cards = [
@@ -235,7 +240,7 @@ def _print_headers_text(
             print()
         first_block = False
         name = header_extname(header, index)
-        print(f"# HDU {index} ({name}) in {path}:")
+        print(f"# HDU {index}{f' ({name})' if name else ''} in {path}:")
         for card in cards:
             print(_format_card_line(card))
 
@@ -249,14 +254,17 @@ def run(args: argparse.Namespace) -> int:
     fmt = resolve_emit_format(args)
     if fmt == "text" and not args.keyword_table:
         _print_headers_text(
-            paths, args.hdu, keywords=keywords or None, inherit=args.inherit
+            paths,
+            args.hdu,
+            keywords=keywords or None,
+            inherit=args.inherit,
+            stored=args.compressed,
         )
         return EXIT_OK
 
-    pairs: list[tuple[str, int, Any]] = []
-    for path, index, hdu in iter_file_hdu_pairs(paths, args.hdu, inherit=args.inherit):
-        header = _stored_header(path, index, hdu, inherit=args.inherit)
-        pairs.append((path, index, header))
+    pairs = list(
+        _headers(paths, args.hdu, inherit=args.inherit, stored=args.compressed)
+    )
 
     columns = (
         _expand_keyword_columns([header for _, _, header in pairs], keywords)

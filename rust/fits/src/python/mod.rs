@@ -13,6 +13,7 @@ use std::ffi::CString;
 use std::hash::Hash;
 use std::sync::Arc;
 
+use bolide_base::changing::UNDER_WAY;
 use bolide_base::intern;
 use bolide_base::steady::steady;
 use bolide_base::{Error, Version};
@@ -22,6 +23,9 @@ use pyo3::exceptions::{
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 
+use crate::fits::CUT_OFF;
+use crate::images::DAMAGED as DAMAGED_TILES;
+use crate::tables::packed::DAMAGED as DAMAGED_TABLE;
 use crate::{Fits, Hdu, Which, cut};
 
 /// Adds the functions for FITS files to a module.
@@ -62,17 +66,29 @@ impl<'py> FromPyObject<'_, 'py> for Which {
     }
 }
 
-/// What Python raises. The users of torchfits have always caught a `RuntimeError` for everything about a file.
+/// What Python raises. The users of torchfits have always caught a `RuntimeError` for everything about a file, and the
+/// classes of torchfits itself are one, too.
 pub fn raised(error: Error) -> PyErr {
     match error {
+        Error::Forbidden(text) => of_torchfits("FITSPermissionError", text),
+        Error::File(text) if text.contains(CUT_OFF) => of_torchfits("TruncatedFITSError", text),
+        Error::File(text) if text.contains(DAMAGED_TILES) => of_torchfits("FITSFormatError", text),
+        Error::File(text) if text.contains(DAMAGED_TABLE) => of_torchfits("_DamagedTableError", text),
+        Error::File(text) if text.contains(UNDER_WAY) => of_torchfits("FileChangedError", text),
         Error::Argument(text) => PyValueError::new_err(text),
         Error::Encoding(text) => PyUnicodeError::new_err(text),
         Error::Unsupported(text) => PyNotImplementedError::new_err(text),
         Error::Memory(text) => PyMemoryError::new_err(text),
-        Error::File(text) | Error::Missing(text) | Error::Forbidden(text) | Error::Internal(text) => {
-            PyRuntimeError::new_err(text)
-        }
+        Error::File(text) | Error::Missing(text) | Error::Internal(text) => PyRuntimeError::new_err(text),
     }
+}
+
+/// An error of this class in `torchfits._errors`.
+fn of_torchfits(class: &str, text: String) -> PyErr {
+    Python::attach(|py| {
+        let make = || py.import("torchfits._errors")?.getattr(class)?.call1((text,));
+        make().map_or_else(|error| error, PyErr::from_value)
+    })
 }
 
 /// Do something without Python, so that other threads of the caller go on meanwhile. All work that opens files goes

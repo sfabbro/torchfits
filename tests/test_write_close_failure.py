@@ -36,14 +36,11 @@ import torchfits
 path = sys.argv[1]
 limit = int(sys.argv[2])
 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-resource.setrlimit(resource.RLIMIT_FSIZE, (limit, resource.RLIM_INFINITY))
+limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limits[1]))
 # Lift the limit again before exit: a coverage build dumps its .gcda
 # files then, and a file cut short at the limit corrupts them.
-atexit.register(
-    resource.setrlimit,
-    resource.RLIMIT_FSIZE,
-    (resource.RLIM_INFINITY, resource.RLIM_INFINITY),
-)
+atexit.register(resource.setrlimit, resource.RLIMIT_FSIZE, limits)
 try:
 {body}
 except Exception as exc:  # noqa: BLE001

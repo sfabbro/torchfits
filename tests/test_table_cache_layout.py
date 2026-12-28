@@ -231,7 +231,7 @@ def test_a_row_window_decodes_only_its_tiles(tmp_path, monkeypatch, table_reads)
     path = str(tmp_path / "z.fits")
     torchfits.table.write(path, {"X": np.arange(10_000)}, compress=True, tile_rows=100)
     # What is behind the first tile is damaged.
-    header = torchfits.read_header(path, 1)
+    header = torchfits.read_header(path, 1, decompress=False)
     with open(path, "r+b") as f:
         f.seek(-header["PCOUNT"] * 9 // 10 - header["PCOUNT"] // 100, 2)
         f.write(b"\xff" * (header["PCOUNT"] // 2))
@@ -281,7 +281,7 @@ def test_the_fits_layout_expands_compressed_tables(table, monkeypatch):
     again (it used to be a byte copy of the compressed HDU)."""
     FitsTableDataset(table, return_label=False, cache_layout="fits")  # derive
     entry = _decoded.derived_path(_decoded.origin_of(table), "fits")
-    header = torchfits.read_header(str(entry), 1)
+    header = torchfits.read_header(str(entry), 1, decompress=False)
     assert not header.get("ZTABLE") and header["NAXIS2"] == 500
     from torchfits._table import ztable
 

@@ -5,8 +5,8 @@
 //! that say how it is compressed. The cards that an image and a table both have are there twice: BITPIX is that of the
 //! table, and ZBITPIX that of the image. Here, this becomes the header that the image had before.
 
-use crate::Result;
-use crate::fits::{CARD, Card, Header, Numbered, value};
+use crate::fits::{CARD, Card, Header, Numbered, integer, unquoted, value};
+use crate::{Result, file_error};
 
 /// The cards that a table has for itself, and what the compression adds to them.
 const OF_TABLE: [&str; 23] = [
@@ -31,7 +31,7 @@ const RENAMED: [(&str, &str); 4] = [
 /// All cards of an image and END, 80 characters for each of them. What is no ASCII in the file is a `?`.
 pub(crate) fn text(header: &Header, is_compressed: bool) -> Result<String> {
     let mut cards = match is_compressed {
-        true => of_compressed(header)?,
+        true => of_image(header.cards())?,
         false => header.cards().to_vec(),
     };
     cards.push(card("END"));
@@ -40,37 +40,38 @@ pub(crate) fn text(header: &Header, is_compressed: bool) -> Result<String> {
     Ok(characters.collect())
 }
 
-/// The cards of an image whose header in the file is that of a table.
-fn of_compressed(header: &Header) -> Result<Vec<Card>> {
-    let first = |name: &str, to: &str| {
-        let mut cards = header.cards().iter();
-        cards
-            .find(|card| value(card, name).is_some())
-            .map(|card| renamed(card, to))
+/// The cards that an image had before it was compressed, from those of the table that holds its tiles. Both are without
+/// END.
+pub fn of_image(table: &[Card]) -> Result<Vec<Card>> {
+    let first = |name: &str| table.iter().find_map(|card| Some((card, value(card, name)?)));
+    let text_of = |value| Some(unquoted(value).trim()).filter(|text| !text.is_empty());
+    let text = |name: &str| text_of(first(name)?.1);
+    let needed = |name: &str, to: &str| -> Result<(Card, i64)> {
+        let found = first(name).and_then(|(card, value)| Some((card, text_of(value)?)));
+        let (card, value) = found.ok_or_else(|| file_error!("{name} is missing"))?;
+        Ok((renamed(card, to), integer(name, value)?))
     };
-    let was_primary = header.text("ZSIMPLE").is_some();
-    let mut cards = vec![match (header.text("ZTENSION"), first("ZTENSION", "XTENSION")) {
-        _ if was_primary => first("ZSIMPLE", "SIMPLE").expect("this card has a value"),
-        (Some("IMAGE"), Some(card)) => card,
+    let was_primary = text("ZSIMPLE").is_some();
+    let mut cards = vec![match (text("ZTENSION"), first("ZTENSION")) {
+        _ if was_primary => renamed(first("ZSIMPLE").expect("this card has a value").0, "SIMPLE"),
+        (Some("IMAGE"), Some((card, _))) => renamed(card, "XTENSION"),
         _ => card("XTENSION= 'IMAGE   '"),
     }];
-    cards.extend(first("ZBITPIX", "BITPIX"));
-    cards.extend(first("ZNAXIS", "NAXIS"));
-    for axis in 1..=header.size("ZNAXIS", None)?.min(999) as usize {
-        cards.extend(first(&Numbered::new("ZNAXIS", axis), &Numbered::new("NAXIS", axis)));
+    let (card_of_type, bitpix) = needed("ZBITPIX", "BITPIX")?;
+    let (card_of_axes, axes) = needed("ZNAXIS", "NAXIS")?;
+    cards.extend([card_of_type, card_of_axes]);
+    for axis in 1..=axes.clamp(0, 999) as usize {
+        cards.push(needed(&Numbered::new("ZNAXIS", axis), &Numbered::new("NAXIS", axis))?.0);
     }
     if !was_primary {
-        cards.push(first("ZPCOUNT", "PCOUNT").unwrap_or(card("PCOUNT  =                    0")));
-        cards.push(first("ZGCOUNT", "GCOUNT").unwrap_or(card("GCOUNT  =                    1")));
+        let count = |name: &str, to: &str, usual: &str| first(name).map_or(card(usual), |(card, _)| renamed(card, to));
+        cards.push(count("ZPCOUNT", "PCOUNT", "PCOUNT  =                    0"));
+        cards.push(count("ZGCOUNT", "GCOUNT", "GCOUNT  =                    1"));
     }
     // For a compressed image, ZBLANK marks missing pixels, or a column with this name.
-    let bitpix = header
-        .first_integer("ZBITPIX")
-        .filter(|bitpix| (8..=64).contains(bitpix));
-    let has_blank = header.values("BLANK").next().is_some();
-    let of_integers = bitpix.filter(|_| !has_blank);
+    let of_integers = ((8..=64).contains(&bitpix) && first("BLANK").is_none()).then_some(bitpix);
     let mut is_dropped = false;
-    for one in header.cards() {
+    for one in table {
         let name = name_of(one);
         // Such a card goes on with the text of the one before it.
         if name != "CONTINUE" {
@@ -78,7 +79,10 @@ fn of_compressed(header: &Header) -> Result<Vec<Card>> {
             let (word, number) = name.split_at(name.trim_end_matches(|c: char| c.is_ascii_digit()).len());
             let is_of_column = NUMBERED.contains(&word) && number.starts_with(|c| c != '0');
             let is_of_table = OF_TABLE.contains(&name) || is_of_column;
-            is_dropped = is_generic || is_of_table || matches!(name, "ZBLANK" | "ZSCALE" | "ZZERO");
+            // Of these, the first card counts for a compressed image, but the last one for any other.
+            let is_repeated = matches!(name, "BSCALE" | "BZERO" | "BLANK")
+                && first(name).is_some_and(|(card, _)| !std::ptr::eq(card, one));
+            is_dropped = is_generic || is_of_table || is_repeated || matches!(name, "ZBLANK" | "ZSCALE" | "ZZERO");
         }
         if let Some((_, to)) = RENAMED.iter().find(|(from, _)| *from == name) {
             cards.push(renamed(one, to));
@@ -88,10 +92,14 @@ fn of_compressed(header: &Header) -> Result<Vec<Card>> {
             cards.push(*one);
         }
     }
-    let has_column = || header.columns().is_ok_and(|columns| columns.contains_key("ZBLANK"));
+    let is_column = |card: &Card| {
+        let name = name_of(card);
+        let title = value(card, name).filter(|_| name.starts_with("TTYPE"));
+        title.is_some_and(|title| unquoted(title).trim().eq_ignore_ascii_case("ZBLANK"))
+    };
     if let Some(bitpix) = of_integers
-        && header.values("ZBLANK").next().is_none()
-        && has_column()
+        && first("ZBLANK").is_none()
+        && table.iter().any(is_column)
     {
         // The header does not say which number the missing pixels had. Everybody takes the lowest one.
         cards.push(card(&format!("BLANK   = {:>20}", -1_i128 << (bitpix - 1))));

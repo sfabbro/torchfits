@@ -15,7 +15,7 @@ import os
 from typing import IO, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
 from .._compression import open_wrapped, sniff
-from .._errors import FITSFileNotFoundError
+from .._errors import FITSFileNotFoundError, FITSPermissionError
 from ._file_ops import (
     _atomic_replace_target,
     _invalidate_written_target,
@@ -120,7 +120,7 @@ def edited_copy(path: str) -> Iterator[str]:
     need a writable directory.
     """
     if not os.access(path, os.W_OK):
-        raise PermissionError(f"Cannot edit read-only FITS file in place: {path}")
+        raise FITSPermissionError(f"Cannot edit read-only FITS file in place: {path}")
     with _atomic_replace_target(path) as temp_path:
         yield temp_path
     _invalidate_written_target(path)

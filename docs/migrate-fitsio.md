@@ -43,6 +43,9 @@ on its own: no handle to manage, safe in DataLoader workers.
   `quantize_level=` its `qlevel=`, `quantize_method=` its `qmethod=`;
   `dither_seed=` is the same. Tiles are encoded and decoded on all cores,
   with output byte-identical to a one-thread run.
+- **Tables and headers go both ways.** `table.write()` takes the arrays with named
+  fields that `FITS.read()` returns, and `header=` takes a `fitsio.FITSHDR`.
+  `table.read(path).to_pandas().to_records()` is one way back to such an array.
 - **Header edits.** `torchfits.update_header(path, {"KEY": value or (value, comment)}, hdu=...)`
   replaces `write_key()`: it edits in place when the header has room and
   keeps `CHECKSUM`/`DATASUM` valid. `torchfits.replace_hdu()` replaces one

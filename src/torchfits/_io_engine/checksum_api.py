@@ -56,7 +56,9 @@ def write_checksums(
     from .hdu_api import get_header, autodetect_hdu
 
     try:
-        header = get_header(str(path), index, autodetect_hdu=autodetect_hdu)
+        header = get_header(
+            str(path), index, autodetect_hdu=autodetect_hdu, stored=True
+        )
         need = sum(key not in header for key in ("CHECKSUM", "DATASUM"))
     except (OSError, RuntimeError, ValueError, KeyError):
         need = 0  # the checksum call below reports the real error

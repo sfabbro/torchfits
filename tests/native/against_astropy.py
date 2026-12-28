@@ -103,9 +103,9 @@ def header(path, number, _, stored):
         # A `&` at the end of a text belongs to it if no CONTINUE follows. Astropy takes it away.
         if our[0].upper() != their[0].upper() or str(our[1]).removesuffix("&").rstrip() != their[1]:
             yield f"the card {our} instead of {their}"
-    # Keys that are asked for by name show the first card of that name.
+    # Keys that are asked for by name show the first card of that name, in the header of the image if it is compressed.
     first = {}
-    for name, value, _ in ours:
+    for name, value, *_ in torchfits.read_header(path, number).cards:
         if name not in ("", "COMMENT", "HISTORY") and not set(name) & set("*?#"):
             first.setdefault(name, value)
     for name, value in _native.read_keys(path, number, sorted(first)).items():

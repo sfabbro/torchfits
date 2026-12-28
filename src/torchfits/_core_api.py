@@ -42,17 +42,26 @@ __all__ = [
 check_open_name = _native.check_open_name
 
 
-def read_header(path: str, hdu: int | str) -> Header:
-    """The Header of an HDU, by its number or its name."""
+def read_header(path: str, hdu: int | str, *, stored: bool = False) -> Header:
+    """The Header of an HDU, by its number or its name.
+
+    That of a compressed image or table is the one that it had before, unless the cards
+    are to be the *stored* ones.
+    """
     from torchfits._hdu.card import Card
     from torchfits._hdu.header import Header
 
-    header: Header = _native.read_header(guard_fits_path(path), hdu, Header, Card)
+    path = guard_fits_path(path)
+    header: Header = _native.read_header(path, hdu, Header, Card, stored)
     return header
 
 
-def read_headers(path: str) -> list[tuple[str, Header]]:
-    """``(hdu type, Header)`` of every HDU of a file."""
+def read_headers(path: str) -> list[tuple[str, Header, str | None]]:
+    """``(hdu type, Header, codec)`` of every HDU of a file.
+
+    The codec is that of a compressed image or table, whose header is the one that it
+    had before, or the stored one if that is damaged.
+    """
     from torchfits._hdu.card import Card
     from torchfits._hdu.header import Header
 

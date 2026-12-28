@@ -28,7 +28,7 @@ def test_indented_bscale_is_not_a_keyword(tmp_path):
     assert [c.key for c in header.cards].count("BSCALE") == 1
     data, from_read = torchfits.read(str(path), return_header=True)
     assert from_read["BSCALE"] == 2.0
-    assert " BSCALE" not in from_read
+    assert " BSCALE" not in list(from_read)
     assert data.tolist() == [6.0, 8.0]
     with torchfits.open(str(path)) as hdul:
         assert hdul[0].header["BSCALE"] == 2.0

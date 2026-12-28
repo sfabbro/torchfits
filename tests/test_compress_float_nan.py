@@ -47,7 +47,9 @@ def test_nan_survives_quantized_compression(tmp_path, dtype, kwargs):
     data = _image_with_nans(dtype)
     path = tmp_path / "nan.fits"
     torchfits.write(str(path), data, **kwargs)
-    assert torchfits.read_header(str(path), 1).get("ZBLANK") is not None
+    assert (
+        torchfits.read_header(str(path), 1, decompress=False).get("ZBLANK") is not None
+    )
     nan = torch.isnan(data)
     for name, got in _readers(path):
         assert torch.equal(torch.isnan(got), nan), name
@@ -62,7 +64,7 @@ def test_lossless_float_keeps_ieee_specials(tmp_path):
     data[1, 4] = 1e-40
     path = tmp_path / "gzip.fits"
     torchfits.write(str(path), data, compress="GZIP_1")
-    assert "ZBLANK" not in torchfits.read_header(str(path), 1)
+    assert "ZBLANK" not in torchfits.read_header(str(path), 1, decompress=False)
     for name, got in _readers(path):
         assert torch.equal(got.view(torch.int32), data.view(torch.int32)), name
 
@@ -71,7 +73,7 @@ def test_nan_free_quantized_image_declares_no_zblank(tmp_path):
     data = _image_with_nans(torch.float32).nan_to_num(0.0)
     path = tmp_path / "clean.fits"
     torchfits.write(str(path), data, compress="RICE_1")
-    assert "ZBLANK" not in torchfits.read_header(str(path), 1)
+    assert "ZBLANK" not in torchfits.read_header(str(path), 1, decompress=False)
 
 
 _SPECIALS = [-0.0, float("inf"), float("-inf"), float("nan"), 1e-45]
@@ -117,7 +119,9 @@ def test_lossless_tile_next_to_zblank_tiles_keeps_ieee_specials(
     rows, cols = data.shape
     path = tmp_path / "mixed.fits"
     torchfits.write(str(path), data, compress="RICE_1", **kwargs)
-    assert torchfits.read_header(str(path), 1).get("ZBLANK") is not None
+    assert (
+        torchfits.read_header(str(path), 1, decompress=False).get("ZBLANK") is not None
+    )
 
     nan = torch.isnan(data)
     bits = torch.int32 if dtype == torch.float32 else torch.int64

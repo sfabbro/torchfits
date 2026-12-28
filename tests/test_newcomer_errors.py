@@ -66,12 +66,12 @@ def test_a_directory(tmp_path):
 
 
 def test_damaged_pixels_name_the_file(packed):
-    header = torchfits.read_header(packed, 1)
+    header = torchfits.read_header(packed, 1, decompress=False)
     with open(packed, "r+b") as file:
         file.seek(-2880, 2)
         assert header["PCOUNT"] > 2880
         file.write(b"\xa5" * 2000)
-    with pytest.raises(RuntimeError, match=r"HDU 1 of .*packed\.fits\.fz: .*tile"):
+    with pytest.raises(RuntimeError, match=r"HDU 1 in .*packed\.fits\.fz: .*tile"):
         torchfits.read_cutouts(packed, 1, [(0, y) for y in range(70)], 8)
 
 

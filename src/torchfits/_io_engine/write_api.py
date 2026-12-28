@@ -52,6 +52,7 @@ from ._write_helpers import (
     _write_boundary_header,
     _without_unfit_column_cards,
     _replay_cards,
+    is_unnamed_table,
 )
 
 from ._hdu_edit import delete_hdu
@@ -133,7 +134,7 @@ def write(
     Image tensors on non-CPU devices are detached and copied to CPU before
     the writer runs (in-memory input tensors are not modified).
     """
-    path = guard_write_path(os.fspath(path))
+    path = guard_write_path(path)
     if str(path).rstrip().lower().endswith(".bz2"):
         # A plain FITS file under this name would mislead every reader.
         raise ValueError(
@@ -300,9 +301,9 @@ def _write_dict_table(
     # The caller's TZEROn decides an unsigned column's storage, as in
     # table.write: a TZERO1 = 0 was overridden by the convention offset.
     given = dict(data)
-    from .._table._cell_shape import shape_string_cells_for_write
+    from .._table._cell_shape import shape_rows_for_write
 
-    data, cell_schema = shape_string_cells_for_write(data)
+    data, cell_schema = shape_rows_for_write(data)
     data, table_schema, _ = _prepare_unsigned_table_data_for_write(
         data, cell_schema, header=header
     )
@@ -337,6 +338,7 @@ def _write_dict_table(
         logical_nulls=nulls,
         replace=replace,
         lasts=durable(),
+        unnamed=is_unnamed_table(header),
     )
 
 
