@@ -415,6 +415,11 @@ def _write_new_file(
     # An Arrow / pandas / polars / astropy table is a table whatever its
     # column names: only a plain dict can be the image form {"data", "header"}.
     as_table = columns is not data
+    if isinstance(columns, dict) and (as_table or "data" not in columns):
+        from .._table.described import header_of, units_of, with_unit_cards
+
+        header = header_of(header, data)
+        header = with_unit_cards(header, units_of(data), list(columns))
     data = columns
 
     if compress:

@@ -177,6 +177,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- Tables keep their units, nulls and keywords when they are written, as far as they have
+  them: astropy tables, and Arrow tables that were read with metadata. Rows whose values
+  are in another unit than their column are an error, and were appended as they were
+- `write(compress=)` writes the `COMMENT` and `HISTORY` lines of a table once, not twice
 - The header of `read(..., return_header=True)` has all `COMMENT` and `HISTORY` lines, and
   not only the last one. A file that was written with it lost the others
 - A change of a file that ends with an error leaves the file as it was, also when the disk

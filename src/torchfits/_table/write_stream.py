@@ -1093,6 +1093,10 @@ class _StreamTableWriter(TableWriter):
             if len({len(value) for value in batch.values()}) == 1:
                 self._native.write(_normalize_cpp_table_data(batch))
                 return
+        if self._native is None:
+            from .described import with_notes
+
+            self._schema = with_notes(self._schema, batch)
         cols = self._batch_columns(batch)
         names = list(cols)
         if not names:

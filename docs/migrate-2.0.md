@@ -117,6 +117,11 @@ command-line tools still read lists of paths from standard input
 ## Tables
 
 - `where=` takes `=` as well as `==`.
+- The [units, nulls and keywords](api-tables.md#units-nulls-and-keywords) of an astropy
+  table, and of an Arrow table that was read with `include_fits_metadata=True`, go into
+  the file. 1.4 left them out without a word.
+- `append_rows()`, `insert_rows()` and `update_rows()` raise `ValueError` for values
+  whose unit is not that of their column in the file. 1.4 took 3500 uJy for 3500 mJy.
 - A table can be changed while `open_table_reader()` has the file open, which
   raised an error before. The reader sees the change at its next read.
 - `mmap=True` of `table.update_rows()` refused columns with a scale or with arrays

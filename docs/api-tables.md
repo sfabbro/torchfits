@@ -570,6 +570,42 @@ torchfits.table.write(path, data, *, schema=None, header=None,
 | `tile_rows` | `int` or `None` | `None` | Rows per tile with `compress=` (default: about 10 MB of rows, as fpack) |
 | `progress` | callable or `None` | `None` | Called with a [`torchfits.Progress`](api-core-io.md#progress-and-cancellation) (`done` = rows written, `unit="rows"`) after each batch of a stream (`total=None`), or once after a single table is written (`total` set). Raising from it cancels a stream: nothing is published and no temp file remains |
 
+#### Units, nulls and keywords {#units-nulls-and-keywords}
+
+What *data* says about its columns goes into the file with it, unless `schema=`
+or `header=` says something else:
+
+| Data | Units (`TUNITn`) | Nulls (`TNULLn`) | Keywords |
+|---|---|---|---|
+| astropy `Table`, `QTable` | of its columns | | its `meta`, if there is no `header=` |
+| dict with astropy `Column` or `Quantity` values | of its values | | |
+| Arrow table, batch or stream that was read with `include_fits_metadata=True` | of its fields | of its fields | |
+| anything else, such as tensors, pandas and polars | | | |
+
+`torchfits.write()`, `TableHDU`, `insert_hdu()`, `replace_hdu()` and
+[`table.writer()`](#tablewriter) do the same, but the writer takes no `meta`.
+`insert_column()` and `replace_column()` take the unit of the values if `unit=`
+is not given. Nothing is converted: `append_rows()`, `insert_rows()` and
+`update_rows()` raise `ValueError` for values in another unit than that of their
+column. The lines of `meta["comments"]` become `COMMENT` cards, of another list
+only the first value is written, and what no card can hold is left out.
+
+```python
+import torchfits
+from astropy import units as u
+from astropy.table import Table
+
+stars = Table({"FLUX": [1.5, 2.5] * u.mJy}, meta={"OBSERVER": "Leavitt"})
+torchfits.table.write("fluxes.fits", stars, overwrite=True)
+assert torchfits.read_header("fluxes.fits", 1)["TUNIT1"] == "mJy"
+
+more = Table({"FLUX": [3500.0] * u.uJy})
+more["FLUX"] = more["FLUX"].to("mJy")  # without this line, an error
+torchfits.table.append_rows("fluxes.fits", more)
+```
+
+#### Scales and nulls of `schema=`
+
 `schema` scaling and nulls describe **stored** values:
 
 - With `bscale`/`bzero`, the column data you pass is written as the stored

@@ -223,9 +223,8 @@ class _TableWriteProxy:
         self._replay = header
         self.header = _header_mapping(header)
         self._schema = schema
-        # The uncompressed writer replays these in-handle (see
-        # _image_hdu_dict_for_fits_write); the compressed one ignores them
-        # and its caller replays ``_replay``.
+        # The native writers write these with the table (see
+        # _image_hdu_dict_for_fits_write), compressed images beside it or not.
         self._cards = _replay_cards(header)
 
 
@@ -506,8 +505,9 @@ def _write_hdus_with_optional_compression(
     ``options`` (tile geometry, ...) apply to every image HDU written.
 
     Like the uncompressed writer, the dict writers get commentary-free header
-    mappings and the full card list is replayed once per output HDU (at
-    index j+1: the compressed writer always emits its own empty primary).
+    mappings and the full card list is replayed once per image (at index
+    j+1: the compressed writer always emits its own empty primary). A table
+    has its cards from the start.
     The replay also restores BSCALE/BZERO/BLANK that the compressed mapping
     deliberately omits.
     """
@@ -626,6 +626,8 @@ def _write_hdus_with_optional_compression(
     # Structural cards (SIMPLE/NAXIS/...) are skipped by the card writer.
     _write_header_cards_if_supported(path, 0, primary_header, invalidate=False)
     for j, item in enumerate(payload):
+        if isinstance(item, _TableWriteProxy):
+            continue  # its ``_cards`` are in the file already
         _write_header_cards_if_supported(
             path, j + 1, _payload_replay_header(item), invalidate=False
         )
@@ -663,7 +665,11 @@ def _new_hdu_from_args(data: Any, header: Optional[Dict[str, Any]]) -> Any:
     if columns is not data and isinstance(columns, dict):
         # An Arrow table or batch, a pandas or polars DataFrame or an astropy
         # Table: the table write() writes from it.
-        return TableHDU(columns, header=Header(header or {}))
+        from .._table.described import header_of, units_of, with_unit_cards
+
+        described = header_of(header, data)
+        described = with_unit_cards(described, units_of(data), list(columns))
+        return TableHDU(columns, header=Header(described or {}))
     raise ValueError(f"Unsupported HDU data type: {type(data)}")
 
 

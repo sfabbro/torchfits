@@ -68,6 +68,7 @@ from ._mutation_coerce import (
     _replacement_column_layout,
     _update_column_codes,
 )
+from .described import check_units, unit_of, units_of
 from .._numpy import np
 
 
@@ -175,6 +176,8 @@ def insert_column(
         else "binary"
     )
     ascii_table = table_type == "ascii"
+    if unit is None:
+        unit = unit_of(values)
     values, format, tzero = _empty_list_layout(values, format, tscal, tzero)
     joined, values, num_rows = _two_cells(values, num_rows, ascii_table=ascii_table)
     # Nulls only, which have no type of their own, are the nulls of format=,
@@ -332,6 +335,8 @@ def replace_column(
     num_rows = _naxis2_row_count(header_map, path)
     existing_schema = _extract_table_schema_from_header(header_map, columns)
     existing_meta = dict(existing_schema.get(name, {}))
+    if unit is None:
+        unit = unit_of(values)
     values, format, tzero = _empty_list_layout(values, format, tscal, tzero)
     fmt = (
         str(format).strip().upper()
@@ -525,6 +530,7 @@ def append_rows(
     atomic: bool = False,
 ) -> None:
     path = edit_path(path)
+    units = units_of(rows)
     rows = _coerce_rows_from_arrow(rows)
     if not isinstance(rows, dict) or not rows:
         raise ValueError("rows must be a non-empty dictionary")
@@ -542,6 +548,7 @@ def append_rows(
             return
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
     _reject_unknown_columns(rows, columns, path, target_hdu, "append_rows")
+    check_units(units, header_map, "append_rows")
     tnull_map, unsigned, scaling = _column_maps(header_map)
     normalized, expected_rows, stored = _normalize_mutation_rows(
         rows,
@@ -583,6 +590,7 @@ def insert_rows(
     atomic: bool = False,
 ) -> None:
     path = edit_path(path)
+    units = units_of(rows)
     rows = _coerce_rows_from_arrow(rows)
     if not isinstance(rows, dict) or not rows:
         raise ValueError("rows must be a non-empty dictionary")
@@ -599,6 +607,7 @@ def insert_rows(
         )
 
     _reject_unknown_columns(rows, columns, path, target_hdu, "insert_rows")
+    check_units(units, header_map, "insert_rows")
     tnull_map, unsigned, scaling = _column_maps(header_map)
     normalized, expected_rows, stored = _normalize_mutation_rows(
         rows,
@@ -693,6 +702,7 @@ def update_rows(
 ) -> None:
     """Write ``rows`` over those of ``row_slice``. ``mmap`` has no effect."""
     path = edit_path(path)
+    units = units_of(rows)
     rows = _coerce_rows_from_arrow(rows)
     if not isinstance(rows, dict) or not rows:
         raise ValueError("rows must be a non-empty dictionary")
@@ -701,6 +711,7 @@ def update_rows(
 
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
     _reject_unknown_columns(rows, columns, path, target_hdu, "update_rows")
+    check_units(units, header_map, "update_rows")
     tnull_map, unsigned_names, scaling = _column_maps(header_map)
 
     codes = _update_column_codes(tform_map)

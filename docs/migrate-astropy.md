@@ -15,7 +15,7 @@ both. This page lists what changes besides the calls.
 | `cat[(cat["MAG"] < 18) & ...]` | `torchfits.table.read(path, where="MAG < 18 AND ...")` |
 | `fits.setval(path, key, value=v)` | `torchfits.update_header(path, {key: v})` |
 | `hdul.writeto(path, checksum=True)` | `torchfits.write(path, data, checksum=True)` |
-| `vstack([cat, new]).write(path)` | `torchfits.table.append_rows(path, new)` |
+| `vstack([cat, new]).write(path)` | `torchfits.table.append_rows(path, new)`, which refuses rows in another unit |
 | `fits.CompImageHDU(data, compression_type="RICE_1")` | `torchfits.write(path, data, compress="RICE_1")` |
 
 ## What else changes
@@ -52,5 +52,10 @@ both. This page lists what changes besides the calls.
   `torchfits.HDUNotFoundError` (also a `KeyError` and `IndexError`), an
   unknown column `UnknownColumnError`, a truncated file
   `TruncatedFITSError`; see [Errors](api-core-io.md#errors).
-- **Out of scope.** WCS, units and coordinate frames stay in astropy:
-  read the header with torchfits and hand it to `astropy.wcs.WCS`.
+- **Units are kept, not converted.** The writers take the units and the `meta`
+  of an astropy table into the file. Tensors and Arrow tables carry no units;
+  `table.read_astropy` gives them back. Rows in another unit than that of their
+  column raise `ValueError`, where `vstack` converts them
+  ([Units, nulls and keywords](api-tables.md#units-nulls-and-keywords)).
+- **Out of scope.** WCS and coordinate frames stay in astropy: read the header
+  with torchfits and hand it to `astropy.wcs.WCS`.

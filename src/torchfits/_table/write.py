@@ -178,6 +178,11 @@ def _write_single_table(
 
     from .._io_engine._ragged import join_rows
     from ._cell_shape import fill_table_cell_nulls
+    from .described import header_of, with_notes
+
+    # Its units and keywords, before the columns are plain arrays.
+    schema = with_notes(schema, data)
+    header = header_of(header, data)
 
     # Nulls in vector / N-D Arrow cells: NaN or a TNULL sentinel, so the
     # column keeps its fixed TFORM instead of turning variable-length.

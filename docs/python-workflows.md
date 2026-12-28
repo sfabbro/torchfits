@@ -253,9 +253,13 @@ same way:
 import pyarrow.parquet as pq
 import torchfits
 
-# Filter one FITS table into another, batch by batch
+# Filter one FITS table into another, batch by batch. With the metadata, the
+# units and the nulls of the columns go along.
+batches = torchfits.table.scan(
+    "huge_catalog.fits", where="MAG_G < 18", include_fits_metadata=True
+)
 with torchfits.table.writer("bright.fits", extname="BRIGHT", overwrite=True) as w:
-    for batch in torchfits.table.scan("huge_catalog.fits", where="MAG_G < 18"):
+    for batch in batches:
         w.write(batch)
 
 # Parquet -> FITS without loading the Parquet file

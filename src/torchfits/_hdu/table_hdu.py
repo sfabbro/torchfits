@@ -118,7 +118,8 @@ class TableHDU:
         # columns those writers write (a Series counted as one row, and a
         # polars boolean column with nulls was written as variable-length
         # cells).
-        tensor_dict = _normalize_table_input(tensor_dict)
+        given = tensor_dict
+        tensor_dict = _normalize_table_input(given)
         if not isinstance(tensor_dict, dict):
             raise TypeError("tensor_dict must be a dictionary of table columns")
         row_counts: dict[str, int] = {}
@@ -146,6 +147,10 @@ class TableHDU:
             # the header caches read a Header's cards and version), once:
             # later changes to the caller's dict do not reach the HDU.
             header = Header(header or None)
+        from .._table.described import header_of, units_of, with_unit_cards
+
+        header = header or Header(header_of(None, given))
+        header = with_unit_cards(header, units_of(given), list(tensor_dict))
         self.header = header or Header()
 
     def _derived_header(self, num_rows: Optional[int] = None) -> Header:
