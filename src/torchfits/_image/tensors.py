@@ -45,7 +45,9 @@ FORMATS = dict(
     )
 )
 
-LETTERS = {name: letter for letter, name in reversed(FORMATS.items())}
+# With an = before them, they have the same size everywhere, and Python 3.12 does not
+# turn a float that is too large into infinity.
+LETTERS = {name: f"={letter}" for letter, name in FORMATS.items()}
 
 ALIGNED = 64  # bytes. With less, JAX makes a copy
 LARGE = 4 << 20  # bytes, from which on large pages save time

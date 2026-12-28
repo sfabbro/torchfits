@@ -308,7 +308,8 @@ def test_the_scale_of_a_tile_can_be_any_number(tmp_path):
         zeros = -zeros - 0.5 if zero_type in "ED" else zeros
         blanks = rng.integers(0, 50, 6)
         columns = {
-            "COMPRESSED_DATA": ("PB()", [np.frombuffer(gzip.compress(rows), "u1") for rows in np.split(stored, 6)])
+            # gzip of Python 3.12 writes the wrong length for an array with two axes.
+            "COMPRESSED_DATA": ("PB()", [np.frombuffer(gzip.compress(x.tobytes()), "u1") for x in np.split(stored, 6)])
         }
         for i, (letter, count) in enumerate(rng.permutation(list(others.items()))[:4]):
             columns[f"OTHER{i}"] = (f"{count}{letter}", None)
