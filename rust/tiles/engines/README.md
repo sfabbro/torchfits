@@ -1,8 +1,9 @@
 # The engines, and what the gate says about them
 
-These are verdicts of 25 December 2026, for the machine of the examples in [limits.md](../docs/limits.md), a Xeon with
-AVX-512. Gains are medians with their 95% range, against the best engine before. The whole ledger is in the branch
-`ledger`, and its last line has the hash `c1530dcfb6896bb9b0aea1aa3cc058cb6e132479c503ca71d38bf101a7b69164`.
+These are verdicts of 25 December 2026, for the machine of the examples in [limits.md](../../../lab/docs/limits.md), a
+Xeon with AVX-512. Gains are medians with their 95% range, against the best engine before. This code was in the
+repository of bolide then, and the ledger of that time is still there, in the branch `ledger`. Its last line had the hash
+`c1530dcfb6896bb9b0aea1aa3cc058cb6e132479c503ca71d38bf101a7b69164`.
 
 ## `rice_cells`: cells of RICE_1 to integers
 
@@ -44,16 +45,16 @@ They are timed for whole visits to a file, `open` included, for 10 and for 1,000
 | `torchfits` 1.4.1 | rejected: minus zero and the smallest numbers become 0 where floats are stored without loss |
 | `astropy` 8.0.3 | rejected: it scales 16-bit integers in float32, so last digits differ |
 | `rustfits` 0.2.0 | rejected: last digits differ where an image has a scale besides those of its tiles |
-| `bolide` | accepted. No other reader was, so its races are below |
-| `torchfits-2`, torchfits 2.0 | accepted, 0.85 times as fast as `bolide`, which has a saved index |
+| `open-image` | accepted. No other reader was, so its races are below. The ledger calls it `bolide` |
+| `torchfits-2`, torchfits 2.0 | accepted, 0.85 times as fast as `open-image`, which has a saved index |
 
 Races are outside of the ledger. This command fills the first field of the table:
 
-    bolide gate engines/image_cutouts/bolide --against engines/image_cutouts/cfitsio
+    python -m gate judge rust/tiles/engines/image_cutouts/open-image --against rust/tiles/engines/image_cutouts/cfitsio
 
 | Engine | Against `cfitsio` | Against `torchfits` 1.4.1 |
 | --- | --- | --- |
-| `bolide` | 20.8 times as fast (19.7 to 21.2) | 6.0 times as fast (5.2 to 6.4) |
+| `open-image` | 20.8 times as fast (19.7 to 21.2) | 6.0 times as fast (5.2 to 6.4) |
 | `torchfits-2` | 15.3 times as fast (14.6 to 16.0) | not measured |
 
 What stands here about torchfits 2.0 was measured hours earlier, with a ledger of its own. `torchfits` and

@@ -253,7 +253,9 @@ def test_the_ci_builds_the_wheel_once() -> None:
         jobs = path.read_text(encoding="utf-8").split("\njobs:\n")[1]
         for job in re.split(r"(?m)^(?=  [\w-]+:$)", jobs):
             where = path.name, job[:60]
-            assert not re.search(r"pip (install|wheel) (.* )?(-e )?\.(\s|$)", job), where
+            assert not re.search(r"pip (install|wheel) (.* )?(-e )?\.(\s|$)", job), (
+                where
+            )
             installs = job.find("-r .wheel/requirements.txt\n")
             if installs < 0:
                 continue

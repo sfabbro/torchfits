@@ -1,0 +1,11 @@
+# The tests of the code in rust/ have lines of up to 120 characters, as that has.
+extend = "../../pyproject.toml"
+line-length = 120
+src = [".", "../../lab", "../../src"]
+
+[lint]
+extend-select = ["B", "I", "RUF100", "UP"]
+extend-ignore = [
+    "B905", # zip() without strict= is fine where the lengths are equal by construction
+    "E402", # some files look first whether a library is here
+]

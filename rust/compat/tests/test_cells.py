@@ -9,7 +9,6 @@ import pytest
 from both import READWRITE, Both, Out, libraries
 from test_files import card, header, image, padded
 from test_plain_images import CODES, noise
-
 from test_tables import ASCII, BINARY, create
 
 TBIT, TLOGICAL, TSTRING, TCOMPLEX, TDBLCOMPLEX = 1, 14, 16, 83, 163

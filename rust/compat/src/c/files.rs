@@ -82,9 +82,6 @@ extern "C" fn child_forked() {
     });
 }
 
-// SAFETY: its pointers lead to what it owns, and only C uses them.
-unsafe impl Send for File {}
-
 /// The handles that were closed last, in this order. Their memory stays as it is for a while, so that whoever closes a
 /// handle twice, or goes on with it, gets an error. Another handle could be there otherwise.
 static CLOSED: Lock<VecDeque<Closed>> = Lock::new(VecDeque::new());

@@ -1,0 +1,9 @@
+name = "assumes-two-byte-pixels"
+operation = "rice_cells"
+about = "Planted: keeps the previous pixel in 16 bits, as if BYTEPIX were always 2. Pixels of 4 bytes are wrong once they leave that range."
+language = "c"
+needs = []
+
+symbol = "rice_cells"
+build = "gcc -std=c17 -O3 -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

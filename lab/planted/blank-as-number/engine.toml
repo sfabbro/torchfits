@@ -1,0 +1,9 @@
+name = "blank-as-number"
+operation = "to_float32"
+about = "Planted: ignores BL_HAS_BLANK, so missing pixels become numbers instead of NaN."
+language = "c"
+needs = []
+
+symbol = "to_float32"
+build = "gcc -std=c17 -O3 -ffp-contract=off -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

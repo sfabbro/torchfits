@@ -1,0 +1,9 @@
+name = "writes-past-the-end"
+operation = "rice_cells"
+about = "Planted: when n_px is not a multiple of 8, the last vector store goes up to 28 bytes past the end of out."
+language = "c"
+needs = ["avx2"]
+
+symbol = "rice_cells"
+build = "gcc -std=c17 -O3 -mavx2 -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -mavx2 -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

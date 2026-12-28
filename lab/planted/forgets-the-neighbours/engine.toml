@@ -1,0 +1,9 @@
+name = "forgets-the-neighbours"
+operation = "hcompress_boxes"
+about = "Planted: decodes too little around a box when smoothing looks at the neighbours. Whole tiles are right."
+language = "c"
+needs = []
+
+symbol = "hcompress_boxes"
+build = "gcc -std=c17 -O2 -fwrapv -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -fwrapv -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

@@ -81,6 +81,10 @@ pub enum Insert {
     Data,
 }
 
+// SAFETY: its pointers lead to what it owns, and only C uses them.
+#[allow(unsafe_code)]
+unsafe impl Send for File {}
+
 impl File {
     /// A file that exists. Nothing is known about it before the first HDU is loaded with [`File::begin`].
     pub fn new(name: &[u8], storage: Storage, is_writable: bool) -> File {

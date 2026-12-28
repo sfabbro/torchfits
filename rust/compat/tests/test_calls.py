@@ -16,7 +16,6 @@ import numpy as np
 import pytest
 from both import PROTOTYPES, READWRITE, Both, Out, Text, libraries
 from test_files import ascii_table, image, table
-
 from test_tables import create, texts
 
 TINT, TLONG, TSTRING = 31, 41, 16

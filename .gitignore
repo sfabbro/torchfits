@@ -61,3 +61,6 @@ src/torchfits/_native*.so
 src/torchfits/_native*.pyd
 rust/target/
 rust/fuzz/target/
+
+# The verdicts of the gate (lab/docs/gate.md), which have a branch of their own
+lab/ledger/

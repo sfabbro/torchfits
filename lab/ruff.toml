@@ -1,0 +1,15 @@
+# As in rust/, lines have up to 120 characters.
+extend = "../pyproject.toml"
+line-length = 120
+src = [".", "tests", "../src"]
+
+[lint]
+extend-select = ["B", "I", "RUF100", "UP"]
+extend-ignore = [
+    "B905", # zip() without strict= is fine where the lengths are equal by construction
+    "E402", # some files can also run alone, and set the path first
+    "TID251", # nothing here is for Windows
+]
+
+[lint.per-file-ignores]
+"gpu/run.py" = ["B023"] # its lambdas are called before the loop goes on

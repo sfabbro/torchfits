@@ -1,0 +1,11 @@
+# The programs in Python here have lines of up to 120 characters, as the ones in Rust.
+extend = "../pyproject.toml"
+line-length = 120
+
+[lint]
+extend-select = ["B", "I", "RUF100", "UP"]
+extend-ignore = [
+    "B905", # zip() without strict= is fine where the lengths are equal by construction
+    "E402", # some files can also run alone, and set the path first
+    "TID251", # nothing here is for Windows
+]

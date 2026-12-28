@@ -1,4 +1,4 @@
-"""torchfits 2.0, which reads with bolide. One call reads all cutouts of a request."""
+"""torchfits 2.0 without an index. One call reads all cutouts of a request."""
 
 import torch
 import torchfits

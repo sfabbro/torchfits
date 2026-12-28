@@ -17,6 +17,7 @@
 //! ```
 #![deny(unsafe_code)]
 
+#[cfg(feature = "c")]
 #[allow(unsafe_code)]
 pub mod c;
 pub mod cards;

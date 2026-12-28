@@ -1,0 +1,217 @@
+# The real files behind the probes. All of them are public, and none needs a login.
+#
+#   name     how probes, tests and people refer to the file
+#   path     where it lies below $TORCHFITS_DATA
+#   address  where it comes from
+#   link     the address answers with JSON, and this field of it holds the link to the file
+#   size     bytes that are kept. When the archive's file is longer, only its first `size` bytes are fetched
+#   whole    the length of the archive's file, when only a part is kept
+#   hdus     the HDUs to use, counted from 0
+#   like     another file of the same kind. A draw of probes takes one of each kind
+#   slow     probes leave it out, because a reader that decodes whole tiles would need minutes for them
+#   table    the HDUs hold tables, not images
+#   tests    what a careless reader gets wrong here
+
+[[file]]
+name = "PS1"
+path = "ps1/stk-r.fits"
+address = "https://ps1images.stsci.edu/rings.v3.skycell/1360/059/rings.v3.skycell.1360.059.stk.r.unconv.fits"
+size = 65520000
+sha256 = "abb0fbefa3ba3e2f182c68c589416c5f3b6f492d0515317d45e0e17769b748ff"
+hdus = [1]
+tests = "Pan-STARRS stack: Rice with 2 bytes per pixel, missing pixels marked by ZBLANK, changes that wrap at 16 bits"
+
+[[file]]
+name = "CFHT"
+path = "cfht/806045p.part.fits.fz"
+address = "https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/raven/files/cadc:CFHT/806045p.fits.fz"
+size = 62914560
+whole = 201421440
+sha256 = "8d2d5c716f682ff56e5e3371e6ca900418a20ad9c7b08ea6170f7d009baf3852"
+hdus = [3]
+tests = "MegaCam exposure: BYTEPIX is absent and therefore 4, although BITPIX is 16; the file ends inside an HDU"
+
+[[file]]
+name = "LS10"
+path = "ls10/image-r.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-image-r.fits.fz"
+size = 11911680
+sha256 = "15c4ef47442c21d85ed8d90261e34ab166bd2ec8270199eea40830481d6724b4"
+hdus = [1]
+tests = "Legacy Survey image: square tiles, SUBTRACTIVE_DITHER_2 with pixels that are exactly zero"
+
+[[file]]
+name = "DES"
+path = "des/r.fits.fz"
+address = "https://desdr-server.ncsa.illinois.edu/despublic/dr2_tiles/DES0000-0207/DES0000-0207_r4907p01_r.fits.fz"
+size = 172296000
+sha256 = "d005e33fbf85aeb23e9ab9c08b8d470e3f42b039b503ee9f7ece96b1435201f5"
+hdus = [1, 2]
+tests = "DES coadd: 100 million pixels, dithered tiles as long as the random sequence, and a PLIO mask of 16-bit words"
+
+# One Legacy Survey brick in four bands, with weights, masks and the catalogue that training samples are cut around.
+
+[[file]]
+name = "LS10-image-g"
+path = "lsbrick/image-g.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-image-g.fits.fz"
+size = 11085120
+sha256 = "f5cbbcef48738cd5d4fd874c0dcaa273e2b33ffcbc5203e32e2e8c2ff1608a64"
+hdus = [1]
+like = "LS10"
+tests = "The same place in another band"
+
+[[file]]
+name = "LS10-image-r"
+path = "lsbrick/image-r.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-image-r.fits.fz"
+size = 11911680
+sha256 = "15c4ef47442c21d85ed8d90261e34ab166bd2ec8270199eea40830481d6724b4"
+hdus = [1]
+like = "LS10"
+tests = "LS10 again, next to the other bands"
+
+[[file]]
+name = "LS10-image-i"
+path = "lsbrick/image-i.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-image-i.fits.fz"
+size = 13518720
+sha256 = "5615b443d553cd5fb205c1f82922e5dc6212ca4246bfd99ee1b1884bfd3973f4"
+hdus = [1]
+like = "LS10"
+tests = "The same place in another band"
+
+[[file]]
+name = "LS10-image-z"
+path = "lsbrick/image-z.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-image-z.fits.fz"
+size = 14555520
+sha256 = "33ff3ce2a248e4f34bd0b207349896e26b228bf03750e0e7399d1e3568f28d6e"
+hdus = [1]
+like = "LS10"
+tests = "The same place in another band"
+
+[[file]]
+name = "LS10-invvar-g"
+path = "lsbrick/invvar-g.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-invvar-g.fits.fz"
+size = 11197440
+sha256 = "b2c28ce87d3fd268633df686fb96c606eeadf439e461c513210ee1aca399aac0"
+hdus = [1]
+tests = "Weights: floats that are quantised without dithering"
+
+[[file]]
+name = "LS10-invvar-r"
+path = "lsbrick/invvar-r.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-invvar-r.fits.fz"
+size = 11263680
+sha256 = "2cc05fc72ef4d71bf0461b325d8a2b990ee2acfa16961059cc65c38164761db3"
+hdus = [1]
+like = "LS10-invvar-g"
+tests = "The same weights in another band"
+
+[[file]]
+name = "LS10-invvar-i"
+path = "lsbrick/invvar-i.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-invvar-i.fits.fz"
+size = 11315520
+sha256 = "5dc17895e200d565570da3def0c6d588ba8569dbbedc2b0a774adea2770bb7df"
+hdus = [1]
+like = "LS10-invvar-g"
+tests = "The same weights in another band"
+
+[[file]]
+name = "LS10-invvar-z"
+path = "lsbrick/invvar-z.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-invvar-z.fits.fz"
+size = 11407680
+sha256 = "40f2146dd94264f6805f6940a4eadfd24d9d48388243f98cc6b865902f4d97a4"
+hdus = [1]
+like = "LS10-invvar-g"
+tests = "The same weights in another band"
+
+[[file]]
+name = "LS10-maskbits"
+path = "lsbrick/maskbits.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-maskbits.fits.fz"
+size = 449280
+sha256 = "09bf6a1033750eb9e16034a0aaac52b280f617301b3955ea0143834da471d476"
+hdus = [1, 2]
+tests = "Masks: HCOMPRESS with 4 bytes and with 1 byte per pixel"
+
+[[file]]
+name = "LS10-catalogue"
+path = "lsbrick/tractor.fits"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/tractor/000/tractor-0001m002.fits"
+size = 22213440
+sha256 = "5917f922eb336e72db771f8ca1e28de690b337aa88cbe01beffb2d53b3b85fa1"
+hdus = [1]
+table = true
+tests = "The galaxies of the brick, to cut training samples around"
+
+# Files that break a careless reader in a way the ones above do not.
+
+[[file]]
+name = "LS10-nexp"
+path = "lsbrick/nexp-r.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-nexp-r.fits.fz"
+size = 331200
+sha256 = "2e07ea1216e5ef95f85e1240d485e4dee3c0e6a8cef6e4fad09845bbe6bc7e2e"
+hdus = [1]
+tests = "Numbers of exposures: HCOMPRESS with 2 bytes per pixel"
+
+[[file]]
+name = "LS10-depth"
+path = "lsbrick/depth-r.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0001m002/legacysurvey-0001m002-depth-r.fits.fz"
+size = 786240
+sha256 = "6cdfa28c6c8e1c79830b649a808649d1c762cdddccb92479a1273e253fb0f5d4"
+hdus = [1]
+tests = "Depth: GZIP_1 of big-endian floats, not quantised, so there is no scale"
+
+[[file]]
+name = "LS10-edge"
+path = "lsedge/invvar-r.fits.fz"
+address = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/south/coadd/000/0004p290/legacysurvey-0004p290-invvar-r.fits.fz"
+size = 11252160
+sha256 = "fd24a9dff079c816cea87d57da5d223df6c8ce4847ac5e5fab5da2e9334fc3e3"
+hdus = [1]
+tests = "Weights at the edge of the survey: a Rice image with one GZIP tile among 1296, in a column of its own"
+
+[[file]]
+name = "PS1-mask"
+path = "ps1/stk-r.mask.fits"
+address = "https://ps1images.stsci.edu/rings.v3.skycell/1360/059/rings.v3.skycell.1360.059.stk.r.unconv.mask.fits"
+size = 711360
+sha256 = "6dd662dff279b93d82261dd24398dfb68dc34cf641b8acbe362c632177199ded"
+hdus = [1]
+tests = "Mask of the stack: GZIP_1 of 16-bit integers that BZERO makes unsigned"
+
+[[file]]
+name = "ZTF"
+path = "ztf/difference.fits.fz"
+address = "https://irsa.ipac.caltech.edu/ibe/data/ztf/products/sci/2018/0714/212465/ztf_20180714212465_000681_zr_c01_o_q1_scimrefdiffimg.fits.fz"
+size = 7001280
+sha256 = "7103ce8cbda160c3862a764aadf3d0349b8ea7c9463ece6a9bfbeb97d493b584"
+hdus = [1]
+slow = true
+tests = "ZTF difference image: one tile holds all 9.5 million pixels, and the random sequence starts again almost a thousand times"
+
+[[file]]
+name = "HMI"
+path = "hmi/magnetogram.fits"
+address = "https://jsoc1.stanford.edu/data/hmi/fits/2024/05/10/hmi.M_720s.20240510_000000_TAI.fits"
+size = 1005120
+sha256 = "b8ccee9863b741f5e16de1ff85bcc95515870304e884cceafd0764a0b4e26a0d"
+hdus = [1]
+tests = "Solar magnetogram: a third of the pixels is missing, marked by BLANK alone, which is the lowest 32-bit integer"
+
+[[file]]
+name = "LCO"
+path = "lco/kb85-0085-e91.fits.fz"
+address = "https://archive-api.lco.global/frames/61314782/"
+link = "url"
+size = 14080320
+sha256 = "ccf791f772319ca55816bbad7478297fb4e5db895c1210f5bfce605c7c930c3a"
+hdus = [1, 3]
+tests = "Las Cumbres exposure: SUBTRACTIVE_DITHER_1, a GZIP column without use, a mask in Rice with 1 byte per pixel"

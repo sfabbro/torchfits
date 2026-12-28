@@ -1,0 +1,7 @@
+name = "decodes-at-open"
+operation = "image_cutouts"
+about = "Planted: decodes the whole image when it is opened, so that every cutout is only a copy."
+language = "python"
+needs = []
+module = "engine.py"
+packages = ["fitsio"]

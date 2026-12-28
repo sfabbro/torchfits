@@ -1,0 +1,9 @@
+name = "fused-arithmetic"
+operation = "to_float32"
+about = "Planted: scales with a fused multiply-add, which rounds once where the contract rounds twice."
+language = "c"
+needs = ["avx2", "fma"]
+
+symbol = "to_float32"
+build = "gcc -std=c17 -O3 -mavx2 -mfma -shared -fPIC -I{include} -o {out} kernel.c"
+checked = "gcc -std=c17 -g -O1 -mavx2 -mfma -fsanitize=address,undefined -fno-sanitize-recover=all -shared -fPIC -I{include} -o {out} kernel.c"

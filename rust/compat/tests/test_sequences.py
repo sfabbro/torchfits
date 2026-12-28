@@ -8,7 +8,6 @@ from ctypes import c_int, c_long, c_longlong, c_ubyte
 import numpy as np
 import pytest
 from both import Both, Differs, Out, Text
-
 from test_tables import ASCII, BINARY, create, texts
 
 IMAGE = 0
