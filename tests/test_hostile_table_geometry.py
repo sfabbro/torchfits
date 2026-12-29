@@ -138,7 +138,8 @@ if sys.platform.startswith("linux"):
         next(line for line in status if line.startswith("VmSize:")).split()[1]
     )
     limit = (current_kib + 128 * 1024) * 1024
-    resource.setrlimit(resource.RLIMIT_AS, (limit, resource.RLIM_INFINITY))
+    most = resource.getrlimit(resource.RLIMIT_AS)[1]
+    resource.setrlimit(resource.RLIMIT_AS, (limit, most))
 try:
     _native.Table(sys.argv[1], 1).read(None)
 except RuntimeError as exc:

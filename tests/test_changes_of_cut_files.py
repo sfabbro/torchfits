@@ -159,3 +159,19 @@ def test_hdus_of_a_cut_gz_stay_as_they_are(path, keep):
         assert name in str(caught.value)
     with open(name, "rb") as file:
         assert file.read() == before
+
+
+@pytest.mark.parametrize("change", ["delete", "replace"])
+def test_the_hdu_that_is_cut_can_go(path, change):
+    """What is left is a whole file."""
+    write_and_cut(path, 3000)
+    if change == "delete":
+        torchfits.delete_hdu(path, 2)
+    else:
+        torchfits.replace_hdu(path, 2, IMAGE)
+    assert os.path.getsize(path) % 2880 == 0
+    with fits.open(path) as hdus:
+        assert len(hdus) == (2 if change == "delete" else 3)
+        assert hdus[1].data["a"].tolist() == list(range(700))
+        if change == "replace":
+            assert hdus[2].data.tolist() == IMAGE.tolist()

@@ -153,6 +153,7 @@ def _write_single_table(
         with_typed_lists,
     )
     from .._io_engine.write_api import write_plain_table
+    from ._cell_shape import cells_of_schema, without_columns
 
     if str(path).rstrip().lower().endswith(".bz2"):
         # A plain FITS file under this name would mislead every reader.
@@ -160,6 +161,11 @@ def _write_single_table(
             "Writing bzip2-wrapped FITS files ('.bz2') is not supported; "
             "use compress='BZIP2_1' for tile compression inside the file."
         )
+    fixed = cells_of_schema(data, schema)
+    if fixed and isinstance(data, dict):
+        data = {**data, **fixed}
+    elif fixed:
+        data = without_columns(data, fixed)
     data = with_typed_lists(data)
     not_packed = quantize is None or quantize is False
     table_kind = str(table_type).lower().strip()
@@ -190,6 +196,7 @@ def _write_single_table(
     data = _normalize_table_input(data, ragged=True)
     if not isinstance(data, dict) or not data:
         raise no_table(data, "data")
+    data = {**data, **fixed} if fixed else data
     from ._schema_keys import warn_unknown_schema_columns
 
     warn_unknown_schema_columns(schema, data)

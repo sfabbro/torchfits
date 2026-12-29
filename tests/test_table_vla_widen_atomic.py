@@ -90,14 +90,11 @@ import torchfits.table as T
 
 path, limit = sys.argv[1], int(sys.argv[2])
 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-resource.setrlimit(resource.RLIMIT_FSIZE, (limit, resource.RLIM_INFINITY))
+most = resource.getrlimit(resource.RLIMIT_FSIZE)[1]
+resource.setrlimit(resource.RLIMIT_FSIZE, (limit, most))
 # Lift the limit again before exit: a coverage build dumps its .gcda
 # files then, and a file cut short at the limit corrupts them.
-atexit.register(
-    resource.setrlimit,
-    resource.RLIMIT_FSIZE,
-    (resource.RLIM_INFINITY, resource.RLIM_INFINITY),
-)
+atexit.register(resource.setrlimit, resource.RLIMIT_FSIZE, (most, most))
 try:
     T.append_rows(path, {"ID": np.array([0]), "V": [np.array([1, 2, 3])]})
 except Exception as exc:

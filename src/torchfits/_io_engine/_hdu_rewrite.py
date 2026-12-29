@@ -59,6 +59,7 @@ from ._hdu_splice import (
     restamp_hdus,
 )
 from ._file_ops import _resolve_compression_algorithm
+from .which_hdu import as_hdu
 from .caches import invalidate_path_caches
 
 # Re-exported: torchfits-harness wraps _write_hdus_uncompressed in it from here.
@@ -281,14 +282,19 @@ def _last_scale_cards(header: Header) -> Header:
     return Header([card for card in header.cards if last.get(card.key, card) is card])
 
 
+def _has_no_axes(hdu: TensorHDU) -> bool:
+    """Whether this is an HDU of a file that has ``NAXIS = 0``."""
+    axes = written_values(hdu.header or {}, _NAXIS_NAME).get("NAXIS", 1)
+    return hdu._data is None and axes == 0
+
+
 def _image_write_payload(
     hdu: TensorHDU, *, header: Header | None = None, native: bool = False
 ) -> Dict[str, Any]:
     """Carry file-backed pixels and their scaling cards together into a write."""
     data = hdu._data
-    has_axes = written_values(hdu.header or {}, _NAXIS_NAME).get("NAXIS", 1) != 0
     header = hdu.header if header is None else header
-    if data is None and native and not has_axes:
+    if native and _has_no_axes(hdu):
         # As the file has it, and not an image with one axis of length 0.
         return _header_only_hdu_dict(header, native=True)
     if data is None:
@@ -340,7 +346,7 @@ def _prepare_table_hdu_for_payload(hdu: Any) -> Optional[_TableWriteProxy]:
         # The header's TZEROn decides an unsigned column's storage, as
         # TableHDU.to_fits (table.write) decides it. String cells are one
         # string per row under a TDIM, as table.write stores them.
-        from .._table._cell_shape import shape_rows_for_write
+        from .._table._cell_shape import shape_rows_for_write, widths_of_texts
 
         raw_data, cell_schema = shape_rows_for_write(raw_data)
         raw_data, schema, _ = _prepare_unsigned_table_data_for_write(
@@ -352,7 +358,9 @@ def _prepare_table_hdu_for_payload(hdu: Any) -> Optional[_TableWriteProxy]:
         # layout; decoded scaled columns re-derive instead. Bit and
         # wide string spellings are laid down by the writer via the schema.
         preserved, formats, stale = _preserved_table_tform_cards(source, raw_data)
-        raw_data, formats = _char_matrices_as_strings(raw_data, formats)
+        raw_data, formats = _char_matrices_as_strings(
+            raw_data, formats, widths_of_texts(source) if source else {}
+        )
         if formats:
             schema = {
                 name: {
@@ -573,6 +581,9 @@ def _write_hdus_with_optional_compression(
                 "cannot be tile-compressed; give it data or write it "
                 "without compress="
             )
+        if _has_no_axes(hdu):
+            payload.append(_image_write_payload(hdu, native=True))
+            continue
         hdu_dict = _image_write_payload(hdu)
         _reject_64bit_integer_tile_compression(hdu_dict.get("data"), algorithm, idx)
         if options is None or options.tile_shape is None:
@@ -805,6 +816,7 @@ def insert_hdu(
     is copied byte-for-byte. Inserting at index 0 turns the old
     primary into an IMAGE extension (header cards converted, data unchanged).
     """
+    index = as_hdu(index)  # an int, whatever library its type is of
     if isinstance(index, bool) or not isinstance(index, int):
         raise TypeError("index must be an integer HDU position")
     options = compression_options(

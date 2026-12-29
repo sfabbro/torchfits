@@ -6,6 +6,8 @@ import argparse
 import fnmatch
 import math
 import sys
+from bisect import bisect_left
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -351,35 +353,61 @@ def _paired(
         for number, (card_a, card_b) in enumerate(zip(cards_a, cards_b), 1):
             yield f"{number}", card_a, card_b
         return
-    from difflib import SequenceMatcher
+    next_a = next_b = 0
+    for a, b in [*_common(names_a, names_b), (len(names_a), len(names_b))]:
+        for alone in range(next_a, a):
+            yield f"{alone + 1}", cards_a[alone], None
+        for alone in range(next_b, b):
+            yield f"{alone + 1}", None, cards_b[alone]
+        if a < len(names_a):
+            yield f"{a + 1}" if a == b else f"{a + 1}/{b + 1}", cards_a[a], cards_b[b]
+        next_a, next_b = a + 1, b + 1
 
+
+def _common(one: list[Any], other: list[Any]) -> list[tuple[int, int]]:
+    """The places of the longest row of names that both lists have in the same order."""
     # What is the same at both ends needs no search, and is nearly all of most headers.
-    least = min(len(names_a), len(names_b))
-    first = next((i for i in range(least) if names_a[i] != names_b[i]), least)
+    least = min(len(one), len(other))
+    first = next((i for i in range(least) if one[i] != other[i]), least)
     rest = least - first
-    last = next((i for i in range(rest) if names_a[-1 - i] != names_b[-1 - i]), rest)
-    end_a, end_b = len(names_a) - last, len(names_b) - last
-    between_a, between_b = names_a[first:end_a], names_b[first:end_b]
-    # The time grows with the square of what is left if many lines are the same. Only
-    # for a very long rest, lines that are there often count for nothing.
-    is_long = max(len(between_a), len(between_b)) > 2000
-    match = SequenceMatcher(None, between_a, between_b, autojunk=is_long)
-    parts = [("equal", 0, first, 0, first)]
-    parts += [
-        (what, a + first, b + first, c + first, d + first)
-        for what, a, b, c, d in match.get_opcodes()
+    last = next((i for i in range(rest) if one[-1 - i] != other[-1 - i]), rest)
+    places: dict[Any, list[int]] = {}
+    for b in range(len(other) - last - 1, first - 1, -1):
+        places.setdefault(other[b], []).append(b)
+    # Hunt and Szymanski: ends[k] is the first place in the other list at which a row of
+    # k + 1 names can end, and rows[k] is that row, as its last pair and those before.
+    # The time grows with the pairs of equal names. Too many of them, as of 3,000 equal
+    # lines in both, are paired by their numbers instead.
+    ends: list[int] = []
+    rows: list[Any] = []
+    left = Counter(one[first : len(one) - last])
+    seen: Counter[Any] = Counter()
+    for a in range(first, len(one) - last):
+        name = one[a]
+        found = places.get(name, [])
+        if len(found) * left[name] > 4_000_000:
+            seen[name] += 1
+            found = found[-seen[name] :][:1] if seen[name] <= len(found) else []
+        for b in found:
+            at = bisect_left(ends, b)
+            if at < len(ends) and ends[at] == b:
+                continue
+            found_row = (a, b, rows[at - 1] if at else None)
+            if at == len(ends):
+                ends.append(b)
+                rows.append(found_row)
+            else:
+                ends[at], rows[at] = b, found_row
+    middle = []
+    row: Any = rows[-1] if rows else None
+    while row is not None:
+        a, b, row = row
+        middle.append((a, b))
+    return [
+        *((i, i) for i in range(first)),
+        *reversed(middle),
+        *((len(one) - i, len(other) - i) for i in range(last, 0, -1)),
     ]
-    parts.append(("equal", end_a, len(names_a), end_b, len(names_b)))
-    for what, start_a, stop_a, start_b, stop_b in parts:
-        if what == "equal":
-            for a, b in zip(range(start_a, stop_a), range(start_b, stop_b)):
-                place = f"{a + 1}" if a == b else f"{a + 1}/{b + 1}"
-                yield place, cards_a[a], cards_b[b]
-            continue
-        for a in range(start_a, stop_a):
-            yield f"{a + 1}", cards_a[a], None
-        for b in range(start_b, stop_b):
-            yield f"{b + 1}", None, cards_b[b]
 
 
 def _diff_pair(path_a: str, path_b: str, options: _Options = _Options()) -> list[str]:

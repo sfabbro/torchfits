@@ -76,10 +76,13 @@ def write_checksums(
     invalidate_path_caches(str(path))
 
 
-def verify_checksums(path: str, hdu: int | str | tuple[str, int] = 0) -> Dict[str, Any]:
+def verify_checksums(
+    path: str, hdu: int | str | tuple[str, int] | None = 0
+) -> Dict[str, Any]:
     """Verify the DATASUM and CHECKSUM keywords of an HDU.
 
-    ``hdu`` is an index or an EXTNAME (case-insensitive, as in ``read()``).
+    ``hdu`` is an index or an EXTNAME (case-insensitive, as in ``read()``), or None or
+    ``"auto"`` for the first HDU with data.
 
     ``datastatus`` and ``hdustatus`` are the codes of CFITSIO's ``ffvcks``:
     - ``0`` — checksum keywords absent (nothing to verify)
@@ -97,7 +100,7 @@ def verify_checksums(path: str, hdu: int | str | tuple[str, int] = 0) -> Dict[st
     path, hdu = which_hdu(coerce_fits_path(path), hdu)
     guard_fits_path(path)
     path = fetch_whole(path)
-    index = _validate_hdu(hdu, str(path))
+    index = _validate_hdu("auto" if hdu is None else hdu, str(path))
     datastatus, hdustatus = call_with_lookup(
         path, index, _native.verify_checksums, str(path), index
     )

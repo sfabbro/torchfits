@@ -138,7 +138,7 @@ def test_integer_cells_no_integer_dtype_holds_are_refused(tmp_path, writer, cell
 
 
 ND = [
-    ("2-D-arrays", [np.zeros((2, 2)), np.ones((2, 2))], r"cell 0 has shape \(2, 2\)"),
+    ("2-D-arrays", [np.zeros((2, 2)), np.ones((1, 2))], r"cell 0 has shape \(2, 2\)"),
     ("2-D-lists", [[[1, 2], [3, 4]], [[5, 6]]], r"cell 0 has shape \(2, 2\)"),
     ("ragged-lists", [[[1, 2], [3]], [5]], r"cell 0 is nested lists of different"),
     ("2-D-second", [A([1.0]), np.ones((1, 2))], r"cell 1 has shape \(1, 2\)"),

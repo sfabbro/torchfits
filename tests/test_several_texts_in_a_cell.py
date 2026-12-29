@@ -217,8 +217,8 @@ def test_cells_of_numbers_and_nulls_are_no_texts(tmp_path):
     table.append_rows(path, {"X": [None]})
     cells = table.read(path)["X"].to_pylist()
     assert cells == [[1, 2], [None, 4], [None, None], [5, None], [None, None]]
-    with pytest.raises(TypeError, match="object dtype is not supported"):
-        table.append_rows(path, {"X": [[None, None], [5, None]]})
+    table.append_rows(path, {"X": [[None, None], [5, None]]})
+    assert table.read(path)["X"].to_pylist()[-2:] == [[None, None], [5, None]]
 
 
 def test_every_batch_puts_them_into_the_same_places(tmp_path):
@@ -243,3 +243,104 @@ def test_every_batch_puts_them_into_the_same_places(tmp_path):
                 out.write({"S": first})
                 out.write({"S": batch})
     assert texts_in(path) == NAMES + later * 4
+
+
+def copies(path, copy):
+    """Every way to a copy of the table at *path*."""
+    header = torchfits.read_header(path, 1)
+
+    def by_batches():
+        with table.writer(copy, header=header, overwrite=True) as out:
+            out.write(table.read_torch(path))
+
+    return {
+        "open": lambda: torchfits.open(path).write(copy, overwrite=True),
+        "write": lambda: torchfits.write(copy, torchfits.open(path), overwrite=True),
+        "read_torch": lambda: table.write(
+            copy, table.read_torch(path), header=header, overwrite=True
+        ),
+        "writer": by_batches,
+        "read": lambda: table.write(
+            copy, table.read(path, include_fits_metadata=True), overwrite=True
+        ),
+    }
+
+
+@pytest.mark.parametrize("which", ["open", "write", "read_torch", "writer", "read"])
+def test_a_copy_has_texts_and_no_numbers(path, tmp_path, which):
+    copy = str(tmp_path / "copy.fits")
+    copies(path, copy)[which]()
+    header = torchfits.read_header(copy, 1)
+    assert (header["TFORM1"], header["TDIM1"]) == ("12A", "(4,3)")
+    assert texts_in(copy) == NAMES
+
+
+def test_other_columns_can_change_beside_them(path):
+    table.insert_column(path, "X", np.array([1.0, 2.0]))
+    table.replace_column(path, "N", np.array([3, 4], "i4"))
+    assert texts_in(path) == NAMES
+    assert table.read(path, columns=["N", "X"]).to_pydict() == {
+        "N": [3, 4],
+        "X": [1.0, 2.0],
+    }
+
+
+def test_what_is_behind_the_end_of_a_text_means_nothing(path):
+    with open(path, "rb") as file:
+        data = file.read()
+    with open(path, "wb") as file:
+        file.write(data.replace(b"ab\0\0cdefg\0\0\0", b"ab\0xcdefg\0yz"))
+    for encoding in ("ascii", "cp1252"):
+        assert table.read(path, encoding=encoding)["S"].to_pylist() == JOINED
+        whole = table.read(path, encoding=encoding, shape_cells=True)
+        assert whole["S"].to_pylist() == NAMES
+    assert table.read(path, where="S = 'ab  cdefg'")["N"].to_pylist() == [1]
+    table.append_rows(path, table.read_torch(path))
+    table.insert_column(path, "X", np.arange(4))
+    assert table.read(path)["S"].to_pylist() == JOINED * 2
+
+
+@pytest.mark.parametrize("form", [np.array, list])
+def test_a_new_width_for_the_texts_of_a_column(path, form):
+    """The cells kept their 12 characters, in which 3 texts of 5 have no room."""
+    names = [["ab", "cdefg", "h"], ["i", "", "jk"]]
+    table.replace_column(path, "S", form(names), dim="(5,3)")
+    header = torchfits.read_header(path, 1)
+    assert (header["TFORM1"], header["TDIM1"]) == ("15A", "(5,3)")
+    assert texts_in(path) == names
+
+
+def test_a_tdim_that_the_format_has_no_room_for(path, tmp_path):
+    names, new = np.array(NAMES), str(tmp_path / "new.fits")
+    layout = {"format": "6A", "dim": "(5,3)"}
+    with pytest.raises(ValueError, match="needs 15 elements in a cell.* '6A' has 6"):
+        table.write(new, {"S": names}, schema={"S": layout})
+    with pytest.raises(ValueError, match="needs 15 elements in a cell.* '6A' has 6"):
+        table.insert_column(path, "T", names, **layout)
+    with pytest.raises(ValueError, match="needs 6 elements in a cell.* '4J' has 4"):
+        layout = {"format": "4J", "dim": "(3,2)"}
+        table.write(new, {"n": np.arange(8).reshape(2, 4)}, schema={"n": layout})
+
+
+@pytest.mark.parametrize("form", ["15A5", "15A"])
+def test_rows_for_a_table_from_before_tdim(tmp_path, form):
+    """``15A5`` says that a cell has three texts of 5 characters. With a TDIM that is
+    smaller than the cell, nobody knows what the rest is."""
+    path = str(tmp_path / "old.fits")
+    column = fits.Column("S", "15A", array=np.array(["ab   cd   ef"]))
+    hdu = fits.BinTableHDU.from_columns([column])
+    if form == "15A":
+        hdu.header["TDIM1"] = "(5,2)"
+    hdu.writeto(path)
+    with open(path, "rb") as file:
+        data = file.read()
+    with open(path, "wb") as file:
+        file.write(data.replace(b"'15A     '", f"'{form:8}'".encode()))
+    count = 3 if form == "15A5" else 2
+    new = ["g", "", "h"][:count]
+    table.append_rows(path, {"S": [new]})
+    for encoding in ("ascii", "cp1252"):
+        got = table.read(path, encoding=encoding)["S"].to_pylist()
+        assert got == ["ab   cd   ef", "g         h" if count == 3 else "g"]
+    with pytest.raises(ValueError, match=f"has {count} texts in each row"):
+        table.append_rows(path, {"S": [["a"] * (count + 1)]})

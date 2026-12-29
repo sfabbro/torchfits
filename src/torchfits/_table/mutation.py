@@ -9,9 +9,10 @@ from .._compression import sniff
 from .._errors import ColumnExistsError, UnknownColumnError
 from ._cell_shape import (
     flatten_cells,
+    cells_for_format,
     texts_for_column,
+    width_of_each_text,
     with_joined_texts,
-    with_plain_texts,
 )
 from .._io_engine._file_ops import (
     in_a_copy,
@@ -183,7 +184,7 @@ def insert_column(
     ascii_table = table_type == "ascii"
     if unit is None:
         unit = unit_of(values)
-    values = with_plain_texts(name, values)
+    values = cells_for_format(name, values, format)
     values, format, tzero = _empty_list_layout(values, format, tscal, tzero)
     joined, values, num_rows = _two_cells(values, num_rows, ascii_table=ascii_table)
     # Nulls only, which have no type of their own, are the nulls of format=,
@@ -223,7 +224,8 @@ def insert_column(
         )
     )
     _check_tnull_column(name, fmt, tnull, ascii_table=ascii_table)
-    values = text_bytes_for_format(values, fmt)  # (read_torch's strings)
+    # (Texts as read_torch returns them.)
+    values = text_bytes_for_format(values, fmt, width_of_each_text(fmt, dim))
     check_column_kind(name, values, fmt, ascii_table=ascii_table)
     nulls = _column_null_cells(name, values, nulls, fmt, ascii_table=ascii_table)
     if nulls is not None and tnull is None and format is None:
@@ -343,9 +345,10 @@ def replace_column(
     existing_meta = dict(existing_schema.get(name, {}))
     if unit is None:
         unit = unit_of(values)
-    values = with_plain_texts(name, values)
-    if format is None and dim is None:
-        values, format, dim = texts_for_column(name, values, header_map)
+    given = existing_meta.get("format") if format is None else format
+    values = cells_for_format(name, values, given)
+    if format is None:
+        values, format, dim = texts_for_column(name, values, header_map, dim)
     values, format, tzero = _empty_list_layout(values, format, tscal, tzero)
     fmt = (
         str(format).strip().upper()
@@ -406,7 +409,8 @@ def replace_column(
         # Nor do these take a TSCALn / TZEROn (FITS 4.0 sec. 7.2.2, 7.3.2).
         existing_meta.pop("bscale", None)
         existing_meta.pop("bzero", None)
-    values = text_bytes_for_format(values, fmt)  # (read_torch's strings)
+    # (Texts as read_torch returns them.)
+    values = text_bytes_for_format(values, fmt, width_of_each_text(fmt, dim))
     check_column_kind(name, values, fmt, ascii_table=ascii_table)
     nulls = _column_null_cells(name, values, nulls, fmt, ascii_table=ascii_table)
     keeps_scaling = tscal is None and tzero is None

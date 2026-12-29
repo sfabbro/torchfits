@@ -214,3 +214,61 @@ def test_the_home_folder_in_names_of_other_formats(path, tmp_path, monkeypatch):
         for made in ("rows", "file"):
             assert (tmp_path / "home" / f"{made}.{ending}").stat().st_size
     assert not (tmp_path / "~").exists()
+
+
+@pytest.mark.parametrize("null", [-1, 256])
+@pytest.mark.parametrize("reads", ["arrow", "astropy"])
+@pytest.mark.parametrize("writer", [table.write, torchfits.write, write_batches])
+def test_a_tnull_that_no_cell_can_have(path, new, writer, reads, null):
+    write(path, fits.Column("x", "B", array=np.array([1, 2], "u1")))
+    fits.setval(path, "TNULL1", value=null, ext=1)
+    arrow = reads == "arrow"
+    rows = table.read(path, include_fits_metadata=True) if arrow else fits.getdata(path)
+    writer(new, rows)
+    assert contents(new) == {"x": [1, 2]}
+    assert "TNULL1" not in torchfits.read_header(new, 1)
+
+
+def test_the_null_of_large_numbers_that_a_float_cannot_tell_apart(path, new):
+    write(path, fits.Column("x", "K", null=0, array=np.array([9, -7, 0])))
+    fits.setval(path, "TZERO1", value=2**63, ext=1)
+    for uint in (True, False):
+        with fits.open(path, uint=uint) as hdus:
+            table.write(new, hdus[1].data, overwrite=True)
+        found = contents(new)["x"]
+        assert [value is None or value != value for value in found] == [0, 0, 1]
+
+
+@pytest.mark.parametrize(
+    "there, here", [("ms", "m s"), ("ms-1", "m s-1"), ("km", "k m")]
+)
+def test_a_blank_between_two_units_is_a_product(path, there, here):
+    table.write(path, {"t": np.array([1.0])}, schema={"t": {"unit": there}})
+    rows = Table({"t": np.array([5.0])})
+    for unit in (here, there):
+        table.replace_column(path, "t", np.array([1.0]), unit=unit)
+        rows["t"].unit = units.Unit(there)
+        if unit == there:
+            table.append_rows(path, rows)
+            assert contents(path) == {"t": [1.0, 5.0]}
+        else:
+            with pytest.raises(ValueError, match="Convert them first"):
+                table.append_rows(path, rows)
+
+
+@pytest.mark.parametrize("there, here", [("km/s", "km / s"), ("m**2", "m ** 2")])
+def test_other_blanks_in_units_mean_nothing(path, there, here):
+    table.write(path, {"t": np.array([1.0])}, schema={"t": {"unit": there}})
+    field = pa.field("t", pa.float64(), metadata={"fits_tunit": here})
+    table.append_rows(path, pa.table([pa.array([5.0])], pa.schema([field])))
+    assert contents(path) == {"t": [1.0, 5.0]}
+
+
+def test_keywords_about_columns_in_the_notes_of_a_table(new):
+    """They name a column by its number, which the next change of the table can make
+    that of another one. Astropy leaves them out as well."""
+    rows = Table({"a": [1]}, meta={"TCTYP1": "RA", "TCRVL1": 1.0, "TEMP1": 4})
+    table.write(new, rows)
+    header = torchfits.read_header(new, 1)
+    assert header["TEMP1"] == 4
+    assert "TCTYP1" not in header and "TCRVL1" not in header

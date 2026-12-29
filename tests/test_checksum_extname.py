@@ -44,4 +44,7 @@ def test_unknown_extname_is_refused(mef):
 @pytest.mark.parametrize("bad", [True, 1.0, None])
 def test_non_index_types_still_rejected(mef, bad):
     with pytest.raises(TypeError):
-        torchfits.verify_checksums(mef, hdu=bad)
+        torchfits.write_checksums(mef, hdu=bad)
+    if bad is not None:  # the first HDU with data, as for all functions that read
+        with pytest.raises(TypeError):
+            torchfits.verify_checksums(mef, hdu=bad)

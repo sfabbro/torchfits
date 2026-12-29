@@ -28,6 +28,7 @@ from .._int_codes import (
 from .._native_arrays import dtype_name
 from .._io_engine._ragged import VLA_DTYPES, Ragged, expand, joined_arrow, ragged
 from .._io_engine.caches import invalidate_path_caches
+from .._table._cell_shape import numbers_in_cells
 from .._table.utils import _arrow_column_to_python
 from ..fits_schema import parse_tform
 from ._scaled_int import count_outside_int64, exact_stored_codes
@@ -727,6 +728,10 @@ def _with_null_placeholders(values: Any, nulls: Any, fill: float) -> Any:
         values = tensor_array(values)
     arr = np.array(_exact_int_list(values), copy=True)
     valid = arr[~nulls.reshape(arr.shape)]
+    if not valid.size and arr.dtype.kind in "iu" and float(fill).is_integer():
+        limits = np.iinfo(arr.dtype)
+        if not limits.min <= fill <= limits.max:
+            return np.full(arr.shape, int(fill))  # of a type that holds 2**63
     arr[nulls.reshape(arr.shape)] = valid.reshape(-1)[0] if valid.size else fill
     return arr
 
@@ -964,6 +969,9 @@ def _normalize_mutation_rows(
             normalized[col_name] = arr
         else:
             logical = _is_logical_tform(tform_map.get(col_name, ""))
+            if _is_object_payload(value) and not len(value):
+                value = np.zeros(0)  # the rows that are to be added are none
+            value = numbers_in_cells(value, are_logical=bool(logical))
             value = nulls_of_format(
                 col_name, value, tform_map.get(col_name), ascii_table=not binary_table
             )
@@ -1148,6 +1156,9 @@ def _normalize_update_rows(
             normalized[col_name] = arr
         else:
             logical = _is_logical_tform(tform_map.get(col_name, ""))
+            if _is_object_payload(value) and not len(value):
+                value = np.zeros(0)  # the rows that are to be added are none
+            value = numbers_in_cells(value, are_logical=bool(logical))
             value = nulls_of_format(
                 col_name, value, tform_map.get(col_name), ascii_table=ascii_table
             )
@@ -1258,8 +1269,11 @@ def _logical_null_masks(path: str, hdu: int, names: list[str]) -> dict[str, Any]
 def _read_table_for_rewrite(path: str, hdu: int, columns: list[str]) -> dict[str, Any]:
     import torchfits
 
+    from ._cell_shape import blank_ends, widths_of_texts
+
     with torchfits.open(path) as hdul:
         table_hdu = hdul[hdu]
+        widths = widths_of_texts(table_hdu.header)
         schema = table_hdu.schema if hasattr(table_hdu, "schema") else {}
         string_cols = set(schema.get("string_columns", []))
         vla_cols = set(schema.get("vla_columns", []))
@@ -1273,7 +1287,11 @@ def _read_table_for_rewrite(path: str, hdu: int, columns: list[str]) -> dict[str
             if name in vla_cols:
                 out[name] = table_hdu.get_vla_column(name)  # type: ignore[union-attr]
             elif name in string_cols:
-                out[name] = table_hdu.get_string_column(name)  # type: ignore[union-attr]
+                # What is behind the end of a text means nothing, and no writer takes it.
+                out[name] = [
+                    blank_ends(cell, widths.get(name, len(cell)))
+                    for cell in table_hdu.get_string_column(name)  # type: ignore[union-attr]
+                ]
             else:
                 value = read[name]
                 if isinstance(value, torch.Tensor):
@@ -1457,7 +1475,7 @@ def _coerce_table_string_values(
             if isinstance(value, np.ma.MaskedArray):
                 mask = np.ma.getmaskarray(value).tolist()
                 values = [None if null else v for v, null in zip(values, mask)]
-        elif value.dtype == np.object_ and value.ndim == 1:
+        elif value.dtype == np.object_ and (value.ndim == 1 or not len(value)):
             values = value.tolist()
         else:
             raise TypeError(f"Column '{name}' string dtype is not supported")

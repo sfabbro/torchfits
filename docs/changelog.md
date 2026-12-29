@@ -236,10 +236,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   NUL bytes end each one, as Astropy and fitsio write them. It gave only the first one
 - `table.writer()` puts the texts of every batch into the places of the first one. Shorter
   ones moved to the left
-- `replace_column()` with another number of texts in each cell writes the `TDIMn` for them
+- `replace_column()` with another number of texts in each cell writes the `TDIMn` for
+  them, and with `dim=` a format that has room for it. A `dim=` that does not fit the
+  `format=` of a new column is an error, and was written
+- A copy of a table with such texts from Astropy or fitsio has texts, and not their bytes
+  as numbers, and other columns of the table can be added and replaced
+- `append_rows()` and its relatives take the cells of an Arrow table with several axes,
+  such as those of `table.read(shape_cells=True)`
+- Integers above 2^53 beside a null in the lists of an Arrow or polars column keep all of
+  their digits, or raise `ValueError` where only `float64` can hold the null. They were
+  rounded
+- `None` in a list of numbers is a null wherever the column has cells of a fixed length:
+  in every function that writes rows or columns, and also for whole lists and for nested
+  ones. `insert_column()` and `replace_column()` take the vector and N-D columns of Arrow
+  and polars with nulls
+- The value for the nulls of a vector column fits the integer `format` of `schema=`. It
+  was one for the integers in memory, and the write failed
+- A later batch of a `table.writer()` can have lists of numbers for a column of any type
+  that holds them, and `uint8` bytes for one with several texts in each cell
+- `append_rows()` and `insert_rows()` take a table of pandas without rows
 - Masked texts are blank in a new table. They were written as they were
 - `Header.update()` keeps all blank cards of the other header
-- An HDU without data (`NAXIS = 0`) stays one when an `HDUList` is written
+- An HDU without data (`NAXIS = 0`) stays one when an `HDUList` is written, compressed or
+  not
 - Keywords of an Astropy table such as `TEMP1` and `TIME3` are written. They were taken for
   descriptions of a column
 - `append_rows()` can leave out a text column whose cells have any length

@@ -56,8 +56,8 @@ pub fn column(column: &Column, values: Values, rows: usize, wishes: Wishes, thre
     let missing = column.missing().filter(|_| wishes.sees_missing);
     let made = match values {
         Values::Same(mut array) if column.element == Element::Character => {
-            if column.is_split && wishes.text.is_some() {
-                blank(&mut array)?;
+            if let Some(width) = column.split.filter(|_| wishes.text.is_some()) {
+                blank(&mut array, column.repeat, width)?;
             }
             return text(&column.name, array, wishes, threads);
         }
@@ -94,14 +94,21 @@ pub fn column(column: &Column, values: Values, rows: usize, wishes: Wishes, thre
     Ok(made)
 }
 
-/// With blanks for zero bytes, several texts in one cell are one text with all of them.
-pub(super) fn blank(cells: &mut Array) -> Result<()> {
+/// Several texts of this `width` in cells of `size` bytes, as one text with all of them. A zero byte ends its text, and
+/// what is behind it means nothing, so blanks take the place of both.
+pub(super) fn blank(cells: &mut Array, size: usize, width: usize) -> Result<()> {
     if cells.bytes().contains(&0) {
         if !cells.is_unshared() {
             *cells = cells.copied()?;
         }
-        for byte in cells.bytes_mut().iter_mut().filter(|byte| **byte == 0) {
-            *byte = b' ';
+        let texts = cells
+            .bytes_mut()
+            .chunks_mut(size)
+            .flat_map(|cell| cell.chunks_mut(width));
+        for text in texts {
+            if let Some(end) = text.iter().position(|byte| *byte == 0) {
+                text[end..].fill(b' ');
+            }
         }
     }
     Ok(())

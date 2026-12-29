@@ -187,3 +187,19 @@ def test_a_file_without_a_table(second):
         torchfits.read_nrows(second, None)
     with pytest.raises(ValueError, match="section|extension|\\[SCI\\]"):
         torchfits.image.info(second + "[SCI]")
+
+
+@pytest.mark.parametrize("hdu", [None, "auto"])
+def test_readers_find_the_hdu_by_themselves(image_and_table, hdu):
+    with torchfits.open_table_reader(image_and_table, hdu) as reader:
+        assert reader.hdu == 2
+    assert torchfits.verify_checksums(image_and_table, hdu)["ok"]
+
+
+def test_the_place_of_a_new_hdu_can_be_a_number_of_numpy(image_and_table):
+    with fits.open(image_and_table) as hdus:
+        before = len(hdus)
+    torchfits.insert_hdu(image_and_table, torch.ones(2, 2), np.int64(1))
+    with fits.open(image_and_table) as hdus:
+        assert len(hdus) == before + 1
+        assert hdus[1].data.tolist() == [[1.0, 1.0], [1.0, 1.0]]

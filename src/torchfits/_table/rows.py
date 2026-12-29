@@ -7,7 +7,7 @@ the decoding of text are in the native library.
 from __future__ import annotations
 
 import codecs
-from collections.abc import Callable, Container, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from torchfits import _native
@@ -18,7 +18,7 @@ from .._io_engine.one_version import Changed, ScanWatch, Watch, until_same
 from .._io_engine.which_hdu import is_auto, which_hdu
 from .._string_decode import column_decode_context, decode_errors_of
 from .._where import parse_where_expression, where_columns_from_ast
-from ._cell_shape import header_cell_shapes
+from ._cell_shape import blank_ends, widths_of_texts
 from .utils import _normalize_row_slice
 
 if TYPE_CHECKING:
@@ -180,7 +180,7 @@ class OpenTable:
         if text.decodes:
             # The native library knows the cells of several texts, where a zero byte
             # ends only one of them.
-            split = () if encoding is not None else header_cell_shapes(self.header())
+            split = {} if encoding is not None else widths_of_texts(self.header())
             batch = _decoded(pa, batch, text, split)
         if header is None:
             return batch
@@ -444,9 +444,9 @@ def _moved(value: Any, device: Any, **moves: bool) -> Any:
     return move_table_columns({"": value}, device, **moves)[""]
 
 
-def _decoded(pa: Any, batch: Any, text: Text, split: Container[str] = ()) -> Any:
+def _decoded(pa: Any, batch: Any, text: Text, split: Mapping[str, int]) -> Any:
     """Decode the text that the native library has left as bytes. The columns in *split*
-    have several texts in each cell."""
+    have several texts of this width in each cell."""
 
     of_bytes = (
         pa.lib.Type_FIXED_SIZE_BINARY,
@@ -458,15 +458,15 @@ def _decoded(pa: Any, batch: Any, text: Text, split: Container[str] = ()) -> Any
     if True not in is_bytes:
         return batch
     columns = [
-        decode(pa, column, text, name, name in split) if has_bytes else column
+        decode(pa, column, text, name, split.get(name)) if has_bytes else column
         for name, column, has_bytes in zip(schema.names, batch.columns, is_bytes)
     ]
     return pa.RecordBatch.from_arrays(columns, schema.names)
 
 
-def decode(pa: Any, cells: Any, text: Text, name: str, is_split: bool = False) -> Any:
+def decode(pa: Any, cells: Any, text: Text, name: str, split: int | None = None) -> Any:
     """Strings from a column of bytes, whose cells can have the same length or not. If
-    each *is_split* into several texts, all of these stay in the string."""
+    each is *split* into texts of so many bytes, all of these stay in the string."""
     codec, is_fixed = text.codec, pa.types.is_fixed_size_binary(cells.type)
     width = cells.type.byte_width if is_fixed else 0
     if codec in _NATIVE_ENCODINGS and len(cells) and width:
@@ -483,7 +483,7 @@ def decode(pa: Any, cells: Any, text: Text, name: str, is_split: bool = False) -
     # An encoding that it does not know, or bytes that are wrong in it.
     errors = decode_errors_of(text.encoding)
     parts = [
-        cell.replace(b"\0", b" ") if is_split else cell.split(b"\0", 1)[0]
+        blank_ends(cell, split) if split else cell.split(b"\0", 1)[0]
         for cell in cells.to_pylist()
     ]
     with column_decode_context(name):

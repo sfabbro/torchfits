@@ -72,7 +72,7 @@ Every function that takes a path and an `hdu` understands it in the same way:
 | `"SCI"` | The first one with this `EXTNAME`, or with this `HDUNAME` and another or no `EXTNAME`. The case and blanks at the end do not count |
 | `("SCI", 2)` | The one with this name and `EXTVER = 2`. An HDU without `EXTVER` has version 1 |
 | `"PRIMARY"` | The first HDU, unless another one has this name |
-| `None`, `"auto"` | For images and headers, the first HDU with data. For tables, the first table |
+| `None`, `"auto"` | In functions that read: the first HDU with data for images and headers, and the first table for tables. A function that changes a file wants to know which HDU you mean |
 
 The path can name the HDU, too, as in CFITSIO and fitsio: `cat.fits[1]`,
 `mef.fits[SCI]`, or `mef.fits[SCI,2]`, for local files and for URLs. That is

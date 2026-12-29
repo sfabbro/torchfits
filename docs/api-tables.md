@@ -763,7 +763,11 @@ failed on it in an ASCII table, a column write and a row mutation. Under a
 variable-length format, a value per row is a cell of one value, the rows of
 a 2-D array or tensor are its cells, and a masked, `None` or `pandas.NA`
 value is an empty cell. An ASCII
-table takes no cells. Nulls are of no kind. A list of values of several
+table takes no cells. Nulls are of no kind. Under a fixed-width format, `None` in a list
+of numbers (`[[1, None], [3, 4]]` under `2J`), and in place of a whole list, is a null as
+in a column of single values. Without a format, such lists make a variable-length column,
+in which integers beside a null become `float64`, and those that `float64` does not hold
+raise `ValueError`; nested lists of one shape make an N-D column with nulls. A list of values of several
 kinds is of the kind NumPy makes of it: text with anything is text
 (`[1, "a"]` under `4A` is `"1"` and `"a"`), complex values with real ones
 complex, booleans with numbers numbers. Values of another kind raise
@@ -1073,7 +1077,8 @@ with torchfits.table.writer(
   the same column names in the same order (`ValueError`), values (and
   variable-length cells) whose dtype casts safely to the first batch's
   (`TypeError`; e.g. `int16` into an `int64` column is accepted, `float64`
-  into it is not) and the same cell shape. String widths are fixed too: a longer string raises `ValueError`
+  into it is not) and the same cell shape. The numbers of a list have no dtype: they go
+  into the column if it can hold every one of them. String widths are fixed too: a longer string raises `ValueError`
   naming the column -- pass `schema={"NAME": {"format": "32A"}}` to size it
   up front.
 - **Nulls.** The null cells of `table.write()` (masked elements, `None`

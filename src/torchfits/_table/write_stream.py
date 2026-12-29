@@ -169,6 +169,32 @@ def _arrow_of_frame_column(value: Any) -> Any:
         return None
 
 
+def _is_untyped(value: Any) -> bool:
+    """Whether a column has the numbers of Python, which have no type of FITS."""
+    if type(value) in (list, tuple):
+        return True
+    return str(getattr(value, "dtype", None)) == "object"
+
+
+def _fits(numbers: Any, dtype: Any) -> bool:
+    """Whether a column of *dtype* can hold these numbers of a list. Those with a point
+    get its precision, as in the first batch. The others stay what they are."""
+    kind = np.dtype(dtype).kind
+    if numbers.dtype.kind not in "iuf" or kind not in "iufc":
+        return False
+    if not numbers.size:
+        return True
+    if numbers.dtype.kind == "f":
+        most = np.abs(numbers[np.isfinite(numbers)]).max(initial=0)
+        return kind in "fc" and bool(most <= np.finfo(dtype).max)
+    lowest, highest = int(numbers.min()), int(numbers.max())
+    if kind in "fc":
+        whole = 2 ** (np.finfo(dtype).nmant + 1)
+        return bool(-whole <= lowest and highest <= whole)
+    limits = np.iinfo(dtype)
+    return bool(limits.min <= lowest and highest <= limits.max)
+
+
 def _null_marked_arrow(value: Any, name: str = "") -> Any:
     """Batch column *value* as an Arrow array with nulls when it marks null
     cells (a masked array, a list of numbers with ``None``:
@@ -479,12 +505,15 @@ class _StreamTableWriter(TableWriter):
         self._widths: dict[str, int] = {}
         # The shapes of the characters of its columns of text (layout_of_texts).
         self._cells_of_text: dict[str, tuple[int, ...] | None] = {}
+        # Those columns of a batch that are lists, whose numbers have no type.
+        self._untyped: set[str] = set()
         # Each column's TFORM as the first batch laid it out: a later batch
         # holds values of a kind it stores (check_column_kind).
         self._tforms: dict[str, str] = {}
         # Byte-matrix columns of a character format, written as text
         # (text_byte_formats): fixed by the first batch.
         self._text_formats: Optional[dict[str, str]] = None
+        self._text_widths: dict[str, int] = {}
         self._pending_empty: Optional[dict[str, Any]] = None
         # The layout of the first batch, if later ones like it go to the file
         # as they are.
@@ -646,12 +675,18 @@ class _StreamTableWriter(TableWriter):
         the batch holds it, else the one ``table.write`` would pick
         (:func:`pick_integer_tnull`; in an ASCII table, one its field holds).
         """
-        from .._io_engine._write_helpers import _ascii_field_width, pick_integer_tnull
+        from .._io_engine._write_helpers import (
+            _ascii_field_width,
+            dtype_of_nulls,
+            pick_integer_tnull,
+        )
 
         tnull = self._known_tnull(name)
         if tnull is not None:
             return tnull
-        dtype = self._stored_null_dtype(name, arrow_dtype(col.type))
+        dtype = arrow_dtype(col.type)
+        if not self._ascii:
+            dtype = dtype_of_nulls(dtype, (self._schema or {}).get(name))
         values = np.asarray(arrow_array(col.drop_null()))
         info = np.iinfo(dtype)
         picked: Optional[int] = None
@@ -671,29 +706,6 @@ class _StreamTableWriter(TableWriter):
             _raise_tnull_exhausted(name, col.type, width)
         self._auto_tnull[name] = picked
         return picked
-
-    def _stored_null_dtype(self, name: str, dtype: Any) -> Any:
-        """The dtype whose values a null of signed integer column *name*
-        (of *dtype*) is picked among: the dtype of the binary integer TFORM
-        the schema gives it when that is narrower, as ``table.write`` picks
-        it. A null picked as an int64 value, such as ``-2**63``, did not fit
-        a ``schema={"N": {"format": "I"}}`` column, and the batch failed
-        with CFITSIO's "datatype conversion overflow"."""
-        from .._int_codes import CODE_DTYPE
-        from ..fits_schema import parse_tform
-
-        if self._ascii or dtype.kind != "i":
-            return dtype
-        meta = (self._schema or {}).get(name) or {}
-        tform = meta.get("format", meta.get("tform"))
-        if tform is None:
-            return dtype
-        info = parse_tform(str(tform))
-        code = (info.code or "").upper()
-        if info.vla or code not in CODE_DTYPE:
-            return dtype
-        stored = np.dtype(CODE_DTYPE[code])
-        return stored if stored.itemsize < dtype.itemsize else dtype
 
     def _ascii_tnull(self, name: str, names: list[str]) -> Any:
         """The TNULLn of column *name* of an ASCII stream: the schema's
@@ -780,7 +792,8 @@ class _StreamTableWriter(TableWriter):
         if not pa.types.is_integer(inner):
             return col  # booleans and strings: handled by the generic path
         tnull = self._known_tnull(name)
-        filled, sentinel = fill_cell_nulls(pa, col, tnull)
+        meta = (self._schema or {}).get(name)
+        filled, sentinel = fill_cell_nulls(pa, col, tnull, meta)
         if filled is col:
             _raise_tnull_exhausted(name, inner)
         if tnull is None and sentinel is not None:
@@ -899,9 +912,49 @@ class _StreamTableWriter(TableWriter):
 
         return encode_logical_nulls(self._raw_batch_columns(batch))
 
-    def _raw_batch_columns(self, batch: Any) -> dict[str, Any]:
-        if hasattr(batch, "column_names") and hasattr(batch, "column"):
+    def _axes_of(self, name: str) -> tuple[int, ...] | None:
+        """The shape of the cells of a column of numbers that has a ``TDIMn``."""
+        from ._cell_shape import parse_tdim
+
+        meta = (self._schema or {}).get(name) or {}
+        dims = parse_tdim(meta.get("dim", meta.get("tdim")))
+        return None if dims is None else tuple(reversed(dims))
+
+    def _format_of(self, name: str) -> Any:
+        """What the table, or the schema of one without rows, says of a column."""
+        from .._io_engine._write_helpers import _schema_format
+
+        if self._native is None:
+            return _schema_format((self._schema or {}).get(name))
+        return self._tforms.get(name)
+
+    def _columns_of_arrow_batch(self, batch: Any) -> dict[str, Any]:
+        """Lists for a column of fixed cells go the way of lists of Python: their type
+        does not say that they are all as long."""
+        import pyarrow as pa
+
+        from ..fits_schema import parse_tform
+
+        names = [str(name) for name in batch.column_names]
+        lists = {}
+        for at, name in enumerate(names):
+            typ = batch.column(at).type
+            if pa.types.is_list(typ) or pa.types.is_large_list(typ):
+                format = self._format_of(name)
+                if format is not None and not parse_tform(str(format)).vla:
+                    lists[name] = batch.column(at).to_pylist()
+        if not lists or len(set(names)) != len(names):
             return self._arrow_columns(batch)
+        found = self._raw_batch_columns(lists)
+        others = [name for name in names if name not in lists]
+        if others:
+            found |= self._arrow_columns(batch.select(others), names)
+        return {name: found[name] for name in names}
+
+    def _raw_batch_columns(self, batch: Any) -> dict[str, Any]:
+        self._untyped = set()
+        if hasattr(batch, "column_names") and hasattr(batch, "column"):
+            return self._columns_of_arrow_batch(batch)
         if isinstance(batch, Mapping):
             cols = {str(k): v for k, v in batch.items()}
         else:
@@ -917,12 +970,14 @@ class _StreamTableWriter(TableWriter):
             cols = {str(k): v for k, v in given.items()}
         names = list(cols)
         out: dict[str, Any] = {}
+        self._untyped = {name for name, value in cols.items() if _is_untyped(value)}
         from .._io_engine._write_helpers import (
             _frame_column,
             filled_float_nulls,
             null_marked_column,
             null_only_rows,
         )
+        from ._cell_shape import cells_for_format
 
         for name, value in cols.items():
             joined = self._ragged(name, value)
@@ -952,6 +1007,8 @@ class _StreamTableWriter(TableWriter):
                 # A Series Arrow cannot hold (a complex one): as table.write
                 # takes a dict's Series, its nulls masked.
                 value = _frame_column(value)
+            # Cells of which some, or some parts, can be missing.
+            value = cells_for_format(name, value, self._format_of(name))
             marked = null_marked_column(value, name)
             if isinstance(marked, np.ma.MaskedArray) and marked.dtype.kind == "c":
                 # Arrow has no complex type: the nulls are filled here, NaN
@@ -1119,17 +1176,21 @@ class _StreamTableWriter(TableWriter):
                 from .._io_engine._write_helpers import (
                     _aligned_table_header,
                     text_byte_formats,
+                    text_byte_widths,
                 )
 
-                self._text_formats = text_byte_formats(
-                    cols,
-                    self._schema,
-                    _aligned_table_header(self._caller_header, names),
+                header = _aligned_table_header(self._caller_header, names)
+                formats = text_byte_formats(cols, self._schema, header)
+                self._text_formats = formats
+                self._text_widths = text_byte_widths(
+                    formats, cols, self._schema, header
                 )
         if self._text_formats:
             from .._io_engine._write_helpers import _char_matrices_as_strings
 
-            cols = _char_matrices_as_strings(cols, self._text_formats)[0]
+            cols = _char_matrices_as_strings(
+                cols, self._text_formats, self._text_widths
+            )[0]
         expected = self._columns or (
             list(self._pending_empty) if self._pending_empty is not None else None
         )
@@ -1388,6 +1449,7 @@ class _StreamTableWriter(TableWriter):
             check_column_kind,
             is_logical_nulls,
             split_logical_nulls,
+            text_bytes_for_format,
         )
         from ._cell_shape import flatten_cells, joined_texts
         from .write import _encode_text_vla_cells
@@ -1404,6 +1466,10 @@ class _StreamTableWriter(TableWriter):
                 continue  # (_ragged has compared the types)
             # Values of a kind the column's format stores, as the first
             # batch's are: booleans after numbers were written as 1 and 0.
+            shape = self._cells_of_text.get(name)
+            value = cols[name] = text_bytes_for_format(
+                value, self._tforms.get(name), shape[-1] if shape else None
+            )
             check_column_kind(
                 name, value, self._tforms.get(name), ascii_table=self._ascii
             )
@@ -1429,7 +1495,7 @@ class _StreamTableWriter(TableWriter):
                         f"column {name!r}: batch holds {got[0]} values, but the "
                         f"column was laid out as {want[1]} by the first batch"
                     )
-                if got[2] != want[2]:
+                if got[2] != want[2] and got[2] != self._axes_of(name):
                     raise ValueError(
                         f"column {name!r}: cell shape {got[2]} does not match "
                         f"the column's {want[2]}"
@@ -1443,7 +1509,10 @@ class _StreamTableWriter(TableWriter):
                             f"stored in the column's {want[1]} (laid out by "
                             "the first batch or schema); fill the nulls"
                         )
-                    if not np.can_cast(got[1], want[1], "safe"):
+                    fits = np.can_cast(got[1], want[1], "safe") or (
+                        name in self._untyped and _fits(value, want[1])
+                    )
+                    if not fits:
                         raise TypeError(
                             f"column {name!r}: dtype {got[1]} cannot be stored "
                             f"in the column's {want[1]} (fixed by the first "

@@ -52,9 +52,9 @@ pub struct Column {
     pub form: Form,
     /// What the numbers mean.
     pub meaning: Meaning,
-    /// Whether a cell has several texts of the same width, as TDIM or a format such as `15A5` says. Each of them has its
-    /// own end.
-    pub is_split: bool,
+    /// How many characters each text has if a cell has several, as TDIM or a format such as `15A5` says. Each of them has
+    /// its own end.
+    pub split: Option<usize>,
     /// What marks a missing value.
     pub null: Null,
     /// Why nobody can say what its numbers mean.
@@ -438,7 +438,9 @@ fn binary_column(name: &str, stored: &structure::Column, start: usize) -> Result
         element,
         form,
         meaning: Meaning::Themselves,
-        is_split: element == Element::Character && !is_array && (1..stored.trepeat).contains(&stored.twidth),
+        split: usize::try_from(stored.twidth)
+            .ok()
+            .filter(|width| element == Element::Character && !is_array && (1..repeat).contains(width)),
         null: Null::None,
         trouble: None,
     })
@@ -464,7 +466,7 @@ fn text_column(name: &str, stored: &structure::Column) -> Result<Column> {
             decimals: format.decimals,
         },
         meaning: Meaning::Themselves,
-        is_split: false,
+        split: None,
         null: Null::None,
         trouble: None,
     })

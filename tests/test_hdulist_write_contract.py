@@ -151,3 +151,18 @@ def test_header_only_hdu_declaring_axes_is_refused(tmp_path):
     with pytest.raises(ValueError, match="no data but its header declares NAXIS"):
         torchfits.write(str(target), hdul)
     assert not target.exists()
+
+
+def test_an_extension_without_data_stays_one(tmp_path):
+    """It became an image with one axis of length 0, for compressed files."""
+    source, copy = str(tmp_path / "source.fits"), str(tmp_path / "copy.fits")
+    pixels = torch.arange(6.0).reshape(2, 3)
+    torchfits.write(
+        source,
+        [_header_only(), _header_only(EXTNAME="META"), torchfits.TensorHDU(pixels)],
+    )
+    for compress in (False, True):
+        torchfits.write(copy, torchfits.open(source), overwrite=True, compress=compress)
+        meta = torchfits.read_header(copy, "META")
+        assert meta["NAXIS"] == 0 and "NAXIS1" not in meta
+        assert torch.equal(torchfits.read(copy), pixels)

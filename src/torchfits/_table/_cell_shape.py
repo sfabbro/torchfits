@@ -24,7 +24,7 @@ from typing import Any, Callable, Mapping, Optional
 
 from .. import fits_schema
 from .._native_arrays import is_tensor
-from .._numpy import arrow_array, arrow_dtype, in_one_piece, np
+from .._numpy import arrow_array, arrow_dtype, in_one_piece, np, tensor_array
 
 _TDIM_RE = re.compile(r"^\s*\(\s*(\d+(?:\s*,\s*\d+)*)\s*\)\s*$")
 
@@ -80,6 +80,80 @@ def header_cell_shapes(
         if shape is not None:
             out[col.name] = shape
     return out
+
+
+_SPLIT_FORMAT_RE = re.compile(r"\d*A(\d+)")
+
+
+def is_format_of_texts(format: Any) -> bool:
+    """Whether a column with this ``TFORM`` has texts of a fixed length."""
+    info = None if format is None else fits_schema.parse_tform(str(format))
+    return info is not None and info.code == "A" and not info.vla
+
+
+def width_of_each_text(format: Any, dim: str | None) -> int | None:
+    """How long each text is in cells with this ``TFORM`` and ``TDIM`` that hold
+    several. None for one text in each cell."""
+    if format is None or not is_format_of_texts(format):
+        return None
+    info = fits_schema.parse_tform(str(format))
+    shape = shape_of_texts(fits_schema.TableColumnMeta(1, "", str(format), info, dim))
+    return shape[-1] if shape else None
+
+
+def shape_of_texts(column: fits_schema.TableColumnMeta) -> tuple[int, ...] | None:
+    """The shape of the characters in a cell that has several texts, each of which has
+    its own end, as ``TDIMn`` or a format such as ``15A5`` says. The last axis is the
+    length of a text. None for a column with one text in each cell."""
+    info = column.tform_info
+    if info.code != "A" or info.vla:
+        return None
+    dims = parse_tdim(column.tdim)
+    if dims is None:
+        match = _SPLIT_FORMAT_RE.fullmatch(info.tform)
+        dims = (int(match[1]),) if match else (0,)
+    width = dims[0]
+    if not 0 < width < info.repeat:
+        return None
+    if len(dims) == 1 or math.prod(dims) > info.repeat:
+        return (info.repeat // width, width)
+    return tuple(reversed(dims))
+
+
+def widths_of_texts(header: Mapping[str, Any]) -> dict[str, int]:
+    """How long each text is, for the columns that have several in each cell."""
+    found = {}
+    for column in fits_schema.iter_table_columns(header):
+        shape = shape_of_texts(column)
+        if shape is not None:
+            found[column.name] = shape[-1]
+    return found
+
+
+def blank_ends(cell: Any, width: int) -> Any:
+    """A cell, as ``str`` or ``bytes``, whose texts have so many characters each, with
+    blanks for zero bytes: these end a text, and what is behind them means nothing."""
+    zero = "\0" if isinstance(cell, str) else b"\0"
+    if zero not in cell:
+        return cell
+    texts = (cell[start : start + width] for start in range(0, len(cell), width))
+    return cell[:0].join(text.split(zero, 1)[0].ljust(width) for text in texts)
+
+
+def blank_byte_ends(value: Any, width: int) -> Any:
+    """:func:`blank_ends` for the bytes of the texts of each row, as an array or a
+    tensor with a row for each cell."""
+    rows = value.reshape(len(value), math.prod(value.shape[1:]))
+    is_zero = rows == 0
+    if not is_zero.any():
+        return rows
+    count = rows.shape[1] // width
+    whole = count * width
+    texts = is_zero[:, :whole].reshape(len(rows), count, width)
+    rows = rows.clone() if is_tensor(rows) else np.array(rows)
+    rows[:, :whole][(texts.cumsum(2) > 0).reshape(len(rows), whole)] = 32
+    rows[:, whole:][is_zero[:, whole:].cumsum(1) > 0] = 32
+    return rows
 
 
 def shape_batch(
@@ -241,8 +315,8 @@ def with_joined_texts(rows: Any, header: Mapping[str, Any]) -> Any:
             texts = joined_texts(name, value, shape, _clip_strings_to_width)
             if texts is not None:
                 joined[name] = texts
-        elif shape is not None:
-            joined[name] = _blank_padded(value, repeat)
+        elif shape is not None and math.prod(value.shape[1:]) == repeat:
+            joined[name] = blank_byte_ends(value, shape[-1])
     return {**rows, **joined} if joined else rows
 
 
@@ -261,10 +335,7 @@ def layout_of_texts(
     """The columns of text among the *names*: how many characters their cells have, and
     the shape of these characters if a cell has several texts."""
     return {
-        column.name: (
-            column.tform_info.repeat,
-            cell_shape_from_tdim(column.tdim, column.tform_info.repeat),
-        )
+        column.name: (column.tform_info.repeat, shape_of_texts(column))
         for column in fits_schema.iter_table_columns(header, selected=names)
         if column.tform_info.code == "A" and not column.tform_info.vla
     }
@@ -279,7 +350,7 @@ def joined_texts(
     """One text for each row of *value*, whose cells have several texts, for a column in
     which a cell has characters of this *shape*. None if *value* has one text per row.
     *fit* returns the texts of a column in no more than so many characters."""
-    found = _texts_in_cells(name, value)
+    found = _texts_in_cells(name, value, are_texts=True)
     if found is None:
         return None
     texts, cell = found
@@ -309,19 +380,10 @@ def _is_byte_matrix(value: Any) -> bool:
     return _ndim(value) >= 2 and str(value.dtype).endswith("uint8")
 
 
-def _blank_padded(value: Any, width: int) -> Any:
-    """The bytes of several texts per row as those of one, whose end is no zero byte."""
-    rows = value.reshape(len(value), -1)
-    if rows.shape[1] != width:
-        return value
-    if isinstance(rows, np.ndarray):
-        return np.where(rows == 0, np.uint8(32), rows)
-    return rows.where(rows != 0, rows.new_full((), 32))
-
-
-def _rows_of_texts(value: Any) -> Any:
+def _rows_of_texts(value: Any, are_texts: bool = False) -> Any:
     """The rows of *value*, as an array of NumPy or a list, if their cells have several
-    texts, and None if not. It looks at the first one that is there."""
+    texts, and None if not. It looks at the first one that is there, unless the caller
+    knows that they *are_texts*: then all of them can be missing."""
     if not isinstance(value, (np.ndarray, list, tuple)):
         value = _nested_list(value)
     if value is None or len(getattr(value, "shape", (1,))) == 0:
@@ -329,22 +391,27 @@ def _rows_of_texts(value: Any) -> Any:
     if isinstance(value, np.ndarray) and value.dtype.kind != "O":
         return value if value.dtype.kind in "US" and value.ndim > 1 else None
     row = next((cell for cell in value if cell is not None), None)
-    if not _is_nest(row) or not isinstance(_first_part(value), (str, bytes)):
+    if not _is_nest(row):
+        return None
+    first = _first_part(value)
+    if not isinstance(first, (str, bytes)) and not (are_texts and first is None):
         return None
     return value if getattr(value, "ndim", 1) > 1 else list(value)
 
 
 def _first_part(cells: Any) -> Any:
-    """What is not None and no list, in a list of lists. None without such a part."""
+    """What is not missing and no list, in a list of lists. None without such a part."""
     if not _is_nest(cells):
-        return cells
+        return None if cells is np.ma.masked else cells
     return next((p for p in map(_first_part, cells) if p is not None), None)
 
 
-def _texts_in_cells(name: str, value: Any) -> tuple[list[Any], tuple[int, ...]] | None:
+def _texts_in_cells(
+    name: str, value: Any, *, are_texts: bool = False
+) -> tuple[list[Any], tuple[int, ...]] | None:
     """The texts of *value* one after the other, and the shape of its cells, if these
     are lists of texts. None for one text per row, and for anything that is no text."""
-    rows = _rows_of_texts(value)
+    rows = _rows_of_texts(value, are_texts)
     if rows is None:
         return None
     if isinstance(rows, np.ndarray):
@@ -373,6 +440,188 @@ def _parts_of(cell: Any) -> list[Any]:
     return list(itertools.chain.from_iterable(map(_parts_of, cell)))
 
 
+def cells_for_format(name: str, value: Any, format: Any) -> Any:
+    """*value* as one array if its cells are lists of texts, or lists of numbers for a
+    column whose *format* gives every cell the same length. Without a format, lists of
+    numbers of which some are missing make a column of variable length, unless they are
+    nested, for which only a fixed one can be meant."""
+    info = None if format is None else fits_schema.parse_tform(str(format))
+    is_vla = info is not None and info.vla
+    if not is_vla:
+        value = _cells_of_arrow(name, value)
+    is_text = is_format_of_texts(format)
+    value = with_plain_texts(name, value, are_texts=is_text)
+    if is_vla or not _are_cells(value):
+        return value
+    if is_text:  # nothing but nulls can still be here
+        return value.to_pylist() if hasattr(value, "to_pylist") else value
+    if hasattr(value, "to_pylist") and info is None:
+        return value  # whose type says that the lengths differ
+    if hasattr(value, "to_pylist"):
+        value = value.to_pylist()
+    first = next((cell for cell in value if cell is not None), None)
+    if info is None and len(_shape_of(first) or ()) < 2:
+        return value
+    code = None if info is None else info.code
+    value = numbers_in_cells(value, are_logical=None if info is None else code == "L")
+    if not isinstance(value, np.ndarray):
+        return value
+    if info is not None and info.repeat == 1 and value.shape[1:] == (1,):
+        value = value.reshape(len(value))  # one value in each row, in brackets
+    if code not in ("E", "D", "C", "M"):
+        return value
+    if value.dtype.kind == "f" and not isinstance(value, np.ma.MaskedArray):
+        return value
+    if value.dtype.kind not in "iuf":
+        return value
+    # Such a column has no integers, and NaN for what is missing.
+    return np.asarray(np.ma.filled(value.astype("f8"), np.nan))
+
+
+def _cells_of_arrow(name: str, value: Any) -> Any:
+    """A column of Arrow or polars as an array, if its type says that all of its cells
+    have the same shape."""
+    package = type(value).__module__.partition(".")[0]
+    if package == "polars" and str(getattr(value, "dtype", "")).startswith("Array("):
+        value = value.to_arrow()
+    elif package != "pyarrow":
+        return value
+    import pyarrow as pa
+
+    from .._io_engine._write_helpers import _arrow_column_values
+
+    column = value if isinstance(value, pa.ChunkedArray) else pa.chunked_array([value])
+    is_fixed = pa.types.is_fixed_size_list(column.type)
+    if not is_fixed and not isinstance(column.type, pa.FixedShapeTensorType):
+        return value
+    return _arrow_column_values(column, name=name)
+
+
+def lists_with_gaps(column: Any) -> list[Any] | None:
+    """The rows of an Arrow column of nested lists, or of lists in which numbers are
+    missing, as lists of Python: arrays of NumPy would have integers with nulls as
+    floating point numbers. None for any other column."""
+    import pyarrow as pa
+
+    def is_open(typ: Any) -> bool:
+        return bool(pa.types.is_list(typ) or pa.types.is_large_list(typ))
+
+    typ = column.type
+    if not is_open(typ):
+        return None
+    inner = typ.value_type
+    if not is_open(inner) and not pa.types.is_fixed_size_list(inner):
+        parts = in_one_piece(column).flatten()
+        if not pa.types.is_primitive(inner) or not parts.null_count:
+            return None
+    return column.to_pylist()  # type: ignore[no-any-return]
+
+
+def cells_of_schema(data: Any, schema: Any) -> dict[str, Any]:
+    """Those columns of a table whose cells are lists of numbers or texts that the
+    formats in *schema* give a fixed length, as arrays."""
+    found: dict[str, Any] = {}
+    if not (schema and isinstance(schema, dict)):
+        return found
+    names = getattr(data, "column_names", None) or getattr(data, "columns", None)
+    names = data if isinstance(data, dict) else names if names is not None else ()
+    for name in names:
+        meta = schema.get(name)
+        format = isinstance(meta, dict) and meta.get("format", meta.get("tform"))
+        if format and _are_cells(data[name]):
+            given = data[name]
+            value = cells_for_format(name, given, format)
+            if value is not given:
+                found[name] = value
+    return found
+
+
+def without_columns(data: Any, names: Any) -> Any:
+    """An Arrow table with nothing in these columns. Other tables stay what they are."""
+    if type(data).__module__.partition(".")[0] != "pyarrow":
+        return data
+    import pyarrow as pa
+
+    arrays = [
+        pa.nulls(len(data)) if name in names else data.column(at)
+        for at, name in enumerate(data.column_names)
+    ]
+    fields = [
+        pa.field(name, array.type, metadata=data.schema.field(at).metadata)
+        for at, (name, array) in enumerate(zip(data.column_names, arrays))
+    ]
+    return pa.table(arrays, schema=pa.schema(fields, metadata=data.schema.metadata))
+
+
+def _are_cells(value: Any) -> bool:
+    """Whether *value* can hold a list in each row, and has a first row."""
+    kind = getattr(value, "type", None) or getattr(value, "dtype", None)
+    if type(value).__name__ == "Series" or hasattr(value, "to_pylist"):
+        is_cells = str(kind).startswith(("object", "list<", "large_list<", "List("))
+        return is_cells and len(value) > 0
+    is_objects = isinstance(value, np.ndarray) and value.dtype.kind == "O"
+    return (is_objects or isinstance(value, (list, tuple))) and len(value) > 0
+
+
+def numbers_in_cells(value: Any, *, are_logical: bool | None = False) -> Any:
+    """Lists of numbers or booleans, all of the same shape, as an array with a mask for
+    those that are missing (``None``). Anything else comes back as it is. *are_logical*
+    is what the column has to be, None for a new one: others have no place for booleans
+    that are missing, and without a single value a new one has no type."""
+    if not _are_cells(value):
+        return value
+    if type(value).__name__ == "Series":
+        value = value.to_list()
+    is_objects = isinstance(value, np.ndarray)
+    first = next((cell for cell in value if cell is not None), None)
+    if not _is_nest(first):
+        return value
+    from .._io_engine._write_helpers import _is_null
+    from ._mutation_coerce import _exact_int_list
+
+    typed = [tensor_array(cell) if is_tensor(cell) else cell for cell in value]
+    if all(isinstance(cell, np.ndarray) for cell in typed):
+        kinds = {(cell.shape, cell.dtype) for cell in typed}
+        if len(kinds) == 1 and typed[0].dtype.kind in "biuf":
+            return np.stack(typed)
+    elif not is_objects:
+        try:
+            numbers = np.asarray(value)
+            if numbers.dtype.kind in "biu":  # nothing is missing
+                return numbers
+        except ValueError:  # cells of different shapes, or a missing one
+            pass
+
+    cells = [cell.tolist() if hasattr(cell, "tolist") else cell for cell in value]
+    shapes = {_shape_of(cell) for cell in cells if cell is not None}
+    shape = shapes.pop()
+    if shapes or shape is None:
+        return value
+    missing = [None] * math.prod(shape)
+    flat = list(
+        itertools.chain.from_iterable(
+            missing if cell is None else _parts_of(cell) for cell in cells
+        )
+    )
+    # A NaN is a number here.
+    gaps = [_is_null(one) and not isinstance(one, float) for one in flat]
+    there = [one for one, gap in zip(flat, gaps) if not gap]
+    if are_logical is None and not there:
+        return value
+    is_logical = isinstance(there[0], bool) if there else are_logical
+    fill: Any = False if is_logical else 0
+    filled = [fill if gap else one for one, gap in zip(flat, gaps)]
+    numbers = np.asarray(_exact_int_list(filled))
+    if numbers.dtype.kind not in "biuf":
+        return value
+    numbers = numbers.reshape(len(cells), *shape)
+    if not any(gaps):
+        return numbers
+    if numbers.dtype.kind == "b" and are_logical is False:
+        return value
+    return np.ma.MaskedArray(numbers, mask=np.array(gaps).reshape(numbers.shape))
+
+
 def _nested_list(value: Any) -> list[Any] | None:
     """The cells of a column of Arrow, pandas or polars that can have several texts."""
     kind = str(getattr(value, "type", None) or getattr(value, "dtype", None))
@@ -394,7 +643,9 @@ def _shape_of(cell: Any) -> tuple[int, ...] | None:
 
 
 def _is_nest(value: Any) -> bool:
-    return isinstance(value, (list, tuple, np.ndarray))
+    if isinstance(value, (list, tuple)):
+        return True
+    return (isinstance(value, np.ndarray) or is_tensor(value)) and value.ndim > 0
 
 
 def _plain_text(text: Any) -> str:
@@ -407,13 +658,14 @@ def _plain_text(text: Any) -> str:
     )
 
 
-def with_plain_texts(name: str, value: Any) -> Any:
+def with_plain_texts(name: str, value: Any, *, are_texts: bool = False) -> Any:
     """*value*, in which cells of several texts are an array of NumPy without nulls,
-    whatever they have been."""
+    whatever they have been. Without a single text, they are something else, unless the
+    caller knows that they *are_texts*."""
     if isinstance(value, np.ndarray) and value.dtype.kind in "US" and value.ndim > 1:
         if not isinstance(value, np.ma.MaskedArray):
             return np.asarray(value)
-    found = _texts_in_cells(name, value)
+    found = _texts_in_cells(name, value, are_texts=are_texts)
     if found is None:
         return value
     texts, cell = found
@@ -421,16 +673,21 @@ def with_plain_texts(name: str, value: Any) -> Any:
 
 
 def texts_for_column(
-    name: str, value: Any, header: Mapping[str, Any]
+    name: str, value: Any, header: Mapping[str, Any], dim: str | None = None
 ) -> tuple[Any, str | None, str | None]:
     """The *value* that replaces a column of text of the table with this *header*, as one
-    text per row, with a new ``TFORM`` and ``TDIM`` if it has other cells than before."""
+    text per row, with a new ``TFORM`` and ``TDIM`` if it has other cells than before,
+    or if the caller gives a *dim* for others."""
     columns = fits_schema.iter_table_columns(header, selected={name})
     column = next((column for column in columns if column.name == name), None)
     if column is None or column.tform_info.code != "A" or column.tform_info.vla:
-        return value, None, None
+        return value, None, dim
+    if dim is not None:
+        size = math.prod(parse_tdim(dim) or (0,))
+        is_new = _is_string_array(value) and _ndim(value) > 1 and size
+        return value, f"{size}A" if is_new else None, dim
     if _is_string_array(value) and _ndim(value) > 1:
-        shape = cell_shape_from_tdim(column.tdim, column.tform_info.repeat) or ()
+        shape = shape_of_texts(column) or ()
         if shape[:-1] != value.shape[1:]:
             flat, dim = flatten_string_cells(name, value)
             return flat, f"{_string_width(flat)}A", dim
@@ -446,7 +703,15 @@ def flatten_cells(
     ``dim`` given by the caller must describe the same cell, else
     ``ValueError``. String arrays of two or more axes become one string per
     row (:func:`flatten_string_cells`), which fills a column of this *format*.
+    ``ValueError`` for a ``dim`` that needs more than the *format* has.
     """
+    needs = math.prod(parse_tdim(dim) or (0,)) if dim is not None else 0
+    has = fits_schema.parse_tform(str(format)) if needs and format else None
+    if has is not None and has.code is not None and not has.vla and needs > has.repeat:
+        raise ValueError(
+            f"Column '{name}': dim={dim!r} needs {needs} elements in a cell, and the "
+            f"format {str(format)!r} has {has.repeat}"
+        )
     if _is_string_array(value):
         if dim is None and _ndim(value) > 1:
             dim = _string_cells_dim(name, value, {"format": format})
@@ -476,8 +741,8 @@ def shape_cells_for_write(
     for name, value in data.items():
         meta = (schema or {}).get(name) or {}
         given = meta.get("dim", meta.get("tdim"))
-        value = with_plain_texts(str(name), value)
         format = meta.get("format", meta.get("tform"))
+        value = cells_for_format(str(name), value, format)
         flat, tdim = flatten_cells(str(name), value, given, format)
         if tdim is None:
             continue
@@ -574,13 +839,8 @@ def _arrow_string_cells(pa: Any, arr: Any, field: Any = None) -> Any:
         inner = inner.value_type
     if not shape or not (pa.types.is_string(inner) or pa.types.is_large_string(inner)):
         return None
-    flat = arr
-    for _ in shape:
-        if flat.null_count:
-            return None
-        flat = flat.flatten()
-    if flat.null_count:
-        return None
+    # A text that is null is a blank one, as in a column with one text in each cell.
+    flat = flat_slots(pa, arr)[0].fill_null("")
     values = arrow_array(flat).astype(str)
     width = _string_width(values)
     metadata = getattr(field, "metadata", None) or {}
@@ -738,13 +998,16 @@ def flat_slots(pa: Any, arr: Any) -> tuple[Any, Any]:
     return values, missing
 
 
-def fill_cell_nulls(pa: Any, column: Any, tnull: Any = None) -> tuple[Any, Any]:
+def fill_cell_nulls(
+    pa: Any, column: Any, tnull: Any = None, meta: Any = None
+) -> tuple[Any, Any]:
     """A fixed-size-list (any depth) numeric column with nulls, made null-free.
 
     Float elements -- and every element of a null cell -- become NaN; integer
     ones become a ``TNULL`` sentinel: *tnull* when given (the same logical
     value ``schema={'tnull': ...}`` takes), else the one ``table.write``
-    picks for a scalar column (:func:`pick_integer_tnull`). Returns
+    picks for a scalar column (:func:`pick_integer_tnull`), which the format
+    in the schema entry *meta* holds. Returns
     ``(column, sentinel)`` with ``sentinel`` ``None`` for floats; returns
     ``(column, None)`` unchanged for any other column, a column without
     nulls, or an integer column whose dtype has no free value.
@@ -782,9 +1045,9 @@ def fill_cell_nulls(pa: Any, column: Any, tnull: Any = None) -> tuple[Any, Any]:
                     "tnull= the data never holds"
                 )
         else:
-            from .._io_engine._write_helpers import pick_integer_tnull
+            from .._io_engine._write_helpers import dtype_of_nulls, pick_integer_tnull
 
-            sentinel = pick_integer_tnull(present, dtype)
+            sentinel = pick_integer_tnull(present, dtype_of_nulls(dtype, meta))
             if sentinel is None:
                 return column, None
         filled = pc.if_else(pa.array(missing), pa.scalar(sentinel, type=inner), values)
@@ -815,7 +1078,7 @@ def fill_table_cell_nulls(
             continue
         meta = (schema or {}).get(field.name) or {}
         given = meta.get("tnull", meta.get("null"))
-        filled, sentinel = fill_cell_nulls(pa, column, given)
+        filled, sentinel = fill_cell_nulls(pa, column, given, meta)
         if filled is column:
             continue
         if isinstance(data, pa.Table):

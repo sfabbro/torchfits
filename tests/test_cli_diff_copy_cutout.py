@@ -284,3 +284,61 @@ def test_diff_of_headers_with_very_many_cards_ends(tmp_path, capsys):
         torchfits.write(path, torch.zeros(2, 2), header=torchfits.Header(history))
     assert main(["diff", one, other]) == 1
     assert "HISTORY" in capsys.readouterr().err
+
+
+def test_diff_pairs_as_many_cards_as_can_be(tmp_path):
+    """Against a plain method that takes long, on small headers."""
+    import random
+
+    from torchfits.cli.cmds_diff import _common
+
+    def longest(one, other):
+        row = [0] * (len(other) + 1)
+        for name in one:
+            above, row = row, [0]
+            for at, of in enumerate(other):
+                same = above[at] + 1 if name == of else 0
+                row.append(max(same, above[at + 1], row[at]))
+        return row[-1]
+
+    chance = random.Random(2)
+    for _ in range(1000):
+        names = chance.choice(("ab", "abcd", "abcdefghijklmnopqrst"))
+        one, other = (
+            [chance.choice(names) for _ in range(chance.randrange(14))]
+            for _ in range(2)
+        )
+        pairs = _common(one, other)
+        assert len(pairs) == longest(one, other)
+        assert all(one[a] == other[b] for a, b in pairs)
+        assert all(a < c and b < d for (a, b), (c, d) in zip(pairs, pairs[1:]))
+
+
+def test_diff_with_other_keywords_between_equal_lines(tmp_path, capsys):
+    """The time grew with the third power of their number: 19 s for these."""
+    import time
+
+    from torchfits.cli.main import main
+
+    one, other = str(tmp_path / "1.fits"), str(tmp_path / "2.fits")
+    for path, prefix in ((one, "A"), (other, "B")):
+        cards = []
+        for i in range(900):
+            cards += [(f"{prefix}{i}", i, ""), ("COMMENT", "-----", "")]
+        torchfits.write(path, torch.zeros(2, 2), header=torchfits.Header(cards))
+    begin = time.perf_counter()
+    assert main(["diff", one, other]) == 1
+    assert time.perf_counter() - begin < 10
+    said = [line for line in capsys.readouterr().err.splitlines() if "card" in line]
+    assert len(said) == 1800 and "COMMENT" not in "".join(said)
+
+
+def test_diff_of_more_equal_lines_than_anybody_can_compare():
+    from torchfits.cli.cmds_diff import _common
+
+    line = ("COMMENT", "-----")
+    one = ["A", *[line] * 5000, "X"]
+    other = ["B", *[line] * 4000, "Y", *[line] * 500]
+    pairs = _common(one, other)
+    assert len(pairs) == 4500
+    assert all(one[a] == other[b] for a, b in pairs)

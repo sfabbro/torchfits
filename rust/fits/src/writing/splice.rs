@@ -89,6 +89,12 @@ pub fn places(fits: &Fits) -> Result<Vec<Place>> {
     (0..count).map(place).collect()
 }
 
+/// Where the last HDU ends, which can be behind the end of a file that is cut off.
+fn ends_at(fits: &Fits) -> Result<u64> {
+    let last = fits.count()? as i64 - 1 - fits.first() as i64;
+    Ok(fits.hdu(last, "layout")?.data.end)
+}
+
 /// Create a file of these pieces, or put them behind what a file has already. After an error, nothing is left of them.
 pub fn assemble(path: &str, pieces: &[Piece], at_end: bool) -> Result<()> {
     if at_end {
@@ -145,6 +151,10 @@ impl End<'_> {
         let fits = Fits::open_path(path)?;
         let source = fits.source();
         let size = source.size();
+        if to.is_none() && from > size && from == ends_at(&fits)? {
+            // Nothing is behind an HDU that is itself cut off.
+            return Ok(());
+        }
         let range = from..to.unwrap_or(size);
         if range.end > size && range.start <= size {
             return Err(Error::File(format!(
@@ -325,6 +335,24 @@ mod tests {
         assemble(&new, &[nothing], false).unwrap();
         assert!(std::fs::read(&new).unwrap().is_empty());
         std::fs::write(&new, &wanted).unwrap();
+        // Nothing is behind the last HDU, be it there or not.
+        let image = header.replace("NAXIS   =                    0", "NAXIS   =                    1");
+        let image = image.replace(
+            &format!("{:80}", "END"),
+            &format!("{:80}{:80}", "NAXIS1  = 5000", "END"),
+        );
+        let mut image = format!("{image:2880}").into_bytes();
+        image.resize(3 * 2880, 7);
+        let (whole, cut, end) = (name("whole"), name("cut"), 3 * 2880);
+        std::fs::write(&whole, &image).unwrap();
+        std::fs::write(&cut, &image[..4000]).unwrap();
+        let behind = |path: &String| Piece::Part {
+            path: path.clone(),
+            from: end,
+            to: None,
+        };
+        assemble(&new, &[behind(&whole), behind(&cut)], true).unwrap();
+        assert!(std::fs::read(&new).unwrap() == wanted);
         // What the files or their rows do not have.
         for piece in [
             Piece::Rows {
@@ -356,6 +384,16 @@ mod tests {
                 from: 50_000,
                 to: None,
             },
+            Piece::Part {
+                path: cut.clone(),
+                from: end + 1,
+                to: None,
+            },
+            Piece::Part {
+                path: cut.clone(),
+                from: end - 2880,
+                to: Some(end),
+            },
         ] {
             let pieces = [Piece::Bytes(vec![1; 9000]), piece];
             assert!(assemble(&new, &pieces, true).is_err());
@@ -366,7 +404,8 @@ mod tests {
         }
         std::fs::remove_file(&new).unwrap();
         assert!(places(&Fits::open(&a).unwrap()).unwrap()[0].header == bytes[..2880]);
-        std::fs::remove_file(&a).unwrap();
-        std::fs::remove_file(&b).unwrap();
+        for path in [&a, &b, &whole, &cut] {
+            std::fs::remove_file(path).unwrap();
+        }
     }
 }

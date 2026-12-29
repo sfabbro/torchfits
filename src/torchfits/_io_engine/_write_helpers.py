@@ -12,8 +12,10 @@ import sys
 from typing import (
     Any,
     Dict,
+    Iterable,
     Iterator,
     List,
+    Mapping,
     NamedTuple,
     Optional,
     TYPE_CHECKING,
@@ -951,7 +953,9 @@ def _preserved_table_tform_cards(
 
 
 def _char_matrices_as_strings(
-    prepared_data: Dict[str, Any], formats: Dict[str, str]
+    prepared_data: Dict[str, Any],
+    formats: Dict[str, str],
+    widths: Mapping[str, int] | None = None,
 ) -> tuple[Dict[str, Any], Dict[str, str]]:
     """``(data, formats)`` with each (rows, width) uint8 column that
     *formats* lays down as 'wA' given as fixed-width byte strings.
@@ -960,8 +964,11 @@ def _char_matrices_as_strings(
     an 'A' format and derives 'wB' without one, so a table HDU copied from a
     file stored its strings as byte vectors. The writer takes printable
     ASCII only (NUL padding ends a cell): a matrix holding other bytes stays
-    one and loses its format (it is laid down as 'wB', its bytes kept).
+    one and loses its format (it is laid down as 'wB', its bytes kept). In a
+    column with *widths*, NULs end each text of so many characters.
     """
+    from .._table._cell_shape import blank_byte_ends
+
     data = dict(prepared_data)
     kept = dict(formats)
     for name, tform in formats.items():
@@ -977,6 +984,8 @@ def _char_matrices_as_strings(
         arr = tensor_array(value) if is_tensor(value) else np.asarray(value)
         if arr.dtype != np.uint8:
             continue
+        if widths and name in widths:
+            arr = blank_byte_ends(arr, widths[name])
         rows, width = arr.shape
         # A cell ends at its last non-NUL byte; the NULs after it are padding.
         at = np.arange(1, width + 1)
@@ -1002,16 +1011,18 @@ def _character_width(tform: Any) -> Optional[int]:
     return int(match.group(1) or match.group(2) or 1)
 
 
-def text_bytes_for_format(value: Any, tform: Any) -> Any:
+def text_bytes_for_format(value: Any, tform: Any, each: int | None = None) -> Any:
     """*value* as text when *tform* is a fixed character format and *value*
     a uint8 byte matrix of text (:func:`text_byte_formats`), as the column
-    writes and row mutations take it; else *value*."""
+    writes and row mutations take it; else *value*. A cell can hold several
+    texts of *each* so many characters."""
     if getattr(value, "ndim", 0) != 2 or dtype_name(value) != "uint8":
         return value
     width = _character_width(tform)
     if width is None:
         return value
-    return _char_matrices_as_strings({"v": value}, {"v": f"{width}A"})[0]["v"]
+    widths = None if each is None else {"v": each}
+    return _char_matrices_as_strings({"v": value}, {"v": f"{width}A"}, widths)[0]["v"]
 
 
 def text_byte_formats(
@@ -1044,6 +1055,33 @@ def text_byte_formats(
     return formats
 
 
+def text_byte_widths(
+    formats: Mapping[str, str], columns: Iterable[Any], schema: Any, header: Any
+) -> Dict[str, int]:
+    """How long each text is in those columns of *formats* (:func:`text_byte_formats`)
+    whose cells have several, as the ``schema=`` says, or else the *header* of all the
+    *columns*."""
+    from ..fits_schema import TableColumnMeta, parse_tform
+    from .._table._cell_shape import shape_of_texts
+
+    numbers = {str(name): number for number, name in enumerate(columns, 1)}
+    keys = [f"{key}{numbers[name]}" for name in formats for key in ("TFORM", "TDIM")]
+    cards = written_values(_as_card_header(header), frozenset(keys)) if header else {}
+    widths = {}
+    for name in formats:
+        number, entry = numbers[name], (schema or {}).get(name)
+        tform = _schema_format(entry) or cards.get(f"TFORM{number}")
+        given = entry if isinstance(entry, Mapping) else {}
+        tdim = given.get("dim", given.get("tdim", cards.get(f"TDIM{number}")))
+        column = TableColumnMeta(
+            number, name, str(tform), parse_tform(str(tform)), tdim
+        )
+        shape = shape_of_texts(column)
+        if shape is not None:
+            widths[name] = shape[-1]
+    return widths
+
+
 def text_byte_columns(
     table_dict: Dict[str, Any], schema: Any, header: Any
 ) -> Dict[str, Any]:
@@ -1052,7 +1090,8 @@ def text_byte_columns(
     formats = text_byte_formats(table_dict, schema, header)
     if not formats:
         return table_dict
-    return _char_matrices_as_strings(table_dict, formats)[0]
+    widths = text_byte_widths(formats, table_dict, schema, header)
+    return _char_matrices_as_strings(table_dict, formats, widths)[0]
 
 
 # Keys the dict writers leave to the replay step, which appends their cards:
@@ -1262,6 +1301,7 @@ def _arrow_column_values(
         arrow_metadata_cells,
         arrow_unnest,
         flat_slots,
+        lists_with_gaps,
     )
 
     try:
@@ -1292,6 +1332,8 @@ def _arrow_column_values(
                     np.asarray(missing, dtype=bool).reshape(shape),
                 )
                 return arrow_metadata_cells(encoded, field)
+        if (lists := lists_with_gaps(column)) is not None:
+            return lists
         cells = arrow_cell_values(pa, column, field)
         if cells is None and None not in levels:
             cells = _arrow_cells_with_nulls(pa, column, levels, inner)
@@ -1571,12 +1613,12 @@ def _normalize_table_input(data: Any, *, ragged: bool = False) -> Any:
                 "a table is an array of rows, and this one with the fields "
                 f"{', '.join(map(str, fields))} has the shape {tuple(data.shape)}"
             )
-        from .._table.described import nulls_in_rec
+        from .._table.described import is_null_in_rec, nulls_in_rec
 
         columns = {str(name): data[name] for name in fields}
         for name, null in nulls_in_rec(data).items():
             values = columns[name]
-            is_null = values == null
+            is_null = is_null_in_rec(data, name, values, null)
             if not is_null.any():
                 continue
             if isinstance(null, int):
@@ -1676,6 +1718,21 @@ def _frame_column(series: Any) -> Any:
         import pyarrow as pa
 
         return _arrow_column_values(pa.chunked_array([series.to_arrow()]))
+    if str(getattr(series, "dtype", "")).startswith("Array("):
+        # Cells of polars that all have the same shape, as those of Arrow: NumPy would
+        # make floats of integers with nulls.
+        import pyarrow as pa
+
+        return _arrow_column_values(pa.chunked_array([series.to_arrow()]))
+    if str(getattr(series, "dtype", "")).startswith(("List(", "list<", "large_list<")):
+        import pyarrow as pa
+
+        from .._table._cell_shape import lists_with_gaps
+
+        polars = hasattr(series, "to_arrow")
+        lists = lists_with_gaps(series.to_arrow() if polars else pa.array(series))
+        if lists is not None:
+            return lists
     masked = _masked_frame_column(series)
     if masked is not None:
         return masked
@@ -3431,6 +3488,25 @@ def _ascii_tnull_text(value: Any) -> str:
     return str(value)
 
 
+def dtype_of_nulls(dtype: Any, meta: Any) -> Any:
+    """The dtype among whose values one for the nulls of an integer column (of
+    *dtype*) is picked: that of the binary integer format which the schema entry
+    *meta* gives it when that is narrower. A null picked as an int64 value, such
+    as ``-2**63``, did not fit a ``schema={"N": {"format": "I"}}`` column."""
+    from .._int_codes import CODE_DTYPE
+    from ..fits_schema import parse_tform
+
+    tform = _schema_format(meta)
+    if dtype.kind != "i" or tform is None:
+        return dtype
+    info = parse_tform(str(tform))
+    code = (info.code or "").upper()
+    if info.vla or code not in CODE_DTYPE:
+        return dtype
+    stored = np.dtype(CODE_DTYPE[code])
+    return stored if stored.itemsize < dtype.itemsize else dtype
+
+
 def pick_integer_tnull(
     values: Any, dtype: Any, *, width: Optional[int] = None
 ) -> Optional[int]:
@@ -3772,7 +3848,8 @@ def _binary_null_cells(
                 out[name] = widened
                 continue
             else:
-                picked = pick_integer_tnull(data[~mask], data.dtype)
+                dtype = dtype_of_nulls(data.dtype, meta)
+                picked = pick_integer_tnull(data[~mask], dtype)
                 if picked is None:
                     raise ValueError(
                         f"column {col_name!r} has null values and uses every "

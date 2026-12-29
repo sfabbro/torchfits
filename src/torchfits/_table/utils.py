@@ -87,10 +87,12 @@ def _masked_arrow_cells(pa: Any, column: Any) -> Any:
     fixed-size list cells (a null cell nulls each of its elements) -- as a
     NumPy masked array of its element dtype (0 / False under the mask); None
     for any other column."""
+    from ._cell_shape import flat_slots
+
     typ = column.type
-    size = 0
-    if pa.types.is_fixed_size_list(typ):
-        size = typ.list_size
+    shape = [len(column)]
+    while pa.types.is_fixed_size_list(typ):
+        shape.append(typ.list_size)
         typ = typ.value_type
     if not (
         pa.types.is_integer(typ)
@@ -99,43 +101,54 @@ def _masked_arrow_cells(pa: Any, column: Any) -> Any:
     ):
         return None
     fill: Any = False if pa.types.is_boolean(typ) else 0
-    dtype = arrow_dtype(typ)
-    if not size:
-        values = arrow_array(column.fill_null(fill))
-        mask = arrow_array(column.is_null())
-        return np.ma.MaskedArray(
-            np.asarray(values, dtype=dtype), mask=np.asarray(mask, dtype=bool)
-        )
-    flat = [
-        item
-        for cell in column.to_pylist()
-        for item in ([None] * size if cell is None else cell)
-    ]
-    shape = (len(column), size)
-    mask = np.array([item is None for item in flat], dtype=bool).reshape(shape)
-    data = np.array([fill if item is None else item for item in flat], dtype=dtype)
-    return np.ma.MaskedArray(data.reshape(shape), mask=mask)
+    values, missing = flat_slots(pa, column)
+    data = np.array(arrow_array(values.fill_null(fill)), dtype=arrow_dtype(typ))
+    mask = np.asarray(missing, dtype=bool)
+    data[mask] = fill
+    return np.ma.MaskedArray(data.reshape(shape), mask=mask.reshape(shape))
 
 
 def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
+    from ._cell_shape import (
+        _has_nulls,
+        arrow_cell_values,
+        flat_slots,
+        lists_with_gaps,
+    )
+
     column = in_one_piece(column)
 
     typ = column.type
-    if pa.types.is_string(typ) or pa.types.is_large_string(typ):
-        return column.to_pylist()  # a null is a blank string
-    if pa.types.is_binary(typ) or pa.types.is_large_binary(typ):
+    of = typ
+    while (
+        pa.types.is_fixed_size_list(of)
+        or pa.types.is_list(of)
+        or pa.types.is_large_list(of)
+    ):
+        of = of.value_type
+    if (
+        pa.types.is_string(of)
+        or pa.types.is_large_string(of)
+        or pa.types.is_binary(of)
+        or pa.types.is_large_binary(of)
+    ):
+        # A null is a blank string. The texts of a cell stay in their lists, which
+        # with_joined_texts() puts into the places that the column has for them.
         return column.to_pylist()
+    if isinstance(typ, pa.FixedShapeTensorType):
+        cells = arrow_cell_values(pa, column)
+        return column.to_pylist() if cells is None else cells
+    if (lists := lists_with_gaps(column)) is not None:
+        return lists
 
     # A null cell element counts too: a fixed-size int32 cell [1, None] went
     # through float64 NaN and was stored as -2147483648 with no TNULL. Nulls
     # of numbers and booleans come back as a masked array, the null cells
     # the row writers store as the column's null.
-    nested = (
-        pa.types.is_fixed_size_list(typ)
-        or pa.types.is_list(typ)
-        or pa.types.is_large_list(typ)
-    )
-    if column.null_count or (nested and column.flatten().null_count):
+    is_list = pa.types.is_list(typ) or pa.types.is_large_list(typ)
+    if is_list and column.null_count:
+        return column.to_pylist()
+    if _has_nulls(pa, column):
         masked = _masked_arrow_cells(pa, column)
         if masked is None:
             raise ValueError(
@@ -144,10 +157,14 @@ def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
             )
         return masked
 
-    if pa.types.is_fixed_size_list(column.type):
-        values = arrow_array(column.values)
-        size = column.type.list_size
-        return values.reshape((len(column), size))
+    if pa.types.is_fixed_size_list(typ):
+        shape = [len(column)]
+        inner = typ
+        while pa.types.is_fixed_size_list(inner):
+            shape.append(inner.list_size)
+            inner = inner.value_type
+        if inner == of:
+            return arrow_array(flat_slots(pa, column)[0]).reshape(shape)
     if pa.types.is_list(column.type) or pa.types.is_large_list(column.type):
         pylist_values: list[Any] = column.to_pylist()
         out: list[Any] = []

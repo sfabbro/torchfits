@@ -107,10 +107,28 @@ def nulls_in_rec(data: Any) -> dict[str, int | float]:
         scale, zero = column.bscale or 1, column.bzero or 0  # None or "" without one
         kind = data[column.name].dtype.kind
         if kind in "iu":
-            nulls[column.name] = column.null + int(zero)
+            null = column.null + int(zero)
+            bits = 8 * data[column.name].dtype.itemsize
+            least = 0 if kind == "u" else -(1 << (bits - 1))
+            if least <= null < least + (1 << bits):  # or else, no cell can have it
+                nulls[column.name] = null
         elif kind == "f":
             nulls[column.name] = float(column.null) * scale + zero
     return nulls
+
+
+def is_null_in_rec(data: Any, name: str, values: Any, null: int | float) -> Any:
+    """Which *values* of a column of a ``FITS_rec`` are its *null* (:func:`nulls_in_rec`),
+    as an array of booleans."""
+    is_null = values == null
+    if isinstance(null, float) and is_null.any():
+        # A float cannot tell large integers apart, which the stored numbers can.
+        import numpy
+
+        stored = data.view(numpy.ndarray)[name]
+        if stored.dtype.kind in "iu" and stored.shape == is_null.shape:
+            is_null &= stored == data.columns[name].null
+    return is_null
 
 
 def nulls_of(data: Any) -> dict[str, int]:
@@ -131,7 +149,7 @@ def nulls_of(data: Any) -> dict[str, int]:
         except ValueError:  # the text of an ASCII table
             pass
     if nulls and hasattr(data, "column"):  # and no reader, which has no rows yet
-        for name in [name for name, null in nulls.items() if _has(data, name, null)]:
+        for name in [n for n, null in nulls.items() if not _is_free(data, n, null)]:
             del nulls[name]
     return nulls
 
@@ -140,8 +158,8 @@ def nulls_of(data: Any) -> dict[str, int]:
 _INTEGERS = re.compile(r"(?:fixed_size_list<[^:]*: )*u?int[0-9]+")
 
 
-def _has(data: Any, name: str, value: int) -> bool:
-    """Whether a column of an Arrow table has a number with this value."""
+def _is_free(data: Any, name: str, value: int) -> bool:
+    """Whether a column of an Arrow table could have this number, and no cell has."""
     import pyarrow as pa
     import pyarrow.compute as pc
 
@@ -154,12 +172,13 @@ def _has(data: Any, name: str, value: int) -> bool:
     except (pa.ArrowInvalid, OverflowError):
         return False
     is_wanted = pc.equal(numbers, wanted).fill_null(False)
-    return bool(pc.any(pc.and_not(is_wanted, pa.array(missing))).as_py())
+    return not pc.any(pc.and_not(is_wanted, pa.array(missing))).as_py()
 
 
 # Keywords that say how a table is stored, which the writers know better.
 _OF_LAYOUT = re.compile(
-    r"T(?:TYPE|FORM|UNIT|NULL|SCAL|ZERO|DISP|DIM|BCOL)[0-9]+"
+    r"T(?:TYPE|FORM|UNIT|NULL|SCAL|ZERO|DISP|DIM|BCOL|RPOS)[0-9]+"
+    r"|TC(?:TYP|UNI|RPX|RVL|DLT|ROT)[0-9]+"  # by the number of a column
     r"|XTENSION|SIMPLE|EXTEND|BITPIX|NAXIS[0-9]*|[PG]COUNT|TFIELDS"
     r"|THEAP|END|CHECKSUM|DATASUM|CONTINUE"
 )
@@ -235,10 +254,16 @@ def with_unit_cards(header: Any, units: Mapping[str, str], names: list[str]) -> 
     return aligned
 
 
+def _without_spare_blanks(unit: str) -> str:
+    """A blank between two names is a product: ``m s`` is no ``ms``. Those around other
+    signs mean nothing."""
+    return re.sub(r" *([*/^()]) *", r"\1", " ".join(unit.split()))
+
+
 def _is_same_unit(one: str, other: str) -> bool:
     """Whether two texts name one unit, by the rules of FITS or, as in
     ``read_astropy()``, by those of astropy: files have ``1/s`` and ``Msun`` as well."""
-    if one.replace(" ", "") == other.replace(" ", ""):
+    if _without_spare_blanks(one) == _without_spare_blanks(other):
         return True
     ours, theirs = _readings(one), _readings(other)
     return any(bool(here == there) for here in ours for there in theirs)
