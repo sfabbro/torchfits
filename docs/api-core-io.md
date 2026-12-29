@@ -670,6 +670,12 @@ The headers are those at the time of `open()`. If another program gives an HDU a
 header before its data are read, reading them raises `FileChangedError`. See
 [Files that stay open](architecture.md#files-that-stay-open).
 
+An open list, or one of its HDUs, can go to another process with `pickle`, such as to the
+workers of a `DataLoader` that Python starts fresh (`spawn` on macOS, `forkserver`). Each
+process opens the file for itself, by its name, and the same rule holds there: the data
+belong to the headers in the list, or reading them raises `FileChangedError`.
+`copy.deepcopy()` gives a list that can be closed on its own.
+
 In a notebook or REPL every object describes itself in one line or one
 table: `hdul` shows the `hdul.info()` listing, an HDU shows its kind,
 geometry and dtype, and a header shows its cards in the `torchfits header`

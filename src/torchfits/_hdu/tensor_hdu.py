@@ -72,6 +72,13 @@ class TensorHDU:
         # The codec of a compressed image, whose header does not name it.
         self._codec: str | None = None
 
+    def __getstate__(self) -> dict[str, Any]:
+        with _state_lock:
+            state = self.__dict__.copy()
+        if state["_lazy_handle"] is not None:
+            state["_file_handle"] = state["_data_view"] = None  # which it makes again
+        return state
+
     @property
     def _hdu_index(self) -> int:
         """The number that this HDU has in its file now."""

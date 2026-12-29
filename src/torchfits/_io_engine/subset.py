@@ -196,6 +196,8 @@ class SubsetReader:
     ):
         path, hdu = _checked(path, hdu)
         validate_device(device)
+        # What another process has to ask for. None when this reader is closed.
+        self._asked: tuple[Any, ...] | None = (path, hdu, device)
         self._device = device
         self._is_on_cpu = str(device) == "cpu"
         self._reader: Any = None
@@ -215,6 +217,12 @@ class SubsetReader:
             self._reader = _open_image(path, hdu)
         # What reads the pixels.
         self._source: Any = self._reader if self._remote is None else self._remote
+
+    def __reduce__(self) -> tuple[type[SubsetReader], tuple[Any, ...]]:
+        """Another process, such as a worker of a DataLoader, opens the file again."""
+        if self._asked is None:
+            raise RuntimeError("SubsetReader is closed")
+        return SubsetReader, self._asked
 
     @property
     def hdu(self) -> int:
@@ -269,6 +277,7 @@ class SubsetReader:
         return read() if fill is None else until_same(self._path, read_by_shape)
 
     def close(self) -> None:
+        self._asked = None
         if self._remote is not None:
             self._remote.close()
         if self._reader is not None:

@@ -82,13 +82,7 @@ class TableHDURef:
         self._names: tuple[tuple[Card, ...] | None, list[str]] = (None, [])
 
     def __getstate__(self) -> dict[str, Any]:
-        # Another process does not have that list.
-        here: dict[str, Any] = {
-            "_opened": None,
-            "_first_hdu": self._source_hdu,
-            "_names": (None, []),
-        }
-        return {**self.__dict__, **here}
+        return {**self.__dict__, "_names": (None, [])}
 
     @property
     def _source_hdu(self) -> int | None:

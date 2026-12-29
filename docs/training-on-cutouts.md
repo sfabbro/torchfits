@@ -98,7 +98,7 @@ before the workers start. On Linux, Python takes `fork`, and from version 3.14 o
 `forkserver`, and on macOS `spawn`. With the last two, each worker opens the images of
 the `Dataset` again, from their names. For that,
 
-- give `torchfits.open_image` the name of a file. An open file cannot go to another
+- give `torchfits.open_image` the name of a file. A Python file cannot go to another
   process, and the bytes of a file go there as a copy
 - keep `if __name__ == "__main__":` around everything that should happen once
 - keep the classes in a file, and not in a notebook.

@@ -283,6 +283,12 @@ class DataView:
         self._shape: tuple[int, ...] | None = None
         self._bitpix: int | None = None
 
+    def __getstate__(self) -> dict[str, Any]:
+        state = self.__dict__.copy()
+        if state["_opened"] is not None:
+            state["_first_handle"] = None  # another process opens the file again
+        return state
+
     @property
     def _handle(self) -> Any:
         opened = self._opened
@@ -399,10 +405,12 @@ class DataView:
         ``torchfits.read`` when numpy-style indexing semantics are wanted.
         """
         # The handle has a quick way, as long as its file is the one that it opened.
-        opened = self._opened
+        opened, handle = self._opened, self._first_handle
+        if handle is None:
+            handle = self._first_handle = self._handle
         if opened is None or opened.has_first_version:
             try:
-                window = self._first_handle.cut(self._first_index, slice_spec)
+                window = handle.cut(self._first_index, slice_spec)
             except RuntimeError:
                 if opened is None or opened.has_first_version:
                     raise

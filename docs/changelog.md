@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every build reads `.fits.bz2` files, and reads and writes `BZIP2_1` tiles.
 - `atomic=True` makes any change of rows, columns, a header or checksums in a copy of the
   file, which then replaces it. Until now, only `write_subset()` had it.
+- The `HDUList` of `torchfits.open()`, its HDUs and their `data`, and the reader of
+  `open_subset_reader()` can go to other processes with `pickle`, such as to workers of a `DataLoader` that are started with `spawn`, as on
+  macOS. That was a `TypeError`. A table of the list went there without the version of its
+  file; now it raises `FileChangedError` if the table is another one meanwhile
 - Programs that change the same file at the same time wait for each other, for up to ten
   seconds, so that no change is lost.
 - **Breaking:** Read and write all files with bolide, without CFITSIO

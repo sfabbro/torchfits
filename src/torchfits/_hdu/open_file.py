@@ -11,7 +11,7 @@ from torchfits import _native
 
 from .._core_api import read_headers
 from .._errors import FileChangedError, FITSFileNotFoundError
-from .._io_engine.caches import path_version
+from .._io_engine.caches import _register_open_file, path_version
 from .._io_engine.one_version import Watch, is_same, until_same
 
 _T = TypeVar("_T")
@@ -52,6 +52,22 @@ class OpenFile:
         self.is_closed = False
         # Whether the file had not changed yet when it was opened for its data.
         self.has_first_version = True
+
+    def __getstate__(self) -> dict[str, Any]:
+        """For another process, or a copy: it opens the file for itself, and still
+        knows which version belongs to the headers."""
+        with self._lock:
+            return {
+                **self.__dict__,
+                "_lock": None,
+                "_handle": None,
+                "_watch_of_handle": None,
+            }
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        self._lock = threading.Lock()
+        _register_open_file(self._path, self)
 
     def get(self) -> Any:
         with self._lock:
