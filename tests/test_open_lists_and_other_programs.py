@@ -4,6 +4,7 @@ this process, and never gives the pixels of one HDU under the header of another.
 from __future__ import annotations
 
 import os
+import random
 import subprocess
 import sys
 import threading
@@ -15,6 +16,7 @@ from typing import Any
 import pytest
 import torch
 
+import _fuzz
 import torchfits
 from torchfits import FileChangedError, HDUList, TableHDU, TensorHDU
 from torchfits.hdu import Header
@@ -335,3 +337,78 @@ def test_threads_read_while_the_file_is_replaced(path: str, tmp_path: Path):
     for thread in threads:
         thread.join()
     assert not wrong, wrong[:3]
+
+
+@pytest.mark.parametrize("seed", _fuzz.seeds(10))
+def test_stories_of_two_programs(tmp_path, seed):
+    """Both change the file in turns, while several lists of its HDUs are open. Each HDU
+    has pixels that say which header is theirs."""
+    rng, ids = random.Random(seed), iter(range(1, 100))
+    path, lists, story = str(tmp_path / "file.fits"), [], [f"story {seed}"]
+
+    def ours(hdu: int) -> Any:
+        return rows(hdu) if hdu % 4 == 3 else image(hdu)
+
+    def theirs(hdu: int) -> Any:
+        header = fits.Header([("ID", hdu)])
+        if hdu % 4 == 3:
+            column = fits.Column("A", "E", array=[hdu] * 5)
+            return fits.BinTableHDU.from_columns([column], header=header)
+        kind = fits.CompImageHDU if hdu % 4 == 2 else fits.ImageHDU
+        return kind(torch.full((3, 4), float(hdu)).numpy(), header)
+
+    def write_again() -> None:
+        kept = rng.choice(lists)
+        try:
+            kept.write(path, overwrite=True)
+        except FileChangedError:
+            story.append("refused")
+
+    def insert_ours(at: int) -> None:
+        hdu = next(ids)
+        pixels, column = torch.full((3, 4), float(hdu)), torch.full((5,), float(hdu))
+        data = {"A": column} if hdu % 4 == 3 else pixels
+        torchfits.insert_hdu(path, data, index=at, header={"ID": hdu})
+
+    def cards(name: str) -> dict[str, int]:
+        return {f"{name}{n}": n for n in range(rng.choice([1, 40]))}
+
+    changes: dict[str, Callable[[int], Any]] = {
+        "open": lambda at: lists.append(torchfits.open(path)),
+        "insert": lambda at: insert_ours(max(at, 1)),
+        "delete": lambda at: at and torchfits.delete_hdu(path, at),
+        "header": lambda at: torchfits.update_header(path, cards("X"), hdu=at),
+        "write": lambda at: lists and write_again(),
+        "their insert": lambda at: by_astropy(
+            path, lambda hdus: hdus.insert(max(at, 1), theirs(next(ids)))
+        ),
+        "their delete": lambda at: at and by_astropy(path, lambda hdus: hdus.pop(at)),
+        "their other": lambda at: (
+            at
+            and by_astropy(path, lambda hdus: hdus.__setitem__(at, theirs(next(ids))))
+        ),
+        "their header": lambda at: by_astropy(
+            path, lambda hdus: hdus[at].header.update(cards("Y"))
+        ),
+        "their copy": lambda at: by_astropy(path, lambda hdus: None),
+    }
+    torchfits.write(path, HDUList([image(0), *(ours(next(ids)) for _ in range(3))]))
+    right = 0
+    for step in range(15):
+        name = "open" if step == 0 else rng.choice(["open", *changes])
+        count = torchfits.read_num_hdus(path)
+        at = rng.randrange(1, count) if count > 1 else 0
+        story.append(f"{name} {at}")
+        changes[name](at)
+        for kept in lists:
+            for hdu in kept:
+                try:
+                    if isinstance(hdu, TensorHDU):
+                        found = rng.choice(list(HOWS.values()))(hdu)
+                    else:
+                        found = hdu.read()["A"]
+                except FileChangedError:
+                    continue
+                assert found.unique().tolist() == [hdu.header["ID"]], story
+                right += 1
+    assert right

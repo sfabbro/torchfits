@@ -499,6 +499,7 @@ def _pandas_with_time_scales(table: Any, pandas_kwargs: dict[str, Any]) -> Any:
 
     # With ``self_destruct=True``, nobody may look at the table after pandas has it.
     scales, columns = time_scales(table), {}
+    in_index = (table.schema.pandas_metadata or {}).get("index_columns") or []
     if not {"types_mapper", "integer_object_nulls"} & pandas_kwargs.keys():
         for name in _large_integers_with_nulls(table):
             import pandas as pd
@@ -511,7 +512,6 @@ def _pandas_with_time_scales(table: Any, pandas_kwargs: dict[str, Any]) -> Any:
             else:
                 columns[name] = column.to_pandas(integer_object_nulls=True)
     frame = table.to_pandas(**pandas_kwargs)
-    in_index = (table.schema.pandas_metadata or {}).get("index_columns") or []
     for name, column in columns.items():
         if name in in_index:
             _set_index_level(frame, in_index.index(name), column)

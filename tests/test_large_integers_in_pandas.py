@@ -149,3 +149,30 @@ def test_an_index_stays_an_index(tmp_path) -> None:
             assert found.isna().tolist() == expected.isna().tolist()
             assert found.dropna().tolist() == expected.dropna().tolist()
         assert list(map(plain, back["ID"])) == [2**64 - 1, None, 5]
+
+
+def test_nobody_looks_at_a_table_that_pandas_has_freed() -> None:
+    """With ``self_destruct=True``, that can end the process, or go well by chance."""
+    pa = pytest.importorskip("pyarrow")
+    from torchfits._table.interop import _pandas_with_time_scales
+
+    class Table:
+        def __init__(self, table: object) -> None:
+            self._table: object = table
+
+        def __getattr__(self, name: str) -> object:
+            table = self._table
+            assert table is not None, f"{name} of a table that is gone"
+            if name == "to_pandas":
+                self._table = None
+            return getattr(table, name)
+
+        def __len__(self) -> int:
+            return len(self._table)  # type: ignore[arg-type]
+
+    large = pd.array([2**62 + 1, None, 5], dtype="Int64")
+    frame = pd.DataFrame({"ID": large}, index=pd.Index(large, name="k"))
+    table = Table(pa.Table.from_pandas(frame))
+    back = _pandas_with_time_scales(table, {"self_destruct": True})
+    assert list(map(plain, back["ID"])) == list(map(plain, back.index))
+    assert plain(back.index[0]) == 2**62 + 1
