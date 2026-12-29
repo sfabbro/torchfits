@@ -1,6 +1,9 @@
-from pathlib import Path
+import os
+import shutil
 import sys
+import tempfile
 from importlib.machinery import EXTENSION_SUFFIXES
+from pathlib import Path
 
 import pytest
 
@@ -39,7 +42,22 @@ _CACHE_POLICY_ENV = (
     "TORCHFITS_FETCH_RETRIES",
     "TORCHFITS_CACHE_KEY_IGNORE_PARAMS",
     "TORCHFITS_LOCK_TIMEOUT",
+    "TORCHFITS_RANGE_CACHE",
+    "TORCHFITS_REMOTE_CACHE",
+    "TORCHFITS_SAMPLE_CACHE",
 )
+
+# Tests fill the cache and clear it, and that must not be the cache of the user, who can
+# have pinned days of downloads there. This is said before any test or fixture runs, and
+# holds for the programs that they start.
+CACHE = tempfile.mkdtemp(prefix="cache-of-the-tests-")
+for _name in _CACHE_POLICY_ENV:
+    os.environ.pop(_name, None)
+os.environ["TORCHFITS_CACHE_DIR"] = CACHE
+
+
+def pytest_unconfigure():
+    shutil.rmtree(CACHE, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
@@ -52,9 +70,7 @@ def _clear_env_profile(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(
         _cache_store, "_CANFAR_ARC", tmp_path_factory.getbasetemp() / "no-arc"
     )
-    # Tests fill the cache and clear it, and that must not be the cache of the user.
-    folder = tmp_path_factory.getbasetemp() / "cache-of-the-tests"
-    monkeypatch.setenv("TORCHFITS_CACHE_DIR", str(folder))
+    monkeypatch.setenv("TORCHFITS_CACHE_DIR", CACHE)
     yield
 
 

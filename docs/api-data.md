@@ -1108,12 +1108,13 @@ rank and the worker:
   have had without the interruption:
 
 ```python
-ds = FitsImageIterableDataset(files, shuffle=True, seed=5)
-loader = make_loader(ds, batch_size=32, num_workers=4)
-for epoch in range(first_epoch, epochs):
-    ds.set_epoch(epoch)
-    for batch in loader:
-        ...
+if __name__ == "__main__":  # the DataLoader workers import this module again
+    ds = FitsImageIterableDataset(files, shuffle=True, seed=5)
+    loader = make_loader(ds, batch_size=32, num_workers=4)
+    for epoch in range(first_epoch, epochs):
+        ds.set_epoch(epoch)
+        for batch in loader:
+            ...
 ```
 
 With `persistent_workers=True`, the workers hear of `set_epoch()` before the first epoch

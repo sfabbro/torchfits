@@ -7,14 +7,21 @@ already gets the next image.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import threading
 
 import pytest
 import torch
 
 import torchfits
 from torchfits import table
-from torchfits.data import DevicePrefetcher, FitsImageDataset, make_loader
+from torchfits.data import (
+    DevicePrefetcher,
+    FitsImageDataset,
+    FitsImageIterableDataset,
+    make_loader,
+)
 
 if torch.cuda.is_available():
     DEVICE = "cuda"
@@ -160,3 +167,49 @@ def test_a_loader_and_its_prefetcher(many):
     for loader in loaders:
         batches = [b[0] if isinstance(b, (tuple, list)) else b for b in loader]
         _check(torch.cat(batches).squeeze(1), torch.stack(images))
+
+
+@contextlib.contextmanager
+def _a_busy_gpu():
+    """Another thread keeps the GPU at work, so that copies have to wait for their turn."""
+    done = threading.Event()
+
+    def work():
+        numbers = torch.randn(1024, 1024, device=DEVICE)
+        other = torch.cuda.Stream() if DEVICE == "cuda" else None
+        with torch.cuda.stream(other):
+            while not done.is_set():
+                for _ in range(20):
+                    numbers = torch.nn.functional.normalize(numbers @ numbers)
+                numbers.sum().item()
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join()
+
+
+@pytest.mark.parametrize("start", ["fork", "spawn"])
+@pytest.mark.parametrize("kind", [FitsImageDataset, FitsImageIterableDataset])
+def test_workers_while_the_gpu_is_busy(many, kind, start):
+    paths, images = many
+    order = {"shuffle": False} if kind is FitsImageDataset else {}
+    loader = make_loader(
+        kind(paths),
+        batch_size=5,
+        num_workers=2,
+        multiprocessing_context=start,
+        device=DEVICE,
+        **order,
+    )
+    expected = {image[0, 0].item(): image for image in images}
+    with _a_busy_gpu():
+        batches = [b[0] if isinstance(b, (tuple, list)) else b for b in loader]
+    found = torch.cat(batches).squeeze(1)
+    assert len(found) == len(images)
+    assert {image[0, 0].item() for image in found} == set(expected)
+    for image in found:
+        _check(image, expected[image[0, 0].item()])
