@@ -60,7 +60,7 @@ import zlib
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterator, TypeVar
+from typing import Any, Callable, Collection, Iterator, TypeVar
 
 try:
     import fcntl as _fcntl
@@ -1257,6 +1257,61 @@ def _partials(tier: Tier) -> Iterator[tuple[Path, os.stat_result]]:
                 pass
 
 
+def is_quiet(path: str | Path, seconds: float | None = None) -> bool:
+    """Whether nothing has been written for so long, neither into the file *path* nor
+    into a file of the folder *path*. What is not there any more is not quiet.
+
+    A copy gets the time of its original before it is complete, so the time of the last
+    change counts as well, which nobody can set.
+    """
+    seconds = _SILENCE if seconds is None else seconds
+    newest = _last_change(path)
+    if newest is None:
+        return False
+    age = time.time() - newest
+    return age >= seconds and age - _ahead_of(os.path.dirname(path)) >= seconds
+
+
+#: When the clock of a folder was looked at, and how far this one was ahead of it.
+_clocks: dict[str, tuple[float, float]] = {}
+
+
+def _ahead_of(folder: str) -> float:
+    """Seconds by which the clock of this computer is ahead of the one that gives the
+    files in *folder* their times, which can be that of a server."""
+    now = time.monotonic()
+    looked, ahead = _clocks.get(folder, (now - 1000, 0.0))
+    if now - looked > 60:
+        try:
+            with tempfile.TemporaryFile(dir=folder) as new:
+                ahead = time.time() - os.fstat(new.fileno()).st_mtime
+        except OSError:
+            ahead = 0.0
+        if len(_clocks) > 100:
+            _clocks.clear()
+        _clocks[folder] = now, ahead
+    return ahead
+
+
+def _last_change(path: str | Path) -> float | None:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    # On Windows, st_ctime is the time of birth.
+    newest = max(st.st_mtime, st.st_ctime)
+    if not stat_module.S_ISDIR(st.st_mode):
+        return newest
+    for top, _, files in os.walk(path):
+        for name in files:
+            try:
+                st = os.lstat(os.path.join(top, name))
+            except OSError:  # it has just become the next one, or is complete
+                return time.time()
+            newest = max(newest, st.st_mtime, st.st_ctime)
+    return newest
+
+
 def in_new_folder(root: Path, prefix: str) -> tuple[Path, Callable[[], None]]:
     """A new folder in *root* for the files of this process alone, and what says that it
     needs them no longer. Those of killed processes of this computer go away."""
@@ -1266,12 +1321,8 @@ def in_new_folder(root: Path, prefix: str) -> tuple[Path, Callable[[], None]]:
     except OSError:
         left = []
     for item in left:
-        try:
-            is_new = time.time() - item.stat().st_mtime < _SILENCE
-        except OSError:
-            continue
         # Without a lock in it, nobody knows whether somebody still uses it.
-        fd = None if is_new else _try_lock(Path(item.path, ".lock"))
+        fd = _try_lock(Path(item.path, ".lock")) if is_quiet(item.path) else None
         if fd is not None:
             shutil.rmtree(item.path, ignore_errors=True)
             _base.close_lock_file(_fcntl, fd)
@@ -1318,9 +1369,8 @@ def remove_abandoned(tier: Tier) -> tuple[list[Path], int]:
         entry = path.with_name(entry_of_partial(name))
         rest = name[len(entry.name) :]
         is_ours = rest.startswith((".partial", f".{_HOST_TOKEN}.partial"))
-        if not (is_ours and not _lockless(entry)):
-            if time.time() - st.st_mtime < _SILENCE:
-                continue
+        if not (is_ours and not _lockless(entry)) and not is_quiet(path):
+            continue
         fd = _try_entry_lock(entry)
         if fd is None:
             continue
@@ -1366,7 +1416,7 @@ def evict(
     *,
     target_bytes: int | None = None,
     free_bytes: int = 0,
-    keep: Path | None = None,
+    keep: Collection[Path] = (),
 ) -> list[Path]:
     """Evict what is left of unfinished transfers, and then the least recently used
     unpinned entries of *tier*. Returns the files that are gone.
@@ -1382,7 +1432,7 @@ def evict(
         over_budget = target_bytes is not None and usage > target_bytes
         if not over_budget and freed >= free_bytes:
             break
-        if info.pinned or (keep is not None and info.path == keep):
+        if info.pinned or info.path in keep:
             continue
         # Somebody may have pinned it since the list was made.
         if remove_entry(info.path, unless_pinned=True):
@@ -1423,7 +1473,7 @@ def enforce_budget(entry: Path) -> None:
     if tier is None or tier.max_bytes is None:
         return
     if tier_usage(tier) > tier.max_bytes:
-        evict(tier, target_bytes=tier.max_bytes, keep=entry)
+        evict(tier, target_bytes=tier.max_bytes, keep=(entry,))
 
 
 def is_pinned(entry: Path) -> bool:
@@ -1893,12 +1943,7 @@ def _fetch_attempts(
                 if make_room(dest, partial_size * 2, times_full):
                     times_full += 1
                     continue
-                raise CacheFullError(
-                    getattr(exc, "errno", None) or errno.ENOSPC,
-                    f"{source.display}: cache disk full at {dest.parent}, where "
-                    "nothing is left that can be evicted; free space, unpin "
-                    "entries, or set TORCHFITS_CACHE_DIR to a larger disk",
-                ) from None
+                raise _is_full(source, dest, exc) from None
             if not is_transient(exc) or attempt >= budget:
                 count("remote_errors")
                 raise
@@ -1917,9 +1962,35 @@ def _fetch_attempts(
             check_lock(dest)
 
 
+def _is_full(source: Source, dest: Path, error: BaseException) -> CacheFullError:
+    tier = tier_of(dest)
+    variable = {"local": "TORCHFITS_LOCAL_CACHE", "shared": "TORCHFITS_CACHE_DIR"}
+    larger = f"set {variable[tier.kind]} to" if tier else "choose a folder on"
+    return CacheFullError(
+        getattr(error, "errno", None) or errno.ENOSPC,
+        f"{source.display}: cache disk full at {dest.parent}, where nothing is left "
+        f"that can be evicted; free space, unpin entries, or {larger} a larger disk",
+    )
+
+
 #: So often does :func:`make_room` try it for one file.
 MOST_TIMES_FULL = 60
 _ahead = threading.local()
+#: Entries that a call of stage() is making: a full disk does not evict them.
+_wanted: list[set[Path]] = []
+
+
+@contextmanager
+def keeping() -> Iterator[set[Path]]:
+    """A set for entries that a full disk must not evict while this goes on. Without it,
+    a call that needs more than the disk evicts what it has just fetched."""
+    entries: set[Path] = set()
+    _wanted.append(entries)
+    try:
+        yield entries
+    finally:
+        # By its identity: two sets are equal when they have the same entries.
+        _wanted[:] = [other for other in _wanted if other is not entries]
 
 
 @contextmanager
@@ -1945,7 +2016,10 @@ def make_room(
     if times >= MOST_TIMES_FULL or getattr(_ahead, "is_on", False):
         return False
     tier = tier_of(dest) or Tier(dest.parent, "dir")
-    removed = evict(tier, free_bytes=max(needed, 1), keep=keep)
+    wanted = set().union(*[entries.copy() for entries in list(_wanted)])
+    if keep is not None:
+        wanted.add(keep)
+    removed = evict(tier, free_bytes=max(needed, 1), keep=wanted)
     if removed:
         _log.warning(
             "cache disk full at %s: evicted %d entries, retrying",
@@ -1953,7 +2027,7 @@ def make_room(
             len(removed),
         )
         return True
-    if all(time.time() - st.st_mtime > _SILENCE for _, st in _partials(tier)):
+    if all(is_quiet(path) for path, _ in _partials(tier)):
         return False
     _base.sleep(min(0.05 * 2**times, 2.0))
     return True
@@ -2050,7 +2124,8 @@ def fill(
     upstream = upstream_for(source.cache_key, dest)
     if upstream is not None:
         # This user may be able to read what is there and no more, so not even to lock it.
-        is_there = upstream.is_file() and entry_is_complete_for(source, upstream)
+        # (Path.is_file() is an error in a folder that this user cannot look into.)
+        is_there = os.path.isfile(upstream) and entry_is_complete_for(source, upstream)
         if is_there and not refresh:
             touch(upstream)
         else:
@@ -2058,7 +2133,8 @@ def fill(
                 _fill_shared(source, upstream, check, progress, attempt_fn, refresh)
             except OSError as exc:
                 of_folder = exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS)
-                if not of_folder or isinstance(exc, TorchFitsError):
+                is_full = isinstance(exc, CacheFullError)
+                if not is_full and (not of_folder or isinstance(exc, TorchFitsError)):
                     raise
                 is_new = str(upstream.parent) not in _unwritable
                 _unwritable.add(str(upstream.parent))
@@ -2074,7 +2150,17 @@ def fill(
             progress=progress,
             attempt_fn=attempt_fn,
         )
-    return copy_between_tiers(upstream, dest, check=check, make_dir=make_dir)
+    times_full = 0
+    while True:
+        try:
+            return copy_between_tiers(upstream, dest, check=check, make_dir=make_dir)
+        except OSError as exc:
+            if not is_disk_full(exc):
+                raise
+            size = os.path.getsize(upstream) if os.path.isfile(upstream) else 0
+            if not make_room(dest, size * 2, times_full):
+                raise _is_full(source, dest, exc) from None
+            times_full += 1
 
 
 def _fill_shared(

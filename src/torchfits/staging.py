@@ -15,6 +15,7 @@ Torch-free: ``torchfits cache stage`` uses it from the shell.
 from __future__ import annotations
 
 import atexit
+import errno
 import json
 import os
 import stat as stat_module
@@ -28,6 +29,7 @@ from typing import Any, Callable
 
 from . import _posix
 from ._progress import StageProgress
+from ._sources.base import CacheFullError
 from ._threads import DaemonPool
 
 __all__ = ["StageProgress", "StageResult", "stage"]
@@ -371,6 +373,9 @@ def stage(
     started = time.perf_counter()
 
     stopped = threading.Event()
+    # Other files of this call do not make room for more of them: if they do not fit onto
+    # the disk, that is an error, and no more are fetched.
+    is_full = False
 
     def check() -> None:
         if stopped.is_set():
@@ -428,10 +433,13 @@ def stage(
                     derived_path, derived = _decoded.ensure_derived(
                         _decoded.origin_of(str(path)), layout, pin=pin
                     )
+                    wanted.add(derived_path)
                     record["decoded"] = str(derived_path)
                     record["layout"] = layout
             except Exception as exc:  # collected; raised after all transfers
                 error = exc
+        nonlocal is_full
+        is_full = is_full or isinstance(error, CacheFullError)
         with lock:
             counters["done"] += 1
             if error is not None:
@@ -460,11 +468,19 @@ def stage(
         if progress is not None:
             progress(event)
 
-    def pin_ahead(source: Any) -> None:
-        """Pin the entry before it is there: once it is, the budget could evict it at
-        any time, also for other files of this call."""
+    def claim(source: Any) -> None:
+        """Say before the entry of *source* is there that this call wants it. Once it is
+        there, a full disk or the budget could evict it at any time, also for other files
+        of this call."""
+        entry = store.entry_path(source.cache_key, fast_root)
+        wanted.add(entry)
+        if is_full and not entry.is_file():
+            raise CacheFullError(
+                errno.ENOSPC,
+                f"{source.display}: not fetched, as the disk of {fast_root} is full",
+            )
         if pin:
-            store.set_pinned(store.entry_path(source.cache_key, fast_root), True)
+            store.set_pinned(entry, True)
 
     def unpin(source: Any) -> None:
         """Nothing is pinned for a file that did not arrive."""
@@ -480,7 +496,7 @@ def stage(
         source: Any = None
         try:
             source = open_source(item)
-            pin_ahead(source)
+            claim(source)
             path, fetched = store.ensure(
                 source,
                 cache_dir=root,
@@ -502,7 +518,7 @@ def stage(
         source: Any = None
         try:
             source = open_source(item)
-            pin_ahead(source)
+            claim(source)
             dest = store.entry_path(source.cache_key, fast_root)
             return source, store.fetch_small_locked(
                 source,
@@ -562,6 +578,7 @@ def stage(
             for item in items:
                 source = FileSource(item)
                 dest = store.entry_path(source.cache_key, fast_root)
+                wanted.add(dest)
                 copied = store.fill_small_file(
                     source,
                     dest,
@@ -586,58 +603,60 @@ def stage(
     futures: dict[Future[Any], tuple[str, str]] = {}  # future -> (kind, item)
     queue = list(local_items)  # small local copies, on this thread
     try:
-        if large_local:
-            local_pool = DaemonPool(
-                min(LOCAL_STREAMS, workers, len(large_local)), "torchfits-stage-copy"
-            )
-            pools.append(local_pool)
-            for item in large_local:
-                futures[local_pool.submit(transfer, item)] = ("transfer", item)
-        if pool_size <= 1:
-            queue = remote_items + queue
-        else:
-            pool = DaemonPool(pool_size, "torchfits-stage")
-            pools.append(pool)
-            for item in remote_items:
-                if batch:
-                    futures[pool.submit(fetch_ahead, item)] = ("ahead", item)
-                else:
-                    futures[pool.submit(transfer, item)] = ("transfer", item)
-        # Decoded staging and offline runs keep the regular path.
-        if local_items and layout is None and not store.offline():
-            copied = copy_small_files(local_items)
-            queue = [item for item in queue if item not in copied]
-        while futures or queue:
-            done: set[Future[Any]] = set()
-            if futures:
-                done, _ = wait(
-                    futures,
-                    timeout=0 if queue else None,
-                    return_when=FIRST_COMPLETED,
+        with store.keeping() as wanted:
+            if large_local:
+                local_pool = DaemonPool(
+                    min(LOCAL_STREAMS, workers, len(large_local)),
+                    "torchfits-stage-copy",
                 )
-            for landed in done:
-                kind, item = futures.pop(landed)
-                if kind == "transfer":
-                    finish(item, *landed.result())
-                    continue
-                source, got = landed.result()
-                if isinstance(got, BaseException):
-                    finish(item, None, False, got)
-                elif got.held is None:
-                    finish(item, got.path, got.fetched, None)
-                else:
-                    dest = store.entry_path(source.cache_key, fast_root)
-                    try:
-                        path = store.promote_small(
-                            source, dest, got, progress=add_bytes
-                        )
-                    except Exception:
-                        futures[pool.submit(transfer, item)] = ("transfer", item)
+                pools.append(local_pool)
+                for item in large_local:
+                    futures[local_pool.submit(transfer, item)] = ("transfer", item)
+            if pool_size <= 1:
+                queue = remote_items + queue
+            else:
+                pool = DaemonPool(pool_size, "torchfits-stage")
+                pools.append(pool)
+                for item in remote_items:
+                    if batch:
+                        futures[pool.submit(fetch_ahead, item)] = ("ahead", item)
                     else:
-                        finish(item, path, True, None)
-            if not done and queue:
-                item = queue.pop(0)
-                finish(item, *transfer(item))
+                        futures[pool.submit(transfer, item)] = ("transfer", item)
+            # Decoded staging and offline runs keep the regular path.
+            if local_items and layout is None and not store.offline():
+                copied = copy_small_files(local_items)
+                queue = [item for item in queue if item not in copied]
+            while futures or queue:
+                done: set[Future[Any]] = set()
+                if futures:
+                    done, _ = wait(
+                        futures,
+                        timeout=0 if queue else None,
+                        return_when=FIRST_COMPLETED,
+                    )
+                for landed in done:
+                    kind, item = futures.pop(landed)
+                    if kind == "transfer":
+                        finish(item, *landed.result())
+                        continue
+                    source, got = landed.result()
+                    if isinstance(got, BaseException):
+                        finish(item, None, False, got)
+                    elif got.held is None:
+                        finish(item, got.path, got.fetched, None)
+                    else:
+                        dest = store.entry_path(source.cache_key, fast_root)
+                        try:
+                            path = store.promote_small(
+                                source, dest, got, progress=add_bytes
+                            )
+                        except Exception:
+                            futures[pool.submit(transfer, item)] = ("transfer", item)
+                        else:
+                            finish(item, path, True, None)
+                if not done and queue:
+                    item = queue.pop(0)
+                    finish(item, *transfer(item))
     except BaseException:
         stopped.set()  # the running transfers end with their next piece
         for executor in pools:

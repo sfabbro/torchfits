@@ -327,8 +327,12 @@ local tier).
   killed programs have left, and then least recently used entries, and retries as long as
   that makes room. After that it raises `torchfits.CacheFullError`. So a dataset can be
   larger than the disk, if it has room for a few of its files at a time. What a dataset
-  fetches ahead evicts nothing. Partial reads evict byte ranges that no read in this
-  process uses.
+  fetches ahead evicts nothing. `stage()` evicts older entries, but none of its own call:
+  if they do not all fit, it raises `CacheFullError`. Partial reads evict byte ranges that
+  no read in this process uses.
+- **A shared cache without room or rights.** If the shared cache is full of what cannot be
+  evicted, or this user may not write or even look into it, files go into the node-local
+  tier only, with a warning in the log.
 - **Killed jobs.** The partial files that a killed program leaves are the first to go when
   the budget or the disk is full. Those of another computer count as left after a minute
   without a new byte. `torchfits cache prune` removes all that are older than a day.

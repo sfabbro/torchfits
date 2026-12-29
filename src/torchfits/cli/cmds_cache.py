@@ -430,7 +430,6 @@ def _clean_leftovers(root: Path, dry_run: bool) -> int:
     from torchfits import _cache_store as store
 
     removed = 0
-    cutoff = time.time() - 86400
     try:
         items = list(os.scandir(root))
     except OSError:
@@ -441,12 +440,6 @@ def _clean_leftovers(root: Path, dry_run: bool) -> int:
     def is_part_of(entry: str) -> bool:
         at = bisect_left(in_order, entry)
         return at < len(in_order) and in_order[at].startswith(entry)
-
-    def is_old(item: os.DirEntry[str]) -> bool:
-        try:
-            return item.stat(follow_symlinks=False).st_mtime < cutoff
-        except OSError:  # another process has removed it
-            return False
 
     for item in items:
         name = item.name
@@ -468,7 +461,7 @@ def _clean_leftovers(root: Path, dry_run: bool) -> int:
             entry = root / name[1:-5]
         else:
             continue
-        if not (sidecar or is_old(item)):
+        if not (sidecar or store.is_quiet(item.path, 86400)):
             continue
         if (lock or sidecar) and entry.name in names:
             continue

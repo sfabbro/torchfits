@@ -257,9 +257,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A dataset can be larger than the disk of the cache. The files that it fetched ahead took
   the room that was made for the next one, and `CacheFullError` ended the training at a
   random place.
+- A disk of the node (`TORCHFITS_LOCAL_CACHE`) can be smaller than the dataset, too. It was
+  an `OSError` at the first file without room, and nothing was evicted.
+- `stage()` does not evict files that it has just staged when the disk is full. It
+  returned paths of files that were not there any more. Now it raises `CacheFullError`.
 - A shared cache works for all of its users. Who could not write into it could not even
   copy its files to a disk of the node, a lock belonged to the first user for ever, and
-  `read_subset(url)` was a `PermissionError` for everybody but the first one.
+  `read_subset(url)` was a `PermissionError` for everybody but the first one. With a disk
+  of the node, jobs go on also if the shared one is full.
+- `clear_all_caches()` also removes the byte ranges that a user has in the node-local tier.
 - `FitsStagedCutoutIterableDataset` removes the mosaics that killed processes have left.
 - `DataLoader` workers that start with `spawn` or `forkserver`, as on macOS and with
   Python 3.14, know the rank of the process group. Without variables such as `RANK` in the

@@ -169,7 +169,7 @@ def get_cache_stats() -> Dict[str, Any]:
 
 def clear_cache(*, disk: bool = False) -> None:
     """Clear in-process caches and optionally downloaded files."""
-    range_cache = sys.modules.get("torchfits._io_engine.range_cache")
+    ranges = sys.modules.get("torchfits._io_engine.range_cache")
     try:
         # One engine call clears every in-process layer, the native
         # SharedReadMeta included (it warns itself when the extension is
@@ -180,8 +180,8 @@ def clear_cache(*, disk: bool = False) -> None:
         from ._cache_store import reset_stats
 
         reset_stats()
-        if range_cache is not None:
-            range_cache.range_cache_stats(reset=True)
+        if ranges is not None:
+            ranges.range_cache_stats(reset=True)
     except Exception as exc:
         # Best effort: a failed in-process clear must not stop the disk clear.
         warnings.warn(
@@ -190,7 +190,11 @@ def clear_cache(*, disk: bool = False) -> None:
             stacklevel=2,
         )
     if disk:
+        from ._io_engine.range_cache import default_range_cache, range_cache_root
+
         root = cache_root()
+        # Where they are depends on whether this user can write into *root*.
+        parts, folder_of_parts = default_range_cache(), range_cache_root()
         _remove_tree(root)
         # TORCHFITS_REMOTE_CACHE / TORCHFITS_SAMPLE_CACHE are user-configured
         # and may be shared (even $HOME): never delete them wholesale. Only
@@ -210,12 +214,10 @@ def clear_cache(*, disk: bool = False) -> None:
                 _remove_tree(local)
             else:
                 _remove_remote_downloads(local)
-        # Parts of remote files: their files are open in this process, or their folder
-        # (TORCHFITS_RANGE_CACHE) is another one, of which only they are removed.
-        if range_cache is not None or os.environ.get("TORCHFITS_RANGE_CACHE"):
-            from ._io_engine.range_cache import default_range_cache
-
-            default_range_cache().clear()
+        # Parts of remote files: their files are open in this process, or they are in
+        # another folder, of which only they are removed.
+        if ranges is not None or not _is_within(folder_of_parts, root):
+            parts.clear()
 
 
 def clear_all_caches() -> None:

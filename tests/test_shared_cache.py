@@ -20,6 +20,7 @@ from torchfits import _cache_store as store
 from torchfits import _decoded, _posix
 from torchfits._io_engine import range_cache
 from torchfits._sources import base as source_base
+from torchfits._sources import fs
 from torchfits._sources.http import HttpSource
 from torchfits.cache import CacheFullError
 from torchfits.data import (
@@ -86,30 +87,45 @@ def test_a_file_that_is_longer_than_it_was_sent(web, shared, monkeypatch):
     assert Path(path).read_bytes() == web.files["3.fits"]
 
 
-def leave_a_part(url: str, folder: Path, host: str | None, age: float, size=300_000):
-    """What a program leaves that is killed during a transfer."""
+@pytest.fixture
+def leave_a_part(monkeypatch):
+    """Leaves what a program leaves that is killed during a transfer. Nobody can set the
+    time of the last change of a file, so this says it for these files."""
+    last_change, changes = store._last_change, {}
+    monkeypatch.setattr(
+        store, "_last_change", lambda path: changes.get(str(path)) or last_change(path)
+    )
+
+    def leave(*args, age: float, **options):
+        part = _leave_a_part(*args, **options)
+        changes[str(part)] = time.time() - age
+        return part
+
+    return leave
+
+
+def _leave_a_part(url: str, folder: Path, host: str | None, size=300_000):
     entry = store.entry_path(url, folder)
     folder.mkdir(exist_ok=True)
     part = (
         folder / f"{entry.name}.{host}.partial" if host else store.partial_path(entry)
     )
     part.write_bytes(b"\1" * size)
-    meta = Path(f"{part}.meta")
-    meta.write_text("{}")
-    for path in (part, meta):
-        os.utime(path, (time.time() - age,) * 2)
+    Path(f"{part}.meta").write_text("{}")
     return part
 
 
-def test_parts_of_killed_jobs_do_not_take_the_budget(web, shared, monkeypatch):
+def test_parts_of_killed_jobs_do_not_take_the_budget(
+    web, shared, monkeypatch, leave_a_part
+):
     """They counted as used, and good files went away for them: every file was fetched
     again and again."""
     monkeypatch.setenv("TORCHFITS_CACHE_MAX_BYTES", str(5 * 170_000))
     urls = [web.url(f"{n}.fits") for n in range(4)]
-    own = leave_a_part(web.url("7.fits"), shared, None, 5)
-    old = leave_a_part(web.url("7.fits"), shared, "another", 3600)
-    new = leave_a_part(web.url("6.fits"), shared, "another", 5, size=100)
-    locked = leave_a_part(web.url("5.fits"), shared, None, 3600, size=100)
+    own = leave_a_part(web.url("7.fits"), shared, None, age=5)
+    old = leave_a_part(web.url("7.fits"), shared, "another", age=3600)
+    new = leave_a_part(web.url("6.fits"), shared, "another", age=5, size=100)
+    locked = leave_a_part(web.url("5.fits"), shared, None, age=3600, size=100)
     with store.entry_lock(store.entry_path(web.url("5.fits"), shared)):
         for _ in range(3):
             assert [int(torchfits.read(resolve_local_path(u))[0, 0]) for u in urls] == [
@@ -122,31 +138,69 @@ def test_parts_of_killed_jobs_do_not_take_the_budget(web, shared, monkeypatch):
     assert new.exists() and locked.exists()
 
 
+def test_a_copy_with_the_time_of_its_original_is_new(web, shared):
+    """A copy from a file system has it before it is complete. For a file from last year,
+    another computer removed it at that moment."""
+    part = _leave_a_part(web.url("1.fits"), shared, "another")
+    os.utime(part, (1, 1))
+    store.evict(store.tiers()[0], free_bytes=1)
+    assert part.exists()
+
+
+def test_a_folder_in_which_a_file_grows_is_not_quiet(tmp_path):
+    folder = tmp_path / "work" / "attempt"
+    folder.mkdir(parents=True)
+    file = folder / "file"
+    file.touch()
+    time.sleep(0.3)
+    assert store.is_quiet(folder.parent, 0.2) and store.is_quiet(file, 0.2)
+    with open(file, "ab", buffering=0) as out:
+        out.write(b"more")
+    assert not store.is_quiet(folder.parent, 0.2) and not store.is_quiet(file, 0.2)
+    assert not store.is_quiet(tmp_path / "gone", 0.2)
+
+
+def test_the_clock_of_this_computer_is_wrong(web, shared, monkeypatch):
+    """A clock that is two minutes ahead of the others made each transfer of another
+    computer look as if it had stopped."""
+    part = _leave_a_part(web.url("1.fits"), shared, "another")
+    clock = time.time
+    monkeypatch.setattr(time, "time", lambda: clock() + 120)
+    store._clocks.clear()
+    store.evict(store.tiers()[0], free_bytes=1)
+    assert part.exists()
+
+
 class SmallDisk:
     """The transfers of files fail as on a disk of this size."""
 
     def __init__(self, monkeypatch, folder: Path, size: int) -> None:
         self.size, self.folder = size, folder
         self.times_full = 0
-        download, write = HttpSource.download, store._write_file
+        write, copy = store._write_file, fs.copy_file
 
         def check(tmp):
-            if self.used() > self.size:
+            if Path(tmp).parent == self.folder and self.used() > self.size:
                 self.times_full += 1
                 with open(tmp, "r+b") as file:
                     file.truncate(5000)
                 raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(tmp))
 
-        def download_there(source, tmp, **options):
-            result = download(source, tmp, **options)
-            check(tmp)
-            return result
+        def and_check(download):
+            def there(source, tmp, **options):
+                result = download(source, tmp, **options)
+                check(tmp)
+                return result
+
+            return there
 
         def write_there(tmp, data):  # what has come into memory first
             write(tmp, data)
             check(tmp)
 
-        monkeypatch.setattr(HttpSource, "download", download_there)
+        for kind in (HttpSource, fs.FileSource):
+            monkeypatch.setattr(kind, "download", and_check(kind.download))
+        monkeypatch.setattr(fs, "copy_file", and_check(copy))
         monkeypatch.setattr(store, "_write_file", write_there)
 
     def used(self) -> int:
@@ -185,6 +239,75 @@ def test_a_disk_with_files_that_have_to_stay(web, shared, monkeypatch):
     assert all(
         Path(info.path).exists() for info in store.list_entries(store.tiers()[0])
     )
+
+
+def test_a_disk_of_the_node_that_is_smaller_than_the_shared_one(
+    web, shared, tmp_path, monkeypatch
+):
+    """That was an OSError at the first file without room, for a dataset and for stage()."""
+    local = tmp_path / "local"
+    local.mkdir()
+    disk = SmallDisk(monkeypatch, local, 4 * 170_000)
+    monkeypatch.setenv("TORCHFITS_LOCAL_CACHE", str(local))
+    paths = [web.url(f"{n}.fits") for n in range(8)]
+    loader = make_loader(FitsImageIterableDataset(paths), batch_size=2)
+    for _ in range(2):
+        batches = (b[0] if isinstance(b, tuple) else b for b in loader)
+        assert [int(x[0, 0, 0]) for b in batches for x in b] == list(range(8))
+    assert disk.times_full and disk.used() <= disk.size
+    assert [web.asked(f"{n}.fits") for n in range(8)] == [
+        1
+    ] * 8  # the others are shared
+    for info in store.list_entries(store.tiers()[0]):
+        store.set_pinned(info.path, True)
+    there = {info.path.name for info in store.list_entries(store.tiers()[0])}
+    left = [p for p in paths if store.entry_path(p, local).name not in there]
+    while disk.used() + 170_000 <= disk.size:
+        store.set_pinned(Path(resolve_local_path(left.pop())), True)
+    with pytest.raises(
+        CacheFullError, match="or set TORCHFITS_LOCAL_CACHE to a larger"
+    ):
+        resolve_local_path(left.pop())
+
+
+def test_a_shared_disk_without_room(web, shared, tmp_path, monkeypatch):
+    """The disk of the node still has some."""
+    shared.mkdir()
+    SmallDisk(monkeypatch, shared, 1000)
+    monkeypatch.setenv("TORCHFITS_LOCAL_CACHE", str(tmp_path / "local"))
+    paths = [web.url(f"{n}.fits") for n in range(3)]
+    assert [int(torchfits.read(resolve_local_path(p))[0, 0]) for p in paths] == [
+        0,
+        1,
+        2,
+    ]
+    assert not list(shared.glob("*.fits")) and not list(shared.glob("*.partial"))
+
+
+@pytest.mark.parametrize("place", ["cache", "folder", "copies"])
+def test_stage_does_not_evict_what_it_has_staged(
+    web, shared, tmp_path, monkeypatch, place
+):
+    """It gave the paths of eight files, of which four were not there any more."""
+    folder = shared if place == "cache" else tmp_path / "to"
+    folder.mkdir()
+    SmallDisk(monkeypatch, folder, 4 * 170_000 + 1000)
+    urls = [web.url(f"{n}.fits") for n in range(8)]
+    if place == "copies":
+        monkeypatch.setattr(store, "fill_small_file", lambda *_, **__: None)
+        urls = [str(tmp_path / f"{n}.fits") for n in range(8)]
+        for n, url in enumerate(urls):
+            Path(url).write_bytes(web.files[f"{n}.fits"])
+    to = {} if place == "cache" else {"to": folder}
+    web.files["other.fits"] = image(9, SIDE)
+    (other,) = torchfits.stage(web.url("other.fits"), **to)
+    with pytest.raises(CacheFullError) as caught:
+        torchfits.stage(urls, workers=2, **to)
+    assert not os.path.exists(other)  # of an earlier call
+    staged = list(caught.value.stage_result)
+    assert 3 <= len(staged) <= 4 and all(map(os.path.exists, staged))
+    assert len(caught.value.failures) == 8 - len(staged)
+    assert max(web.asked(f"{n}.fits") for n in range(8)) <= 3
 
 
 def test_a_decoded_copy_on_a_full_disk(web, shared, monkeypatch):
@@ -280,6 +403,14 @@ def test_parts_of_files_have_a_folder_for_each_user(web, shared, monkeypatch):
     url = web.url("5.fits")
     assert torchfits.read_subset(url, 0, 3, 3, 5, 5).tolist() == [[5, 5], [5, 5]]
     assert list(mine.iterdir()) and not list(folder.iterdir())
+    refused += [folder.parent, mine]
+    torchfits.read_subset(url, 0, 3, 3, 5, 5)
+    mine = range_cache.range_cache_root()
+    assert mine == shared.with_name("local") / "ranges" and list(mine.iterdir())
+    # In a new process, nothing else says that this folder is in use.
+    monkeypatch.delitem(sys.modules, range_cache.__name__)
+    torchfits.cache.clear_all_caches()
+    assert not list(mine.iterdir())
 
 
 def _as_another_user(folder: Path, base: str) -> None:
@@ -292,6 +423,7 @@ def _as_another_user(folder: Path, base: str) -> None:
         return int(torchfits.read(resolve_local_path(url))[0, 0])
 
     def lets_write(mode_of_files: int, mode_of_folder: int) -> None:
+        shared.chmod(0o777)
         for path in shared.iterdir():
             path.chmod(mode_of_files)
         shared.chmod(mode_of_folder)
@@ -311,6 +443,14 @@ def _as_another_user(folder: Path, base: str) -> None:
     assert len(list(torchfits.stage(urls[6:]))) == 2
     assert [number(url) for url in urls] == list(range(8))
     assert sorted(path.name for path in shared.iterdir()) == before
+    # Nor can they look into it. That was a PermissionError for everything.
+    lets_write(0o444, 0)
+    os.environ["TORCHFITS_LOCAL_CACHE"] = str(folder / "second")
+    os.environ["TORCHFITS_RANGE_CACHE"] = str(shared / "ranges")
+    assert [number(url) for url in urls[:2]] == [0, 1]
+    assert len(list(torchfits.stage(urls[2:4]))) == 2
+    assert torchfits.read_subset(urls[4], 0, 3, 3, 5, 5).tolist() == [[4, 4], [4, 4]]
+    assert range_cache.range_cache_root() == folder / "second" / "ranges"
     # Everybody may write into the folder, but not into the locks of the others. When an
     # entry is gone, nobody else could fetch it again.
     os.environ["TORCHFITS_LOCAL_CACHE"] = "off"

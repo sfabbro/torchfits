@@ -181,7 +181,8 @@ def range_cache_root() -> Path:
 
 def _can_write(folder: Path) -> bool:
     """Whether this user can make files in *folder*, and *folder* if it is not there."""
-    while not folder.exists() and folder != folder.parent:
+    # (Path.exists() is an error in a folder that this user cannot look into.)
+    while not os.path.exists(folder) and folder != folder.parent:
         folder = folder.parent
     return os.access(folder, os.W_OK)
 

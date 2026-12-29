@@ -139,9 +139,11 @@ def test_sidecar_writes_are_whole_or_absent(tmp_path, monkeypatch):
     assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
 
 
-def test_prune_removes_stale_sidecar_temp_files(tmp_path, sources):
+def test_prune_removes_stale_sidecar_temp_files(tmp_path, sources, monkeypatch):
     from torchfits.cli.main import main
 
+    # A test cannot set the time of the last change of a file.
+    monkeypatch.setattr(store, "_last_change", lambda path: os.lstat(path).st_mtime)
     root = Path(os.environ["TORCHFITS_REMOTE_CACHE"])
     torchfits.stage(sources[:2])
     leftover = root / (f".{'0' * 32}.fits.json.0123456789abcdef.tmp")

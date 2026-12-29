@@ -643,7 +643,17 @@ def test_cli_prune_bad_size_is_a_usage_error(shared, capsys):
     assert "Traceback" not in err
 
 
-def test_cli_prune_cleans_stale_partials_and_orphan_sidecars(shared):
+@pytest.fixture
+def by_mtime(monkeypatch):
+    """A test cannot set the time of the last change of a file."""
+
+    def last_change(path):
+        return os.lstat(path).st_mtime if os.path.lexists(path) else None
+
+    monkeypatch.setattr(store, "_last_change", last_change)
+
+
+def test_cli_prune_cleans_stale_partials_and_orphan_sidecars(shared, by_mtime):
     paths = _populate(shared, 1)
     partial = paths[0].with_name(paths[0].name + ".partial")
     partial.write_bytes(b"x")
@@ -655,7 +665,7 @@ def test_cli_prune_cleans_stale_partials_and_orphan_sidecars(shared):
     assert not partial.exists() and not orphan.exists() and paths[0].exists()
 
 
-def test_cli_prune_leaves_the_files_of_others(tmp_path, capsys):
+def test_cli_prune_leaves_the_files_of_others(tmp_path, capsys, by_mtime):
     """The folder can be one of the user (``stage --to``)."""
     import torch
 
@@ -991,7 +1001,9 @@ def test_fresh_sidecar_ignores_a_record_of_an_older_copy(tmp_path):
     assert store.fresh_sidecar(entry) is None
 
 
-def test_cli_prune_leaves_the_new_lock_of_another_process(shared, monkeypatch):
+def test_cli_prune_leaves_the_new_lock_of_another_process(
+    shared, monkeypatch, by_mtime
+):
     """An old lock without an entry went, and with it the one that another process had
     made and taken in the same moment. Then a third one got it as well."""
     shared.mkdir(parents=True, exist_ok=True)
@@ -1014,7 +1026,7 @@ def test_cli_prune_leaves_the_new_lock_of_another_process(shared, monkeypatch):
     store._release(held[0])
 
 
-def test_cli_prune_dry_run_makes_no_file(shared):
+def test_cli_prune_dry_run_makes_no_file(shared, by_mtime):
     shared.mkdir(parents=True, exist_ok=True)
     partial = shared / "0123456789abcdef0123456789abcdef.fits.partial"
     partial.write_bytes(b"x")
@@ -1029,7 +1041,7 @@ def test_cli_prune_dry_run_makes_no_file(shared):
     )
 
 
-def test_cli_prune_of_many_old_locks_takes_no_quadratic_time(shared):
+def test_cli_prune_of_many_old_locks_takes_no_quadratic_time(shared, by_mtime):
     """Each one was compared with the names of all others: 8,000 took 6 seconds."""
 
     def seconds(count: int) -> float:

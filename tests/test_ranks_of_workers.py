@@ -5,6 +5,7 @@ import json
 import multiprocessing
 import os
 import pickle
+from functools import partial
 
 import pytest
 import torch
@@ -13,9 +14,12 @@ from torch.utils.data import DataLoader
 
 import torchfits
 from torchfits.data import (
+    FitsCubeIterableDataset,
     FitsImageIterableDataset,
+    FitsSpectrumIterableDataset,
     FitsStagedCutoutIterableDataset,
     FitsTableIterableDataset,
+    FitsTensorIterableDataset,
     ShapeBucketBatchSampler,
     make_loader,
 )
@@ -80,6 +84,48 @@ def test_workers_know_the_process_group(files, tmp_path):
             else:
                 want = list(range(rank, 12, 2))
             assert sorted(seen) == want, how
+
+
+@pytest.fixture(
+    params=[
+        FitsTensorIterableDataset,
+        FitsImageIterableDataset,
+        FitsCubeIterableDataset,
+        FitsSpectrumIterableDataset,
+        FitsStagedCutoutIterableDataset,
+    ]
+)
+def kind(request, tmp_path):
+    """A kind of dataset, and eleven files for it, with the number of the file in each
+    pixel. Three ranks with two workers each cannot divide them evenly."""
+    shape = {"FitsCubeIterableDataset": (2, 6, 6), "FitsSpectrumIterableDataset": (9,)}
+    paths = [str(tmp_path / f"of-{n}.fits") for n in range(11)]
+    for n, path in enumerate(paths):
+        numbers = torch.full(shape.get(request.param.__name__, (6, 6)), float(n))
+        torchfits.write(path, numbers)
+    if request.param is FitsStagedCutoutIterableDataset:
+        return partial(request.param, paths, 2, 4, staging_dir=tmp_path / "staged")
+    return partial(request.param, paths)
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+@pytest.mark.parametrize("shuffled", [False, True])
+def test_the_parts_of_all_ranks_are_the_whole(kind, workers, shuffled):
+    options = {"seed": 3}
+    if shuffled:
+        options |= {"shuffle_buffer_size": 4}
+        name = "shuffle_files" if "staging_dir" in kind.keywords else "shuffle"
+        options |= {name: True}
+    each = 2 if "staging_dir" in kind.keywords else 1
+    found = []
+    for rank in range(3):
+        data = kind(rank=rank, world_size=3, **options)
+        for item in DataLoader(data, batch_size=None, num_workers=workers):
+            while not isinstance(item, torch.Tensor):
+                item = item["flux"] if isinstance(item, dict) else item[0]
+            assert len(item.unique()) == 1
+            found.append(int(item.flatten()[0]))
+    assert sorted(found) == sorted([*range(11)] * each)
 
 
 @pytest.mark.parametrize(
