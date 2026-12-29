@@ -8,6 +8,7 @@ use torchfits_compat::images;
 use torchfits_compat::keys;
 use torchfits_compat::storage::Pieces;
 use torchfits_tiles::encode::{Codec, Pixels};
+use torchfits_tiles::hcompress::most_side;
 
 use super::cards::{self, Header};
 use super::columns::Change;
@@ -210,7 +211,13 @@ fn begin_compressed(
                 *wanted = i64::try_from(side).unwrap_or(i64::MAX);
             }
         }
-        None if is_bands => (request.tile[0], request.tile[1]) = (-1, shape[shape.len() - 2].min(16) as i64),
+        None if is_bands => {
+            let (mut width, most) = (shape[shape.len() - 1], most_side(dtype.size()));
+            if width > most {
+                width = width.div_ceil(width.div_ceil(most / 2));
+            }
+            (request.tile[0], request.tile[1]) = (width as i64, shape[shape.len() - 2].min(16) as i64);
+        }
         // 0 is what makes rows.
         None => {}
     }

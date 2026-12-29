@@ -131,6 +131,73 @@ fn quantized_floats_are_half_a_step_away_at_most() {
     }
 }
 
+/// The integers of missing pixels and of zeros come right before the lowest one, and the zero of a tile is not exact.
+#[test]
+fn no_step_is_so_fine_that_the_lowest_pixels_get_lost() {
+    let mut quantized = 0;
+    for seed in 0..600 {
+        let random = &mut Random(seed);
+        let (n, base) = (20 + random.below(500), 10_f64.powi(random.below(20) as i32));
+        let base = if random.below(2) == 0 { base } else { -base };
+        let mut pixels: Vec<f64> = (0..n).map(|_| base + random.below(9) as f64).collect();
+        let has_missing = random.below(2) == 0;
+        if has_missing {
+            pixels[random.below(n)] = f64::NAN;
+        }
+        let dither = random.pick(&[None, Some(false), Some(true)]);
+        let dither = dither.map(|exact_zero| Dither { first: 77, exact_zero });
+        let level = -(10_f32.powi(-(random.below(9) as i32)));
+        let settings = Settings {
+            codec: Codec::Rice,
+            quantize: Some(Quantize { level, dither }),
+        };
+        let tile = tile(&settings, Pixels::F64(&pixels), &[n], 0).unwrap();
+        if tile.column != Column::Compressed {
+            continue;
+        }
+        quantized += 1;
+        let integers = decode(Codec::Rice, &tile.data, (1, n));
+        for (i, (&pixel, &integer)) in pixels.iter().zip(&integers).enumerate() {
+            if pixel.is_nan() || pixel == 0.0 {
+                continue;
+            }
+            let is_reserved =
+                Some(integer) == tile.blank || dither.is_some_and(|dither| dither.exact_zero) && integer == -2147483646;
+            assert!(!is_reserved, "seed {seed}, pixel {i}: {pixel} is gone");
+            let random = dither.map_or(0.5, |dither| dither::numbers(dither.first, i)[0].into());
+            let away = (f64::from(integer) - random + 0.5) * tile.scale + tile.zero - pixel;
+            let most = 0.51 * tile.scale + 4.0 * (base.abs().next_up() - base.abs());
+            assert!(away.abs() <= most, "seed {seed}, pixel {i}: {away}, {}", tile.scale);
+        }
+    }
+    assert!((100..600).contains(&quantized), "{quantized}");
+}
+
+#[test]
+fn long_tiles_of_small_integers_with_hcompress() {
+    for (rows, columns) in [(4, 32_768), (4, 32_769), (5, 70_000), (40_000, 4)] {
+        let n = rows * columns;
+        let random = &mut Random(columns as u64);
+        let highest = vec![i16::MAX; n];
+        let lowest = vec![i16::MIN; n];
+        let noise = (0..n).map(|_| random.below(1 << 16) as u16 as i16).collect();
+        for pixels in [highest, lowest, noise] {
+            let codec = Codec::Hcompress { scale: 0.0 };
+            let settings = Settings { codec, quantize: None };
+            let tile = tile(&settings, Pixels::I16(&pixels), &[rows, columns], 0).unwrap();
+            let back = decode(codec, &tile.data, (rows, columns));
+            assert!(back.iter().zip(&pixels).all(|(&back, &pixel)| back == i32::from(pixel)));
+        }
+    }
+    for columns in [1 << 22, (1 << 22) + 1, 6_000_000] {
+        let codec = Codec::Hcompress { scale: 0.0 };
+        let settings = Settings { codec, quantize: None };
+        let pixels = vec![u8::MAX; 4 * columns];
+        let tile = tile(&settings, Pixels::U8(&pixels), &[4, columns], 0).unwrap();
+        assert!(decode(codec, &tile.data, (4, columns)).iter().all(|&back| back == 255));
+    }
+}
+
 /// With steps between them, the largest numbers would come back as infinite ones, or as none.
 #[test]
 fn floats_close_to_the_largest_one_stay_as_they_are() {

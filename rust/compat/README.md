@@ -64,6 +64,9 @@ crash, or read memory that is not its own.
 | an image that its codec cannot compress | fails when the pixels come | fails when it is created, before anything is written |
 | `fits_set_compression_type(NOCOMPRESS)` | writes tiles that are not compressed, for tests of its own | writes a plain image |
 | floats close to the largest ones of their type, when they are quantized | come back as infinite ones, or as none, with all others of their tile | their tile is packed as it is |
+| the lowest pixels of a tile, when its steps are finer than the numbers around them | can come back as missing ones, or as 0 | the tile is packed as it is |
+| HCOMPRESS_1 with integers of 8 or 16 bits | adds them in 32 bits, so that tiles with a side of more than 2^22 or 2^15 pixels come back as other numbers | 413 (DATA_COMPRESSION_ERR) when the image is created. Files with such tiles are read with 64 bits, as Astropy writes them |
+| a compressed image whose tiles can need more than 2^31 bytes | has places of 32 bits, `1PB`, which Astropy reads as numbers with a sign, and stops at 2^32 | has places of 64 bits, `1QB` |
 | tiles with GZIP or BZIP2 | are packed by zlib and libbzip2 | are packed by other encoders. They have other bytes, and unpack to the same numbers |
 | **Tables** | | |
 | rows written behind the end, then `ffirow`, then more rows behind the end | leaves the last ones out of NAXIS2 | counts all of them |

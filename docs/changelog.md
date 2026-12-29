@@ -229,6 +229,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- Images of 16-bit integers that are wider than 32768 pixels keep their pixels with
+  `HCOMPRESS_1`. CFITSIO adds them in 32 bits, and with the usual tiles of 16 whole rows
+  bright pixels became other ones, without an error. The tiles are narrower there now,
+  and a `tile_shape=` that is too long raises `ValueError`. Such files of Astropy, which
+  are right, are read right
+- `ZSCALE` and `ZZERO` in `header=` are left out of a compressed image. All of its pixels
+  were multiplied by them when it was read
+- Pixels that a very high `quantize_level=` gave steps finer than the numbers themselves
+  came back as 0 or NaN where they were the lowest of their tile. Such tiles are stored
+  losslessly
+- Astropy reads compressed images with more than 2 GiB of tiles, and there can be more
+  than 4 GiB of them
 - Every read of a remote file goes on when another program cleans the cache meanwhile, or
   has no more room for it, and also when `cache.clear_cache(disk=True)` runs in another
   thread. `table.scan()`, `open_subset_reader()` and `read_cutouts()` gave zeros, and other

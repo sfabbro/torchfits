@@ -313,7 +313,8 @@ pub enum Coding {
     Bzip2(Kind),
     /// Integers, compressed with PLIO_1 after `shift` was added to them.
     Plio { shift: i32 },
-    /// Integers, compressed with HCOMPRESS_1. CFITSIO calculates with 64 bits when they are `wide`.
+    /// Integers, compressed with HCOMPRESS_1. CFITSIO calculates with 64 bits when they are `wide`. Long tiles need them
+    /// as well.
     Hcompress { wide: bool, smooth: bool },
 }
 

@@ -26,6 +26,15 @@ use bolide_pack::wide::{Work, with_wide_vectors};
 
 /// The stream starts with the magic number, rows, columns, scale, the sum of all pixels and the number of bit planes.
 const HEADER: usize = 2 + 4 + 4 + 4 + 8 + 3;
+/// CFITSIO calculates with 32 bits for integers of 1 and 2 bytes. They are enough for all numbers of such a type in tiles
+/// whose sides are not longer than this.
+pub const fn most_side(bytes: usize) -> usize {
+    match bytes {
+        1 => 1 << 22,
+        2 => 1 << 15,
+        _ => usize::MAX,
+    }
+}
 /// Even a tile of equal pixels has the zero that ends the bit planes.
 pub const LEAST_BYTES: u64 = HEADER as u64 + 1;
 

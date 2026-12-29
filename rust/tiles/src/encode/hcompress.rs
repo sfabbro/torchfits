@@ -108,7 +108,7 @@ macro_rules! number {
 number!(i32 i64);
 
 /// Write a tile of `rows` rows. A `scale` above 1 divides all coefficients by it. CFITSIO calculates with 64 bits when
-/// the pixels are `wide`, and otherwise large tiles can wrap around.
+/// the pixels are `wide`. Otherwise tiles that are longer than [`most_side`](crate::hcompress::most_side) wrap around.
 pub fn encode(pixels: &[i32], rows: usize, scale: i32, wide: bool) -> Vec<u8> {
     assert!(rows > 0 && !pixels.is_empty() && pixels.len().is_multiple_of(rows));
     // No number on the way to the coefficients is larger than this. Mostly 32 bits are enough for it.

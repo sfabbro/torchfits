@@ -124,11 +124,12 @@ fn scaling<T: Float>(
 ) -> Option<(f64, f64)> {
     let (range, sum) = T::range_and_sum(low, high);
     let (low, high): (f64, f64) = (low.into(), high.into());
+    let limit = f64::from(i32::MAX);
     if pixels.len() < 2 || !low.is_finite() || !high.is_finite() {
         return None;
     }
     let is_empty = missing == pixels.len();
-    let (low, range) = if is_empty { (0.0, 1.0) } else { (low, range) };
+    let (low, high, range) = if is_empty { (0.0, 1.0, 1.0) } else { (low, high, range) };
     let scale = if how.level < 0.0 {
         f64::from(-how.level)
     } else {
@@ -141,11 +142,11 @@ fn scaling<T: Float>(
     };
     // This is false for NaN too.
     let is_usable = scale > 0.0 && scale.is_finite();
-    let limit = f64::from(i32::MAX);
     if !is_usable || range / scale > 2.0 * limit - RESERVED {
         return None;
     }
-    let zero = if missing > 0 || how.dither.is_some_and(|dither| dither.exact_zero) {
+    let is_reserved = missing > 0 || how.dither.is_some_and(|dither| dither.exact_zero);
+    let zero = if is_reserved {
         // The lowest value comes right after the reserved integers.
         low - scale * (f64::from(MISSING) + RESERVED)
     } else if range / scale < limit - RESERVED {
@@ -162,7 +163,11 @@ fn scaling<T: Float>(
     // between them are so large. CFITSIO loses such pixels.
     let (highest, largest): (f64, f64) = (T::HIGHEST.into(), low.abs().max((low + range).abs()));
     let can_return = largest + scale < highest && zero.is_finite() && (scale * -f64::from(i32::MIN)).is_finite();
-    can_return.then_some((scale, zero))
+    // `zero` is not exact, and with very small steps it is so many of them away that a pixel gets the integer of a
+    // missing one, or none at all. CFITSIO loses such pixels, too. The dither moves each by half a step.
+    let lowest = if is_reserved { EXACT_ZERO } else { i32::MIN };
+    let has_room = (low - zero) / scale - 1.0 > lowest.into() && (high - zero) / scale <= limit;
+    (can_return && has_room).then_some((scale, zero))
 }
 
 /// Integers of 64 bits are smaller.

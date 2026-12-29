@@ -940,7 +940,7 @@ torchfits.write(
 | `compress` | `bool` or `str` | `False` | codec name or `True` (`RICE_1`) for the image HDUs; see [Tile-compression controls](#tile-compression-controls). A table is written uncompressed, as `fpack` leaves one without `-table`: [`table.write(compress=)`](api-tables.md#tile-compressed-tables) writes a tile-compressed table |
 | `quantize` | `None` or `str` or `dict` | `None` | Opt-in robust `BITPIX=16` pack for float images (`"robust"` or `{"lo_q", "hi_q", "keep_zero"}`). Default keeps native float. |
 | `checksum` | `bool` | `False` | Stamp `DATASUM`/`CHECKSUM` on every HDU of the new file (see [Checksums](#checksums)) |
-| `tile_shape` | sequence of `int` or `None` | `None` | Compression tile size per image axis, in **tensor axis order** (`(rows, cols)` for a 2-D image), like `fpack -t`. It covers the trailing axes; leading axes it leaves out get size 1. `-1` (or a size past the axis length) means the whole axis. Default: one image row per tile (16 rows for `HCOMPRESS_1`). `HCOMPRESS_1` tiles must span exactly two axes of at least 4 pixels. Applies to every image HDU written; requires `compress=`. Keyword-only. |
+| `tile_shape` | sequence of `int` or `None` | `None` | Compression tile size per image axis, in **tensor axis order** (`(rows, cols)` for a 2-D image), like `fpack -t`. It covers the trailing axes; leading axes it leaves out get size 1. `-1` (or a size past the axis length) means the whole axis. Default: one image row per tile (16 rows for `HCOMPRESS_1`). `HCOMPRESS_1` tiles must span exactly two axes of at least 4 pixels, and at most 32768 for 16-bit integers. Applies to every image HDU written; requires `compress=`. Keyword-only. |
 | `quantize_level` | `float` or `None` | `None` | How float images are quantized in a tile-compressed write, like `fpack -q`. `> 0`: step = tile noise sigma / level (larger = finer); `< 0`: absolute step `abs(level)`; `0`: lossless (only `GZIP_1`/`GZIP_2`). `None`: lossless for `GZIP_1`, `4.0` for the other codecs. Not the same as `quantize=`. Keyword-only. |
 | `quantize_method` | `str` or `None` | `None` | `"subtractive_dither_1"` (the default), `"subtractive_dither_2"` (also keeps exact zeros; not with `HCOMPRESS_1`) or `"no_dither"` (default level `16`). Recorded as `ZQUANTIZ`. Keyword-only. |
 | `dither_seed` | `int` or `None` | `None` | Dither seed `1..10000`, recorded as `ZDITHER0`; fixing it makes repeated writes byte-identical. `None`: one is taken from the clock. Keyword-only. |
@@ -1056,6 +1056,17 @@ or `"r"`), `GZIP_1` (`"gzip"`, `"g"`), `GZIP_2`, `HCOMPRESS_1`
   use fpack's default quantization (lossy) unless `quantize_level=` says
   otherwise. astropy quantizes `GZIP_1` floats as well by default, so a
   float image it writes with that codec is lossy.
+- Compressed images have one, two or three axes.
+- `HCOMPRESS_1` with 16-bit integers has tiles of at most 32768 pixels along an
+  axis. CFITSIO adds such pixels in 32 bits, and longer tiles come back as
+  other numbers. The usual tiles of a wider image are therefore not as wide as the
+  image, and a longer `tile_shape=` raises `ValueError`.
+- A floating-point tile whose steps would be finer than its numbers, which a very
+  high `quantize_level=` can ask for, is stored losslessly.
+- `ZSCALE`, `ZZERO` and `ZBLANK` in `header=` are left out, as all keywords that
+  describe the tiles: other programs would multiply every pixel by them.
+- An image whose tiles can need more than 2 GiB has places of 64 bits for them
+  (`1QB` in `TFORM1`), so that Astropy can read it.
 - NaN pixels survive every codec (quantized codecs store them as `ZBLANK`
   nulls).
 - `PLIO_1` stores integers only, with pixel values `0..2**24-1`: a

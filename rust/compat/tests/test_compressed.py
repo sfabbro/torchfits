@@ -218,6 +218,53 @@ def test_bands(tmp_path, codec, kind, shape, tile, rows):
     compare(both, codec in (GZIP, GZIP_2, BZIP2) or kind != "i2")
 
 
+@pytest.mark.parametrize("kind", ["i2", "u2"])
+@pytest.mark.parametrize("shape, tile", [((20, 32768), (0, 16)), ((32768, 5), (5, 32768))])
+def test_the_longest_tiles_of_hcompress(tmp_path, kind, shape, tile):
+    """CFITSIO adds these pixels in 32 bits, which are just enough for them."""
+    limits = np.iinfo(kind)
+    chance = np.random.default_rng(1)
+    both = Both(tmp_path)
+    both.create()
+    ask(both, HCOMPRESS, tile)
+    for image in (
+        np.full(shape, limits.max, kind), np.full(shape, limits.min, kind),
+        chance.integers(limits.min, limits.max, shape, kind, endpoint=True),
+    ):  # fmt: skip
+        create(both, image)
+        assert not write(both, image, threads=2)
+    compare(both, is_packed=False)
+    check(both.paths[1], image, 3)
+
+
+def test_no_longer_tiles_of_hcompress(tmp_path):
+    """CFITSIO writes other numbers without an error. This library says so before anything is in the file."""
+    ours = libraries()[1]
+    status, handle, path = c_int(), c_void_p(), tmp_path / "a.fits"
+    ours.functions.ffinit(ctypes.byref(handle), str(path).encode(), ctypes.byref(status))
+    ours.functions.fits_set_compression_type(handle, HCOMPRESS, ctypes.byref(status))
+    for kind, shape, error in (
+        (16, (16, 32769), 413), (20, (16, 32769), 413), (16, (40000, 16), 413), (8, (16, 2**22 + 1), 413),
+        (8, (16, 2**22), 0), (32, (16, 40000), 0), (-32, (16, 40000), 0),
+    ):  # fmt: skip
+        ours.functions.fits_set_tile_dim(handle, 6, longs(shape[1], shape[0], *[0] * 4), ctypes.byref(status))
+        ours.functions.ffcrim(handle, kind, 2, longs(*shape[::-1]), ctypes.byref(status))
+        assert status.value == error, (kind, shape)
+        text = " ".join(map(str, ours.messages()))
+        assert ("a side of more than" in text) == (error == 413)
+        status.value = 0
+        if error:
+            continue
+        pixels = np.ones(shape, {8: "u1", 32: "i4", -32: "f4"}[kind])
+        call = ours.functions.fits_write_pixels
+        call(handle, CODES[pixels.dtype.str[1:]], 1, pixels.size, pixels.ctypes.data, 1, None, None, ctypes.byref(status))
+        assert not status.value, ours.messages()
+    ours.functions.ffclos(handle, ctypes.byref(status))
+    assert not status.value
+    with fits.open(path, disable_image_compression=True) as file:
+        assert [hdu.header.get("ZBITPIX") for hdu in file] == [None, 8, 32, -32]
+
+
 @pytest.mark.parametrize("kind, codec", [("i4", BZIP2), ("f4", RICE), ("f4", GZIP_2)])
 @pytest.mark.parametrize("threads", [1, 3])
 def test_large_images(tmp_path, kind, codec, threads):

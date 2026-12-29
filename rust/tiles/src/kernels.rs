@@ -360,6 +360,7 @@ impl Kernels {
         } else {
             self.hcompress_boxes
         };
+        let wide = wide || shape.0.max(shape.1) > hcompress::most_side(2);
         let flags = if wide { WIDE } else { 0 } | if smooth { SMOOTH } else { 0 };
         let mut is_damaged = 0;
         // SAFETY: the box lies in its tile, `padded` includes the padding, and `out` has a pixel for each of the box.

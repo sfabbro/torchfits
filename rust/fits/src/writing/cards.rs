@@ -130,15 +130,15 @@ fn has_number(key: &str, name: &str) -> bool {
     !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())
 }
 
-/// Whether a compressed image has its own value for a keyword.
+/// Whether a compressed image has its own value for a keyword. Readers take ZSCALE and ZZERO as the scale of all pixels.
+/// Longer names, such as `ZNAXIS1000`, are of cards with HIERARCH, and mean nothing.
 pub fn is_of_compression(key: &str) -> bool {
-    const NAMES: [&str; 10] = [
-        "ZIMAGE", "ZCMPTYPE", "ZBITPIX", "ZNAXIS", "ZPCOUNT", "ZGCOUNT", "ZHECKSUM", "ZDATASUM", "ZQUANTIZ", "ZDITHER0",
+    const NAMES: [&str; 13] = [
+        "ZIMAGE", "ZCMPTYPE", "ZBITPIX", "ZNAXIS", "ZPCOUNT", "ZGCOUNT", "ZHECKSUM", "ZDATASUM", "ZQUANTIZ",
+        "ZDITHER0", "ZBLANK", "ZSCALE", "ZZERO",
     ];
-    NAMES.contains(&key)
-        || ["ZNAXIS", "ZTILE", "ZNAME", "ZVAL"]
-            .iter()
-            .any(|name| has_number(key, name))
+    let is_numbered = |name: &&str| has_number(key, name);
+    NAMES.contains(&key) || key.len() <= 8 && ["ZNAXIS", "ZTILE", "ZNAME", "ZVAL"].iter().any(is_numbered)
 }
 
 /// How a keyword gets into a header.
@@ -335,6 +335,7 @@ pub(super) fn put_keys<'a>(file: &mut File, header: Header<'a>) -> Result<Vec<&'
         }
     }
     left.extend(cards);
+    left.retain(|card| !header.was_compressed || !is_of_compression(&card.key));
     Ok(left)
 }
 

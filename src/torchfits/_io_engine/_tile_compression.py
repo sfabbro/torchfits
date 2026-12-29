@@ -47,6 +47,8 @@ _CODECS = ("RICE_1", "GZIP_1", "GZIP_2", "HCOMPRESS_1", "PLIO_1", "BZIP2_1", "NO
 
 # HCOMPRESS works on 2-D tiles of at least this many pixels per side.
 _HCOMPRESS_MIN_TILE = 4
+# With longer tiles, the sums that CFITSIO makes of small integers do not fit.
+_HCOMPRESS_MOST_PIXELS = {1: 1 << 22, 2: 1 << 15}
 
 # quantize_method= names -> CFITSIO codes (fits_set_quantize_method).
 QUANTIZE_METHODS = {
@@ -111,6 +113,16 @@ class CompressionOptions:
             )
         from .._native_arrays import is_floating
 
+        if self.algorithm == "HCOMPRESS_1" and self.tile_shape is not None:
+            bytes_of_pixel = data.itemsize
+            most = _HCOMPRESS_MOST_PIXELS.get(bytes_of_pixel, 0)
+            if most and max(out["tile_dims"]) > most:
+                raise ValueError(
+                    f"HCOMPRESS_1 loses integers of {8 * bytes_of_pixel} bits in tiles "
+                    f"with a side of more than {most} pixels; tile_shape "
+                    f"{self.tile_shape!r} gives {tuple(reversed(out['tile_dims']))} on "
+                    f"image HDU {idx} (shape {tuple(data.shape)})"
+                )
         if is_floating(data):
             # Integer images are always compressed losslessly: CFITSIO ignores
             # these settings for them.

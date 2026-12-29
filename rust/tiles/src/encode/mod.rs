@@ -8,7 +8,9 @@
 //!
 //! - DEFLATE unpacks to the same numbers, but its bytes differ.
 //! - PLIO_1 keeps a single pixel after 4095 zeros or a multiple of them, where CFITSIO moves it and all later ones.
-//! - HCOMPRESS_1 with 28 bit planes or more is right here, while CFITSIO reads outside of a table.
+//! - HCOMPRESS_1 with 28 bit planes or more is right here, while CFITSIO reads outside of a table. So are integers of 16
+//!   bits in tiles with a side of more than 2^15 pixels, whose sums CFITSIO cuts off.
+//! - A tile stays as it is when its steps would be so fine that its lowest pixels take the integer of missing ones.
 //! - NaN is the only missing pixel. CFITSIO can also take a number for it, and forgets NaN in the first tile that has
 //!   some when it estimates the noise for the scale of HCOMPRESS_1.
 
@@ -29,6 +31,7 @@ use bolide_pack::deflate::{self, Wrapper};
 use bolide_pack::wide::{Work, with_wide_vectors};
 
 use crate::disk::in_parallel;
+use crate::hcompress::most_side;
 pub use crate::layout::Dither;
 use crate::{Error, Result};
 
@@ -467,11 +470,12 @@ impl<'a> Encoder<'a> {
                     -scale
                 };
                 let rows = pixels.len() / columns;
+                let is_wide = T::BITS > 16 || rows.max(columns) > most_side(T::BITS as usize / 8);
                 Ok(hcompress::encode(
                     &pixels,
                     rows,
                     quantize::nearest(scale.into()),
-                    T::BITS > 16,
+                    is_wide,
                 ))
             }
         }

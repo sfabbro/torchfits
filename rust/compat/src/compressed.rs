@@ -4,6 +4,7 @@
 //! one band behind the other.
 
 use torchfits_tiles::encode::{self, Codec, Column, Dither, MOST_AXES, Pixels, Quantize, Settings, Tile, quantize};
+use torchfits_tiles::hcompress::most_side;
 use torchfits_tiles::{Error, Result};
 
 use crate::cards;
@@ -18,10 +19,69 @@ use crate::storage::Storage;
 const CHUNK: usize = 1 << 20;
 /// CFITSIO writes no more.
 const MOST_AXES_WRITTEN: usize = 3;
-/// Bytes of a cell that says where an array is.
-const ARRAY: usize = 8;
-/// Bytes of the cells for floats: an array and two real numbers. Another array follows when a tile needs it.
-const SCALED: usize = 24;
+/// The most bytes of the cells for one tile.
+const MOST_CELLS: usize = 48;
+
+/// The cells for one tile: where its bytes are, and for floats ZSCALE and ZZERO. When a tile could not become
+/// integers, the place of its bytes follows in another cell.
+#[derive(Clone, Copy, Debug)]
+struct Cells {
+    /// Whether the place has 64 bits, as `Q` in TFORM says. Astropy wants that behind the first 2 GiB, although the
+    /// standard gives `P` numbers without a sign to CFITSIO.
+    is_long: bool,
+}
+
+impl Cells {
+    /// The cells that are long enough for all tiles of an image.
+    fn of(codec: Codec, bitpix: i32, shape: &[usize], tiles: usize) -> Cells {
+        let bytes = bitpix.unsigned_abs() as usize / 8;
+        // Noise gets longer, and small tiles get a header each.
+        let most = match codec {
+            Codec::Plio => 4,
+            Codec::Hcompress { .. } => 2,
+            _ => 1,
+        };
+        let pixels = shape.iter().fold(bytes * most, |n, &side| n.saturating_mul(side));
+        let size = pixels
+            .saturating_add(pixels / 8)
+            .saturating_add(tiles.saturating_mul(64));
+        Cells {
+            is_long: size > i32::MAX as usize,
+        }
+    }
+
+    fn format(self) -> &'static str {
+        if self.is_long { "1QB" } else { "1PB" }
+    }
+
+    /// The bytes of a cell that says where an array is.
+    fn array(self) -> usize {
+        if self.is_long { 16 } else { 8 }
+    }
+
+    /// The bytes of the first three cells.
+    fn scaled(self) -> usize {
+        self.array() + 16
+    }
+
+    /// The bytes of all cells.
+    fn all(self) -> usize {
+        self.scaled() + self.array()
+    }
+
+    /// What the cell of an array says.
+    fn put(self, length: usize, place: u64, cell: &mut [u8]) -> Result<()> {
+        if self.is_long {
+            cell.copy_from_slice(&[(length as u64).to_be_bytes(), place.to_be_bytes()].concat());
+        } else {
+            let (Ok(length), Ok(place)) = (u32::try_from(length), u32::try_from(place)) else {
+                return Err(Error::Argument("the compressed tiles need more than 4 GB".into()));
+            };
+            cell.copy_from_slice(&[length.to_be_bytes(), place.to_be_bytes()].concat());
+        }
+        Ok(())
+    }
+}
 
 /// How the next images are compressed, as the caller wants it.
 #[derive(Clone, Copy, Debug)]
@@ -72,6 +132,7 @@ pub struct Encoding {
     tile: Vec<usize>,
     /// So many tiles are written.
     done: usize,
+    cells: Cells,
     /// Whether the table has the column GZIP_COMPRESSED_DATA.
     has_gzip: bool,
     /// The number of cards that say how the image is compressed. Those of the caller follow.
@@ -108,7 +169,14 @@ pub fn create(file: &mut File, codec: Codec, kind: i32, axes: &[i64]) -> Done {
     }
     let tile = encode::tile_shape(codec, &shape, Some(&tile))
         .or_else(|error| fail(DATA_COMPRESSION_ERR, error.to_string()))?;
+    let most = most_side(bitpix.unsigned_abs() as usize / 8);
+    if matches!(codec, Codec::Hcompress { .. }) && tile.iter().any(|&side| side > most) {
+        let message =
+            format!("HCOMPRESS_1 loses integers of {bitpix} bits in tiles with a side of more than {most} pixels");
+        return fail(DATA_COMPRESSION_ERR, message);
+    }
     let rows = count_tiles(&shape, &tile);
+    let cells = Cells::of(codec, bitpix, &shape, rows);
     let seed = match request.seed {
         0 => any_seed(),
         seed => seed,
@@ -140,15 +208,22 @@ pub fn create(file: &mut File, codec: Codec, kind: i32, axes: &[i64]) -> Done {
     put("XTENSION", Text(b"BINTABLE"), "binary table extension")?;
     put("BITPIX", Integer(8), "8-bit bytes")?;
     put("NAXIS", Integer(2), "2-dimensional binary table")?;
-    let (fields, width) = if quantize.is_some() { (3, SCALED) } else { (1, ARRAY) };
+    let (fields, width) = if quantize.is_some() {
+        (3, cells.scaled())
+    } else {
+        (1, cells.array())
+    };
     put("NAXIS1", Integer(width as i64), "width of table in bytes")?;
     put("NAXIS2", Integer(rows as i64), "number of rows in table")?;
     put("PCOUNT", Integer(0), "size of special data area")?;
     put("GCOUNT", Integer(1), "one data group (required keyword)")?;
     put("TFIELDS", Integer(fields as i64), "number of fields in each row")?;
-    let arrays = if codec == Codec::Plio { "1PI" } else { "1PB" };
+    let arrays = match codec {
+        Codec::Plio => cells.format().replace('B', "I"),
+        _ => cells.format().into(),
+    };
     let columns = [
-        ("COMPRESSED_DATA", arrays, "variable length array"),
+        ("COMPRESSED_DATA", &arrays[..], "variable length array"),
         ("ZSCALE", "1D", "8-byte DOUBLE"),
         ("ZZERO", "1D", "8-byte DOUBLE"),
     ];
@@ -237,6 +312,7 @@ pub fn create(file: &mut File, codec: Codec, kind: i32, axes: &[i64]) -> Done {
         shape,
         tile,
         done: 0,
+        cells,
         has_gzip: false,
         cards: file.cards().len(),
         needs_seed: seed < 0 && dither.is_some(),
@@ -321,7 +397,9 @@ pub fn write(
     }
     progress(count_tiles(&band, &encoding.tile) as i64, 0);
     let rows = count_tiles(&encoding.shape, &encoding.tile);
+    let cells = encoding.cells;
     let mut writer = Writer {
+        cells,
         start: file.layout.datastart.saturating_add(file.layout.heapstart) as u64,
         length: file.layout.heapsize as u64,
         waiting: Vec::new(),
@@ -329,7 +407,7 @@ pub fn write(
         bytes: if encoding.settings.codec == Codec::Plio { 2 } else { 1 },
         has_missing: false,
         has_gzip: encoding.has_gzip,
-        gzip_cells: rows as u64 * ARRAY as u64,
+        gzip_cells: rows as u64 * cells.array() as u64,
     };
     file.write_behind(writer.start.saturating_add(writer.length), |storage| {
         let give = |_, tile| {
@@ -352,27 +430,27 @@ pub fn write(
     file.layout.heapsize = writer.length as i64;
 
     let width = match (encoding.settings.quantize.is_some(), writer.has_gzip) {
-        (false, _) => ARRAY,
-        (true, false) => SCALED,
-        (true, true) => SCALED + ARRAY,
+        (false, _) => cells.array(),
+        (true, false) => cells.scaled(),
+        (true, true) => cells.all(),
     };
-    let mut cells: Vec<u8> = writer.rows.iter().flat_map(|row| &row[..width]).copied().collect();
+    let mut table: Vec<u8> = writer.rows.iter().flat_map(|row| &row[..width]).copied().collect();
     let mut row = encoding.done;
     encoding.done += writer.rows.len();
     if writer.has_gzip && !encoding.has_gzip {
         // All rows of the table get longer.
         encoding.has_gzip = true;
-        let mut old = vec![0; row * SCALED];
+        let mut old = vec![0; row * cells.scaled()];
         file.read_at(file.layout.datastart as u64, &mut old)?;
-        let old = old.as_chunks::<SCALED>().0.iter();
-        let longer = old.flat_map(|row| [&row[..], &[0; ARRAY]].concat());
-        cells = longer.chain(cells).collect();
-        cells.resize(rows * width, 0);
+        let old = old.chunks_exact(cells.scaled());
+        let longer = old.flat_map(|row| [row, &[0; 16][..cells.array()]].concat());
+        table = longer.chain(table).collect();
+        table.resize(rows * width, 0);
         row = 0;
-        add_gzip_column(file, encoding.cards)?;
+        add_gzip_column(file, encoding.cards, cells)?;
         encoding.cards += 2;
     }
-    file.write_at(file.layout.datastart as u64 + (row * width) as u64, &cells)?;
+    file.write_at(file.layout.datastart as u64 + (row * width) as u64, &table)?;
     if writer.has_missing {
         let (name, missing) = (b"ZBLANK", Integer(quantize::MISSING.into()));
         file.header.next = 1;
@@ -389,12 +467,12 @@ pub fn write(
 
 /// Tell the header about the column for tiles of floats that could not become integers. Its cards follow the first
 /// `cards` ones.
-fn add_gzip_column(file: &mut File, cards: usize) -> Done {
+fn add_gzip_column(file: &mut File, cards: usize, cells: Cells) -> Done {
     let name = cards::make(b"TTYPE4", &cards::quote(b"GZIP_COMPRESSED_DATA"), b"label for field")?;
-    let format = cards::make(b"TFORM4", &cards::quote(b"1PB"), b"format of field")?;
+    let format = cards::make(b"TFORM4", &cards::quote(cells.format().as_bytes()), b"format of field")?;
     file.insert(cards, &cards::legal(&name)?)?;
     file.insert(cards + 1, &cards::legal(&format)?)?;
-    file.change_size(b"NAXIS1", (SCALED + ARRAY) as i64)?;
+    file.change_size(b"NAXIS1", cells.all() as i64)?;
     file.change_size(b"TFIELDS", 4)?;
     file.redefine()
 }
@@ -421,13 +499,14 @@ impl Encoding {
 
 /// Puts tiles into the heap of the table one after the other, and remembers what goes into their rows.
 struct Writer {
+    cells: Cells,
     /// Where the heap begins in the file, and how many of its bytes are written.
     start: u64,
     length: u64,
     /// Bytes that follow them.
     waiting: Vec<u8>,
     /// The cells of COMPRESSED_DATA, ZSCALE, ZZERO and GZIP_COMPRESSED_DATA, of which not every table has all.
-    rows: Vec<[u8; SCALED + ARRAY]>,
+    rows: Vec<[u8; MOST_CELLS]>,
     /// The bytes of a number in COMPRESSED_DATA.
     bytes: usize,
     has_missing: bool,
@@ -443,20 +522,14 @@ impl Writer {
             self.has_gzip = true;
             self.move_heap(storage)?;
         }
-        let place = u32::try_from(self.length + self.waiting.len() as u64);
-        let length = u32::try_from(if is_gzip {
-            tile.data.len()
-        } else {
-            tile.data.len() / self.bytes
-        });
-        let (Ok(place), Ok(length)) = (place, length) else {
-            return Err(Error::Argument("the compressed tiles need more than 4 GB".into()));
-        };
-        let array = [length.to_be_bytes(), place.to_be_bytes()].concat();
-        let mut row = [0; SCALED + ARRAY];
-        row[if is_gzip { SCALED } else { 0 }..][..ARRAY].copy_from_slice(&array);
-        row[8..16].copy_from_slice(&tile.scale.to_be_bytes());
-        row[16..24].copy_from_slice(&tile.zero.to_be_bytes());
+        let place = self.length + self.waiting.len() as u64;
+        let length = tile.data.len() / if is_gzip { 1 } else { self.bytes };
+        let (array, scaled) = (self.cells.array(), self.cells.scaled());
+        let mut row = [0; MOST_CELLS];
+        let cell = if is_gzip { scaled } else { 0 };
+        self.cells.put(length, place, &mut row[cell..][..array])?;
+        row[array..][..8].copy_from_slice(&tile.scale.to_be_bytes());
+        row[array + 8..][..8].copy_from_slice(&tile.zero.to_be_bytes());
         self.rows.push(row);
         self.has_missing |= tile.blank.is_some();
         self.waiting.extend(tile.data);

@@ -146,7 +146,10 @@ torchfits 1.4.1 is the reference, which reads them with CFITSIO. `tests/native/t
 5. **Lossy `HCOMPRESS_1`** can leave the range of the type where pixels lie at its ends. Then int16 gets the nearest
    number that it can hold, and uint8 and uint16 are an error, both as in CFITSIO. float32 and float64 keep what the
    codec says, so the same pixel can be 32767 as int16 and 32781 as float32.
-6. **More than torchfits 1.4.1:** it does not read compressed 64-bit integers, `NOCOMPRESS` as astropy writes it, or
+6. **Long tiles with `HCOMPRESS_1`:** CFITSIO adds integers of 8 and 16 bits in 32 bits, which are not enough for some
+   tiles with a side of more than 2^15 pixels. torchfits adds in 64 bits there, and gives the pixels that Astropy has
+   put into such a file.
+7. **More than torchfits 1.4.1:** it does not read compressed 64-bit integers, `NOCOMPRESS` as astropy writes it, or
    compressed images with a sixth axis.
 
 ## Files that are written

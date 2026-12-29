@@ -64,6 +64,8 @@ _KEYS = {
     "ZQUANTIZ": "NO_DITHER",
     "ZDITHER0": 1,
     "ZBLANK": -5,
+    "ZSCALE": 2.0,
+    "ZZERO": 5.0,
     "PTYPE1": "U",
     "PSCAL1": 0.5,
     "PZERO1": 32768.0,

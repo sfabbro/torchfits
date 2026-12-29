@@ -157,10 +157,12 @@ class Story:
         for name in versions:
             self.next_version(name)
         # A budget that has room for one of the files, or less.
+        self.has_budget = False
         for budget in ("TORCHFITS_CACHE_MAX_BYTES", "TORCHFITS_RANGE_CACHE_BYTES"):
             most = self.chance.choice([None, None, None, "1M", "200K"])
             if most is not None:
                 patch.setenv(budget, most)
+                self.has_budget = True
                 self.told.append(f"{budget}={most}")
         if self.chance.random() < 0.3:
             patch.setenv("TORCHFITS_LOCAL_CACHE", str(folder / "near"))
@@ -282,6 +284,9 @@ class Story:
         least = self.least.get(url, 1)
         if is_partial and is_fine and self.names_versions():
             least = before
+        elif is_partial and not is_fine and self.has_budget:
+            # The whole copy can be gone, and then older parts are all that there is.
+            least = 1
         assert least <= version <= self.now[name], f"{self}\n{version}"
         return f"gives {version}"
 
