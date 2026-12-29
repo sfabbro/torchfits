@@ -425,6 +425,7 @@ def _map_error(exc: BaseException, shown: str) -> OSError:
             "incomplete",
             "unexpected eof",
             "error decoding response body",
+            "request or response body error",
         )
     ) or _has_status(text, _TRANSIENT_STATUSES):
         return TransientFetchError(message)

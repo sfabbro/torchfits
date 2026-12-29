@@ -168,9 +168,9 @@ def _under_names(names: dict[str, str], local: dict[str, str]) -> dict[str, str]
     }
 
 
-# (source, cache root) -> its cache entry path, for warm calls; see
+# (source, its server, cache root) -> its cache entry path, for warm calls; see
 # _verified_hits. Bounded: cleared past 65536 sources.
-_entries: dict[tuple[str, str], Path] = {}
+_entries: dict[tuple[Any, ...], Path] = {}
 
 
 def _verified_hits(items: list[str], root: Path) -> dict[str, str] | None:
@@ -185,13 +185,15 @@ def _verified_hits(items: list[str], root: Path) -> dict[str, str] | None:
     """
     from torchfits import _cache_store as store
     from torchfits._sources import is_fetchable_url, open_source
+    from torchfits._sources.objstore import server_env
 
     key_root = os.fspath(root)
     hits: dict[str, Path] = {}
     for item in items:
         if not is_fetchable_url(item):
             return None
-        dest = _entries.get((item, key_root))
+        known_as = (item, server_env(item), key_root)
+        dest = _entries.get(known_as)
         if dest is None:
             try:
                 source = open_source(item)
@@ -205,7 +207,7 @@ def _verified_hits(items: list[str], root: Path) -> dict[str, str] | None:
                 source.release()
             if len(_entries) > 65536:
                 _entries.clear()
-            _entries[(item, key_root)] = dest
+            _entries[known_as] = dest
         if not store.is_verified(dest):
             return None
         hits[item] = dest

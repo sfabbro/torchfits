@@ -530,8 +530,17 @@ def guard_http_url(url: str) -> None:
             f"{_shown(url)}: credentials in a URL are not supported; set "
             "TORCHFITS_HTTP_AUTHORIZATION or TORCHFITS_HTTP_TOKEN"
         )
-    if not _offline():  # a copy in the cache needs no host
+    if _offline():  # a copy in the cache needs no host
+        return
+    from torchfits._sources.base import is_no_answer
+
+    try:
         _resolve_public_addrs(url)
+    except OSError as exc:
+        # Nobody knows this host, or there is no network. A copy in the cache does not
+        # need it, and a request that does says so.
+        if not is_no_answer(exc):
+            raise
 
 
 def _offline() -> bool:

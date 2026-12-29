@@ -161,6 +161,36 @@ def test_two_servers_with_the_same_names(sky, monkeypatch):
         assert value_of("s3://sky/a.fits") == [1]
 
 
+@pytest.mark.parametrize("given", [False, True])
+@pytest.mark.parametrize("layout", ["staged", "raw", "fits", "blocks"])
+def test_a_dataset_and_a_stage_after_a_change_of_the_server(
+    sky, monkeypatch, tmp_path, layout, given
+):
+    """What this process has noted about a name belongs to one server."""
+    root = tmp_path / "here" if given else None
+
+    def value():
+        if layout == "staged":
+            staged = torchfits.stage(["s3://sky/a.fits"], root)
+            return value_of(staged.paths[0])
+        images = FitsImageDataset(
+            ["s3://sky/a.fits"],
+            return_label=False,
+            cache_dir=root,
+            cache_layout=layout,
+        )
+        return images[0].unique().tolist()
+
+    sky.files["sky/a.fits"] = image(1)
+    with serve() as other:
+        other.files["sky/a.fits"] = image(2)
+        for _again in range(3):
+            use(monkeypatch, sky)
+            assert value() == [1]
+            use(monkeypatch, other)
+            assert value() == [2]
+
+
 def test_an_object_without_any_bytes(sky):
     sky.files["sky/a.fits"] = b""
     for read in (torchfits.read, torchfits.read_header, torchfits.open, table.read):
@@ -207,6 +237,23 @@ def test_an_object_without_an_etag(sky, monkeypatch):
     local = remote.resolve_local_path("s3://sky/a.fits")
     with open(local, "rb") as file:
         assert file.read() == image(7)
+
+
+def test_an_object_that_changes_while_its_transfer_breaks(sky, monkeypatch):
+    """The rest of the old version does not come, and the new one is fetched."""
+    monkeypatch.setattr("torchfits._sources.base.sleep", lambda seconds: None)
+    url, name = "s3://sky/a.fits", "sky/a.fits"
+    new = image(2, side=900)
+
+    def cut(path):
+        if sky.files[name] == new:
+            return None
+        sky.files[name] = new
+        return 2_000_000
+
+    sky.files[name] = image(1, side=900)
+    sky.cut = cut
+    assert value_of(torchfits.stage(url).paths[0]) == [2]
 
 
 needs_fork = pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")

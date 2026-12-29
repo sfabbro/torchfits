@@ -35,6 +35,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import (
     Any,
     Callable,
@@ -122,13 +123,16 @@ def reads_parts(url: Any) -> bool:
 
 # When a whole copy was last compared with its source, by its path.
 _compared: dict[str, float] = {}
+# Whole copies of which the server has another version now.
+_outdated: set[str] = set()
 
 
 def _has_whole_copy(url: str) -> bool:
     """Whether the cache has all of this file, for example from ``stage()``.
 
-    Without a network, nothing else counts. With one, the server is asked for its
-    version as often as for that of a file whose parts are in the cache.
+    A server is asked for its version as often as for that of a file whose parts are
+    in the cache. The copy counts unless the server has another version: if the server
+    does not answer, and if it has no names for its versions, too, as for datasets.
     """
     from torchfits import _cache_store as store
     from torchfits._sources import open_source
@@ -145,11 +149,11 @@ def _has_whole_copy(url: str) -> bool:
             before = _compared.get(str(copy))
             if before is not None and now - before < range_cache_ttl():
                 return True
-            if not store.revalidate(source, copy):
+            if _is_another_version(source, copy):
+                _outdated.add(str(copy))
                 return False
-            if len(_compared) > 65536:
-                _compared.clear()
-            _compared[str(copy)] = now
+            _outdated.discard(str(copy))
+            _note_comparison(copy, now)
             return True
     except OSError as exc:
         # The read itself meets the same error, if there still is one then.
@@ -157,6 +161,56 @@ def _has_whole_copy(url: str) -> bool:
     finally:
         source.release()
     return False
+
+
+def _note_comparison(copy: Path, when: float) -> None:
+    if len(_compared) > 65536:
+        _compared.clear()
+    _compared[str(copy)] = when
+
+
+def _replace_outdated(url: str) -> None:
+    """Fetch *url* once more if a read has seen that the server has another version."""
+    from torchfits import _cache_store as store
+    from torchfits._sources import open_source
+
+    if not _outdated or not is_range_url(url):
+        return
+    source = open_source(url)
+    try:
+        copies = [store.entry_path(source.cache_key, t.root) for t in store.tiers()]
+        known = _outdated.intersection(map(str, copies))
+        if known:
+            now = time.monotonic()
+            copy, _ = store.ensure(source, refresh=True)
+            _note_comparison(copy, now)
+            _outdated.difference_update(known)
+    finally:
+        source.release()
+
+
+def _is_another_version(source: Any, copy: Path) -> bool:
+    from torchfits import _cache_store as store
+    from torchfits._sources.base import SourceVersion, is_no_answer
+
+    try:
+        now = source.stat()
+    except OSError as exc:
+        if not is_no_answer(exc):
+            raise
+        _log.warning(
+            "%s does not answer; reading the local copy: %s",
+            source.display,
+            scrub_secrets(str(exc)),
+        )
+        return False
+    then = SourceVersion.from_json(store.read_sidecar(copy).get("version"))
+    if then is None:
+        return True
+    if now.tag is None or then.tag is None:
+        # Only the size is left, which one of them can lack, too.
+        return None not in (now.size, then.size) and now.size != then.size
+    return not now.matches(then)
 
 
 def whole_file(url: str) -> str:
@@ -171,6 +225,7 @@ def whole_file(url: str) -> str:
     from .paths import cfitsio_base_path
 
     base = cfitsio_base_path(url)
+    _replace_outdated(base)
     copy = FetchedCopy(resolve_local_path(base) + url[len(base) :])
     copy.url = redact_uri(url)
     return copy

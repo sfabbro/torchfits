@@ -306,8 +306,10 @@ local tier).
 - **Versions.** Datasets, `open()` and the other functions that need the whole file trust
   an entry until `stage(refresh=True)` or `torchfits cache prune` replaces or removes it.
   Partial reads ask the server for the version again after `TORCHFITS_RANGE_CACHE_TTL`
-  seconds. They read the entry of a file that is whole in the cache, as long as the
-  server still has this version, and transfer the ranges of a newer one.
+  seconds. They read the entry of a file that is whole in the cache, unless the server has
+  another version, and transfer the ranges of that one. A server that does not answer
+  leaves the entry in use, with a warning in the log. A server without `ETag` and
+  `Last-Modified` has another version if the size is another one.
 - **Damaged entries.** Each resolve checks an entry's size and modification
   time, and walks its headers again when they changed. A torchfits dataset
   skips that check on warm epochs while the entry's directory is unchanged.
@@ -463,8 +465,10 @@ server without `Range` support or without a strong `ETag` (nothing would
 pin the version of the cached ranges), a URL that ends in an extension or an
 image section (`url[1][1:10,1:10]`), or any URL with
 `TORCHFITS_HTTP_PARTIAL=0` -- is downloaded whole into the cache, where the
-next read finds it. Such a copy stays in use until
-`stage(url, refresh=True)`, also when the file changes on its server.
+next read finds it. The functions in the first line of the table above notice a new
+version of such a file as they do for any other one, and download it. For the last two,
+and for the functions that always need the whole file, the copy stays in use until
+`stage(url, refresh=True)`.
 `torchfits.open()` downloads because an `HDUList` reads every
 HDU through one open file handle, which cannot fetch byte ranges on demand;
 to read one HDU, a cutout or some rows of a large remote file, call the

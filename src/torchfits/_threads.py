@@ -25,7 +25,8 @@ class DaemonPool:
         self._jobs: SimpleQueue[
             tuple[Future[Any], Callable[..., Any], tuple[Any, ...]] | None
         ] = SimpleQueue()
-        self._idle = threading.Semaphore(0)
+        #: How many jobs wait or run.
+        self._open = 0
         self._lock = threading.Lock()
         self._threads: list[threading.Thread] = []
 
@@ -34,8 +35,8 @@ class DaemonPool:
         future: Future[_T] = Future()
         self._jobs.put((future, work, args))
         with self._lock:
-            is_enough = self._idle.acquire(blocking=False)
-            if not is_enough and len(self._threads) < self._most:
+            self._open += 1
+            if len(self._threads) < min(self._open, self._most):
                 name = f"{self._name}_{len(self._threads)}"
                 thread = threading.Thread(target=self._work, name=name, daemon=True)
                 self._threads.append(thread)
@@ -44,21 +45,26 @@ class DaemonPool:
 
     def _work(self) -> None:
         while True:
-            try:
-                job = self._jobs.get_nowait()
-            except Empty:
-                self._idle.release()
-                job = self._jobs.get()
+            job = self._jobs.get()
             if job is None:
                 return
             future, work, args = job
-            if future.set_running_or_notify_cancel():
+            result, error = None, None
+            is_wanted = future.set_running_or_notify_cancel()
+            if is_wanted:
                 try:
-                    future.set_result(work(*args))
+                    result = work(*args)
                 except BaseException as exc:
-                    future.set_exception(exc)
+                    error = exc
+            # Before somebody hears of the result, who then has another job for this thread.
+            with self._lock:
+                self._open -= 1
+            if error is not None:
+                future.set_exception(error)
+            elif is_wanted:
+                future.set_result(result)
             # Nobody keeps what the job has used while this thread waits.
-            del job, future, work, args
+            del job, future, work, args, result, error
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
         """End the threads after the jobs so far, or after those that run now."""

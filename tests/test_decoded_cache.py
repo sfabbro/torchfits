@@ -752,3 +752,18 @@ def test_a_missing_hdu_is_the_requests_error_not_a_damaged_entry(
             0
         ]
     assert entry.exists()  # not dropped
+
+
+@pytest.mark.parametrize("layout", ["raw", "fits", "blocks"])
+def test_a_relative_path_is_in_the_current_folder(tmp_path, monkeypatch, layout):
+    """What this process has noted about a name belongs to one folder."""
+    for value, folder in enumerate(("a", "b")):
+        (tmp_path / folder).mkdir()
+        torchfits.write(
+            str(tmp_path / folder / "x.fits"), torch.full((4, 4), float(value))
+        )
+    images = FitsImageDataset(["x.fits"], return_label=False, cache_layout=layout)
+    for _again in range(3):
+        for value, folder in enumerate(("a", "b")):
+            monkeypatch.chdir(tmp_path / folder)
+            assert images[0].unique().tolist() == [value]

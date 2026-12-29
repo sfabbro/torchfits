@@ -216,8 +216,12 @@ def test_a_name_server_that_does_not_answer_may_answer_later(monkeypatch):
         raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
 
     monkeypatch.setattr(socket, "getaddrinfo", fail)
-    with pytest.raises(torchfits.TransientFetchError, match="x.fits: the name server"):
-        http_util.guard_http_url("http://survey.example.org/x.fits")
+    monkeypatch.setattr("torchfits._sources.base.sleep", lambda seconds: None)
+    url = "http://survey.example.org/x.fits"
+    http_util.guard_http_url(url)  # the cache may have the file
+    for read in (torchfits.read, torchfits.read_header, torchfits.open):
+        with pytest.raises(torchfits.TransientFetchError, match="fits: the name serv"):
+            read(url)
 
 
 def test_dns_failure_says_could_not_resolve(monkeypatch):
@@ -225,11 +229,14 @@ def test_dns_failure_says_could_not_resolve(monkeypatch):
         raise socket.gaierror(8, "nodename nor servname provided")
 
     monkeypatch.setattr(socket, "getaddrinfo", fail)
-    with pytest.raises(
-        http_util.HttpBlockedError, match="could not resolve host"
-    ) as ei:
-        http_util.guard_http_url("http://nosuch.example.invalid/x.fits")
-    assert "private" not in str(ei.value)
+    url = "http://nosuch.example.invalid/x.fits"
+    http_util.guard_http_url(url)  # the cache may have the file
+    for read in (torchfits.read, torchfits.read_header, torchfits.open):
+        with pytest.raises(
+            http_util.HttpBlockedError, match="could not resolve host"
+        ) as ei:
+            read(url)
+        assert "private" not in str(ei.value)
 
 
 @pytest.mark.parametrize(

@@ -739,6 +739,12 @@ def is_transient(exc: BaseException) -> bool:
     return False
 
 
+def is_no_answer(exc: BaseException) -> bool:
+    """True if a server could not be asked, now or without a network, so that nobody
+    knows what it would say. False for its refusals (401, 403) and for a 404."""
+    return is_transient(exc) or isinstance(exc.__cause__, socket.gaierror)
+
+
 def transport_error(shown: str, exc: BaseException) -> OSError:
     """*exc* (a transport failure) as an OSError that names the redacted URL; one that
     a retry may cure (a dropped connection, a timeout) as TransientFetchError."""

@@ -1231,7 +1231,7 @@ def resolve(
     *fetch(item)* returns a local path for a remote *item* whose raw entry is
     not cached (the dataset's own resolve, with its prefetch bookkeeping).
     """
-    memo_key = (item, layout, values, None if cache_dir is None else str(cache_dir))
+    memo_key = _memo_key(item, layout, values, cache_dir)
     hit = _resolve_memo.get(memo_key)
     if hit is not None:
         dest, watch, watch_stamp, dest_stamp = hit
@@ -1264,8 +1264,7 @@ def probably_derived(
     item: str, layout: str, *, cache_dir: Path | None = None, values: str = "physical"
 ) -> bool:
     """Cheap hint that *item* has a derived entry, for what to fetch ahead."""
-    memo_key = (item, layout, values, None if cache_dir is None else str(cache_dir))
-    if memo_key in _resolve_memo:
+    if _memo_key(item, layout, values, cache_dir) in _resolve_memo:
         return True
     origin = origin_of(item, cache_dir=cache_dir)
     return derived_path(origin, layout, values, cache_dir).is_file()
@@ -1274,6 +1273,19 @@ def probably_derived(
 # item -> (entry, watched file, its stamp, entry stamp): a warm read re-checks
 # the two stamps (two ``stat`` calls) instead of re-deriving the identity.
 _resolve_memo: dict[tuple[Any, ...], tuple[Path, str, Any, Any]] = {}
+
+
+def _memo_key(
+    item: str, layout: str, values: str, cache_dir: Path | None
+) -> tuple[Any, ...]:
+    """What the entry of *item* depends on: an object is on the server that the
+    environment names, a relative path in the current folder."""
+    from torchfits._sources import is_fetchable_url
+    from torchfits._sources.objstore import server_env
+
+    where = server_env(item) if is_fetchable_url(item) else os.path.abspath(item)
+    root = None if cache_dir is None else os.path.abspath(cache_dir)
+    return (item, where, layout, values, root)
 
 
 def _stamp_or_none(path: str) -> tuple[int, int, int] | None:

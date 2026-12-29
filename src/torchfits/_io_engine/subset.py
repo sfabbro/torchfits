@@ -145,13 +145,9 @@ class _RemoteSubset:
 
     def _fetched(self, boxes: list[tuple[int, int, int, int]]) -> Any:
         """The native reader, once the local copy has what these boxes need."""
+        from .range_cache import PartialUnsupported
         from .range_fetch import RangeSourceChanged
-        from .remote_partial import (
-            PartialUnsupported,
-            ensure_subset,
-            read_fetched,
-            whole_file,
-        )
+        from .remote_partial import ensure_subset, read_fetched, whole_file
 
         if os.getpid() != self._pid:
             # A forked worker: its own entry, pool and native handle.
