@@ -229,10 +229,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
-- A long read of a remote table or image (`table.scan()`, `open_subset_reader()`) goes on
-  when another program cleans the cache of byte ranges, or has no more room for it. It
-  gave zeros, or ended with an error about a file in the cache. A change of the file on
-  the server raises `RangeSourceChanged`
+- Every read of a remote file goes on when another program cleans the cache meanwhile, or
+  has no more room for it, and also when `cache.clear_cache(disk=True)` runs in another
+  thread. `table.scan()`, `open_subset_reader()` and `read_cutouts()` gave zeros, and other
+  functions ended with an error about a file in the cache. The budget evicts no file into
+  which bytes arrive at that time. A change of the file on the server raises
+  `RangeSourceChanged`
 - Rows of a remote table without `hdu=` come from the first table, as for a local file.
   They were read from an image in front of it, or refused
 - A download that was interrupted never goes on with another version of the file, also

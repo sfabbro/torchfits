@@ -166,6 +166,8 @@ def range_cache_root() -> Path:
 # another reader's fill of new bytes, and a version has finitely many; a busy
 # neighbour on a loaded machine can land several in a row on one batch.
 FILL_RACE_RETRIES = 10
+# So often in a row can a local copy be gone before a read is through with it.
+MOST_NEW_COPIES = 4
 
 
 def range_cache_budget() -> int:
@@ -359,6 +361,42 @@ def _flock(path: Path) -> Iterator[None]:
         if locked:
             flock_released(fd)
         os.close(fd)
+
+
+@contextmanager
+def _being_filled(fd: int) -> Iterator[None]:
+    """Keep other programs from evicting this data file: a request can take longer than
+    :data:`EVICT_GRACE_S`. The lock ends with this program, whatever happens to it."""
+    is_locked = False
+    if _fcntl is not None:
+        with contextlib.suppress(OSError):  # e.g. a filesystem without locks
+            _fcntl.flock(fd, _fcntl.LOCK_SH | _fcntl.LOCK_NB)
+            is_locked = True
+    try:
+        yield
+    finally:
+        if is_locked:
+            with contextlib.suppress(OSError):
+                _fcntl.flock(fd, _fcntl.LOCK_UN)
+
+
+def _is_being_filled(path: Path) -> bool:
+    """Whether somebody fetches a part of this data file now."""
+    if _fcntl is None:
+        return False
+    try:
+        fd = _posix.open(path, os.O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    return False
 
 
 def _with_retries(call: Callable[[], _T], source: RangeSource) -> _T:
@@ -941,17 +979,20 @@ class RangeEntry:
         return self._with_room(lambda: self._ensure_here(wanted, gap, defer))
 
     def _ensure_here(self, wanted: list[Range], gap: int, defer: bool) -> int:
-        try:
-            return self._ensure_once(wanted, gap, defer)
-        except _DataFileReplaced:
-            # Evicted (and maybe re-created) by another process while this
-            # fetch wrote: follow the index and fetch again, once.
-            with self._lock:
-                self._resync()
+        for _ in range(MOST_NEW_COPIES):
             try:
                 return self._ensure_once(wanted, gap, defer)
-            except _DataFileReplaced as exc:
-                raise RangeSourceChanged(str(exc)) from exc
+            except _DataFileReplaced:
+                # Evicted (and maybe re-created) by another process while this
+                # fetch wrote: follow the index and fetch again.
+                with self._lock:
+                    self._resync()
+        try:
+            return self._ensure_once(wanted, gap, defer)
+        except _DataFileReplaced as exc:
+            raise PartialUnsupported(
+                f"{_shown(self.source)}: somebody removes the local copy again and again"
+            ) from exc
 
     def _ensure_once(self, wanted: list[Range], gap: int, defer: bool) -> int:
         with self._lock:
@@ -1101,19 +1142,20 @@ class RangeEntry:
 
             done: list[Range] = []
             error: BaseException | None = None
-            if len(jobs) == 1:
-                try:
-                    done.append(fetch(jobs[0]))
-                except BaseException as exc:  # noqa: BLE001 - re-raised below
-                    error = exc
-            else:
-                futures = [_pool().submit(fetch, job) for job in jobs]
-                for future in futures:
+            with _being_filled(fd):
+                if len(jobs) == 1:
                     try:
-                        done.append(future.result())
+                        done.append(fetch(jobs[0]))
                     except BaseException as exc:  # noqa: BLE001 - re-raised below
-                        if error is None or isinstance(exc, RangeSourceChanged):
-                            error = exc
+                        error = exc
+                else:
+                    futures = [_pool().submit(fetch, job) for job in jobs]
+                    for future in futures:
+                        try:
+                            done.append(future.result())
+                        except BaseException as exc:  # noqa: BLE001 - re-raised below
+                            if error is None or isinstance(exc, RangeSourceChanged):
+                                error = exc
             if stream_job is not None:
                 if (
                     stream_job in done
@@ -1342,6 +1384,8 @@ class RangeCache:
         for _used, digest in sorted(candidates):
             if total - evicted <= budget - budget // LOOK_AGAIN_PART:
                 break
+            if any(map(_is_being_filled, self.root.glob(f"{digest}-*.fits"))):
+                continue
             self._evict(digest)
             evicted += usage[digest]
         return evicted

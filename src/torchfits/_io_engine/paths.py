@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 from torchfits import _native
 
 from torchfits._errors import UnsupportedURLSchemeError
+
+_T = TypeVar("_T")
 
 __all__ = [
     "cfitsio_base_path",
     "cfitsio_open_name",
     "coerce_fits_path",
     "edit_path",
-    "fetch_whole",
     "file_url_local_path",
     "guard_edit_path",
     "guard_fits_path",
@@ -281,13 +283,13 @@ def name_address(exc: BaseException, copy: str, address: str) -> None:
                 setattr(exc, name, value.replace(copy, address))
 
 
-def fetch_whole(path: str) -> str:
-    """*path*, or for a remote file its local copy, downloaded whole."""
+def with_whole(path: str, read: Callable[[str], _T]) -> _T:
+    """``read(path)``, for a file on a server with its local copy, downloaded whole."""
     if not is_remote_read_url(path):
-        return path
-    from .remote_partial import whole_file
+        return read(path)
+    from .remote_partial import read_fetched, whole_file
 
-    return whole_file(path)
+    return read_fetched(lambda: (whole_file(path), None), lambda copy, _: read(copy))
 
 
 def refuse_clobber_prefix(path: str, hint: str = "") -> None:

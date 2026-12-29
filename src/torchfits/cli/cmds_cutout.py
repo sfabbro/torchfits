@@ -168,27 +168,24 @@ def _read_box(path: str, hdu: int, box: tuple[int, int, int, int]) -> tuple[Any,
         _check_box_intersects_image(box, header, path=path, hdu=hdu)
         return header, torchfits.io.read_subset(path, hdu, *box)
 
-    from torchfits.data.remote import is_remote_url, resolve_local_path
+    from torchfits._io_engine.remote_partial import (
+        localize_subset,
+        read_fetched,
+        reads_parts,
+        whole_file,
+    )
 
-    if is_remote_url(path):
-        from torchfits._io_engine.remote_partial import (
-            ensure_subset,
-            localize_windows,
-            reads_parts,
-        )
+    def fetch() -> tuple[str, int]:
+        # Nothing but headers for a box outside of the image.
+        found = localize_subset(path, hdu, *box) if reads_parts(path) else None
+        return (whole_file(path), hdu) if found is None else found
 
-        local = localize_windows(path) if reads_parts(path) else None
-        if local is None:
-            path = resolve_local_path(path)
-        else:
-            index = local.resolve(hdu)
-            header = torchfits.read_header(local.path, index)
-            _check_box_intersects_image(box, header, path=path, hdu=hdu)
-            ensure_subset(local, index, *box)
-            return header, torchfits.io.read_subset(local.path, index, *box)
-    header = torchfits.read_header(path, hdu)
-    _check_box_intersects_image(box, header, path=path, hdu=hdu)
-    return header, torchfits.io.read_subset(path, hdu, *box)
+    def read(copy: str, index: int) -> tuple[Any, Any]:
+        header = torchfits.read_header(copy, index)
+        _check_box_intersects_image(box, header, path=path, hdu=hdu)
+        return header, torchfits.io.read_subset(copy, index, *box)
+
+    return read_fetched(fetch, read)
 
 
 def _cutout_one(

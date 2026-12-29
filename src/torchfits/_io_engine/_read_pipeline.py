@@ -174,27 +174,34 @@ def _read(
     if is_remote_read_url(path):
         # Only the headers and the bytes of the HDU (or of the rows) are
         # fetched, and the read below is local.
-        from .remote_partial import localize_read
+        from .remote_partial import localize_read, read_fetched
 
-        path, hdu = localize_read(
-            path,
-            hdu,
-            columns=options.columns,
-            start_row=options.start_row,
-            num_rows=options.num_rows,
-            mode=options.mode,
-            autodetect_hdu=autodetect_hdu,
-            of_table=_validate(hdu, device, mmap, options)[1] or _selects_rows(options),
+        of_table = _validate(hdu, device, mmap, options)[1] or _selects_rows(options)
+
+        def read(path: str, hdu: Any) -> Any:
+            try:
+                return _read_local(
+                    path, hdu, device, mmap, options, return_header, is_no_image
+                )
+            except Exception as exc:
+                # The caller has the URL, and what is wrong stands in the local copy.
+                _explain(path, hdu, options, exc)
+                name_address(exc, path, path_text(path) or path)
+                raise
+
+        return read_fetched(
+            lambda: localize_read(
+                path,
+                hdu,
+                columns=options.columns,
+                start_row=options.start_row,
+                num_rows=options.num_rows,
+                mode=options.mode,
+                autodetect_hdu=autodetect_hdu,
+                of_table=of_table,
+            ),
+            read,
         )
-        try:
-            return _read_local(
-                path, hdu, device, mmap, options, return_header, is_no_image
-            )
-        except Exception as exc:
-            # The caller has the URL, and what is wrong stands in the local copy.
-            _explain(path, hdu, options, exc)
-            name_address(exc, path, path_text(path) or path)
-            raise
     return _read_local(path, hdu, device, mmap, options, return_header, is_no_image)
 
 

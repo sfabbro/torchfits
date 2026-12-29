@@ -10,9 +10,9 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any, List, Optional, Type, Union, cast
 
 from torchfits._io_engine.paths import (
-    fetch_whole,
     guard_fits_path,
     local_read_path,
+    with_whole,
 )
 
 from .._errors import (
@@ -111,9 +111,15 @@ class HDUList:
                 "modified HDUs with hdul.write(path, overwrite=True)."
             )
 
-        path = fetch_whole(guard_fits_path(whole_file(path, "open")))
+        path = guard_fits_path(whole_file(path, "open"))
+        # A list reads its HDUs from one open file, so it cannot fetch parts of one on
+        # a server when somebody asks for them.
+        return with_whole(path, lambda path: cls._of_local_file(path, inherit))
+
+    @classmethod
+    def _of_local_file(cls, path: str, inherit: bool) -> "HDUList":
         if not os.path.exists(local_read_path(path)):
-            raise FITSFileNotFoundError(f"FITS file not found: {path}")
+            raise FITSFileNotFoundError(f"FITS file not found: {path_text(path)}")
 
         hdul = cls()
         hdul._source_path = path_text(path)  # to show, not to open

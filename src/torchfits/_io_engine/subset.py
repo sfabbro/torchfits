@@ -16,6 +16,8 @@ if TYPE_CHECKING:
     import torch
     from torch import Tensor
 
+    from .remote_partial import Localized
+
 from .._errors import HDUTypeError, TorchFitsError, path_text
 from .device import to_device, validate_device
 from ._hdu_lookup import (
@@ -26,7 +28,7 @@ from ._hdu_lookup import (
     resolve_hdu_name,
 )
 from .one_version import Watch, until_same
-from .paths import fetch_whole, is_remote_read_url
+from .paths import is_remote_read_url, with_whole
 from .which_hdu import is_auto, which_hdu
 from .._numpy import array_tensor, np
 
@@ -69,11 +71,13 @@ class _RemoteSubset:
     Each cutout fetches what its window needs into the sparse local copy and
     reads it with an ``ImageReader`` on that copy. The native reader is
     reopened whenever new bytes landed since it was opened, because it may
-    keep bytes that it read before they were fetched.
+    keep bytes that it read before they were fetched. Other programs can remove
+    the local copy at any time. What a call needs is in one copy nevertheless, and
+    an open reader keeps it.
     """
 
     def __init__(
-        self, url: str, hdu: int | str | tuple[str, int], local: Any, index: int
+        self, url: str, hdu: Any, local: Localized, index: int, header: Any
     ) -> None:
         self.url = url
         self.hdu_arg = hdu
@@ -84,9 +88,8 @@ class _RemoteSubset:
         self._generation = -1
         # One cutout at a time: a fetch may swap the native reader.
         self._lock = threading.Lock()
-        h = local.get(index)
-        prefix = "ZNAXIS" if h.is_compressed_image else "NAXIS"
-        self.shape = (h.int(f"{prefix}2", 0), h.int(f"{prefix}1", 0))
+        prefix = "ZNAXIS" if header.is_compressed_image else "NAXIS"
+        self.shape = (header.int(f"{prefix}2", 0), header.int(f"{prefix}1", 0))
 
     @classmethod
     def open(cls, url: str, hdu: int | str | tuple[str, int]) -> _RemoteSubset | None:
@@ -94,26 +97,28 @@ class _RemoteSubset:
 
         if not reads_parts(url):
             return None
-        local = localize_windows(url)
-        if local is None:
-            return None
-        index = local.resolve(hdu)
-        h = local.get(index)
-        if not (h.is_compressed_image or h.xtension in ("PRIMARY", "IMAGE")):
-            raise hdu_kind_error(local.path, index, "image") or HDUTypeError(
-                f"HDU {hdu!r} of {redact_uri(url)} is not an image"
-            )
-        return cls(url, hdu, local, index)
+
+        def plan(local: Localized) -> _RemoteSubset:
+            index = local.resolve(hdu)
+            h = local.get(index)
+            if not (h.is_compressed_image or h.xtension in ("PRIMARY", "IMAGE")):
+                raise hdu_kind_error(local.path, index, "image") or HDUTypeError(
+                    f"HDU {hdu!r} of {redact_uri(url)} is not an image"
+                )
+            return cls(url, hdu, local, index, h)
+
+        return localize_windows(url, plan)
 
     def _relocalize(self) -> None:
         from .remote_partial import localize_windows
 
-        local = localize_windows(self.url)
-        if local is None:
+        found = localize_windows(
+            self.url, lambda local: (local, local.resolve(self.hdu_arg))
+        )
+        if found is None:
             raise OSError(f"{redact_uri(self.url)}: partial read no longer possible")
         self.close()
-        self.local = local
-        self.index = local.resolve(self.hdu_arg)
+        self.local, self.index = found
         self._pid = os.getpid()
 
     def read(self, x1: int, y1: int, x2: int, y2: int) -> Tensor:
@@ -141,26 +146,43 @@ class _RemoteSubset:
     def _fetched(self, boxes: list[tuple[int, int, int, int]]) -> Any:
         """The native reader, once the local copy has what these boxes need."""
         from .range_fetch import RangeSourceChanged
-        from .remote_partial import ensure_subset
+        from .remote_partial import (
+            PartialUnsupported,
+            ensure_subset,
+            read_fetched,
+            whole_file,
+        )
 
         if os.getpid() != self._pid:
             # A forked worker: its own entry, pool and native handle.
             self._native = None
             self._relocalize()
-        try:
+
+        def fetch_all() -> tuple[str, int]:
             for box in boxes:
                 ensure_subset(self.local, self.index, *box)
-        except RangeSourceChanged:
-            # The remote file changed: read the new version from now on.
-            self._relocalize()
-            for box in boxes:
-                ensure_subset(self.local, self.index, *box)
-        entry = self.local.entry
-        if self._native is None or self._generation != entry.generation:
-            self.close()
-            self._native = _open_image(self.local.path, self.index)
-            self._generation = entry.generation
-        return self._native
+            return self.local.path, self.local.entry.generation
+
+        def fetch() -> tuple[str, int]:
+            try:
+                try:
+                    return self.local.into_one_file(fetch_all)
+                except RangeSourceChanged:
+                    # The remote file changed: read the new version from now on.
+                    self._relocalize()
+                    return self.local.into_one_file(fetch_all)
+            except PartialUnsupported:
+                # E.g. somebody cleans the cache all the time.
+                return whole_file(self.url), -1
+
+        def open_reader(path: str, generation: int) -> Any:
+            if self._native is None or self._generation != generation:
+                self.close()
+                self._native = _open_image(path, self.index)
+                self._generation = generation
+            return self._native
+
+        return read_fetched(fetch, open_reader)
 
     def close(self) -> None:
         if self._native is not None:
@@ -187,8 +209,12 @@ class SubsetReader:
         if is_remote_read_url(path):
             self._remote = _RemoteSubset.open(path, hdu)
             if self._remote is None:
-                self._path = fetch_whole(path)
-                self._reader = _open_image(self._path, hdu)
+
+                def open_whole(copy: str) -> Any:
+                    self._path = copy
+                    return _open_image(copy, hdu)
+
+                self._reader = with_whole(path, open_whole)
         else:
             self._reader = _open_image(path, hdu)
         # What reads the pixels.

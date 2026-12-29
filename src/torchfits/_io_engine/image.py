@@ -85,9 +85,37 @@ def read_image(
     validate_read_image_args(path, hdu, mmap, device)
     guard_fits_path(path)
     if is_remote_read_url(path):
-        from .remote_partial import localize_read
+        from .remote_partial import localize_read, read_fetched
 
-        path, hdu = localize_read(path, hdu, mode="image")
+        return read_fetched(
+            lambda: localize_read(path, hdu, mode="image"),
+            lambda path, hdu: _read_image(
+                path,
+                hdu,
+                device,
+                fp16,
+                bf16,
+                raw_scale,
+                return_header,
+                fallback_get_header,
+            ),
+        )
+    return _read_image(
+        path, hdu, device, fp16, bf16, raw_scale, return_header, fallback_get_header
+    )
+
+
+def _read_image(
+    path: str,
+    hdu: Any,
+    device: str,
+    fp16: bool,
+    bf16: bool,
+    raw_scale: bool,
+    return_header: bool,
+    fallback_get_header: Callable[[str, Any], Header] | None,
+) -> Union[Tensor, Tuple[Tensor, Header]]:
+    """:func:`read_image` for a local file."""
 
     def read() -> tuple[Tensor, Header | None]:
         if return_header and fallback_get_header is None:
@@ -145,11 +173,17 @@ def read_hdus(
     if is_remote_read_url(path) and all(
         isinstance(h, (int, str)) and not isinstance(h, bool) for h in hdus
     ):
-        from .remote_partial import localize_read
+        from .remote_partial import localize_read, read_fetched
 
-        path, localized = localize_read(path, list(hdus), mode="image")
-        hdus = list(localized)
+        return read_fetched(
+            lambda: localize_read(path, list(hdus), mode="image"),
+            lambda path, hdus: _read_hdus(path, hdus, device, return_header),
+        )
+    return _read_hdus(path, hdus, device, return_header)
 
+
+def _read_hdus(path: str, hdus: list[Any], device: str, return_header: bool) -> Any:
+    """:func:`read_hdus` for a local file."""
     for hdu in hdus:
         if not isinstance(hdu, (int, str)):
             raise ValueError("each item in hdus must be an int or str")

@@ -95,15 +95,19 @@ def verify_checksums(
     correct DATASUM without a CHECKSUM keyword (or vice versa) is ``"ok"``.
     ``present`` is False when the HDU has neither keyword.
     """
-    from .paths import coerce_fits_path, fetch_whole, guard_fits_path
+    from .paths import coerce_fits_path, guard_fits_path, with_whole
 
     path, hdu = which_hdu(coerce_fits_path(path), hdu)
     guard_fits_path(path)
-    path = fetch_whole(path)
-    index = _validate_hdu("auto" if hdu is None else hdu, str(path))
-    datastatus, hdustatus = call_with_lookup(
-        path, index, _native.verify_checksums, str(path), index
-    )
+
+    def verify(path: str) -> tuple[int, int]:
+        index = _validate_hdu("auto" if hdu is None else hdu, str(path))
+        made: tuple[int, int] = call_with_lookup(
+            path, index, _native.verify_checksums, str(path), index
+        )
+        return made
+
+    datastatus, hdustatus = with_whole(path, verify)
     data_i = int(datastatus)
     hdu_i = int(hdustatus)
 

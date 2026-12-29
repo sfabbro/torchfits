@@ -613,7 +613,7 @@ def test_cached_copy_read_failure_names_the_url(tmp_path, monkeypatch):
 
     # The server cannot serve ranges: the cutout reads a downloaded copy.
     monkeypatch.setattr(
-        "torchfits._io_engine.remote_partial.localize_windows", lambda url: None
+        "torchfits._io_engine.remote_partial.localize_windows", lambda *_: None
     )
     monkeypatch.setattr(remote, "resolve_local_path", lambda p, **kw: str(cached))
     monkeypatch.setattr(

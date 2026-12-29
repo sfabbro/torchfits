@@ -20,7 +20,7 @@ class TableReaderHandle:
 
     def __init__(self, path: str, hdu: int | str | tuple[str, int] | None = 1):
         from .._table.rows import open_table
-        from .paths import coerce_fits_path, fetch_whole, guard_fits_path
+        from .paths import coerce_fits_path, guard_fits_path, with_whole
         from .which_hdu import which_hdu
 
         path, hdu = which_hdu(coerce_fits_path(path), hdu, usual=1)
@@ -29,7 +29,7 @@ class TableReaderHandle:
         guard_fits_path(path)
         if hdu is not None and not isinstance(hdu, (int, str)):
             raise ValueError("hdu must be an integer or string")
-        self._table: OpenTable = open_table(fetch_whole(path), hdu)
+        self._table: OpenTable = with_whole(path, lambda file: open_table(file, hdu))
 
     def __enter__(self) -> TableReaderHandle:
         return self

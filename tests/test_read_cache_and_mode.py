@@ -133,7 +133,7 @@ def test_cli_http_box_cutout_falls_back_to_one_download(tmp_path, monkeypatch):
     torchfits.write(path, image, compress="RICE", overwrite=True)
     downloads: list[str] = []
 
-    monkeypatch.setattr(remote_partial, "localize_windows", lambda url: None)
+    monkeypatch.setattr(remote_partial, "localize_subset", lambda *_: None)
 
     def fake_resolve(url, *args, **kwargs):
         downloads.append(url)

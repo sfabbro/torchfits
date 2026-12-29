@@ -237,15 +237,14 @@ def _rows_of_slice(path: Any, hdu: Any, row_slice: Any) -> tuple[Any, int, int]:
 
 
 def _first_table_of(path: str) -> int | None:
-    from ._io_engine.paths import guard_fits_path, is_remote_read_url
+    from ._io_engine.hdu_api import with_headers
+    from ._io_engine.paths import guard_fits_path
 
-    path = guard_fits_path(path)
-    if is_remote_read_url(path):
-        from ._io_engine.remote_partial import localize_metadata
+    def find(path: str, _: Any) -> int | None:
+        number: int | None = _native.find_table(path)
+        return number
 
-        path, _ = localize_metadata(path)
-    number: int | None = _native.find_table(path)
-    return number
+    return with_headers(guard_fits_path(path), None, find)
 
 
 @overload

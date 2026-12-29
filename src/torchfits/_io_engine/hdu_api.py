@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Sequence
+from functools import partial
 from typing import Any, Callable, TypeVar, TypeGuard
 
 from torchfits import _native
@@ -11,12 +11,10 @@ from torchfits import _native
 from .. import _core_api
 from ..hdu import Card, HDUList, Header
 from .._errors import (
-    FITSFileNotFoundError,
     FITSFormatError,
     HDUNotFoundError,
     HDUTypeError,
     KeywordNotFoundError,
-    path_text,
 )
 from ._hdu_lookup import (
     call_with_lookup,
@@ -26,11 +24,9 @@ from ._hdu_lookup import (
 from .one_version import of_one_version
 from .paths import (
     coerce_fits_path,
-    fetch_whole,
     guard_fits_path,
-    local_read_path,
 )
-from .which_hdu import is_auto, which_hdu, whole_file
+from .which_hdu import is_auto, which_hdu
 
 # Whether a name is the path of a local file and nothing else. The functions
 # below ask for what they need at once then, and go the long way for all other
@@ -46,21 +42,18 @@ def _is_exact(hdu: Any) -> TypeGuard[int | str]:
     return type(hdu) is int or type(hdu) is str and hdu.strip().lower() != "auto"
 
 
-def localize_metadata(
-    path: Any, hdu: Any = None, of_table: bool = False
-) -> tuple[Any, Any]:
-    """Serve a header-only read of a remote URL from ranged header fetches.
-
-    See :func:`remote_partial.localize_metadata`; local paths return at once
-    without importing the remote machinery.
-    """
+def with_headers(
+    path: Any, hdu: Any, read: Callable[[Any, Any], _T], of_table: bool = False
+) -> _T:
+    """``read(path, hdu)``, which reads nothing but headers. For a file on a server, it
+    gets the name of a local copy that has them."""
     from .paths import is_remote_read_url
 
     if not is_remote_read_url(path):
-        return path, hdu
-    from .remote_partial import localize_metadata as _localize
+        return read(path, hdu)
+    from .remote_partial import localize_metadata, read_fetched
 
-    return _localize(path, hdu, of_table)
+    return read_fetched(lambda: localize_metadata(path, hdu, of_table), read)
 
 
 def autodetect_hdu(path: str) -> int:
@@ -71,24 +64,7 @@ def autodetect_hdu(path: str) -> int:
 
 def open_hdulist(path: str, mode: str = "r", *, inherit: bool = False) -> HDUList:
     """Open a FITS file for reading/writing."""
-    path = guard_fits_path(whole_file(coerce_fits_path(path), "open"))
-    if mode == "r":
-        # An HDUList reads its HDUs through one open file handle, so it cannot
-        # fetch byte ranges on demand.
-        path = fetch_whole(path)
-    if mode == "r" and not os.path.exists(local_read_path(path)):
-        raise FITSFileNotFoundError(f"FITS file not found: {path}")
-
-    try:
-        return HDUList.fromfile(path, mode, inherit=inherit)
-    except (ValueError, PermissionError, FileNotFoundError, KeyError, FITSFormatError):
-        # Argument errors (unsupported mode=, bad path) keep their type.
-        raise
-    except Exception as exc:
-        prefix = f"Failed to open FITS file '{path_text(path)}'"
-        if isinstance(exc, RuntimeError) and str(exc).startswith(prefix):
-            raise  # HDUList.fromfile already said it; do not repeat the prefix
-        raise RuntimeError(f"{prefix}: {exc}") from exc
+    return HDUList.fromfile(coerce_fits_path(path), mode, inherit=inherit)
 
 
 def _resolve_hdu_index(
@@ -133,8 +109,8 @@ def chosen_hdu(path: Any, hdu: Any) -> Any:
     """*hdu*, or the number of the first HDU with data for None and ``"auto"``."""
     if not is_auto(hdu):
         return hdu
-    local, _ = localize_metadata(path)
-    return _resolve_hdu_index(local, None, autodetect_hdu=autodetect_hdu)
+    find = partial(_resolve_hdu_index, autodetect_hdu=autodetect_hdu)
+    return with_headers(path, None, find)
 
 
 def _ask(path: Any, hdu: Any, ask: Callable[[str, int], _T], usual: int = 0) -> _T:
@@ -143,14 +119,17 @@ def _ask(path: Any, hdu: Any, ask: Callable[[str, int], _T], usual: int = 0) -> 
     and 1 says that the question is about a table."""
     is_table = usual == 1
     path, hdu = which_hdu(coerce_fits_path(path), hdu, usual)
-    path, hdu = localize_metadata(path, hdu, is_table)
     first = _first_table if is_table else autodetect_hdu
 
-    def find_and_ask() -> _T:
+    def find_and_ask(path: str, hdu: Any) -> _T:
         index = _resolve_hdu_index(path, hdu, autodetect_hdu=first, of_table=is_table)
         return ask(path, index)
 
-    return of_one_version(path, find_and_ask)
+    return with_headers(path, hdu, partial(_ask_one_version, find_and_ask), is_table)
+
+
+def _ask_one_version(ask: Callable[[str, Any], _T], path: str, hdu: Any) -> _T:
+    return of_one_version(path, ask, path, hdu)
 
 
 def read_nrows(path: str, hdu: int | str | tuple[str, int] | None = 1) -> int:
@@ -298,10 +277,12 @@ def read_num_hdus(path: str) -> int:
             return _native.read_num_hdus(path)
         except Exception:
             pass  # the long way says what is wrong
-    path = coerce_fits_path(path)
-    path, _ = localize_metadata(path)
-    guard_fits_path(path)
-    return call_with_lookup(path, None, _core_api.read_num_hdus, path)
+    path = guard_fits_path(coerce_fits_path(path))
+
+    def count(path: str, _: Any) -> int:
+        return call_with_lookup(path, None, _core_api.read_num_hdus, path)
+
+    return with_headers(path, None, count)
 
 
 def read_colnames(path: str, hdu: int | str | tuple[str, int] | None = 1) -> list[str]:
@@ -370,7 +351,6 @@ def get_header(
         except Exception:
             pass  # the long way says what is wrong
     path, hdu = which_hdu(coerce_fits_path(path), hdu)
-    path, hdu = localize_metadata(path, hdu)
 
     def read(path: str, index: int) -> Header:
         try:
@@ -381,8 +361,8 @@ def get_header(
             # The documented error for a file that cannot be read.
             raise OSError(str(exc)) from exc
 
-    def find_and_read() -> Header:
+    def find_and_read(path: str, hdu: Any) -> Header:
         index = _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu)
         return call_with_lookup(path, index, read, path, index)
 
-    return of_one_version(path, find_and_read)
+    return with_headers(path, hdu, partial(_ask_one_version, find_and_read))

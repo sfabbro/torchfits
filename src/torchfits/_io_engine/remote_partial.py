@@ -60,6 +60,7 @@ from torchfits.http_util import HttpBlockedError, HttpRangeNotSatisfied
 from .range_cache import (
     DEFAULT_GAP_BYTES,
     FILL_RACE_RETRIES,
+    MOST_NEW_COPIES,
     PartialUnsupported,
     Range,
     RangeEntry,
@@ -68,12 +69,13 @@ from .range_cache import (
     range_cache_ttl,
 )
 from .one_version import is_growing
-from .paths import FetchedCopy
+from .paths import FetchedCopy, local_read_path
 from .range_fetch import RangeSourceChanged, is_range_url, range_source_for
 from .._numpy import np
 
 _log = logging.getLogger(__name__)
 _T = TypeVar("_T")
+_S = TypeVar("_S")
 
 FITS_BLOCK = 2880
 # Header walk read-ahead: one miss fetches this much, so a run of small HDUs
@@ -769,14 +771,43 @@ class Localized:
         """*fetch()*, and once more if the local copy was another file in the end.
 
         When somebody has evicted the copy, a new one begins without what earlier
-        requests of the same read have put into the old one.
+        requests of the same read have put into the old one. So whoever wants to know
+        the :attr:`path` that has everything asks for it in *fetch*.
         """
         for _ in range(MOST_NEW_COPIES):
             before = self.entry.data_path
-            fetched = fetch()
+            try:
+                fetched = fetch()
+            except RangeSourceChanged:
+                raise
+            except Exception:
+                if before is not None and before.is_file():
+                    raise
+                continue
             if self.entry.data_path == before:
                 return fetched
-        raise PartialUnsupported("somebody removes the local copy again and again")
+        raise PartialUnsupported(
+            f"{self.shown}: somebody removes the local copy again and again"
+        )
+
+
+def read_fetched(
+    fetch: Callable[[], tuple[str, _S]], read: Callable[[str, _S], _T]
+) -> _T:
+    """``read(*fetch())``, where ``fetch`` gives the name of a local copy first.
+
+    Anybody can remove that copy before ``read`` has opened it: another program that
+    needs room in the cache, or a call of ``clear_cache``. Then both begin again.
+    """
+    for _ in range(MOST_NEW_COPIES):
+        path, found = fetch()
+        try:
+            return read(path, found)
+        except Exception:
+            if os.path.exists(local_read_path(path)):
+                raise
+            _log.debug("somebody has removed the local copy %s", path)
+    return read(*fetch())
 
 
 def _run(
@@ -822,25 +853,22 @@ def _run(
 WINDOW_PROBE_BYTES = 256 * 1024
 
 
-def localize_headers(url: str, *, head_bytes: int = 0) -> Localized | None:
-    """Cache every header of *url* (metadata reads); ``None`` = fall back."""
-    return _run(url, lambda local: local, head_bytes=head_bytes)
-
-
-def localize_windows(url: str) -> Localized | None:
-    """The same for a caller that reads windows of an image next."""
-    return localize_headers(url, head_bytes=WINDOW_PROBE_BYTES)
+def localize_windows(url: str, plan: Callable[[Localized], _T]) -> _T | None:
+    """``plan(local)`` for a caller that reads windows of an image next; ``None`` =
+    fall back."""
+    return _run(url, plan, head_bytes=WINDOW_PROBE_BYTES)
 
 
 def localize_subset(
     url: str, hdu: Any, x1: int, y1: int, x2: int, y2: int
-) -> tuple[Localized, int] | None:
-    """Headers plus the bytes an image window needs (``read_subset``)."""
+) -> tuple[str, int] | None:
+    """A local copy with the headers and the bytes that a window of an image needs, and
+    the number of the HDU."""
 
-    def plan(local: Localized) -> tuple[Localized, int]:
+    def plan(local: Localized) -> tuple[str, int]:
         index = local.resolve(hdu)
         ensure_subset(local, index, x1, y1, x2, y2)
-        return local, index
+        return local.path, index
 
     return _run(url, plan, head_bytes=WINDOW_PROBE_BYTES)
 
@@ -971,15 +999,16 @@ def localize_table(
     columns: Optional[Sequence[str]] = None,
     row_ranges: Optional[Sequence[Range]] = None,
     where: Optional[str] = None,
-) -> tuple[Localized, int] | None:
-    """Headers plus a table read's bytes (``table.read`` / ``scan`` / ``read``)."""
+) -> tuple[str, int] | None:
+    """A local copy with the headers and what a read of a table needs (``table.read``,
+    ``scan``, ``read``), and the number of the HDU."""
 
-    def plan(local: Localized) -> tuple[Localized, int]:
+    def plan(local: Localized) -> tuple[str, int]:
         index = local.resolve(hdu, of_table=True)
         ensure_table_rows(
             local, index, columns=columns, row_ranges=row_ranges, where=where
         )
-        return local, index
+        return local.path, index
 
     return _run(url, plan, stream=row_ranges is None and _reads_from_front(hdu))
 
@@ -1026,19 +1055,23 @@ def localize_metadata(
     guard_fits_path(path)
     if not reads_parts(path):
         return whole_file(path), hdu
-    primary = isinstance(hdu, int) and not isinstance(hdu, bool) and hdu == 0
-    local = localize_headers(path, head_bytes=HEADER_PROBE_BYTES if primary else 0)
-    if local is None:
-        return whole_file(path), hdu
-    if isinstance(hdu, int) and not isinstance(hdu, bool):
-        if hdu >= 0:
-            local.resolve(hdu)  # walks HDUs 0..hdu only
-    elif isinstance(hdu, str) and hdu.strip().lower() != "auto":
-        hdu = local.resolve(hdu, of_table=of_table)
-    else:
-        # The HDU count, or autodetection: every header.
-        local.hdus
-    return local.path, hdu
+    is_number = isinstance(hdu, int) and not isinstance(hdu, bool)
+
+    def plan(local: Localized) -> tuple[Any, Any]:
+        found = hdu
+        if is_number:
+            if hdu >= 0:
+                local.resolve(hdu)  # walks HDUs 0..hdu only
+        elif isinstance(hdu, str) and hdu.strip().lower() != "auto":
+            found = local.resolve(hdu, of_table=of_table)
+        else:
+            # The HDU count, or autodetection: every header.
+            local.hdus
+        return local.path, found
+
+    probe = HEADER_PROBE_BYTES if is_number and hdu == 0 else 0
+    fetched = _run(path, plan, head_bytes=probe)
+    return (whole_file(path), hdu) if fetched is None else fetched
 
 
 def localize_read(
@@ -1108,8 +1141,6 @@ SCAN_WINDOW_BYTES = 8 * 1024 * 1024
 
 
 _FILL_RACE_RETRIES = FILL_RACE_RETRIES
-# So often in a row can a local copy be gone before a read is through with it.
-MOST_NEW_COPIES = 4
 
 
 def is_fill_race(exc: BaseException) -> bool:
@@ -1134,26 +1165,26 @@ class RemoteScan:
     """A remote table scan that fetches its rows window by window."""
 
     local: Localized
+    path: str  # the local copy that has the headers
     index: int
     columns: Optional[Sequence[str]]
     first: int  # 0-based first row
     stop: int  # 0-based end row (exclusive)
     window: int  # rows per window (a multiple of the batch size)
 
-    @property
-    def path(self) -> str:
-        return self.local.path
+    def _ensure(self, a: int, b: int) -> str:
+        """The local copy that has these rows."""
 
-    def _ensure(self, a: int, b: int) -> None:
-        def fetch() -> None:
+        def fetch() -> str:
             # Publish what the prefetch fetched while the previous window's
             # native reader was open, then fetch whatever is still missing.
             self.local.entry.commit_staged()
             ensure_table_rows(
                 self.local, self.index, columns=self.columns, row_ranges=[(a, b)]
             )
+            return self.local.path
 
-        self.local.into_one_file(fetch)
+        return self.local.into_one_file(fetch)
 
     def iterate(
         self,
@@ -1201,9 +1232,9 @@ class RemoteScan:
             while True:
                 # Fetched by the previous window's prefetch (waits for it while it
                 # runs); an error there is raised here, by the read's own fetch.
-                self._ensure(pos, b)
+                path = self._ensure(pos, b)
                 try:
-                    follow(self.path)
+                    follow(path)
                     for batch in run((pos, b)):
                         yield batch
                         pos += _batch_rows(batch)
@@ -1268,15 +1299,17 @@ def remote_scan(
                 columns=columns,
                 row_ranges=row_ranges_for(start_row=start_row, num_rows=num_rows),
             )
-            return RemoteScan(local, index, columns, 0, 0, 1)
+            return RemoteScan(local, local.path, index, columns, 0, 0, 1)
+        path = local.path
         if not h.is_table:
             # Not a table: the reader raises its own error from the headers.
-            return RemoteScan(local, index, columns, 0, 0, 1)
+            return RemoteScan(local, path, index, columns, 0, 0, 1)
         nrows = h.int("NAXIS2", 0)
         first = min(nrows, max(0, start_row - 1))
         stop = nrows if num_rows < 0 else min(nrows, first + num_rows)
         rowbytes = max(1, h.int("NAXIS1", 1))
         per_window = max(1, SCAN_WINDOW_BYTES // (rowbytes * max(1, batch_size)))
-        return RemoteScan(local, index, columns, first, stop, per_window * batch_size)
+        window = per_window * batch_size
+        return RemoteScan(local, path, index, columns, first, stop, window)
 
     return _run(url, plan)

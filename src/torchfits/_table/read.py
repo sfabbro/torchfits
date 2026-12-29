@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Any, Optional
+from functools import partial
+from typing import TYPE_CHECKING, Any, Optional, TypeVar
 
 from .._io_engine.device import validate_device
 from .._errors import FileChangedError
@@ -21,6 +22,8 @@ from .._table_engine import validate_table_backend
 from .rows import OpenTable, Scan, Text, open_table, row_window, window_in
 from .._worker_threads import share_cpus_in_worker
 
+_T = TypeVar("_T")
+
 
 def _localize_remote_table(
     path: Any,
@@ -33,15 +36,13 @@ def _localize_remote_table(
     start_row: int = 1,
     num_rows: int = -1,
 ) -> tuple[Any, Any]:
-    """``(path, hdu)`` for a table read of a possibly remote *path*.
+    """``(path, hdu)`` for the read of a table on a server.
 
-    An http(s) URL becomes its sparse local copy holding the headers and the
-    requested row window of the projected (and ``where=``) columns, plus
-    their heap cells; ``hdu`` becomes an index. Anything else is unchanged.
+    That is its sparse local copy, which has the headers and the requested rows of
+    the columns that are read (also those in ``where=``) with their cells in the heap,
+    and the number of the HDU.
     """
     path, hdu = which_hdu(path, hdu, usual=1)
-    if not is_remote_read_url(path):
-        return path, hdu
     from .._io_engine.remote_partial import (
         localize_table,
         reads_parts,
@@ -67,10 +68,39 @@ def _localize_remote_table(
     found = localize_table(
         path, hdu, columns=columns or None, row_ranges=ranges, where=where
     )
-    if found is None:
-        return whole_file(path), hdu
-    local, index = found
-    return local.path, index
+    return (whole_file(path), hdu) if found is None else found
+
+
+def _of_local_table(
+    read: Callable[[Any, Any], _T], path: Any, hdu: Any, **wanted: Any
+) -> _T:
+    """``read(path, hdu)``, for a table on a server with the local copy and the number
+    from :func:`_localize_remote_table`."""
+    if not is_remote_read_url(path):
+        return read(*which_hdu(path, hdu, usual=1))
+    from .._io_engine.remote_partial import read_fetched
+
+    return read_fetched(lambda: _localize_remote_table(path, hdu, **wanted), read)
+
+
+def _begin_scan(
+    path: Any,
+    hdu: Any,
+    prepare: Callable[[OpenTable], Callable[[int, int], Any]],
+    **wanted: Any,
+) -> tuple[Scan, RemoteScan | None]:
+    """The scan of a table, and for one on a server what fetches its rows."""
+    if not is_remote_read_url(path):
+        return Scan(*which_hdu(path, hdu, usual=1), prepare), None
+    from .._io_engine.remote_partial import read_fetched
+
+    def fetch() -> tuple[str, tuple[Any, RemoteScan | None]]:
+        local, index, remote = _localize_remote_scan(path, hdu, **wanted)
+        return local, (index, remote)
+
+    return read_fetched(
+        fetch, lambda local, found: (Scan(local, found[0], prepare), found[1])
+    )
 
 
 def _localize_remote_scan(
@@ -81,18 +111,16 @@ def _localize_remote_scan(
     row_slice: Optional[slice | tuple[int, int]],
     where: Optional[str],
     batch_size: int,
-    lazy: bool = True,
-) -> tuple[Any, Any, RemoteScan | None]:
-    """``(path, hdu, windows)`` for a scan of a possibly remote *path*.
+) -> tuple[str, Any, RemoteScan | None]:
+    """``(path, hdu, windows)`` for a scan of a table on a server.
 
-    Without ``where=`` (and when *lazy*), a remote scan fetches its rows one
-    window at a time, the next window in the background, instead of all of
-    them before the first batch: ``windows`` is then a
-    :class:`remote_partial.RemoteScan` whose ``iterate`` drives the scan.
+    Without ``where=``, it fetches its rows one window at a time, the next window
+    in the background, instead of all of them before the first batch: ``windows``
+    is then a :class:`remote_partial.RemoteScan` whose ``iterate`` drives the scan.
     Otherwise this is :func:`_localize_remote_table` and ``windows`` is None.
     """
     path, hdu = which_hdu(path, hdu, usual=1)
-    if not (lazy and where is None and is_remote_read_url(path)):
+    if where is not None:
         local_path, index = _localize_remote_table(
             path, hdu, columns=columns, row_slice=row_slice, where=where
         )
@@ -249,14 +277,6 @@ def _scan(
         raise ValueError("batch_size must be > 0")
     validate_table_backend(backend)
     row_window(row_slice)  # says what is wrong
-    path, hdu, remote = _localize_remote_scan(
-        path,
-        hdu,
-        columns=columns,
-        row_slice=row_slice,
-        where=where,
-        batch_size=batch_size,
-    )
     empty: Any = None
 
     def prepare(table: OpenTable) -> Callable[[int, int], Any]:
@@ -272,7 +292,15 @@ def _scan(
 
         return get
 
-    scan = Scan(path, hdu, prepare)
+    scan, remote = _begin_scan(
+        path,
+        hdu,
+        prepare,
+        columns=columns,
+        row_slice=row_slice,
+        where=where,
+        batch_size=batch_size,
+    )
 
     def run(rows: Any) -> Iterator[Any]:
         # Without a row that passes the test, there is a batch without rows.
@@ -326,11 +354,8 @@ def read(
         raise ValueError("Only one of rows or row_slice may be provided")
     text = Text(decode_bytes, DecodeSpec(encoding, decode_errors), strip)
     start, stop = row_window(row_slice)
-    path, hdu = _localize_remote_table(
-        path, hdu, columns=columns, row_slice=row_slice, rows=rows, where=where
-    )
 
-    def read_rows() -> Any:
+    def read_rows(path: str, hdu: Any) -> Any:
         table = open_table(path, hdu)
         with Watch(path, table.version):
             batches = _Batches(
@@ -345,7 +370,16 @@ def read(
             )
             return batches.get(start, stop, rows)
 
-    return pa.Table.from_batches([until_same(path, read_rows)])
+    batch = _of_local_table(
+        lambda path, hdu: until_same(path, partial(read_rows, path, hdu)),
+        path,
+        hdu,
+        columns=columns,
+        row_slice=row_slice,
+        rows=rows,
+        where=where,
+    )
+    return pa.Table.from_batches([batch])
 
 
 def read_torch(
@@ -405,14 +439,14 @@ def read_torch(
     path = coerce_fits_path(path)
     guard_fits_path(path)
     window = (start, stop) if stop is not None else slice(start, None)
-    path, hdu = _localize_remote_table(
-        path, hdu, columns=columns, row_slice=window, where=where
-    )
-    if not (shape_cells or return_header):
+
+    def read_data(path: str, hdu: Any) -> Any:
+        if shape_cells or return_header:
+            return until_same(path, partial(read_both, path, hdu))
         table = open_table(path, hdu)
         return table.tensors(columns, start, stop, where=where, device=device)
 
-    def read_both() -> Any:
+    def read_both(path: str, hdu: Any) -> Any:
         table = open_table(path, hdu)
         with Watch(path, table.version):
             data = table.tensors(columns, start, stop, where=where, device=device)
@@ -424,7 +458,9 @@ def read_torch(
                 return data
             return data, table.header()
 
-    return until_same(path, read_both)
+    return _of_local_table(
+        read_data, path, hdu, columns=columns, row_slice=window, where=where
+    )
 
 
 def _window_of(start_row: int, num_rows: int) -> tuple[int, Optional[int]]:
@@ -464,14 +500,6 @@ def scan_torch(
         raise ValueError("batch_size must be > 0")
     device = validate_device(device)
     row_window(row_slice)  # says what is wrong
-    path, hdu, remote = _localize_remote_scan(
-        path,
-        hdu,
-        columns=columns,
-        row_slice=row_slice,
-        where=where,
-        batch_size=batch_size,
-    )
     prepare = tensor_reader(
         columns,
         where=where,
@@ -480,7 +508,15 @@ def scan_torch(
         non_blocking=non_blocking,
         pin_memory=pin_memory,
     )
-    scan = Scan(path, hdu, prepare)
+    scan, remote = _begin_scan(
+        path,
+        hdu,
+        prepare,
+        columns=columns,
+        row_slice=row_slice,
+        where=where,
+        batch_size=batch_size,
+    )
 
     def run(rows: Any) -> Iterator[dict[str, Any]]:
         return scan.parts(window_in(rows), batch_size)
