@@ -227,8 +227,10 @@ def test_a_file_that_vanishes_before_it_is_read(
     options = {} if "streamed" in kind else {"shuffle": False}
     loader = make_loader(dataset, batch_size=6 if together else 1, **options)
     assert _values(loader) == list(range(30))
-    # What a file is decoded from can be here without a search for it.
-    assert kind == "blocks" or set(seen.values()) == {times}
+    # What a file is decoded from can be here without a search for it. A transfer in the
+    # background can also bring a file back before somebody misses it.
+    damaged = {web.url(f"{number}.fits") for number in range(3, 30, 7)}
+    assert kind == "blocks" or set(seen) == damaged
 
 
 @pytest.mark.parametrize(
