@@ -58,10 +58,9 @@ from .datasets import (
     _buffered_shuffle,
     _check_return_label,
     _decoded_entry,
-    _EpochSeed,
     _label_tensor,
     _EpochStream,
-    _resolve_rank_and_world_size,
+    _Passes,
     discover_bands,
 )
 from .._table.read import tensor_reader
@@ -1059,7 +1058,7 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         device: str = "cpu",
         mmap: bool | str = "auto",
         shuffle_buffer_size: int | None = None,
-        seed: int = 0,
+        seed: int | None = None,
         rank: int | None = None,
         world_size: int | None = None,
         *,
@@ -1088,7 +1087,7 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         self.mmap = mmap
         self.shuffle_buffer_size = shuffle_buffer_size
         self.seed = seed
-        self._epoch_seed = _EpochSeed(seed)
+        self._passes = _Passes(seed)
         self.rank = rank
         self.world_size = world_size
         self.as_batches = bool(as_batches)
@@ -1135,7 +1134,7 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
 
     def _row_window(self, total: int) -> tuple[int, int]:
         """This slot's ``(start, stop)`` row window in a table with so many rows."""
-        rank, world_size = _resolve_rank_and_world_size(self.rank, self.world_size)
+        rank, world_size = self._part()
         worker_info = torch.utils.data.get_worker_info()
         worker_id = 0 if worker_info is None else worker_info.id
         num_workers = 1 if worker_info is None else worker_info.num_workers
@@ -1361,9 +1360,7 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
             )
         if type(self)._generate is not FitsTableIterableDataset._generate:
             return super().__iter__()
-        share_cpus_in_worker()
-        rank, _ = _resolve_rank_and_world_size(self.rank, self.world_size)
-        self._epoch = self._epoch_seed.next(rank)
+        self._begin()
         return self._generate_shuffled(size)
 
     def __repr__(self) -> str:
@@ -1652,7 +1649,9 @@ def make_loader(
         :class:`ShapeBucketBatchSampler`). Map-style datasets only.
     seed : int or None
         Seed the shuffle order (and, through it, each worker's ``torch`` /
-        ``random`` / NumPy seeds) so a run replays exactly.
+        ``random`` / NumPy seeds) so a run replays exactly. An iterable dataset
+        shuffles with its own ``seed``, and its workers have that one if there is
+        none here.
     stage : bool or path
         Stage the dataset's whole working set (its ``files``) before the
         first epoch with :func:`torchfits.stage`, pinned, then point the
@@ -1695,6 +1694,8 @@ def make_loader(
             loader_kwargs.get(name) is None for name in ("sampler", "batch_sampler")
         )
 
+    if isinstance(dataset, _EpochStream):
+        seed = dataset._seed_of_workers(seed)
     if seed is not None and "generator" not in loader_kwargs:
         loader_kwargs["generator"] = torch.Generator().manual_seed(int(seed))
 

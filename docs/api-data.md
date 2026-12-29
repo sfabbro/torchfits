@@ -446,7 +446,7 @@ ds = FitsSpectrumIterableDataset(
 | `mask_is_dq` / `bad_bits` | `bool` / sequence or `None` | `False` / `None` | Keyword-only. Interpret the mask source as a `DQ` bitfield |
 | `label_key` / `labels` | `str` / `list[int]` or `None` | `None` | Per-file labels; items become `(payload, label)` |
 | `transform` / `device` / `mmap` / `cache_dir` | | `None` / `"cpu"` / `"auto"` / `None` | As in `FitsSpectrumDataset` |
-| `shuffle` / `seed` | `bool` / `int` | `False` / `0` | Shuffle file order per epoch, from this base seed |
+| `shuffle` / `seed` | `bool` / `int` or `None` | `False` / `None` | Shuffle file order per epoch, from this [seed](#seeds-and-epochs) |
 | `shuffle_buffer_size` | `int` or `None` | `None` | Reservoir shuffle buffer size |
 | `rank` / `world_size` | `int` or `None` | `None` | Distributed shard; `None` resolves automatically (see [Distributed & Worker Sharding](#distributed-worker-sharding)) |
 
@@ -481,7 +481,7 @@ ds = FitsTensorIterableDataset(
 | `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `shuffle` | `bool` | `False` | Shuffle file order; a **different permutation each epoch** |
 | `shuffle_buffer_size` | `int` or `None` | `None` | Reservoir shuffle buffer (see [Distributed & Worker Sharding](#distributed-worker-sharding)) |
-| `seed` | `int` | `0` | Base seed for shuffling — the same `seed` replays the same *sequence* of epochs |
+| `seed` | `int` or `None` | `None` | Base seed for shuffling: with `make_loader`, the same `seed` replays the same *sequence* of epochs (see [Seeds and epochs](#seeds-and-epochs)) |
 | `rank` / `world_size` | `int` or `None` | `None` | Distributed shard; `None` resolves automatically (see [Distributed & Worker Sharding](#distributed-worker-sharding)) |
 | `add_channel_dim` | `bool` | `False` | Prepend channel dimension |
 | `cache_dir` | `str` or `Path` or `None` | `None` | Override remote prefetch directory |
@@ -517,14 +517,12 @@ if __name__ == "__main__":
     * **The shard** is a function of `(rank, world_size, worker_id)` alone, so
       every rank and worker sees its own disjoint slice on every epoch.
     * **The order within the shard** changes every epoch when `shuffle=True` or
-      `shuffle_buffer_size=` is set: the shuffle mixes a per-dataset epoch
-      counter with `torch.initial_seed()` and the rank. No two workers or ranks draw the
-      same random numbers, also for the windows of cutouts.
+      `shuffle_buffer_size=` is set. No two workers or ranks draw the same random
+      numbers for it, or for the windows of cutouts.
 
-    `seed=` makes a run reproducible: two datasets built with the same
-    `seed` in the same process replay the same sequence of epochs. If you need
-    one *fixed* order — a fixture, a golden-output test — leave `shuffle=False`
-    and set no `shuffle_buffer_size`.
+    [Seeds and epochs](#seeds-and-epochs) says how a run repeats, and how a job goes on
+    at a later epoch. If you need one *fixed* order — a fixture, a golden-output test —
+    leave `shuffle=False` and set no `shuffle_buffer_size`.
 
 ---
 
@@ -661,7 +659,7 @@ ds = FitsTableIterableDataset(
 | `device` | `str` | `"cpu"` | Torch device |
 | `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `shuffle_buffer_size` | `int` or `None` | `None` | Reservoir shuffle of rows (per-row mode only: `ValueError` with `as_batches=True`) |
-| `seed` | `int` | `0` | Base seed for the shuffle buffer |
+| `seed` | `int` or `None` | `None` | Base [seed](#seeds-and-epochs) for the shuffle buffer |
 | `rank` / `world_size` | `int` or `None` | `None` | Distributed shard; `None` resolves automatically (see [Distributed & Worker Sharding](#distributed-worker-sharding)) |
 
 **Returns per item:** `dict[str, Tensor | Any]` — one row, or one chunk of
@@ -807,7 +805,7 @@ Use a plain `DataLoader` when you already own `collate_fn` or samplers. See
 | `pad` | `bool` | `False` | Keyword-only. Pad variable-shape samples and add a validity mask (see [`fits_collate_fn`](#fits_collate_fn)); needs a `batch_size` |
 | `pad_value` | `float` | `0.0` | Keyword-only. Fill value for padded flux |
 | `bucket_by` | sequence, `callable` or `None` | `None` | Keyword-only. One key per index (or `index -> key`); each batch holds one key only (see [`ShapeBucketBatchSampler`](#shapebucketbatchsampler)); map-style only, needs a `batch_size` |
-| `seed` | `int` or `None` | `None` | Keyword-only. Seeds the shuffle order and, through it, each worker's `torch` / `random` / NumPy seeds |
+| `seed` | `int` or `None` | `None` | Keyword-only. Seeds the shuffle order and, through it, each worker's `torch` / `random` / NumPy seeds. An iterable dataset shuffles with [its own seed](#seeds-and-epochs) |
 | `stage` | `bool` or path | `False` | Keyword-only. Stage the dataset's `files` (pinned) before the first epoch and point the dataset at the local copies; see [`make_loader(stage=...)`](api-remote.md#stage) |
 | `**loader_kwargs` | | | Passed to `DataLoader` (`collate_fn` defaults to `fits_collate_fn`) |
 
@@ -950,6 +948,18 @@ sampler = ShapeBucketBatchSampler(
 )
 ```
 
+In a distributed run, give every rank the same `seed` and its own part of the batches,
+as a `DistributedSampler` cannot do that for `bucket_by=`:
+
+```python
+sampler = ShapeBucketBatchSampler(keys, 64, seed=0, rank=rank, world_size=world_size)
+loader = make_loader(ds, batch_sampler=sampler)
+for epoch in range(epochs):
+    sampler.set_epoch(epoch)
+    for batch in loader:
+        ...
+```
+
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `keys` | sequence of hashables | *(required)* | One key per dataset index |
@@ -957,6 +967,7 @@ sampler = ShapeBucketBatchSampler(
 | `shuffle` | `bool` | `True` | Keyword-only. Shuffle within buckets and the batch order, differently every epoch |
 | `drop_last` | `bool` | `False` | Keyword-only. Drop each bucket's last incomplete batch |
 | `seed` | `int` | `0` | Keyword-only. Epoch `e` shuffles with `seed + e`; `set_epoch(e)` pins it (e.g. under DDP) |
+| `rank` / `world_size` | `int` | `0` / `1` | Keyword-only. Every `world_size`-th batch, beginning with number `rank`. All ranks get the same number of batches: some come twice for that, or are left out with `drop_last=True` |
 
 ---
 
@@ -1027,7 +1038,7 @@ ds = FitsStagedCutoutIterableDataset(
 | `add_channel_dim` | `bool` | `True` | Prepend a channel dimension to each cutout |
 | `shuffle_files` | `bool` | `False` | Shuffle mosaic order per epoch |
 | `shuffle_buffer_size` | `int` or `None` | `None` | In-flight reservoir shuffle across mosaic stamps |
-| `seed` | `int` | `0` | Base seed for the shuffles and the default cutout sampler |
+| `seed` | `int` or `None` | `None` | Base [seed](#seeds-and-epochs) for the shuffles and the default cutout sampler |
 | `rank` / `world_size` | `int` or `None` | `None` | Distributed shard; `None` resolves automatically (see [Distributed & Worker Sharding](#distributed-worker-sharding)) |
 
 Every parameter after `mask_hdu` is keyword-only. Every flux band and every
@@ -1045,11 +1056,17 @@ torchfits iterable datasets partition their work across both **multi-process Dat
 
 When `rank` and `world_size` are omitted, torchfits checks, in order:
 
-1. Cluster environment variables, first present wins. Rank: `RANK` (`torchrun`, DeepSpeed, FSDP), `SLURM_PROCID` (SLURM), then `LOCAL_RANK`. World size: `WORLD_SIZE`, `SLURM_NTASKS`, then `SLURM_NPROCS`.
-2. The `torch.distributed` process group, if initialized.
+1. The `torch.distributed` process group, if it is initialized. In a DataLoader worker,
+   that is the group of the process that has started it, however the worker starts
+   (`fork`, `spawn` or `forkserver`).
+2. The environment, the first of these pairs of which both are there: `RANK` and
+   `WORLD_SIZE` (`torchrun`, DeepSpeed, Accelerate), `OMPI_COMM_WORLD_RANK` and
+   `OMPI_COMM_WORLD_SIZE` or `PMI_RANK` and `PMI_SIZE` (`mpirun`), `SLURM_PROCID` and
+   `SLURM_STEP_NUM_TASKS` (`srun`), `LOCAL_RANK` and `WORLD_SIZE`.
 3. The single-process fallback (`rank=0, world_size=1`).
 
-A pair outside `0 <= rank < world_size` raises `ValueError`.
+A script that Slurm runs without `srun` is one process, so it reads everything, whatever
+`--ntasks` says. A pair outside `0 <= rank < world_size` raises `ValueError`.
 
 ### Two-level sharding
 
@@ -1065,6 +1082,47 @@ A pair outside `0 <= rank < world_size` raises `ValueError`.
 Every file is seen exactly once across the cluster. `FitsTableIterableDataset`
 splits rows instead: each (rank, worker) pair reads one contiguous, near-equal
 row range.
+
+!!! warning "Ranks can have different numbers of batches"
+    23 files on 3 ranks are 8, 8 and 7 files, each worker rounds its batches, and
+    `where=` can leave one rank with many rows and another one with none. A rank that
+    has no batch left ends its epoch, and `DistributedDataParallel` waits for it
+    forever. Take the same number of steps on all ranks, for example the smallest
+    number of any rank, or train inside of its `model.join()`. A map-style dataset with
+    a `DistributedSampler`, or a [`ShapeBucketBatchSampler`](#shapebucketbatchsampler)
+    with `rank=`, gives all ranks the same number.
+
+### Seeds and epochs
+
+What an iterable dataset draws at random (the order of the files, the shuffle buffer,
+the windows of `FitsStagedCutoutIterableDataset`) depends on its `seed`, the epoch, the
+rank and the worker:
+
+- With `seed=5` and `make_loader`, a run with the same number of ranks and workers has
+  the same epochs again. A plain `DataLoader` with workers also needs a `generator=` or
+  `torch.manual_seed()`: workers that start for each epoch cannot count the epochs, so
+  they add the seed that the `DataLoader` gives them.
+- Without a `seed`, each run is another one, unless you call `torch.manual_seed()`.
+- `set_epoch(epoch)` before each epoch says which one it is. Nothing but the `seed` counts
+  then, with any loader, so a job that goes on at epoch 7 has the order that it would
+  have had without the interruption:
+
+```python
+ds = FitsImageIterableDataset(files, shuffle=True, seed=5)
+loader = make_loader(ds, batch_size=32, num_workers=4)
+for epoch in range(first_epoch, epochs):
+    ds.set_epoch(epoch)
+    for batch in loader:
+        ...
+```
+
+With `persistent_workers=True`, the workers hear of `set_epoch()` before the first epoch
+only, and count on from there, one for each epoch.
+
+`make_loader(seed=)` also seeds the random numbers that transforms draw in the workers.
+An iterable dataset gets other ones on each rank. With a map-style dataset and a
+`DistributedSampler`, ranks with the same `seed` turn and flip their samples in the same
+way, which `seed=SEED + rank` avoids: the sampler has a seed of its own.
 
 ### Reservoir shuffle buffer
 

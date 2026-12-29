@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextvars
 import itertools
 import math
+import operator
 import sys
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from typing import Any
@@ -531,6 +532,11 @@ class ShapeBucketBatchSampler(Sampler[list[int]]):
         Drop each bucket's last incomplete batch.
     seed : int
         Base seed; epoch ``e`` uses ``seed + e``.
+    rank, world_size : int
+        The part of a distributed run: every ``world_size``-th batch, beginning
+        with number ``rank``. All ranks get the same number of batches, for
+        which some batches come twice, or are left out with ``drop_last=True``.
+        They need the same ``seed``, and the same epoch.
     """
 
     def __init__(
@@ -541,6 +547,8 @@ class ShapeBucketBatchSampler(Sampler[list[int]]):
         shuffle: bool = True,
         drop_last: bool = False,
         seed: int = 0,
+        rank: int = 0,
+        world_size: int = 1,
     ) -> None:
         if isinstance(batch_size, bool) or not isinstance(batch_size, int):
             raise ValueError(f"batch_size must be a positive int, got {batch_size!r}")
@@ -555,6 +563,12 @@ class ShapeBucketBatchSampler(Sampler[list[int]]):
         self.drop_last = bool(drop_last)
         self.seed = int(seed)
         self.epoch = 0
+        self.rank, self.world_size = operator.index(rank), operator.index(world_size)
+        if not 0 <= self.rank < self.world_size:
+            raise ValueError(
+                f"rank must satisfy 0 <= rank < world_size; "
+                f"got rank={rank}, world_size={world_size}"
+            )
 
     def set_epoch(self, epoch: int) -> None:
         """Pin the epoch the next iteration shuffles for (e.g. under DDP)."""
@@ -562,8 +576,10 @@ class ShapeBucketBatchSampler(Sampler[list[int]]):
 
     def __len__(self) -> int:
         if self.drop_last:
-            return sum(len(b) // self.batch_size for b in self._buckets)
-        return sum(math.ceil(len(b) / self.batch_size) for b in self._buckets)
+            batches = sum(len(b) // self.batch_size for b in self._buckets)
+            return batches // self.world_size
+        batches = sum(math.ceil(len(b) / self.batch_size) for b in self._buckets)
+        return math.ceil(batches / self.world_size)
 
     def __iter__(self) -> Iterator[list[int]]:
         gen = torch.Generator().manual_seed(self.seed + self.epoch)
@@ -582,4 +598,8 @@ class ShapeBucketBatchSampler(Sampler[list[int]]):
         if self.shuffle:
             perm = torch.randperm(len(batches), generator=gen).tolist()
             batches = [batches[i] for i in perm]
+        if self.world_size > 1:
+            # A few batches for many ranks: some of them can come more than twice.
+            of_rank = range(self.rank, len(self) * self.world_size, self.world_size)
+            batches = [batches[i % len(batches)] for i in of_rank]
         return iter(batches)

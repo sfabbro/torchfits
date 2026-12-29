@@ -5,6 +5,8 @@ from __future__ import annotations
 import functools
 import glob as _glob
 import hashlib
+import multiprocessing.context
+import operator
 import os
 import random
 import shutil
@@ -55,44 +57,47 @@ HduRef = int | str | tuple[str, int]
 HduSpec = HduRef | Sequence[HduRef]
 
 
+# The number of a process and how many there are, as whoever starts them says it.
+_RANK_VARIABLES = (
+    ("RANK", "WORLD_SIZE"),  # torchrun, DeepSpeed, Accelerate
+    ("OMPI_COMM_WORLD_RANK", "OMPI_COMM_WORLD_SIZE"),  # mpirun of Open MPI
+    ("PMI_RANK", "PMI_SIZE"),  # and that of MPICH
+    # srun. SLURM_NTASKS is also there in the script of a job and in the shell of salloc,
+    # which are one process, whatever the job has asked for.
+    ("SLURM_PROCID", "SLURM_STEP_NUM_TASKS"),
+    ("LOCAL_RANK", "WORLD_SIZE"),
+)
+
+_Group = tuple[int, int]
+"""The rank of a process and the size of the world."""
+
+
+def _process_group() -> _Group | None:
+    """The initialized process group of ``torch.distributed``."""
+    distributed = torch.distributed
+    if not (distributed.is_available() and distributed.is_initialized()):
+        return None
+    return distributed.get_rank(), distributed.get_world_size()
+
+
+def _group_of_environment() -> _Group | None:
+    for names in _RANK_VARIABLES:
+        rank, world_size = (os.environ.get(name, "") for name in names)
+        if rank.isdigit() and world_size.isdigit():
+            return int(rank), int(world_size)
+    return None
+
+
 def _resolve_rank_and_world_size(
-    rank: int | None = None, world_size: int | None = None
-) -> tuple[int, int]:
-    """Resolve distributed rank and world size across explicit inputs, env vars, and torch.distributed."""
-    if rank is not None and world_size is not None:
-        return _checked_rank_and_world_size(int(rank), int(world_size))
-
-    r = rank
-    w = world_size
-
-    # 1. Standard distributed cluster env vars (torchrun / DeepSpeed / FSDP / SLURM)
-    if r is None:
-        for env_var in ("RANK", "SLURM_PROCID", "LOCAL_RANK"):
-            val = os.environ.get(env_var)
-            if val is not None and val.isdigit():
-                r = int(val)
-                break
-    if w is None:
-        for env_var in ("WORLD_SIZE", "SLURM_NTASKS", "SLURM_NPROCS"):
-            val = os.environ.get(env_var)
-            if val is not None and val.isdigit():
-                w = int(val)
-                break
-
-    # 2. torch.distributed if initialized
-    if (
-        (r is None or w is None)
-        and torch.distributed.is_available()
-        and torch.distributed.is_initialized()
-    ):
-        if r is None:
-            r = torch.distributed.get_rank()
-        if w is None:
-            w = torch.distributed.get_world_size()
-
-    return _checked_rank_and_world_size(
-        0 if r is None else int(r), 1 if w is None else int(w)
-    )
+    rank: int | None, world_size: int | None, of_parent: _Group | None = None
+) -> _Group:
+    """The part of this process: what the user says, the process group, that of the
+    process which has started this one (*of_parent*), or the environment."""
+    if rank is None or world_size is None:
+        found = _process_group() or of_parent or _group_of_environment() or (0, 1)
+        rank = found[0] if rank is None else rank
+        world_size = found[1] if world_size is None else world_size
+    return _checked_rank_and_world_size(int(rank), int(world_size))
 
 
 def _checked_rank_and_world_size(rank: int, world_size: int) -> tuple[int, int]:
@@ -141,74 +146,91 @@ def _worker_shard(
 
 def _shard_work_plan(
     seq: list[Any],
-    rank: int | None,
-    world_size: int | None,
+    rank: int,
+    world_size: int,
     seed: int,
     shuffle: bool,
-) -> tuple[list[Any], list[int], int, int, int]:
+) -> tuple[list[Any], list[int], int]:
     """Rank + DataLoader-worker shard of *seq* with this worker's yield order.
 
-    Returns ``(sharded, indices, worker_seed, rank, world_size)``: *indices*
-    is this worker's contiguous slice of *sharded* (leftover rows go to the
-    first workers), permuted when *shuffle*, and ``worker_seed`` is
-    ``seed + worker_id`` so shuffles are deterministic per worker and epoch.
+    Returns ``(sharded, indices, worker_seed)``: *indices* is this worker's
+    contiguous slice of *sharded* (leftover rows go to the first workers),
+    permuted when *shuffle*, and ``worker_seed`` is ``seed + worker_id`` so
+    shuffles are deterministic per worker and epoch.
     """
-    rank, world_size = _resolve_rank_and_world_size(rank, world_size)
     sharded, indices, worker_seed = _worker_shard(seq, rank, world_size, seed)
     if shuffle:
         g = torch.Generator()
         g.manual_seed(worker_seed)
         perm = torch.randperm(len(indices), generator=g).tolist()
         indices = [indices[i] for i in perm]
-    return sharded, indices, worker_seed, rank, world_size
+    return sharded, indices, worker_seed
 
 
-class _EpochSeed:
-    """A shuffle/cutout seed that advances once per epoch but stays reproducible.
+class _Passes:
+    """The number of the pass over an iterable dataset, and what is drawn from it.
 
-    Every iterable dataset used to seed its randomness from ``seed +
-    worker_id`` alone, which is a constant for the life of the dataset. The
-    measured consequence was that ``shuffle=True`` returned the *identical*
-    order on every epoch forever, and ``FitsStagedCutoutIterableDataset``
-    extracted byte-identical cutout coordinates each epoch — so "shuffle" and
-    "resample the mosaic" did nothing after the first pass.
+    The numbers of a pass depend on ``seed``, on the pass, the rank and the worker. A hash
+    mixes them: with sums of small numbers, two workers often had the same seed.
 
-    ``torch.initial_seed()`` alone is not a substitute. Measured on this
-    checkout, over three epochs of a ``DataLoader``:
+    A dataset counts its passes. This goes wrong in a worker that is started for one pass
+    (``persistent_workers=False``): it always finds the number that the main process has,
+    where nobody goes through the dataset. So a worker adds ``torch.initial_seed()``,
+    which the ``DataLoader`` draws for each pass, from its own generator. That is another
+    one in each run without a seed for the loader, and ``make_loader`` gives it that of
+    the dataset. After :meth:`set_epoch` the number is known, and nothing else counts.
 
-    ==========================  ====================================
-    configuration               ``initial_seed()`` varies per epoch?
-    ==========================  ====================================
-    ``num_workers=0``            no -- it *is* the global seed
-    ``num_workers>0``, fresh     yes (DataLoader re-seeds each epoch)
-    ``num_workers>0``, persistent  no -- seeded once at worker start
-    ==========================  ====================================
-
-    So the seed mixes two sources that fail in different places: a
-    process-local counter, which advances in the main process and in a
-    persistent worker, and ``initial_seed()``, which advances in a freshly
-    forked worker. Two datasets built with the same ``seed`` in the same
-    process still replay the same sequence of epochs, so a run remains
-    reproducible.
-
-    ``initial_seed()`` is another one in each worker, and ranks have the same one if all
-    begin with the same ``torch.manual_seed``, so the rank is a source, too. A hash mixes
-    them: with sums of small numbers, two workers often had the same seed.
+    Without a ``seed``, the numbers are as random as those of PyTorch: another order in
+    each run, unless ``torch.manual_seed`` is called.
     """
 
-    __slots__ = ("_base", "_epoch")
+    __slots__ = ("_seed", "_next", "_is_set", "_group")
 
-    def __init__(self, base: int) -> None:
-        self._base = int(base)
-        self._epoch = 0
+    def __init__(self, seed: int | None) -> None:
+        self._seed = None if seed is None else int(seed)
+        self._next = 0
+        self._is_set = False  # by set_epoch
+        # That of the process which has started this one.
+        self._group: _Group | None = None
 
-    def next(self, rank: int = 0) -> int:
-        """Return this epoch's seed and advance the counter."""
-        self._epoch += 1
-        sources = repr((self._base, self._epoch, torch.initial_seed(), rank)).encode()
-        mixed = hashlib.blake2b(sources, digest_size=8).digest()
-        # PyTorch takes signed numbers of 64 bits, and the number of a worker is added.
-        return int.from_bytes(mixed, "little") >> 2
+    def __getstate__(self) -> tuple[Any, ...]:
+        # A worker that starts fresh has no process group, and only the environment would
+        # tell it the rank. A copy for later, such as in a file, may not have this one.
+        group = self._group
+        if multiprocessing.context.get_spawning_popen() is not None:
+            group = _process_group() or group
+        return self._seed, self._next, self._is_set, group
+
+    def __setstate__(self, state: tuple[Any, ...]) -> None:
+        self._seed, self._next, self._is_set, self._group = state
+
+    def set_epoch(self, epoch: int) -> None:
+        self._next, self._is_set = operator.index(epoch), True
+
+    def group(self, rank: int | None, world_size: int | None) -> _Group:
+        """The rank of this process and the size of the world, for what the user says."""
+        return _resolve_rank_and_world_size(rank, world_size, self._group)
+
+    def next_seed(self, rank: int = 0) -> int:
+        """The seed of the pass that begins now."""
+        worker = torch.utils.data.get_worker_info()
+        is_known = self._is_set or (self._seed is not None and worker is None)
+        sources = (
+            self._seed or 0,
+            self._next,
+            rank,
+            0 if worker is None else worker.id,
+            None if is_known else torch.initial_seed(),
+        )
+        self._next += 1
+        return _mixed(*sources)
+
+
+def _mixed(*sources: int | None) -> int:
+    """A seed that depends on all of these."""
+    mixed = hashlib.blake2b(repr(sources).encode(), digest_size=8).digest()
+    # PyTorch takes signed numbers of 64 bits, and the number of a worker is added.
+    return int.from_bytes(mixed, "little") >> 2
 
 
 def _buffered_shuffle(
@@ -245,17 +267,40 @@ def _buffered_shuffle(
 class _EpochStream:
     """``__iter__`` shared by the iterable datasets.
 
-    Each ``__iter__`` is one epoch boundary: it draws the epoch seed (see
-    :class:`_EpochSeed`) that every stochastic stream in ``_generate`` reads
+    Each ``__iter__`` is one epoch boundary: it draws the seed of the epoch (see
+    :class:`_Passes`) that every stochastic stream in ``_generate`` reads
     from ``self._epoch``, so one pass is internally consistent. ``_stream``
     then applies the optional reservoir shuffle buffer to ``_items`` of it.
     """
 
     shuffle_buffer_size: int | None
+    seed: int | None
     rank: int | None
     world_size: int | None
-    _epoch_seed: _EpochSeed
+    _passes: _Passes
     _epoch: int
+
+    def set_epoch(self, epoch: int) -> None:
+        """Say which epoch the next pass is, before each pass.
+
+        Its order depends on ``seed``, the epoch, the rank and the worker then, and on
+        nothing else. So a job that goes on at some epoch has the same order in it as one
+        that has not stopped, for the same number of ranks and workers. Persistent workers
+        hear of it before the first pass only, and count on from there.
+        """
+        self._passes.set_epoch(epoch)
+
+    def _part(self) -> _Group:
+        """The rank of this process, and the size of the world."""
+        return self._passes.group(self.rank, self.world_size)
+
+    def _seed_of_workers(self, seed: int | None) -> int | None:
+        """The seed for a ``DataLoader``, whose workers draw their random numbers from
+        it: *seed* or that of the dataset, and another one for each rank."""
+        if seed is None:
+            seed = self.seed
+        rank, _ = self._part()
+        return seed if seed is None or rank == 0 else _mixed(seed, rank)
 
     def _generate(self) -> Iterator[Any]:
         raise NotImplementedError
@@ -277,10 +322,12 @@ class _EpochStream:
         return stream
 
     def __iter__(self) -> Iterator[Any]:
-        share_cpus_in_worker()
-        rank, _ = _resolve_rank_and_world_size(self.rank, self.world_size)
-        self._epoch = self._epoch_seed.next(rank)
+        self._begin()
         return self._stream()
+
+    def _begin(self) -> None:
+        share_cpus_in_worker()
+        self._epoch = self._passes.next_seed(self._part()[0])
 
 
 def _is_as_in(dataset: Any, owner: type, *names: str) -> bool:
@@ -310,8 +357,9 @@ def _each_file(
     A shuffle ``buffer`` holds the numbers of the files, whose order does not
     depend on what is in them, and not what was read from them.
     """
-    files, indices, _, rank, world_size = _shard_work_plan(
-        dataset.files, dataset.rank, dataset.world_size, dataset._epoch, dataset.shuffle
+    rank, world_size = dataset._part()
+    files, indices, _ = _shard_work_plan(
+        dataset.files, rank, world_size, dataset._epoch, dataset.shuffle
     )
     if buffer is not None and buffer > 1:
         indices = list(_buffered_shuffle(iter(indices), buffer, dataset._epoch))
@@ -2035,7 +2083,7 @@ class FitsTensorIterableDataset(_EpochStream, IterableDataset[Any]):
         mmap: bool | str = "auto",
         shuffle: bool = False,
         shuffle_buffer_size: int | None = None,
-        seed: int = 0,
+        seed: int | None = None,
         rank: int | None = None,
         world_size: int | None = None,
         add_channel_dim: bool = False,
@@ -2076,7 +2124,7 @@ class FitsTensorIterableDataset(_EpochStream, IterableDataset[Any]):
         self.shuffle = shuffle
         self.shuffle_buffer_size = shuffle_buffer_size
         self.seed = seed
-        self._epoch_seed = _EpochSeed(seed)
+        self._passes = _Passes(seed)
         self.rank = rank
         self.world_size = world_size
         self.add_channel_dim = add_channel_dim
@@ -2605,7 +2653,7 @@ class FitsSpectrumIterableDataset(_EpochStream, IterableDataset[Any]):
         mmap: bool | str = "auto",
         shuffle: bool = False,
         shuffle_buffer_size: int | None = None,
-        seed: int = 0,
+        seed: int | None = None,
         rank: int | None = None,
         world_size: int | None = None,
         cache_dir: str | Path | None = None,
@@ -2631,7 +2679,7 @@ class FitsSpectrumIterableDataset(_EpochStream, IterableDataset[Any]):
         self.shuffle = shuffle
         self.shuffle_buffer_size = shuffle_buffer_size
         self.seed = seed
-        self._epoch_seed = _EpochSeed(seed)
+        self._passes = _Passes(seed)
         self.rank = rank
         self.world_size = world_size
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
@@ -2740,7 +2788,7 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
         add_channel_dim: bool = True,
         shuffle_files: bool = False,
         shuffle_buffer_size: int | None = None,
-        seed: int = 0,
+        seed: int | None = None,
         rank: int | None = None,
         world_size: int | None = None,
         mask_is_dq: bool = False,
@@ -2782,7 +2830,7 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
         self.shuffle_files = shuffle_files
         self.shuffle_buffer_size = shuffle_buffer_size
         self.seed = seed
-        self._epoch_seed = _EpochSeed(seed)
+        self._passes = _Passes(seed)
         self.rank = rank
         self.world_size = world_size
 
@@ -2911,8 +2959,8 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
         return cuts[0].clone()
 
     def _cutout_stream(self, stage_root: Path, scope: PrefetchScope) -> Iterator[Any]:
-        sharded_files, indices, worker_seed, _, _ = _shard_work_plan(
-            self.files, self.rank, self.world_size, self._epoch, self.shuffle_files
+        sharded_files, indices, worker_seed = _shard_work_plan(
+            self.files, *self._part(), self._epoch, self.shuffle_files
         )
 
         rng = random.Random(worker_seed)

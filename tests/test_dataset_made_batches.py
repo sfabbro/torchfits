@@ -570,10 +570,10 @@ def test_a_shuffle_buffer_holds_only_the_numbers_of_the_files(
     paths = _files(tmp_path)
     options = {"labels": list(range(COUNT)), "transform": transform}
     ds = FitsImageIterableDataset(paths, shuffle_buffer_size=size, seed=5, **options)
-    seeds = datasets._EpochSeed(5)
+    seeds = datasets._Passes(5)
     for _ in range(3):
         items = list(FitsImageIterableDataset(paths, **options))
-        order = datasets._buffered_shuffle(iter(items), size, seeds.next())
+        order = datasets._buffered_shuffle(iter(items), size, seeds.next_seed())
         seen.clear()
         _same(_batches(ds), _one_by_one(list(order)))
         assert seen == [transform is None] * 3
@@ -584,7 +584,7 @@ def test_a_shuffle_buffer_holds_only_the_numbers_of_the_files(
 
     changed = Reversed(paths, shuffle_buffer_size=size, seed=5, **options)
     order = datasets._buffered_shuffle(
-        reversed(items), size, datasets._EpochSeed(5).next()
+        reversed(items), size, datasets._Passes(5).next_seed()
     )
     _same(list(changed), list(order))
 
@@ -791,7 +791,9 @@ def test_spectra(
             _same(_batches(source), _one_by_one(want))
             assert seen == ["transform" not in more] * 3
         shuffled = FitsSpectrumIterableDataset(paths, **given, shuffle_buffer_size=3)
-        order = datasets._buffered_shuffle(iter(want), 3, datasets._EpochSeed(0).next())
+        order = datasets._buffered_shuffle(
+            iter(want), 3, datasets._Passes(None).next_seed()
+        )
         _same(_batches(shuffled), _one_by_one(list(order)))
 
 
@@ -1144,10 +1146,10 @@ def test_the_shuffled_order_of_rows(
         )
         for _ in range(2)
     )
-    seeds = datasets._EpochSeed(11)
+    seeds = datasets._Passes(11)
     orders = []
     for _ in range(3):
-        order = list(datasets._buffered_shuffle(iter(rows), size, seeds.next()))
+        order = list(datasets._buffered_shuffle(iter(rows), size, seeds.next_seed()))
         _same(list(again), order)
         _same(_batches(ds, 8), _one_by_one(order, 8))
         orders.append([int(row["ID"]) for row in order])

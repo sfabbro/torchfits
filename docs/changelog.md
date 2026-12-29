@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DataLoader` that are started with `spawn`, as on macOS. That was a `TypeError`. A table
   of the list went there without the version of its file; now it raises
   `FileChangedError` if the table is another one meanwhile.
+- `set_epoch()` of the iterable datasets says which epoch comes next, so a job that goes on
+  at a later epoch has the order that it would have had without the interruption.
+- `ShapeBucketBatchSampler(rank=, world_size=)` divides the batches among the ranks of a
+  distributed run, the same number for each.
 - `device=` takes every device that PyTorch knows, such as `"xpu"` for the GPUs of Intel,
   in the functions for images too, and `"cpu:0"`. They refused all but `"cpu"`, `"cuda"`
   and `"mps"`.
@@ -91,6 +95,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FileNotFoundError` when the dataset is made, and `night1/*.fits[SCI]` is the
   extension SCI of all files.
 - `columns="RA"` is the column RA, and not the columns R and A.
+- The `seed=` of the iterable datasets repeats a run. Until now a run was only the same
+  after `torch.manual_seed()`, whatever the `seed`. Without a `seed`, whose default is
+  `None` now, that is still so. The orders are other ones than before.
+- An initialized process group says the rank of a process, before the variables of Slurm
+  and others. Of Slurm, only a process that `srun` has started has a rank: the script of a
+  job with `--ntasks=4` read a quarter of the samples. Processes of `mpirun` have one, too.
 - `read(path)` without `hdu=` returns the first image that has pixels, or else the
   first table. It took HDU 0, which gave an empty tensor for a file from `fpack`.
 - An extension in the name of a file (`cat.fits[1]`, `mef.fits[SCI,2]`) works in every
@@ -237,6 +247,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- `DataLoader` workers that start with `spawn` or `forkserver`, as on macOS and with
+  Python 3.14, know the rank of the process group. Without variables such as `RANK` in the
+  environment, every rank read all samples of an iterable dataset.
+- `table.delete_rows()` with too little memory for the places of all arrays of variable
+  length leaves a gap in the heap. It ended the program when the rows had already moved,
+  so that they had the arrays of others. Rows that share an array go on sharing it.
+- A child of `os.fork()` cannot write into the image of an `image.writer()` of its parent.
+  It could, even when the file was in its place already.
 - A missing value in a column of categories (`dictionary`) of an Arrow table is a null in
   the file, as in a column of the same texts or numbers. `table.write()` wrote one of the
   other categories in its place, without a word. `append_rows()`, `insert_rows()` and
