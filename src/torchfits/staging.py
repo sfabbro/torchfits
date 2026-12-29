@@ -145,6 +145,29 @@ def _expand_directories(items: list[str], sizes: dict[str, int]) -> list[str]:
     return out
 
 
+def _files_of(names: list[str]) -> dict[str, str]:
+    """The file of each name, which can end with an HDU or a section (``a.fits[1]``)."""
+    from torchfits._io_engine.paths import cfitsio_base_path
+    from torchfits._sources import is_fetchable_url
+
+    return {
+        name: name
+        if not is_fetchable_url(name) and os.path.exists(name)
+        else cfitsio_base_path(name)
+        for name in names
+    }
+
+
+def _under_names(names: dict[str, str], local: dict[str, str]) -> dict[str, str]:
+    """The local path of each file under the name that somebody gave, with the HDU or
+    the section behind both."""
+    return {
+        name: local[file] + name[len(file) :]
+        for name, file in names.items()
+        if file in local
+    }
+
+
 # (source, cache root) -> its cache entry path, for warm calls; see
 # _verified_hits. Bounded: cleared past 65536 sources.
 _entries: dict[tuple[str, str], Path] = {}
@@ -301,7 +324,8 @@ def stage(
     else:
         items = [os.fspath(s) for s in sources]
     sizes: dict[str, int] = {}
-    unique = list(dict.fromkeys(_expand_directories(items, sizes)))
+    names = _files_of(_expand_directories(items, sizes))
+    unique = list(dict.fromkeys(names.values()))
     root = Path(to).expanduser() if to is not None else None
     target_root = root if root is not None else store.tiers()[0].root
     if (
@@ -313,7 +337,7 @@ def stage(
         hits = _verified_hits(unique, target_root)
         if hits is not None:
             return StageResult(
-                hits,
+                _under_names(names, hits),
                 root=str(target_root),
                 fetched=[],
                 bytes_fetched=0,
@@ -627,7 +651,7 @@ def stage(
         )
 
     result = StageResult(
-        {item: results[item] for item in unique if item in results},
+        _under_names(names, results),
         root=str(target_root),
         fetched=fetched_sources,
         bytes_fetched=counters["bytes"],
@@ -635,7 +659,7 @@ def stage(
         manifest=manifest_path,
         cleanup=cleanup,
         created=created,
-        decoded={item: decoded[item] for item in unique if item in decoded},
+        decoded=_under_names(names, decoded),
     )
     if cleanup and created:
         atexit.register(result.cleanup)

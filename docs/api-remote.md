@@ -303,9 +303,11 @@ local tier).
   `torchfits cache pin`) so eviction never removes it from under a job.
   `stage()` without `pin=` warns when the files that it staged do not all fit the
   budget. Datasets then fetch a file again when they want it.
-- **Versions.** An entry of a remote file is trusted until `stage(refresh=True)` or
-  `torchfits cache prune` replaces or removes it. Partial reads look for a new version
-  after `TORCHFITS_RANGE_CACHE_TTL` seconds.
+- **Versions.** Datasets, `open()` and the other functions that need the whole file trust
+  an entry until `stage(refresh=True)` or `torchfits cache prune` replaces or removes it.
+  Partial reads ask the server for the version again after `TORCHFITS_RANGE_CACHE_TTL`
+  seconds. They read the entry of a file that is whole in the cache, as long as the
+  server still has this version, and transfer the ranges of a newer one.
 - **Damaged entries.** Each resolve checks an entry's size and modification
   time, and walks its headers again when they changed. A torchfits dataset
   skips that check on warm epochs while the entry's directory is unchanged.
@@ -320,7 +322,9 @@ local tier).
 - **Offline.** With `TORCHFITS_OFFLINE=1`, cached entries are served (a
   shared-tier hit is still copied to an empty local tier), and any fetch --
   dataset, `stage()`, `torchfits.read()` of a URL, `torchfits probe` -- raises
-  `torchfits.OfflineError` instead of touching the network.
+  `torchfits.OfflineError` instead of touching the network. What `stage()` has fetched
+  serves every function that reads the URL: also `read()`, `read_subset()`, the header
+  readers and the readers of tables.
 
 ## Observability
 
@@ -381,9 +385,10 @@ Like torchfits' writes, a promoted file is atomic but not synced to disk
 unless `TORCHFITS_FSYNC=1`; after a power loss, `torchfits cache verify
 --remove` drops anything the crash cut short.
 
-Dropped connections, timeouts, the HTTP statuses `408`, `425`, `429`, `500`,
-`502`, `503`, `504`, `507` and `509`, and object-store throttling and server
-errors are retried `TORCHFITS_FETCH_RETRIES` times (default 3) with
+Refused and dropped connections, timeouts, name servers that do not answer, the HTTP
+statuses `408`, `425`, `429`, `500`, `502`, `503`, `504`, `507` and `509`, and
+object-store throttling and server errors are retried `TORCHFITS_FETCH_RETRIES` times
+(default 3) with
 exponential backoff and full jitter, honouring `Retry-After`; HTTP and
 object-store transfers resume from the partial file (`If-Range` / `If-Match` on the
 ETag, and the size, `ETag` and `Last-Modified` of the answer are compared too, so a
@@ -413,18 +418,24 @@ from where it stopped), and what remains raises
 
 ### Errors of remote reads
 
-Every error but the built-in `TimeoutError` names the redacted URL, is
-importable from `torchfits` (the first three also from `torchfits.cache`)
-and is a `torchfits.TorchFitsError`.
+A mistake with a file on a server, such as an HDU, a column or a row that it does not
+have, raises the same exception as with a local file, with the URL in place of the name.
+So does a file that is no FITS file, or a damaged one: `FITSFormatError`, or
+`TruncatedFITSError` if the end is missing.
+
+What goes wrong on the way raises one of these. All of them name the redacted URL, but for
+the `TimeoutError` of a lock. Those with a name of torchfits can be imported from
+`torchfits`.
 
 | Exception | Raised when | Also a |
 |---|---|---|
 | `torchfits.OfflineError` | `TORCHFITS_OFFLINE=1` and the source is not in the cache | `OSError`, `TorchFitsError` |
 | `torchfits.CacheFullError` | the cache disk is full (`ENOSPC`/`EDQUOT`), for a whole file or for the byte ranges of a partial read, and evicting least recently used unpinned entries, then one retry, did not make room (or nothing was evictable) | `OSError`, `TorchFitsError` |
 | `torchfits.IntegrityError` | a fetched file's `DATASUM` or size does not match (`TORCHFITS_CACHE_VERIFY=0` skips the checksum) | `OSError`, `TorchFitsError` |
-| `torchfits.TransientFetchError` | a dropped connection, stalled or truncated body, or retryable status (see [Integrity and failures](#integrity-and-failures)) that is still failing after `TORCHFITS_FETCH_RETRIES` retries | `OSError`, `TorchFitsError` |
+| `FileNotFoundError` | the server has no such file (`404`, `410`) | `OSError` |
+| `torchfits.TransientFetchError` | a refused or dropped connection, a name server that does not answer, a stalled or truncated body, or a retryable status (see [Integrity and failures](#integrity-and-failures)) that is still failing after `TORCHFITS_FETCH_RETRIES` retries | `OSError`, `TorchFitsError` |
 | `torchfits.SourceAuthError` | the source refused the credentials (`401` / `403`, expired tokens) | `PermissionError`, `TorchFitsError` |
-| `torchfits.HttpBlockedError` | the SSRF guard refused a host or a redirect target (a private or loopback address without `TORCHFITS_ALLOW_PRIVATE_HOSTS=1`) | `OSError`, `TorchFitsError` |
+| `torchfits.HttpBlockedError` | the SSRF guard refused a host or a redirect target (a private or loopback address without `TORCHFITS_ALLOW_PRIVATE_HOSTS=1`), or no host has this name | `OSError`, `TorchFitsError` |
 | `TimeoutError` | a cache lock was not acquired within `TORCHFITS_LOCK_TIMEOUT` seconds (default 3600; `0` waits forever); the message names the lock file | `OSError` |
 
 On a filesystem that refuses `flock` (Lustre mounted with `noflock`, NFSv3

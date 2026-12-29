@@ -470,7 +470,7 @@ def test_table_hdu_is_refused_by_the_cutout_reader(server, www):
 
     base, _log = server
     T.write(str(www / "tab.fits"), {"a": np.arange(10, dtype=np.int32)}, overwrite=True)
-    with pytest.raises(ValueError, match="not an image"):
+    with pytest.raises(torchfits.HDUTypeError, match="not an image"):
         torchfits.open_subset_reader(f"{base}/tab.fits", hdu=1)
 
 

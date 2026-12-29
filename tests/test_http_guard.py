@@ -211,6 +211,15 @@ def test_canonical_public_ipv4_still_allowed():
     assert http_util._resolve_public_addrs("http://8.8.8.8/x.fits") == ("8.8.8.8",)
 
 
+def test_a_name_server_that_does_not_answer_may_answer_later(monkeypatch):
+    def fail(*args, **kwargs):
+        raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+
+    monkeypatch.setattr(socket, "getaddrinfo", fail)
+    with pytest.raises(torchfits.TransientFetchError, match="x.fits: the name server"):
+        http_util.guard_http_url("http://survey.example.org/x.fits")
+
+
 def test_dns_failure_says_could_not_resolve(monkeypatch):
     def fail(*args, **kwargs):
         raise socket.gaierror(8, "nodename nor servname provided")

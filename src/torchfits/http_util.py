@@ -269,6 +269,14 @@ def _resolve_public_addrs(url: str) -> tuple[str, ...]:
     try:
         infos = socket.getaddrinfo(hostname, None)
     except (OSError, ValueError) as exc:  # gaierror; IDNA UnicodeError
+        if isinstance(exc, socket.gaierror) and exc.errno == socket.EAI_AGAIN:
+            # The name server did not answer. That passes, for example when many
+            # processes of a cluster ask it at once.
+            from torchfits._sources.base import TransientFetchError
+
+            raise TransientFetchError(
+                f"{_shown(url)}: the name server did not answer for {hostname!r}"
+            ) from exc
         raise HttpBlockedError(
             f"{_shown(url)}: could not resolve host {hostname!r}"
         ) from exc
@@ -335,7 +343,14 @@ def _connect_pinned(conn: Any) -> None:
         except OSError as exc:
             last = exc
     else:
-        raise OSError(f"failed to connect to {conn.host}: {last}") from last
+        # A retry can cure some of these, which the number of the error says.
+        message = f"failed to connect to {conn.host}: "
+        if isinstance(last, TimeoutError) and last.errno is None:
+            raise TimeoutError(message + str(last)) from last
+        if last is None or last.errno is None:
+            raise OSError(message + str(last)) from last
+        kind = socket.gaierror if isinstance(last, socket.gaierror) else OSError
+        raise kind(last.errno, message + str(last.strerror)) from last
     sys.audit("http.client.connect", conn, conn.host, conn.port)
     try:
         conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -537,6 +552,27 @@ def _refuse_when_offline(url: str) -> None:
     )
 
 
+def ascii_url(url: str) -> str:
+    """*url* with everything percent-encoded that a request cannot have.
+
+    That is what is not ASCII, and blanks. ``http.client`` refuses both, and browsers
+    and CFITSIO ask for the same bytes as this does.
+    """
+    if url.isascii() and url.isprintable() and " " not in url:
+        return url
+    parts = urllib.parse.urlsplit(url)
+    safe = "/%:@&=+$,;~!*'()?#[]"
+    return urllib.parse.urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            urllib.parse.quote(parts.path, safe=safe),
+            urllib.parse.quote(parts.query, safe=safe),
+            urllib.parse.quote(parts.fragment, safe=safe),
+        )
+    )
+
+
 def http_request(
     url: str,
     *,
@@ -544,6 +580,7 @@ def http_request(
     method: str | None = None,
 ) -> urllib.request.Request:
     _refuse_when_offline(url)
+    url = ascii_url(url)
     addrs = _resolve_public_addrs(url)
     merged = dict(auth_headers())
     if headers:
@@ -874,6 +911,7 @@ def http_open_keepalive(
     a port outside 0-65535 take the urllib path (:func:`http_open`), which re-validates every hop.
     Error statuses raise :class:`urllib.error.HTTPError` like urllib does.
     """
+    url = ascii_url(url)
     parts = urllib.parse.urlsplit(url)
     if (
         parts.scheme.lower() not in ("http", "https")

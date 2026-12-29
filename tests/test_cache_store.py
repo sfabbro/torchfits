@@ -20,6 +20,7 @@ from unittest import mock
 
 import pytest
 
+import torchfits
 from torchfits import _cache_store as store
 from torchfits._sources import FileSource, open_source
 from torchfits._sources import base as source_base
@@ -285,6 +286,27 @@ def test_offline_opens_a_cached_copy(shared, monkeypatch):
     monkeypatch.setenv("TORCHFITS_OFFLINE", "1")
     with torchfits.open(url) as hdul:
         assert len(hdul) == 1
+
+
+@pytest.mark.parametrize(
+    "fetch", [remote.resolve_local_path, lambda u: torchfits.stage(u)[0]]
+)
+def test_a_cut_copy_of_the_shared_tier_is_not_used_offline(
+    tmp_path, monkeypatch, fetch
+):
+    monkeypatch.setenv("TORCHFITS_REMOTE_CACHE", str(tmp_path / "shared"))
+    monkeypatch.setenv("TORCHFITS_LOCAL_CACHE", str(tmp_path / "local"))
+    url = "https://example.test/a.fits"
+    with _serve({"a.fits": _fits_bytes(1000)}):
+        Path(remote.resolve_local_path(url)).unlink()
+    monkeypatch.setenv("TORCHFITS_OFFLINE", "1")
+    shared_copy = store.entry_path(url, tmp_path / "shared")
+    whole = shared_copy.read_bytes()
+    shared_copy.write_bytes(whole[:-2880])
+    with pytest.raises(OfflineError):
+        fetch(url)
+    shared_copy.write_bytes(whole)
+    assert Path(fetch(url)).read_bytes() == whole
 
 
 def test_cleanup_keeps_pinned_entries(shared):

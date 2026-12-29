@@ -66,6 +66,7 @@ except ImportError:  # e.g. Windows: isolation comes from unique temp names
 
 from torchfits import _posix
 from torchfits._compression import WRAPPER_MAGIC, open_wrapped, wrapper_of
+from torchfits._errors import FITSFormatError, TruncatedFITSError
 from torchfits._fits_structure import FITS_BLOCK, FITS_CARD
 from torchfits._fits_structure import FitsStructureError as _FitsStructureError
 from torchfits._fits_structure import hdu_data_size as _hdu_data_size
@@ -1291,6 +1292,15 @@ def _both(first: Progress, second: Progress) -> Progress:
     return report
 
 
+def _format_error(
+    shown: str, what: str, kind: type[FITSFormatError] = FITSFormatError
+) -> FITSFormatError:
+    """What a source sent is no complete FITS file: the same type as for a local one."""
+    error = kind(f"{shown}: {what}")
+    error.path = shown
+    return error
+
+
 def _validate_payload(
     source: Source, tmp: Path, result: FetchResult
 ) -> tuple[int, Any]:
@@ -1314,9 +1324,10 @@ def _validate_payload(
             # A 200 error page (CDN outage, login wall, quota notice) is
             # not a FITS file; caching it would be trusted forever.
             _cleanup_partial(tmp)
-            raise OSError(
-                f"{shown}: response is not a FITS file (no 'SIMPLE  =' "
-                "header or gzip/bzip2 signature); not cached"
+            raise _format_error(
+                shown,
+                "response is not a FITS file (no 'SIMPLE  =' header or gzip/bzip2 "
+                "signature); not cached",
             )
         size = (
             len(payload) if payload is not None else os.fstat(handle.fileno()).st_size
@@ -1332,9 +1343,12 @@ def _validate_payload(
             # A truncated body promoted here would be trusted forever and
             # fail every later read.
             _cleanup_partial(tmp)
-            raise OSError(
-                f"{shown}: incomplete FITS download ({exc}); not cached"
-                + ("" if result.framed else " (server sent no usable Content-Length)")
+            is_cut = "truncated" in str(exc) or "ends before" in str(exc)
+            raise _format_error(
+                shown,
+                f"incomplete FITS download ({exc}); not cached"
+                + ("" if result.framed else " (server sent no usable Content-Length)"),
+                TruncatedFITSError if is_cut else FITSFormatError,
             ) from exc
         if plain and payload is not None and b"DATASUM" not in payload:
             datasum = "absent"  # no HDU can carry one: nothing to sum
@@ -2007,7 +2021,11 @@ def ensure(
             # A complete copy of an older version stays until the new one is here.
         if offline():
             upstream = upstream_for(source.cache_key, dest)
-            if upstream is not None and upstream.is_file():
+            if (
+                upstream is not None
+                and upstream.is_file()
+                and entry_is_complete_for(source, upstream)
+            ):
                 return copy_between_tiers(upstream, dest, check=check), True
             require_online(source.display)
         fill(

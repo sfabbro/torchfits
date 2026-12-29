@@ -40,7 +40,12 @@ from .one_version import (
     until_same,
 )
 from .options import ReadOptions
-from .paths import coerce_fits_path, guard_fits_path, is_remote_read_url
+from .paths import (
+    coerce_fits_path,
+    guard_fits_path,
+    is_remote_read_url,
+    name_address,
+)
 from .which_hdu import NamedHDU, as_hdu, is_auto, names_no_hdu, which_hdu
 
 if TYPE_CHECKING:
@@ -166,8 +171,6 @@ def _read(
     # A file: URL becomes the local file it names.
     path = guard_fits_path(path)
     _reject_negative_hdu(path, hdu)
-    force_image, force_table = _validate(hdu, device, mmap, options)
-
     if is_remote_read_url(path):
         # Only the headers and the bytes of the HDU (or of the rows) are
         # fetched, and the read below is local.
@@ -181,8 +184,31 @@ def _read(
             num_rows=options.num_rows,
             mode=options.mode,
             autodetect_hdu=autodetect_hdu,
-            of_table=force_table or _selects_rows(options),
+            of_table=_validate(hdu, device, mmap, options)[1] or _selects_rows(options),
         )
+        try:
+            return _read_local(
+                path, hdu, device, mmap, options, return_header, is_no_image
+            )
+        except Exception as exc:
+            # The caller has the URL, and what is wrong stands in the local copy.
+            _explain(path, hdu, options, exc)
+            name_address(exc, path, path_text(path) or path)
+            raise
+    return _read_local(path, hdu, device, mmap, options, return_header, is_no_image)
+
+
+def _read_local(
+    path: str,
+    hdu: Any,
+    device: str,
+    mmap: bool | str,
+    options: ReadOptions,
+    return_header: bool,
+    is_no_image: bool,
+) -> Any:
+    """Read one or several HDUs of a local file."""
+    force_image, force_table = _validate(hdu, device, mmap, options)
     if isinstance(hdu, (list, tuple)):
         return _read_hdus(path, hdu, device, mmap, options, return_header, force_table)
 

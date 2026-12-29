@@ -43,14 +43,13 @@ def _localize_remote_table(
     if not is_remote_read_url(path):
         return path, hdu
     from .._io_engine.remote_partial import (
-        is_partial_url,
         localize_table,
-        partial_enabled,
+        reads_parts,
         row_ranges_for,
         whole_file,
     )
 
-    if not (partial_enabled() and is_partial_url(path)):
+    if not reads_parts(path):
         return whole_file(path), hdu
     from .utils import _normalize_row_slice
 

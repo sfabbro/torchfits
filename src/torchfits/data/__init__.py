@@ -42,7 +42,7 @@ from .._io_engine.one_version import (
     require_open,
     until_same,
 )
-from .._io_engine.paths import coerce_fits_path
+from .._io_engine.paths import cfitsio_base_path, coerce_fits_path
 from .datasets import (
     Name,
     BandInfo,
@@ -95,7 +95,9 @@ class _LazyLocalPath:
     @property
     def path(self) -> str:
         path = self._path
-        if path is None or (path != self._source and not os.path.exists(path)):
+        if path is None or (
+            path != self._source and not os.path.exists(cfitsio_base_path(path))
+        ):
             path = self._path = resolve_local_path(self._source)
         return path
 
@@ -1554,7 +1556,7 @@ def _stage_working_set(dataset: Any, where: bool | str | os.PathLike[str]) -> No
         f
         for f in files
         if isinstance(f, str)
-        and (is_remote_url(f) or (copy_local and os.path.isfile(f)))
+        and (is_remote_url(f) or (copy_local and os.path.isfile(cfitsio_base_path(f))))
     ]
     if wanted:
         staged = stage_files(wanted, to=to, pin=True, decode=layout or False)
@@ -1569,9 +1571,12 @@ def _stage_working_set(dataset: Any, where: bool | str | os.PathLike[str]) -> No
     staged_set = set(wanted)
     cache_dir = getattr(dataset, "cache_dir", None)
     for f in files:
-        if isinstance(f, str) and f not in staged_set and os.path.isfile(f):
+        if not isinstance(f, str) or f in staged_set:
+            continue
+        file = cfitsio_base_path(f)
+        if os.path.isfile(file):
             _decoded.ensure_derived(
-                _decoded.origin_of(f, cache_dir=cache_dir),
+                _decoded.origin_of(file, cache_dir=cache_dir),
                 layout,
                 cache_dir=cache_dir,
                 pin=True,
@@ -1609,7 +1614,8 @@ def make_loader(
         yielded as the dataset returns it (use it with datasets that already
         yield batches, such as ``as_batches=True``).
     shuffle : bool or None
-        Whether to shuffle.  Defaults to True for map-style datasets.
+        Whether to shuffle. By default, map-style datasets are shuffled, unless there is
+        a ``sampler=`` or a ``batch_sampler=``.
     num_workers : int
         Number of DataLoader worker processes.
     pin_memory : bool or None
@@ -1682,8 +1688,11 @@ def make_loader(
 
     is_iterable = isinstance(dataset, IterableDataset)
     if shuffle is None:
-        # Map-style datasets shuffle by default; IterableDataset must not
-        shuffle = not is_iterable
+        # Map-style datasets shuffle by default. An IterableDataset has its own order,
+        # and a sampler decides about it.
+        shuffle = not is_iterable and all(
+            loader_kwargs.get(name) is None for name in ("sampler", "batch_sampler")
+        )
 
     if seed is not None and "generator" not in loader_kwargs:
         loader_kwargs["generator"] = torch.Generator().manual_seed(int(seed))

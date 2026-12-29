@@ -718,16 +718,29 @@ def is_transient(exc: BaseException) -> bool:
         return True
     if isinstance(exc, (socket.timeout, TimeoutError, ConnectionError)):
         return True
+    if isinstance(exc, socket.gaierror):
+        # The name server did not answer, which passes. No host has this name otherwise.
+        return exc.errno == socket.EAI_AGAIN
     if isinstance(exc, urllib.error.URLError):
         reason = exc.reason
         if isinstance(reason, BaseException):
             return is_transient(reason)
         return False
     if isinstance(exc, http.client.HTTPException):
-        return True
+        # Another answer can be in order, but not the same URL.
+        return not isinstance(exc, http.client.InvalidURL)
     if isinstance(exc, OSError) and exc.errno in _TRANSIENT_ERRNO:
         return True
     return False
+
+
+def transport_error(shown: str, exc: BaseException) -> OSError:
+    """*exc* (a transport failure) as an OSError that names the redacted URL; one that
+    a retry may cure (a dropped connection, a timeout) as TransientFetchError."""
+    cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    what = scrub_secrets(str(cause)) or type(exc).__name__
+    message = f"{shown}: {what}"
+    return TransientFetchError(message) if is_transient(exc) else OSError(message)
 
 
 def retry_after_of(exc: BaseException) -> float | None:

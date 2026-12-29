@@ -67,9 +67,10 @@ files, and URLs. `~` is the home folder.
 - A single name can be a pattern, such as `"night1/*.fits"`. It stands for the
   files that match, in the order of their names. If there are none, that is a
   `FileNotFoundError` when the dataset is made.
-- A name or a pattern can end with an extension, such as
+- A name, a pattern or a URL can end with an extension, such as
   `"night1/*.fits[SCI]"` or `"night1/*.fits[SCI,2]"`, which takes the place of
-  `hdu=` ([Which HDU](api-core-io.md#which-hdu)).
+  `hdu=` ([Which HDU](api-core-io.md#which-hdu)). The file is fetched, staged and kept
+  once, however many of its HDUs are named.
 - A file has to be there when its item is read, and not before.
 
 ---
@@ -793,7 +794,7 @@ Use a plain `DataLoader` when you already own `collate_fn` or samplers. See
 |---|---|---|---|
 | `dataset` | `Dataset` or `IterableDataset` | *(required)* | A torchfits dataset |
 | `batch_size` | `int` or `None` | `32` | Batch size; `None` yields the dataset's own items (e.g. `as_batches=True`) |
-| `shuffle` | `bool` or `None` | `None` | Auto: `True` for map-style, `False` for iterable |
+| `shuffle` | `bool` or `None` | `None` | Auto: `True` for map-style, `False` for iterable, and with a `sampler=` or `batch_sampler=` |
 | `num_workers` | `int` | `0` | Worker processes |
 | `pin_memory` | `bool` or `None` | `None` | Pin host batches; `None` pins when `device` is CUDA and CUDA is available |
 | `prefetch_factor` | `int` | `2` | Prefetch per worker |

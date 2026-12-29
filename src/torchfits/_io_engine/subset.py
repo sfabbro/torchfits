@@ -16,10 +16,11 @@ if TYPE_CHECKING:
     import torch
     from torch import Tensor
 
-from .._errors import TorchFitsError
+from .._errors import HDUTypeError, TorchFitsError, path_text
 from .device import to_device, validate_device
 from ._hdu_lookup import (
     call_with_lookup,
+    hdu_kind_error,
     no_image_error,
     raise_hdu_index_error,
     resolve_hdu_name,
@@ -52,20 +53,13 @@ def _cut(
             raise
         index = resolve_hdu_name(path, hdu) if isinstance(hdu, str) else hdu
         error = no_image_error(path, index, 2)
-        raise error or RuntimeError(f"HDU {index} of {path}: {exc}") from exc
+        shown = path_text(path)
+        raise error or RuntimeError(f"HDU {index} of {shown}: {exc}") from exc
 
 
-def _open_cached_copy(url: str, path: str, hdu: int | str | tuple[str, int]) -> Any:
-    """An ``ImageReader`` on a downloaded copy; failures name the URL."""
-    try:
-        return _native.ImageReader(path, hdu)
-    except OSError as exc:
-        exc.add_note(f"while reading the cached copy of {redact_uri(url)} at {path}")
-        raise
-    except RuntimeError as exc:
-        raise RuntimeError(
-            f"{exc} (reading the cached copy of {redact_uri(url)} at {path})"
-        ) from exc
+def _open_image(path: str, hdu: int | str | tuple[str, int]) -> Any:
+    """An ``ImageReader`` for a local file."""
+    return _cut(path, hdu, _native.ImageReader, path, hdu)
 
 
 class _RemoteSubset:
@@ -96,9 +90,9 @@ class _RemoteSubset:
 
     @classmethod
     def open(cls, url: str, hdu: int | str | tuple[str, int]) -> _RemoteSubset | None:
-        from .remote_partial import is_partial_url, localize_windows, partial_enabled
+        from .remote_partial import localize_windows, reads_parts
 
-        if not (partial_enabled() and is_partial_url(url)):
+        if not reads_parts(url):
             return None
         local = localize_windows(url)
         if local is None:
@@ -106,7 +100,9 @@ class _RemoteSubset:
         index = local.resolve(hdu)
         h = local.get(index)
         if not (h.is_compressed_image or h.xtension in ("PRIMARY", "IMAGE")):
-            raise ValueError(f"HDU {hdu!r} of {redact_uri(url)} is not an image")
+            raise hdu_kind_error(local.path, index, "image") or HDUTypeError(
+                f"HDU {hdu!r} of {redact_uri(url)} is not an image"
+            )
         return cls(url, hdu, local, index)
 
     def _relocalize(self) -> None:
@@ -162,7 +158,7 @@ class _RemoteSubset:
         entry = self.local.entry
         if self._native is None or self._generation != entry.generation:
             self.close()
-            self._native = _open_cached_copy(self.url, self.local.path, self.index)
+            self._native = _open_image(self.local.path, self.index)
             self._generation = entry.generation
         return self._native
 
@@ -192,9 +188,9 @@ class SubsetReader:
             self._remote = _RemoteSubset.open(path, hdu)
             if self._remote is None:
                 self._path = fetch_whole(path)
-                self._reader = _open_cached_copy(path, self._path, hdu)
+                self._reader = _open_image(self._path, hdu)
         else:
-            self._reader = _cut(path, hdu, _native.ImageReader, path, hdu)
+            self._reader = _open_image(path, hdu)
         # What reads the pixels.
         self._source: Any = self._reader if self._remote is None else self._remote
 

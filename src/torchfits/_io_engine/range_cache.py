@@ -50,6 +50,7 @@ import contextlib
 import errno
 import functools
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -375,7 +376,11 @@ def _with_retries(call: Callable[[], _T], source: RangeSource) -> _T:
             return call()
         except Exception as exc:
             if attempt >= budget or not _base.is_transient(exc):
-                raise
+                if isinstance(exc, TorchFitsError) or not isinstance(
+                    exc, (http.client.HTTPException, ConnectionError, TimeoutError)
+                ):
+                    raise
+                raise _base.transport_error(_shown(source), exc) from exc
             delay = _base.backoff_delay(attempt, _base.retry_after_of(exc))
             attempt += 1
             _count(retries=1)

@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from torchfits.http_util import (
+    ascii_url,
     HttpBlockedError,
     HttpRangeNotSatisfied,
     ValidatingRedirectHandler,
@@ -48,13 +49,12 @@ from torchfits.http_util import (
 )
 from torchfits.http_util import close_connection_pools as close_connection_pools
 from torchfits._sources.base import (
+    transport_error,
     _TRANSIENT_HTTP,
     SourceAuthError,
     TransientFetchError,
-    is_transient,
     parse_retry_after,
     redact_uri,
-    scrub_secrets,
 )
 
 _log = logging.getLogger(__name__)
@@ -153,15 +153,6 @@ _TYPED = (
 )
 
 
-def _io_error(shown: str, exc: BaseException) -> OSError:
-    """*exc* (a transport failure) as an OSError naming the redacted URL;
-    transient ones (dropped connection, timeout) as TransientFetchError."""
-    message = f"{shown}: {scrub_secrets(str(exc)) or type(exc).__name__}"
-    if is_transient(exc):
-        return TransientFetchError(message)
-    return OSError(message)
-
-
 def _stat_from_headers(headers: Any, total: int | None) -> SourceStat | None:
     if total is None:
         return None
@@ -169,27 +160,6 @@ def _stat_from_headers(headers: Any, total: int | None) -> SourceStat | None:
         size=int(total),
         etag=headers.get("ETag") or None,
         last_modified=headers.get("Last-Modified") or None,
-    )
-
-
-def _iri_to_uri(url: str) -> str:
-    """Percent-encode non-ASCII characters of the path, query and fragment.
-
-    ``http.client`` only sends ASCII request targets; CFITSIO sends the raw
-    bytes, which servers decode as UTF-8 -- the same as this encoding.
-    """
-    if url.isascii():
-        return url
-    parts = urllib.parse.urlsplit(url)
-    safe = "/%:@&=+$,;~!*'()?#[]"
-    return urllib.parse.urlunsplit(
-        (
-            parts.scheme,
-            parts.netloc,
-            urllib.parse.quote(parts.path, safe=safe),
-            urllib.parse.quote(parts.query, safe=safe),
-            urllib.parse.quote(parts.fragment, safe=safe),
-        )
     )
 
 
@@ -210,7 +180,7 @@ class HttpRangeSource:
         self._url = url
         # Error messages and logs name the URL without signatures/tokens.
         self._shown = redact_uri(url)
-        self._request_url = _iri_to_uri(url)
+        self._request_url = ascii_url(url)
         self._final_url: str | None = None
         self._send_auth = True
         self._lock = threading.Lock()
@@ -333,7 +303,7 @@ class HttpRangeSource:
                 ) from exc
             raise _status_error(self._shown, exc.code, exc.headers) from exc
         except Exception as exc:
-            raise _io_error(self._shown, exc) from exc
+            raise transport_error(self._shown, exc) from exc
         with self._lock:
             if self._final_url is None:
                 self._final_url = final or self._request_url
@@ -361,7 +331,7 @@ class HttpRangeSource:
         try:
             conn, response = pool.ask(target, headers, http_timeout())
         except (http.client.HTTPException, OSError) as exc:
-            raise _io_error(self._shown, exc) from exc
+            raise transport_error(self._shown, exc) from exc
         try:
             status = response.status
             if status in (301, 302, 303, 307, 308):
@@ -397,7 +367,7 @@ class HttpRangeSource:
             raise
         except (http.client.HTTPException, OSError) as exc:
             conn.close()
-            raise _io_error(self._shown, exc) from exc
+            raise transport_error(self._shown, exc) from exc
         if response.will_close:
             conn.close()
         else:
@@ -437,7 +407,7 @@ class HttpRangeSource:
                 ) from exc
             raise _status_error(self._shown, exc.code, exc.headers) from exc
         except Exception as exc:
-            raise _io_error(self._shown, exc) from exc
+            raise transport_error(self._shown, exc) from exc
         status = getattr(response, "status", None) or response.getcode()
         parsed = _parse_http_content_range(response.headers.get("Content-Range"))
         st = _stat_from_headers(response.headers, None if parsed is None else parsed[2])

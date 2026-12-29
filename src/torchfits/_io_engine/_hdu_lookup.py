@@ -29,7 +29,13 @@ from .._errors import (
     UnknownColumnError,
     path_text,
 )
-from .paths import has_url_scheme, is_remote_read_url, local_read_path
+from .paths import (
+    FetchedCopy,
+    has_url_scheme,
+    is_remote_read_url,
+    local_read_path,
+    name_address,
+)
 
 _T = TypeVar("_T")
 
@@ -70,28 +76,29 @@ def format_error(path: Any, hdu: Any = None) -> FITSFormatError | None:
     from .._fits_structure import FitsStructureError, iter_fits_hdus
 
     base = local_read_path(path)
+    shown = path if isinstance(path, FetchedCopy) else base
     if os.path.isdir(base):
-        return FITSFormatError.for_path(base, "is a directory, not a FITS file")
+        return FITSFormatError.for_path(shown, "is a directory, not a FITS file")
     try:
         with open(base, "rb") as handle:
             size = os.fstat(handle.fileno()).st_size
             head = handle.read(80)
             if size == 0:
                 return FITSFormatError.for_path(
-                    base, "is empty (0 bytes), not a FITS file"
+                    shown, "is empty (0 bytes), not a FITS file"
                 )
             wrapper = wrapper_of(head)
             if wrapper in READABLE:
                 return None
             if wrapper is not None:
                 return FITSFormatError.for_path(
-                    base,
+                    shown,
                     f"is {wrapper}-compressed as a whole, which torchfits cannot "
                     "read; decompress it first",
                 )
             if not head.startswith(b"SIMPLE  ="):
                 return FITSFormatError.for_path(
-                    base,
+                    shown,
                     "is not a FITS file: it does not start with a 'SIMPLE  =' card "
                     f"(first bytes: {head[:20]!r})",
                 )
@@ -106,7 +113,7 @@ def format_error(path: Any, hdu: Any = None) -> FITSFormatError | None:
                 text = str(exc)
                 if "truncated" in text or "ends before" in text:
                     error = TruncatedFITSError.for_path(
-                        base,
+                        shown,
                         f"is truncated ({text}; the file has {size} bytes): it is "
                         "shorter than its headers declare, usually an interrupted "
                         "download or copy; fetch or copy it again",
@@ -114,7 +121,7 @@ def format_error(path: Any, hdu: Any = None) -> FITSFormatError | None:
                     error.hdu = walked
                     return error
                 return FITSFormatError.for_path(
-                    base, f"has an invalid FITS header ({text})"
+                    shown, f"has an invalid FITS header ({text})"
                 )
     except OSError:
         return None
@@ -278,9 +285,11 @@ def raise_lookup_failure(
     if format_problem is not None:
         raise format_problem from exc
     if isinstance(exc, TruncatedFITSError):  # a file that is packed as a whole
-        if str(path_text(path)) not in str(exc):
+        shown = str(path_text(path))
+        name_address(exc, path, shown)
+        if shown not in str(exc):
             raise TruncatedFITSError.for_path(path, f"is incomplete ({exc})") from exc
-        exc.path = path
+        exc.path = shown
         raise exc
     if expect is not None and not isinstance(exc, HDUTypeError):
         kind_problem = hdu_kind_error(path, hdu, expect)

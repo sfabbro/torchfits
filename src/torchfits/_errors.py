@@ -27,7 +27,7 @@ def _names_in(path: Any) -> str:
     from . import _native
 
     try:
-        name = os.fspath(path)
+        name = str(os.fspath(path))
         return f". {_native.names_of_hdus(name)}" if _native.is_plain(name) else ""
     except Exception:
         return ""  # it is no file, or cannot be read

@@ -173,16 +173,11 @@ def _read_box(path: str, hdu: int, box: tuple[int, int, int, int]) -> tuple[Any,
     if is_remote_url(path):
         from torchfits._io_engine.remote_partial import (
             ensure_subset,
-            is_partial_url,
             localize_windows,
-            partial_enabled,
+            reads_parts,
         )
 
-        local = (
-            localize_windows(path)
-            if partial_enabled() and is_partial_url(path)
-            else None
-        )
+        local = localize_windows(path) if reads_parts(path) else None
         if local is None:
             path = resolve_local_path(path)
         else:

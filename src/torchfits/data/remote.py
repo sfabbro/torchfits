@@ -43,6 +43,7 @@ from torchfits._sources import (
     open_source,
     redact_uri,
 )
+from torchfits._io_engine.paths import cfitsio_base_path
 from torchfits._sources.base import env_snapshot
 from torchfits._sources.http import (  # noqa: F401
     _read_resume_validators as _read_resume_validators,
@@ -213,7 +214,7 @@ def cleanup_downloaded_file(path: str | Path) -> bool:
     A pinned cache entry is kept, and so is one that ``TORCHFITS_OFFLINE``
     would not let anyone fetch again.
     """
-    p = Path(path)
+    p = Path(cfitsio_base_path(os.fspath(path)))
     if _store.read_sidecar(p).get("pinned") or not _store.can_refill(p):
         return False
     try:
@@ -441,10 +442,11 @@ def _quiet_cached_path(path: str, cache_dir: Path | None = None) -> str | None:
     """
     if not is_remote_url(path):
         return None
-    cache_key, _dest, dest_str = _placement(path, cache_dir)
+    url = cfitsio_base_path(path)
+    cache_key, _dest, dest_str = _placement(url, cache_dir)
     if not _store.quietly_verified(dest_str):
         return None
-    return _serve_cached(cache_key, dest_str)
+    return _serve_cached(cache_key, dest_str) + path[len(url) :]
 
 
 def resolve_local_path(
@@ -456,10 +458,15 @@ def resolve_local_path(
     """Return a local filesystem path for *path* (fetch remote URLs if needed).
 
     With ``TORCHFITS_OFFLINE=1`` a cached copy is served and a miss raises
-    :class:`torchfits.cache.OfflineError` instead of fetching.
+    :class:`torchfits.cache.OfflineError` instead of fetching. An HDU or a section
+    behind the name (``url[1][1:10,1:10]``) stands behind the local one, too.
     """
     if not is_remote_url(path):
         return path
+    url = cfitsio_base_path(path)
+    if url != path:
+        copy = resolve_local_path(url, cache_dir=cache_dir, download=download)
+        return copy + path[len(url) :]
     # Cache key: normalized vos URI so short and long forms share one file;
     # signed-URL signatures are not part of it.
     cache_key, dest, dest_str = _placement(path, cache_dir)
@@ -518,9 +525,10 @@ def prefetch_urls(
     :func:`retire_prefetches` (their results and errors are then dropped).
     """
     offline: bool | None = None
-    for url in urls:
-        if not is_remote_url(url):
+    for name in urls:
+        if not is_remote_url(name):
             continue
+        url = cfitsio_base_path(name)
         if scope is not None and scope.cancelled:
             return
         cache_key, dest, dest_str = _placement(url, cache_dir)

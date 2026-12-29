@@ -244,6 +244,21 @@ def test_make_loader_seed_replays_shuffle(tmp_path, num_workers):
     assert a != c
 
 
+def test_a_sampler_takes_the_place_of_the_shuffle(tmp_path):
+    paths = [str(tmp_path / f"{i}.fits") for i in range(6)]
+    for i, path in enumerate(paths):
+        torchfits.write(path, torch.full((2, 2), float(i)))
+    images = FitsImageDataset(paths, return_label=False)
+
+    def order(**options):
+        batches = make_loader(images, batch_size=2, **options)
+        return [batch[:, 0, 0, 0].tolist() for batch in batches]
+
+    assert order(sampler=[5, 0, 1, 4]) == [[5, 0], [1, 4]]
+    assert order(batch_sampler=[[3], [1, 2]]) == [[3], [1, 2]]
+    assert sorted(sum(order(sampler=None), [])) == [0, 1, 2, 3, 4, 5]
+
+
 def test_make_loader_argument_errors(tmp_path):
     ds = FitsImageDataset(_images(tmp_path, 2))
     with pytest.raises(ValueError, match="device="):

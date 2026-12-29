@@ -27,8 +27,9 @@ from .._io_engine.one_version import (
     read_together,
     until_same,
 )
-from .._io_engine.paths import cfitsio_base_path, coerce_fits_path
+from .._io_engine.paths import cfitsio_base_path, coerce_fits_path, name_address
 from .._io_engine.which_hdu import PLAIN_HDUS, as_hdu
+from .._sources.base import redact_uri
 from .._worker_threads import share_cpus_in_worker
 from ._made import Ask, MadeBatch, asked_for_batch, asked_for_items
 from ._order import Order
@@ -510,7 +511,9 @@ def _fetch_batch(dataset: Any, sources: Sequence[str]) -> None:
         remote = [
             source
             for source in remote
-            if not probably_derived(source, layout, cache_dir=dataset.cache_dir)
+            if not probably_derived(
+                cfitsio_base_path(source), layout, cache_dir=dataset.cache_dir
+            )
         ]
     if len(remote) > 1:
         prefetch_urls(remote, cache_dir=dataset.cache_dir)
@@ -532,15 +535,29 @@ def _read_item(dataset: Any, idx: int, load: Callable[[str], _R]) -> _R:
     path = _item_read_path(dataset, idx, quiet=True)
     try:
         return load(path)
-    except (FileNotFoundError, TruncatedFITSError):
+    except Exception as exc:
         source = dataset.files[idx]
-        if path == source or not is_remote_url(source):
+        if not _is_gone(exc, source, path):
             raise
-        _store_forget(path)
-        # What was fetched ahead of this item can be gone as well, so that this
-        # begins anew, and with few files.
-        dataset.__dict__.pop("_order", None)
-        return load(_item_read_path(dataset, idx))
+    _store_forget(path)
+    # What was fetched ahead of this item can be gone as well, so that this begins
+    # anew, and with few files.
+    dataset.__dict__.pop("_order", None)
+    path = _item_read_path(dataset, idx)
+    try:
+        return load(path)
+    except Exception as exc:
+        _is_gone(exc, source, path)
+        raise
+
+
+def _is_gone(exc: Exception, source: str, path: str | None) -> bool:
+    """Whether *source* has to be fetched again, whose cached copy *path* could not be
+    read. The error names the source from now on, and not a file in the cache."""
+    if path is None or path == source or not is_remote_url(source):
+        return False
+    name_address(exc, cfitsio_base_path(path), redact_uri(cfitsio_base_path(source)))
+    return isinstance(exc, (FileNotFoundError, TruncatedFITSError))
 
 
 def _read_again(
@@ -552,25 +569,29 @@ def _read_again(
     """``read(find)``, where ``find()`` gives the local path of ``source``, as
     :func:`_read_item` does it: once more if the cached copy that it found vanished
     or was cut short. ``find_again()`` is for a ``find`` that keeps its answer."""
-    found: list[str | None] = []
+    # What a file was decoded from can be found, and vanish, before anybody asks.
+    path: str | None = ""
 
-    def found_by() -> str:
-        found.append(None)
+    def found() -> str:
+        nonlocal path
+        path = None  # as long as nobody knows whether the server has it
         path = find()
-        found[-1] = path
         return path
 
     try:
-        return read(found_by)
-    except (FileNotFoundError, TruncatedFITSError):
-        if not is_remote_url(source):
+        return read(found)
+    except Exception as exc:
+        if not _is_gone(exc, source, path):
             raise
-        if found:
-            path = found[-1]
-            if path is None:
-                raise  # the server has no such file
-            _store_forget(path)
-        return read(find if find_again is None else find_again())
+    if path:
+        _store_forget(path)
+    if find_again is not None:
+        find = find_again()
+    try:
+        return read(found)
+    except Exception as exc:
+        _is_gone(exc, source, path)
+        raise
 
 
 def _label_tensor(value: Any) -> torch.Tensor:
@@ -597,7 +618,7 @@ def _labels_of(
 def _store_forget(path: str) -> None:
     from torchfits._cache_store import forget_verified
 
-    forget_verified(path)
+    forget_verified(cfitsio_base_path(path))
 
 
 def _read_image(
@@ -730,11 +751,20 @@ def _decoded_entry(
     from torchfits import _decoded
     from torchfits._sources import redact_uri
 
+    # Behind the name of the file can be an HDU or a section, which a decoded FITS file
+    # has as well, and an entry of arrays has not.
+    file = cfitsio_base_path(item)
+    if file != item and layout != "fits":
+        return None
+
     def derive(find: Callable[[], str]) -> str:
         entry = _decoded.resolve(
-            item, layout, cache_dir=cache_dir, fetch=lambda _item: find()
+            file,
+            layout,
+            cache_dir=cache_dir,
+            fetch=lambda _file: cfitsio_base_path(find()),
         )
-        return str(entry)
+        return str(entry) + item[len(file) :]
 
     try:
         return _read_again(item, derive, lambda: fetch(item))

@@ -268,6 +268,19 @@ class FetchedCopy(str):
     url: str
 
 
+def name_address(exc: BaseException, copy: str, address: str) -> None:
+    """Let an error about a local ``copy`` name the ``address`` that it came from."""
+    if copy:
+        exc.args = tuple(
+            arg.replace(copy, address) if isinstance(arg, str) else arg
+            for arg in exc.args
+        )
+        for name in ("path", "filename"):
+            value = getattr(exc, name, None)
+            if isinstance(value, str) and copy in value:
+                setattr(exc, name, value.replace(copy, address))
+
+
 def fetch_whole(path: str) -> str:
     """*path*, or for a remote file its local copy, downloaded whole."""
     if not is_remote_read_url(path):

@@ -258,6 +258,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   full disk after they have made what room they can. `clear_cache(disk=True)` clears
   this cache as well
 - A connection that a server has closed in the meantime does not cost a retry
+- Every function that reads a URL uses the copy that `stage()` or a dataset has fetched,
+  also without a network. `read()`, `read_subset()`, the header readers and the readers of
+  tables transferred the same bytes once more, and failed with `TORCHFITS_OFFLINE=1`
+- Datasets, `stage()` and `make_loader(stage=...)` take a URL that ends with an extension,
+  such as `https://.../a.fits[SCI]`, and fetch the file once for all of its extensions.
+  They asked the server for a file with the brackets in its name
+- A mistake with a file on a server, such as a wrong HDU, column, row or cutout, raises the
+  same exception as with a local file, and the message has the URL. Some were a
+  `RuntimeError`, or named a file in the cache
+- Every error of a transfer names its URL. Refused connections, name servers that do not
+  answer and timeouts at the start of a connection are tried again, as the document says.
+  A file that is gone for good (`410`) is a `FileNotFoundError`, and a download that is no
+  FITS file is a `FITSFormatError`
+- URLs with blanks, accents and other letters beyond ASCII work
+- `make_loader()` takes `sampler=` without `shuffle=False`
 - `append_rows()`, `update_rows()` and their relatives find a column by the name that
   readers give it, also where two cards name it or a byte in the card is not allowed
 - Unsigned integers and `int8` under a floating-point `format` are written as the numbers

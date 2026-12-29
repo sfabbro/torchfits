@@ -33,6 +33,7 @@ import logging
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass
 from typing import (
     Any,
@@ -64,8 +65,10 @@ from .range_cache import (
     RangeEntry,
     coalesce,
     default_range_cache,
+    range_cache_ttl,
 )
 from .one_version import is_growing
+from .paths import FetchedCopy
 from .range_fetch import RangeSourceChanged, is_range_url, range_source_for
 from .._numpy import np
 
@@ -110,6 +113,50 @@ def is_partial_url(path: Any) -> bool:
     return not path.rstrip().endswith("]")
 
 
+def reads_parts(url: Any) -> bool:
+    """Whether a read of *url* shall fetch the parts that it needs."""
+    return partial_enabled() and is_partial_url(url) and not _has_whole_copy(url)
+
+
+# When a whole copy was last compared with its source, by its path.
+_compared: dict[str, float] = {}
+
+
+def _has_whole_copy(url: str) -> bool:
+    """Whether the cache has all of this file, for example from ``stage()``.
+
+    Without a network, nothing else counts. With one, the server is asked for its
+    version as often as for that of a file whose parts are in the cache.
+    """
+    from torchfits import _cache_store as store
+    from torchfits._sources import open_source
+
+    source = open_source(url)
+    try:
+        for tier in store.tiers():
+            copy = store.entry_path(source.cache_key, tier.root)
+            if not copy.is_file():
+                continue
+            if store.offline():
+                return True
+            now = time.monotonic()
+            before = _compared.get(str(copy))
+            if before is not None and now - before < range_cache_ttl():
+                return True
+            if not store.revalidate(source, copy):
+                return False
+            if len(_compared) > 65536:
+                _compared.clear()
+            _compared[str(copy)] = now
+            return True
+    except OSError as exc:
+        # The read itself meets the same error, if there still is one then.
+        _log.debug("cannot compare %s: %s", redact_uri(url), scrub_secrets(str(exc)))
+    finally:
+        source.release()
+    return False
+
+
 def whole_file(url: str) -> str:
     """The local copy of *url*, for a read that partial reads cannot serve.
 
@@ -119,7 +166,7 @@ def whole_file(url: str) -> str:
     """
     from torchfits.data.remote import resolve_local_path
 
-    from .paths import FetchedCopy, cfitsio_base_path
+    from .paths import cfitsio_base_path
 
     base = cfitsio_base_path(url)
     copy = FetchedCopy(resolve_local_path(base) + url[len(base) :])
@@ -667,18 +714,18 @@ class Localized:
             raise IndexError(index)
         return hdus[index]
 
-    @property
+    @functools.cached_property
     def shown(self) -> str:
         """The URL for messages (credentials and signatures redacted)."""
-        from torchfits._sources.base import redact_uri
-
         return redact_uri(self.url)
 
     @property
     def path(self) -> str:
+        """The local copy, which messages call by its URL."""
         assert self.entry.data_path is not None
-        path = str(self.entry.data_path)
-        is_growing(path)
+        path = FetchedCopy(self.entry.data_path)
+        path.url = self.shown
+        is_growing(str(path))
         return path
 
     def resolve(
@@ -695,7 +742,7 @@ class Localized:
                     return hdu
                 except IndexError:
                     pass
-            raise HDUNotFoundError.for_request(self.shown, hdu, len(self.hdus))
+            raise HDUNotFoundError.for_request(self.path, hdu, len(self.hdus))
         if isinstance(hdu, str):
             self.hdus  # a name may be on any HDU: every header must be cached
             find: Any = _native.find_table if of_table else _native.find_hdu
@@ -703,7 +750,7 @@ class Localized:
                 return int(find(self.path, hdu))
             except Exception as exc:  # noqa: BLE001 - re-raised typed
                 raise HDUNotFoundError.for_request(
-                    self.shown, hdu, len(self.hdus)
+                    self.path, hdu, len(self.hdus)
                 ) from exc
         raise PartialUnsupported(f"HDU selector {hdu!r}")
 
@@ -977,7 +1024,7 @@ def localize_metadata(
     from .paths import guard_fits_path
 
     guard_fits_path(path)
-    if not (partial_enabled() and is_partial_url(path)):
+    if not reads_parts(path):
         return whole_file(path), hdu
     primary = isinstance(hdu, int) and not isinstance(hdu, bool) and hdu == 0
     local = localize_headers(path, head_bytes=HEADER_PROBE_BYTES if primary else 0)
@@ -1013,7 +1060,7 @@ def localize_read(
     impossible. Without an HDU, it is the first table if the caller wants one
     (*of_table*), and else the one that *autodetect_hdu* finds.
     """
-    if not (partial_enabled() and is_partial_url(path)):
+    if not reads_parts(path):
         return whole_file(path), hdu
     whole = start_row == 1 and (num_rows is None or num_rows < 0)
 
@@ -1204,7 +1251,7 @@ def remote_scan(
     batch_size: int,
 ) -> RemoteScan | None:
     """A :class:`RemoteScan` of a table HDU of *url*; ``None`` = fall back."""
-    if not (partial_enabled() and is_partial_url(url)):
+    if not reads_parts(url):
         return None
     from torchfits._table.utils import _normalize_row_slice
 

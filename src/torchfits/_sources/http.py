@@ -11,15 +11,18 @@ cache path (see :func:`torchfits._sources.base.canonical_cache_key`).
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import json
 import os
 import urllib.error
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from torchfits import _posix
+from torchfits._errors import FITSFormatError, TorchFitsError
 from torchfits.http_util import (
-    HttpBlockedError,
     _parse_http_content_range,
     build_http_opener,
     http_read_range,
@@ -40,6 +43,7 @@ from .base import (
     durable,
     write_resume_state,
     parse_retry_after,
+    transport_error,
 )
 
 _CHUNK = 1024 * 1024
@@ -96,6 +100,22 @@ def _version_from_headers(headers: Any, size: int | None) -> SourceVersion:
     return SourceVersion(size, etag or last_modified or None)
 
 
+@contextlib.contextmanager
+def _errors_name(shown: str, *, http_statuses: bool = True) -> Iterator[None]:
+    """Let the errors of a request name its URL, as :func:`_http_error` and
+    :func:`~torchfits._sources.base.transport_error` do."""
+    try:
+        yield
+    except TorchFitsError:
+        raise
+    except urllib.error.HTTPError as exc:
+        if not http_statuses:
+            raise
+        raise _http_error(shown, exc) from None
+    except (http.client.HTTPException, OSError) as exc:
+        raise transport_error(shown, exc) from exc
+
+
 class HttpSource(Source):
     """``http://`` / ``https://`` URL."""
 
@@ -104,12 +124,8 @@ class HttpSource(Source):
     _primed: Any = None
 
     def fetch_small(self, limit: int) -> FetchResult | None:
-        try:
+        with _errors_name(self.display):
             response = http_open(self.uri, timeout=http_timeout())
-        except HttpBlockedError:
-            raise
-        except urllib.error.HTTPError as exc:
-            raise _http_error(self.display, exc) from None
         status = getattr(response, "status", None) or response.getcode()
         expected = _content_length(response.headers.get("Content-Length"))
         if status != 200 or expected is None or expected > limit:
@@ -118,7 +134,7 @@ class HttpSource(Source):
             self.release()
             self._primed = response
             return None
-        with response:
+        with response, _errors_name(self.display):
             body = response.read(expected) if expected else b""
         if len(body) != expected:
             raise TransientFetchError(
@@ -126,7 +142,7 @@ class HttpSource(Source):
                 f"expected {expected})"
             )
         if not body:
-            raise OSError(f"{self.display}: empty download")
+            raise FITSFormatError(f"{self.display}: empty download")
         return FetchResult(
             framed=True,
             version=_version_from_headers(response.headers, expected),
@@ -143,26 +159,26 @@ class HttpSource(Source):
                 pass
 
     def stat(self) -> SourceVersion:
-        try:
-            request = http_request(self.uri, method="HEAD")
-            with build_http_opener().open(request, timeout=http_timeout()) as resp:
-                size = _content_length(resp.headers.get("Content-Length"))
+        with _errors_name(self.display):
+            try:
+                request = http_request(self.uri, method="HEAD")
+                with build_http_opener().open(request, timeout=http_timeout()) as resp:
+                    size = _content_length(resp.headers.get("Content-Length"))
+                    return _version_from_headers(resp.headers, size)
+            except urllib.error.HTTPError as exc:
+                if exc.code not in (405, 501):
+                    raise
+            # HEAD refused: a one-byte Range GET carries the same validators.
+            with http_open(self.uri, headers={"Range": "bytes=0-0"}) as resp:
+                parsed = _parse_http_content_range(resp.headers.get("Content-Range"))
+                size = parsed[2] if parsed is not None else None
                 return _version_from_headers(resp.headers, size)
-        except HttpBlockedError:
-            raise
-        except urllib.error.HTTPError as exc:
-            if exc.code not in (405, 501):
-                raise _http_error(self.display, exc) from None
-        # HEAD refused: a one-byte Range GET carries the same validators.
-        with http_open(self.uri, headers={"Range": "bytes=0-0"}) as resp:
-            parsed = _parse_http_content_range(resp.headers.get("Content-Range"))
-            size = parsed[2] if parsed is not None else None
-            return _version_from_headers(resp.headers, size)
 
     def read_range(self, offset: int, length: int) -> bytes:
         if length <= 0:
             return b""
-        return http_read_range(self.uri, offset, offset + length - 1)
+        with _errors_name(self.display):
+            return http_read_range(self.uri, offset, offset + length - 1)
 
     def download(
         self,
@@ -198,12 +214,14 @@ class HttpSource(Source):
             # A partial to resume: the primed whole-body response is unused.
             primed.close()
             primed = None
+        response = primed
         try:
-            with (
-                primed
-                if primed is not None
-                else http_open(url, headers=headers or None, timeout=http_timeout())
-            ) as response:
+            if response is None:
+                with _errors_name(shown, http_statuses=False):
+                    response = http_open(
+                        url, headers=headers or None, timeout=http_timeout()
+                    )
+            with response:
                 return self._consume(
                     response, tmp, meta_path, existing, check, progress, shown, leftover
                 )
@@ -211,8 +229,6 @@ class HttpSource(Source):
             tmp.unlink(missing_ok=True)
             meta_path.unlink(missing_ok=True)
             return self.download(tmp, check=check, progress=progress)
-        except HttpBlockedError:
-            raise
         except urllib.error.HTTPError as exc:
             if exc.code == 416 and "Range" in headers:
                 # Resume offset at/behind EOF (interrupted after the last byte,
@@ -311,7 +327,8 @@ class HttpSource(Source):
                 while True:
                     if check is not None:
                         check()
-                    chunk = response.read(_CHUNK)
+                    with _errors_name(shown):
+                        chunk = response.read(_CHUNK)
                     if not chunk:
                         break
                     handle.write(chunk)
@@ -350,7 +367,7 @@ class HttpSource(Source):
             # permanent cache (a cached empty file would be trusted forever).
             tmp.unlink(missing_ok=True)
             meta_path.unlink(missing_ok=True)
-            raise OSError(f"{shown}: empty download")
+            raise FITSFormatError(f"{shown}: empty download")
         size: int | None = None
         if status == 206 and content_range is not None:
             range_start, range_end, total = content_range
@@ -398,7 +415,7 @@ def _http_error(shown: str, exc: urllib.error.HTTPError) -> OSError:
         from .base import SourceAuthError
 
         err = SourceAuthError(message)
-    elif exc.code == 404:
+    elif exc.code in (404, 410):
         err = FileNotFoundError(message)
     else:
         err = OSError(message)
