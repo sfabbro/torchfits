@@ -1,6 +1,7 @@
 //! Arrays of variable length: their descriptors in the rows of a table, and the heap behind the rows, which holds them.
 
 use std::ffi::c_int;
+use std::ops::Range;
 
 use crate::errors::{Done, Fail, fail, push};
 use crate::file::{File, Insert};
@@ -11,6 +12,8 @@ use crate::tables;
 
 /// Bytes that are read or written at once.
 const CHUNK: usize = 1 << 18;
+/// So many when a large part of the heap moves.
+const LONG_CHUNK: i64 = 4 << 20;
 
 /// What a row says about its array.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -208,11 +211,13 @@ fn make_room(file: &mut File, end: i64) -> Done {
     })
 }
 
-/// Remove from the heap what no row points to (`ffcmph`). Then it holds the arrays of one column after the other.
+/// Remove from the heap what no row points to (`ffcmph`).
 ///
-/// A row can point to a place outside of the heap. If this `is_strict`, that is an error, as in CFITSIO, even if the
-/// array has no element. Otherwise it only means that the heap stays as it is, and arrays without elements can be
-/// anywhere.
+/// If this `is_strict`, everything is as in CFITSIO: the heap holds the arrays of one column after the other then, and it
+/// is an error if a row points to a place outside of the heap, even if the array has no element.
+///
+/// Otherwise the arrays keep their order, and only those move that have a gap before them. Arrays without elements can be
+/// anywhere, and if a row points to a place outside of the heap, all of it stays as it is.
 pub fn compact(file: &mut File, is_strict: bool) -> Done {
     file.redefine()?;
     let size = file.layout.heapsize;
@@ -263,28 +268,28 @@ pub fn compact(file: &mut File, is_strict: bool) -> Done {
     let new_size = arrays
         .iter()
         .try_fold(0i64, |sum, (_, length)| sum.checked_add(*length));
-    let Some(new_size) = new_size.filter(|&new| new <= size && !is_dense(&arrays, size)) else {
+    let Some(new_size) = new_size.filter(|&new| new <= size) else {
         return Ok(());
     };
+    let mut order: Vec<_> = (0..arrays.len()).filter(|&i| arrays[i].1 > 0).collect();
+    order.sort_unstable_by_key(|&i| arrays[i]);
+    let end = |i: usize| arrays[i].0 + arrays[i].1;
+    let is_apart = order.windows(2).all(|pair| end(pair[0]) <= arrays[pair[1]].0);
+    if is_apart && new_size == size {
+        return Ok(()); // there is no gap
+    }
 
     let start = file.layout.datastart + file.layout.heapstart;
-    let mut old = vec![0; size as usize];
-    file.read_at(start as u64, &mut old)?;
-    let mut new = Vec::with_capacity(new_size as usize);
-    for &(offset, length) in &arrays {
-        new.extend_from_slice(&old[offset as usize..][..length as usize]);
-    }
-    drop(old);
-    file.write_at(start as u64, &new)?;
-
-    let mut offset = 0;
-    let mut lengths = arrays.iter().map(|(_, length)| length);
+    let places = if is_apart && !is_strict {
+        close_gaps(file, start, &arrays, &order)?
+    } else {
+        line_up(file, start, size, &arrays)?
+    };
+    let mut places = places.into_iter();
     for found in columns {
         found.each(file, 1, found.rows, true, |stored| {
-            let length = found.unpack(stored).length;
-            found.pack(Descriptor { length, offset }, stored)?;
-            offset += lengths.next().unwrap_or(&0);
-            Ok(())
+            let (length, offset) = (found.unpack(stored).length, places.next().unwrap_or(0));
+            found.pack(Descriptor { length, offset }, stored)
         })?;
     }
 
@@ -298,14 +303,79 @@ pub fn compact(file: &mut File, is_strict: bool) -> Done {
     file.redefine()
 }
 
-/// Whether the arrays fill the heap without a gap, and none of them shares a byte with another one.
-fn is_dense(arrays: &[(i64, i64)], size: i64) -> bool {
-    let mut sorted: Vec<_> = arrays.iter().filter(|(_, length)| *length > 0).collect();
-    sorted.sort_unstable();
-    let end = sorted
-        .iter()
-        .try_fold(0, |end, (offset, length)| (*offset == end).then_some(end + length));
-    end == Some(size)
+/// Put these arrays, each with its place and its size, one after the other into the heap, and say where each one is then.
+/// All of the heap is in memory for that.
+fn line_up(file: &mut File, start: i64, size: i64, arrays: &[(i64, i64)]) -> Done<Vec<i64>> {
+    let room = |size: i64| {
+        let mut bytes = Vec::new();
+        let taken = bytes.try_reserve_exact(size as usize);
+        taken.map_or(Err(Fail(status::MEMORY_ALLOCATION)), |()| Ok(bytes))
+    };
+    let new_size = arrays.iter().map(|(_, length)| length).sum();
+    let (mut old, mut new) = (room(size)?, room(new_size)?);
+    old.resize(size as usize, 0);
+    file.read_at(start as u64, &mut old)?;
+    let mut places = Vec::with_capacity(arrays.len());
+    for &(offset, length) in arrays {
+        places.push(new.len() as i64);
+        new.extend_from_slice(&old[offset as usize..][..length as usize]);
+    }
+    file.write_at(start as u64, &new)?;
+    Ok(places)
+}
+
+/// Close the gaps between arrays that share no byte, and say where each one is then. `order` has the numbers of those
+/// with elements as they follow each other in the heap. Each of them moves to the front if it moves at all, so what is
+/// written never covers what nobody has read yet.
+fn close_gaps(file: &mut File, start: i64, arrays: &[(i64, i64)], order: &[usize]) -> Done<Vec<i64>> {
+    let mut places = vec![0; arrays.len()];
+    // Up to where the arrays have their places, and up to where they are there.
+    let (mut end, mut done) = (0, 0);
+    // What moves next: parts of the heap that follow each other, from the first to the last one in one chunk.
+    let mut parts: Vec<Range<i64>> = Vec::new();
+    let mut chunk = Vec::new();
+    let mut go = |file: &mut File, parts: &mut Vec<Range<i64>>, done: &mut i64| {
+        let (Some(first), Some(last)) = (parts.first(), parts.last()) else {
+            return Ok(());
+        };
+        let first = first.start;
+        chunk.resize((last.end - first) as usize, 0);
+        file.read_at((start + first) as u64, &mut chunk)?;
+        let mut size = 0;
+        for part in parts.drain(..) {
+            chunk.copy_within((part.start - first) as usize..(part.end - first) as usize, size);
+            size += (part.end - part.start) as usize;
+        }
+        file.write_at((start + *done) as u64, &chunk[..size])?;
+        *done += size as i64;
+        Ok(())
+    };
+    for &i in order {
+        let (offset, length) = arrays[i];
+        places[i] = end;
+        let is_there = offset == end;
+        end += length;
+        if is_there {
+            done = end;
+            continue;
+        }
+        let mut rest = offset..offset + length;
+        while !rest.is_empty() {
+            let limit = parts.first().map_or(rest.start, |first| first.start) + LONG_CHUNK;
+            if rest.start >= limit {
+                go(file, &mut parts, &mut done)?;
+                continue;
+            }
+            let part = rest.start..rest.end.min(limit);
+            rest.start = part.end;
+            match parts.last_mut() {
+                Some(last) if last.end == part.start => last.end = part.end,
+                _ => parts.push(part),
+            }
+        }
+    }
+    go(file, &mut parts, &mut done)?;
+    Ok(places)
 }
 
 /// How many numbers an element of a column consists of.

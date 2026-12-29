@@ -360,7 +360,9 @@ class MeshBackgroundSubtract(FITSTransform):
     filter_mesh : bool
         Apply a 3×3 median filter to the tile grid before interpolation, as
         SExtractor does, to stop bright sources from imprinting on the sky
-        map. Default ``True``.
+        map. Default ``True``. At the edges of the image, the outermost tiles
+        take the places of those that are missing. SExtractor and photutils
+        leave them out there.
     min_tile_pixels : int
         Tiles with fewer valid pixels than this fall back to the frame-level
         background. Default ``4``.

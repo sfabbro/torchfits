@@ -312,6 +312,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parent removed the unfinished file, and `close()` in the child put it in place half
   written. The same happened to the staged files of a `FitsStagedCutoutIterableDataset`.
   Now all of these files belong to the parent, and `close()` in a child is an error
+- `table.delete_rows()` of a table with columns of variable length needs a few MB of
+  memory, whatever these hold. It took as much as all of their arrays together, and could
+  end the process if there was not enough. The arrays keep their order in the file now,
+  and those before the first gap do not move
 - A child of `os.fork()` keeps all modules of torchfits that are complete, also if the fork
   has waited 60 seconds for a thread that loads another one. It loaded all of them again,
   and a `FITSFileNotFoundError` of the parent was another class there
