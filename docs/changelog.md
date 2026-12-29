@@ -32,9 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `atomic=True` makes any change of rows, columns, a header or checksums in a copy of the
   file, which then replaces it. Until now, only `write_subset()` had it.
 - The `HDUList` of `torchfits.open()`, its HDUs and their `data`, and the reader of
-  `open_subset_reader()` can go to other processes with `pickle`, such as to workers of a `DataLoader` that are started with `spawn`, as on
-  macOS. That was a `TypeError`. A table of the list went there without the version of its
-  file; now it raises `FileChangedError` if the table is another one meanwhile
+  `open_subset_reader()` can go to other processes with `pickle`, such as to workers of a
+  `DataLoader` that are started with `spawn`, as on macOS. That was a `TypeError`. A table
+  of the list went there without the version of its file; now it raises
+  `FileChangedError` if the table is another one meanwhile.
 - Programs that change the same file at the same time wait for each other, for up to ten
   seconds, so that no change is lost.
 - **Breaking:** Read and write all files with bolide, without CFITSIO
@@ -314,7 +315,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   this HDU at that moment
 - A child of `os.fork()` that let go of a `table.writer()` or `image.writer()` of its
   parent removed the unfinished file, and `close()` in the child put it in place half
-  written. The same happened to the staged files of a `FitsStagedCutoutIterableDataset`.
+  written. The same happened to the staged files of a `FitsStagedCutoutIterableDataset`,
+  and to those of `stage(cleanup=True)` when a child ended with `sys.exit()`.
   Now all of these files belong to the parent, and `close()` in a child is an error
 - `table.delete_rows()` of a table with columns of variable length needs a few MB of
   memory, whatever these hold. It took as much as all of their arrays together, and could

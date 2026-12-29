@@ -13,7 +13,9 @@ import functools
 import inspect
 import os
 import re
+import shutil
 import stat
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -249,6 +251,18 @@ def _remove_own(process: int, paths: set[str]) -> None:
     for path in paths:
         if os.path.exists(path):
             os.unlink(path)
+
+
+@contextlib.contextmanager
+def scratch_folder(prefix: str) -> Iterator[str]:
+    """As ``tempfile.TemporaryDirectory``, whose folder a forked child of the process
+    removes too when it comes to its own end."""
+    process, folder = os.getpid(), tempfile.mkdtemp(prefix=prefix)
+    try:
+        yield folder
+    finally:
+        if os.getpid() == process:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 @contextlib.contextmanager

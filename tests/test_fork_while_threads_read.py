@@ -799,6 +799,43 @@ def test_a_child_leaves_the_block_of_a_new_file(tmp_path):
         assert path.read_bytes() == b"new"
 
 
+def end_as_a_program():
+    """What Python does at the end of a program, and at that of a child with
+    ``sys.exit()``."""
+    import atexit
+
+    atexit._run_exitfuncs()
+
+
+@FORKS
+def test_a_child_that_ends_leaves_the_staged_files(tmp_path):
+    path = tmp_path / "image.fits.gz"
+    torchfits.write(path, torch.ones(4, 4))
+    staged = torchfits.stage(path, to=tmp_path / "here", decode="fits", cleanup=True)
+    files = sorted((tmp_path / "here").glob("[!.]*"))
+    assert files and staged._created
+    ways = [end_as_a_program, staged.cleanup, lambda: staged.__exit__(None, None, None)]
+    for end in ways:
+        assert in_child(end) == "done"
+        assert sorted((tmp_path / "here").glob("[!.]*")) == files
+    staged.cleanup()
+    assert sorted((tmp_path / "here").glob("[!.]*")) == []
+
+
+@FORKS
+def test_a_child_that_ends_leaves_the_scratch_files(tmp_path):
+    from torchfits._io_engine._file_ops import scratch_folder
+
+    block = scratch_folder("torchfits-test-")
+    folder = Path(block.__enter__())
+    (folder / "file").write_bytes(b"new")
+    assert in_child(end_as_a_program) == "done"
+    assert in_child(lambda: block.__exit__(None, None, None)) == "done"
+    assert (folder / "file").read_bytes() == b"new"
+    block.__exit__(None, None, None)
+    assert not folder.exists()
+
+
 @FORKS
 def test_a_child_drops_a_stream_whose_copies_the_parent_reads(tmp_path):
     from torchfits.data import FitsStagedCutoutIterableDataset

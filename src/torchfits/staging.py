@@ -76,13 +76,20 @@ class StageResult(list[str]):
         self.manifest = manifest
         self._cleanup = cleanup
         self._created = created
+        self._process = os.getpid()
 
     @property
     def paths(self) -> list[str]:
         return list(self)
 
     def cleanup(self) -> None:
-        """Remove the files this call fetched (cache hits are left alone)."""
+        """Remove the files this call fetched (cache hits are left alone).
+
+        Other processes that get a copy of this object, such as the forked children,
+        leave the files alone.
+        """
+        if os.getpid() != self._process:
+            return
         from torchfits import _cache_store as store
 
         for path in self._created:

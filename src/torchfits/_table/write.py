@@ -1072,6 +1072,7 @@ def _put_column_by_bytes(
     from torchfits import _native
 
     from .._compression import sniff
+    from .._io_engine._file_ops import scratch_folder
     from .._io_engine._hdu_splice import (
         FITS_BLOCK,
         Piece,
@@ -1100,7 +1101,7 @@ def _put_column_by_bytes(
     ):
         return False
     start, data, end, raw = scan_hdus(path)[hdu]
-    with tempfile.TemporaryDirectory(prefix="torchfits-column-") as scratch:
+    with scratch_folder("torchfits-column-") as scratch:
         first = os.path.join(scratch, "first.fits")
         alone = os.path.join(scratch, "alone.fits")
         _write_single_table(
