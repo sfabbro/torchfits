@@ -600,6 +600,25 @@ def close_lock_file(fcntl_mod: Any, fd: int) -> None:
             os.close(fd)
 
 
+#: How often in a row the file of a lock can be gone when the lock has been taken. After
+#: that, the file system does not seem to know its files again.
+MOST_NEW_LOCKS = 100
+
+
+def is_removed(fd: int, path: Path) -> bool:
+    """Whether the open file *fd* does not have its name *path* any more."""
+    # Its number of names is not enough: some file systems do not count them, and NFS
+    # gives an open file another name when it is removed.
+    try:
+        return not os.path.samestat(os.fstat(fd), os.stat(path))
+    except FileNotFoundError:
+        return True
+    except OSError as exc:
+        if exc.errno == errno.ESTALE:  # NFS, where another computer has removed it
+            return True
+        raise
+
+
 def lock_timeout() -> float:
     """Seconds to wait for a cache lock (``TORCHFITS_LOCK_TIMEOUT``, 3600;
     ``0`` waits forever)."""

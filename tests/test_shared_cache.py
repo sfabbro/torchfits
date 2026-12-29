@@ -138,6 +138,55 @@ def test_parts_of_killed_jobs_do_not_take_the_budget(
     assert new.exists() and locked.exists()
 
 
+def entries_of(folder: Path, count: int, size: int = 1000) -> list[Path]:
+    folder.mkdir(exist_ok=True)
+    made = [store.entry_path(f"http://there/{n}.fits", folder) for n in range(count)]
+    for n, path in enumerate(made):
+        path.write_bytes(b"x" * size)
+        store.write_sidecar(path, {"fetched": 1000.0 + n, "size": size})
+        os.utime(store.sidecar_path(path), (1000 + n // 7,) * 2)
+    return made
+
+
+def test_the_order_in_which_entries_go(shared):
+    """Seven entries each have the same time of the last use, and one has no sidecar."""
+    made = entries_of(shared, 50)
+    store.sidecar_path(made[20]).unlink()
+    os.utime(made[20], (1, 1))
+    (tier,) = store.tiers()
+    found = [path for path, size in store._least_recently_used(tier) if size == 1000]
+    assert found == [made[20], *made[:20], *made[21:]]
+    listed = sorted(store.list_entries(tier), key=lambda info: info.age_key)
+    assert found == [info.path for info in listed]
+
+
+def test_many_entries_are_not_looked_at_for_each_new_one(web, shared, monkeypatch):
+    """With 30,000 entries in a cache at its budget, each new file took a second."""
+    entries_of(shared, 100, 10_000)
+    monkeypatch.setenv("TORCHFITS_CACHE_MAX_BYTES", "1000000")
+    monkeypatch.setattr(store, "MANY_ENTRIES", 50)
+    usage, times = store.tier_usage, []
+
+    def slowly(tier):
+        times.append(usage(tier))
+        time.sleep(0.03)
+        return times[-1]
+
+    monkeypatch.setattr(store, "tier_usage", slowly)
+    small = image(1, 10)  # of 5760 bytes
+    for n in range(60):
+        web.files[f"small-{n}.fits"] = small
+        resolve_local_path(web.url(f"small-{n}.fits"))
+        assert usage(store.tiers()[0]) <= 1_000_000
+    # It has to go down by a twentieth each time, and fills up again in nine steps.
+    assert len(times) < 40
+    assert min(times) < 960_000
+    # What has gone leaves nothing, not even the file of its lock.
+    names = {info.path.name for info in store.list_entries(store.tiers()[0])}
+    locks = {path.name for path in shared.glob(".*.lock")}
+    assert locks <= {f".{name}.lock" for name in names}
+
+
 def test_a_copy_with_the_time_of_its_original_is_new(web, shared):
     """A copy from a file system has it before it is complete. For a file from last year,
     another computer removed it at that moment."""

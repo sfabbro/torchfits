@@ -57,7 +57,7 @@ import time
 import urllib.parse
 import zipfile
 import zlib
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterator, TypeVar
@@ -508,9 +508,6 @@ _thread_locks_guard = threading.Lock()
 _held: dict[str, int] = {}
 #: How often an entry is begun again that somebody removes while it is filled.
 MOST_NEW_ENTRIES = 4
-#: How often in a row the file of a lock can be gone when the lock has been taken. After
-#: that, the file system does not seem to know its files again.
-MOST_NEW_LOCKS = 100
 
 
 class HeldLock:
@@ -540,20 +537,6 @@ class HeldLock:
             lock.release()
 
 
-def _is_removed(fd: int, path: Path) -> bool:
-    """Whether the open file *fd* does not have its name *path* any more."""
-    # Its number of names is not enough: some file systems do not count them, and NFS
-    # gives an open file another name when it is removed.
-    try:
-        return not os.path.samestat(os.fstat(fd), os.stat(path))
-    except FileNotFoundError:
-        return True
-    except OSError as exc:
-        if exc.errno == errno.ESTALE:  # NFS, where another computer has removed it
-            return True
-        raise
-
-
 def _open_lock(entry: Path) -> int:
     """The file of the lock of *entry*. Others can use it as far as the umask allows it,
     and a user who may only read it can still take the lock on most file systems."""
@@ -575,7 +558,7 @@ def acquire_entry_lock(entry: Path, make_dir: MakeDir | None = None) -> HeldLock
         lock = _thread_locks.setdefault(str(entry), threading.Lock())
     lock.acquire()
     try:
-        left = MOST_NEW_LOCKS
+        left = _base.MOST_NEW_LOCKS
         while not _lockless(entry):
             _ensure_dir(entry.parent, make_dir)
             path = lock_path(entry)
@@ -584,7 +567,7 @@ def acquire_entry_lock(entry: Path, make_dir: MakeDir | None = None) -> HeldLock
                 locked = _base.flock_exclusive(_fcntl, fd, path)
                 # The file can go away while this process waits for the lock. The next
                 # process makes a new one, whose lock is free.
-                is_there = not _is_removed(fd, path)
+                is_there = not _base.is_removed(fd, path)
             except BaseException:
                 _base.close_lock_file(_fcntl, fd)
                 raise
@@ -640,7 +623,7 @@ def check_lock(entry: Path) -> None:
     """Raise :class:`EntryRemoved` if the file of the lock is gone that this process holds
     for *entry*. Another process can hold a new one then, and write the same files."""
     fd = _held.get(str(entry))
-    if fd is not None and _is_removed(fd, lock_path(entry)):
+    if fd is not None and _base.is_removed(fd, lock_path(entry)):
         raise EntryRemoved(errno.ENOENT, "removed while it was filled", str(entry))
 
 
@@ -652,6 +635,7 @@ def _reset_thread_locks_in_child() -> None:
     global _thread_locks_guard, _stats_lock, _verified_lock
     _thread_locks_guard = threading.Lock()
     _thread_locks.clear()
+    _known_tiers.clear()
     _held.clear()
     _stats_lock = threading.Lock()
     _verified_lock = threading.Lock()
@@ -677,7 +661,7 @@ def _try_entry_lock(entry: Path) -> int | None:
             _lockless_dirs.add(str(entry.parent))
             return -1
         return None
-    if _is_removed(fd, lock_path(entry)):  # another process can have the new one
+    if _base.is_removed(fd, lock_path(entry)):  # another process can have the new one
         _base.close_lock_file(_fcntl, fd)
         return None
     return fd
@@ -1163,11 +1147,15 @@ class EntryInfo:
 
     @property
     def age_key(self) -> tuple[float, float]:
-        """Sorts entries from the least recently used one to the newest. A file system
-        moves its clock in steps of some milliseconds, or even seconds. The time that
-        the sidecar names tells apart entries that were made within one step."""
-        made = self.extra.get("derived", self.fetched)
-        return self.last_used, made if isinstance(made, (int, float)) else 0.0
+        """Sorts entries from the least recently used one to the newest."""
+        return self.last_used, _time_of_making(self.extra)
+
+
+def _time_of_making(meta: dict[str, Any]) -> float:
+    """A file system moves its clock in steps of some milliseconds, or even seconds. The
+    time that the sidecar names tells apart entries that were made within one step."""
+    made = meta.get("derived", meta.get("fetched"))
+    return made if isinstance(made, (int, float)) else 0.0
 
 
 def list_entries(tier: Tier) -> list[EntryInfo]:
@@ -1211,6 +1199,34 @@ def list_entries(tier: Tier) -> list[EntryInfo]:
             )
         )
     return out
+
+
+def _least_recently_used(tier: Tier) -> Iterator[tuple[Path, int]]:
+    """The entries of *tier* in the order in which they go, with their sizes.
+
+    :func:`list_entries` reads all sidecars, which takes a second for 30,000 entries on a
+    local disk. This one reads those of entries with the same time only.
+    """
+    stats = {}
+    try:
+        for item in os.scandir(tier.root):
+            name = item.name
+            if is_entry_name(name) or name[:1] == "." and name.endswith(".json"):
+                with suppress(OSError):
+                    stats[name] = item.stat(follow_symlinks=False)
+    except OSError:
+        pass
+    at_time: dict[float, list[tuple[Path, int]]] = {}
+    for name, st in stats.items():
+        if name[:1] != "." and stat_module.S_ISREG(st.st_mode):
+            side = stats.get(f".{name}.json")
+            last_used = st.st_atime if side is None else side.st_mtime
+            at_time.setdefault(last_used, []).append((tier.root / name, st.st_size))
+    for last_used in sorted(at_time):
+        entries = at_time[last_used]
+        if len(entries) > 1:
+            entries.sort(key=lambda entry: _time_of_making(read_sidecar(entry[0])))
+        yield from entries
 
 
 def tier_usage(tier: Tier) -> int:
@@ -1404,6 +1420,11 @@ def remove_entry(entry: Path, *, unless_pinned: bool = False) -> bool:
         with _verified_lock:
             _verified.pop(str(entry), None)
             _quiet_since.pop(str(entry), None)
+        # Who waits for the lock sees that its file is gone, and makes a new one. Without
+        # this, each entry that ever was in the cache left a file for ever.
+        if fd >= 0:
+            with suppress(OSError):
+                lock_path(entry).unlink()
         return True
     except OSError:
         return False
@@ -1424,25 +1445,30 @@ def evict(
     Stops once usage is at most *target_bytes* (when given) and at least
     *free_bytes* were released. Pinned entries, *keep*, and entries whose lock
     is held (being fetched) are never removed.
+
+    To look at all entries takes the longer the more there are. So with
+    :data:`MANY_ENTRIES`, a twentieth of what is there goes at once.
     """
     removed, freed = remove_abandoned(tier)
-    entries = sorted(list_entries(tier), key=lambda e: e.age_key)
+    entries = list(_least_recently_used(tier))
     usage = tier_usage(tier)
-    for info in entries:
-        over_budget = target_bytes is not None and usage > target_bytes
-        if not over_budget and freed >= free_bytes:
+    to_free = free_bytes - freed
+    if target_bytes is not None:
+        to_free = max(to_free, usage - target_bytes)
+    if to_free > 0 and len(entries) >= MANY_ENTRIES:
+        to_free = max(to_free, usage // 20)
+    for path, size in entries:
+        if to_free <= 0:
             break
-        if info.pinned or info.path in keep:
+        # Somebody may still pin it before this has its lock.
+        if path in keep or is_pinned(path):
             continue
-        # Somebody may have pinned it since the list was made.
-        if remove_entry(info.path, unless_pinned=True):
+        if remove_entry(path, unless_pinned=True):
             count("remote_evictions")
-            usage -= info.size
-            freed += info.size
-            removed.append(info.path)
-            _log.info(
-                "evicted %s (%d bytes) from %s cache", info.path, info.size, tier.kind
-            )
+            usage -= size
+            to_free -= size
+            removed.append(path)
+            _log.info("evicted %s (%d bytes) from %s cache", path, size, tier.kind)
     if target_bytes is not None and usage > target_bytes:
         _log.warning(
             "%s cache at %s holds %d bytes, over its %d-byte budget (pinned or "
@@ -1468,12 +1494,46 @@ def can_refill(entry: Path) -> bool:
     )
 
 
+#: From so many entries on, an eviction makes room for more than the next one.
+MANY_ENTRIES = 1000
+
+
+class _Known:
+    """What this process knows of a tier that has a budget: the bytes in it, and until
+    when it can go without another look at all of its files."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.used = 0
+        self.until = 0.0
+
+
+_known_tiers: dict[str, _Known] = {}
+
+
 def enforce_budget(entry: Path) -> None:
+    """Evict what is too much for the budget now that there is a new *entry*.
+
+    Other processes put files into the same tier, so each time is the time to add up all
+    of them again. With very many, that would take longer than to fetch the next one. So
+    it takes a twentieth of the time at the most, and the new files of this process count
+    in between.
+    """
     tier = tier_of(entry)
     if tier is None or tier.max_bytes is None:
         return
-    if tier_usage(tier) > tier.max_bytes:
-        evict(tier, target_bytes=tier.max_bytes, keep=(entry,))
+    known = _known_tiers.setdefault(str(tier.root), _Known())
+    with known.lock:
+        with suppress(OSError):
+            known.used += os.stat(entry).st_size
+        begin = time.monotonic()
+        if known.used <= tier.max_bytes and begin < known.until:
+            return
+        known.used = tier_usage(tier)
+        known.until = begin + min(20 * (time.monotonic() - begin), 10.0)
+        if known.used > tier.max_bytes:
+            evict(tier, target_bytes=tier.max_bytes, keep=(entry,))
+            known.used = tier_usage(tier)
 
 
 def is_pinned(entry: Path) -> bool:

@@ -64,6 +64,7 @@ from typing import Any, Callable, Iterable, Iterator, Sequence, TypeVar
 
 from torchfits._sources import base as _base
 from torchfits._sources.base import (
+    MOST_NEW_LOCKS,
     O_CLOEXEC,
     CacheFullError,
     TransientFetchError,
@@ -72,6 +73,7 @@ from torchfits._sources.base import (
     check_cache_dir,
     close_lock_file,
     flock_exclusive,
+    is_removed,
     open_lock_file,
 )
 
@@ -370,20 +372,24 @@ def _flock(path: Path) -> Iterator[None]:
         yield
         return
     flags = os.O_RDWR | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC
-    try:
-        fd = open_lock_file(path, flags, 0o600)
-    except FileNotFoundError:  # somebody has removed the whole folder meanwhile
-        _posix.make_folder(path.parent)
-        fd = open_lock_file(path, flags, 0o600)
-    try:
-        # False: no flock on this filesystem. Index updates are still atomic
-        # renames and data only ever goes from hole to fetched, so the worst
-        # case is ranges another process recorded being lost (fetched again
-        # later), never wrong bytes.
-        flock_exclusive(_fcntl, fd, path)
-        yield
-    finally:
-        close_lock_file(_fcntl, fd)
+    for left in reversed(range(MOST_NEW_LOCKS)):
+        try:
+            fd = open_lock_file(path, flags, 0o600)
+        except FileNotFoundError:  # somebody has removed the whole folder meanwhile
+            _posix.make_folder(path.parent)
+            fd = open_lock_file(path, flags, 0o600)
+        try:
+            # False: no flock on this filesystem. Index updates are still atomic
+            # renames and data only ever goes from hole to fetched, so the worst
+            # case is ranges another process recorded being lost (fetched again
+            # later), never wrong bytes.
+            is_locked = flock_exclusive(_fcntl, fd, path)
+            if left and is_locked and is_removed(fd, path):
+                continue  # an eviction, and the next process makes a new one
+            yield
+            return
+        finally:
+            close_lock_file(_fcntl, fd)
 
 
 @contextmanager
@@ -1379,23 +1385,24 @@ class RangeCache:
                 fits = there + new <= budget and new < budget // LOOK_AGAIN_PART
                 if fits and time.monotonic() - at < LOOK_AGAIN_S:
                     return
-        usage = self._usage()
+        usage, names = self._usage()
         total = sum(usage.values())
         if total > budget:
-            total -= self._evict_until(budget, usage, total, keep)
+            total -= self._evict_until(budget, usage, names, total, keep)
         with self._lock:
             self._looked = (time.monotonic(), added, total)
 
     def make_room(self, *, keep: str | None = None) -> None:
         """Evict all that nobody uses, for a disk that is full."""
-        usage = self._usage()
-        self._evict_until(0, usage, sum(usage.values()), keep)
+        usage, names = self._usage()
+        self._evict_until(0, usage, names, sum(usage.values()), keep)
         with self._lock:
             self._looked = None
 
-    def _usage(self) -> dict[str, int]:
-        """The bytes on disk of each entry, by its digest."""
+    def _usage(self) -> tuple[dict[str, int], dict[str, list[str]]]:
+        """The bytes on disk of each entry, by its digest, and the names of its data."""
         usage: dict[str, int] = {}
+        names: dict[str, list[str]] = {}
         counts_holes = False
         with contextlib.suppress(OSError):
             counts_holes = _posix.counts_holes(os.stat(self.root).st_dev)
@@ -1410,7 +1417,8 @@ class RangeCache:
                     if counts_holes:
                         size = min(size, self._fetched(digest, file.name, size))
                     usage[digest] = usage.get(digest, 0) + size
-        return usage
+                    names.setdefault(digest, []).append(file.name)
+        return usage, names
 
     def _fetched(self, digest: str, data: str, size: int) -> int:
         """The bytes that the index says are in this data file of *size* bytes."""
@@ -1426,7 +1434,12 @@ class RangeCache:
         return size
 
     def _evict_until(
-        self, budget: int, usage: dict[str, int], total: int, keep: str | None
+        self,
+        budget: int,
+        usage: dict[str, int],
+        names: dict[str, list[str]],
+        total: int,
+        keep: str | None,
     ) -> int:
         """How much was evicted. It is some more than there has to be, so that the next
         fetch need not evict again."""
@@ -1446,20 +1459,27 @@ class RangeCache:
         for _used, digest in sorted(candidates):
             if total - evicted <= budget - budget // LOOK_AGAIN_PART:
                 break
-            if any(map(_is_being_filled, self.root.glob(f"{digest}-*.fits"))):
+            if any(_is_being_filled(self.root / name) for name in names[digest]):
                 continue
-            self._evict(digest)
+            self._evict(digest, names[digest])
             evicted += usage[digest]
         return evicted
 
-    def _evict(self, digest: str) -> None:
-        lock = self.root / f"{digest}.lock"
+    def _evict(self, digest: str, names: Iterable[str] = ()) -> None:
+        """Remove an entry with these files of data, and the one that has come since."""
+        lock, index = self.root / f"{digest}.lock", self.root / f"{digest}.json"
         with _flock(lock):
-            for name in os.listdir(self.root):
-                if name.startswith(digest) and (
-                    name.endswith(".fits") or name.endswith(".json")
-                ):
+            try:
+                last = json.loads(index.read_text(encoding="utf-8"))["data"]
+            except (OSError, ValueError, KeyError, TypeError):
+                last = None
+            index.unlink(missing_ok=True)
+            for name in {*names, last}:
+                if isinstance(name, str) and name.startswith(f"{digest}-"):
                     (self.root / name).unlink(missing_ok=True)
+            # Who waits for the lock sees that its file is gone.
+            with contextlib.suppress(OSError):
+                lock.unlink()
         with self._lock:
             gone = [key for key, e in self._entries.items() if e.digest == digest]
             # Who still has one of them sees that its file is gone, and fetches again.

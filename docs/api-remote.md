@@ -301,7 +301,9 @@ local tier).
 
 - **Budget.** After each fetch, the least recently used unpinned entries of
   that tier are evicted until it fits `TORCHFITS_CACHE_MAX_BYTES` (unset by
-  default: no limit). Entries
+  default: no limit). From 1000 entries on, a twentieth of them goes at once, and a
+  process may take up to ten seconds to notice what the others have fetched, as it would
+  spend its time with the sizes of files otherwise. Entries
   being fetched are never evicted. A reader that already opened an evicted
   file keeps reading it; pin a working set (`stage(pin=True)`,
   `torchfits cache pin`) so eviction never removes it from under a job.

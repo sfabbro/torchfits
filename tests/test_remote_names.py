@@ -181,7 +181,7 @@ def test_a_staged_file_is_not_fetched_again(web, both, monkeypatch):
         assert _equal(call(here), call(there))
     # One question whether the server has the same version, and no byte of the file.
     assert web.log == [("a.fits", 200, 0)]
-    assert not range_cache.default_range_cache()._usage()
+    assert not range_cache.default_range_cache()._usage()[0]
 
     # A new version is noticed as soon as for a file whose parts are in the cache.
     web.files["a.fits"] = web.files["a.fits"].replace(b"CUBE", b"CUBO")

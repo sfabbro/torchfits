@@ -743,12 +743,14 @@ def test_a_file_system_that_counts_the_holes(server, tmp_path, monkeypatch):
         entry.ensure([(5_000_000, 5_000_100)], gap=0)
         assert entry.read(5_000_000, 100) == blob[5_000_000:5_000_100]
     digests = {entry.digest for entry in entries}
-    assert cache._usage() == dict.fromkeys(digests, range_cache.OPEN_HEAD_BYTES + 100)
+    assert cache._usage()[0] == dict.fromkeys(
+        digests, range_cache.OPEN_HEAD_BYTES + 100
+    )
     assert all(entry.data_path and entry.data_path.exists() for entry in entries)
 
     # An index that nobody can read says nothing: the file counts as a whole.
     entries[0].index_path.write_text('{"data": ')
-    assert cache._usage()[entries[0].digest] == len(blob)
+    assert cache._usage()[0][entries[0].digest] == len(blob)
     entries[1].ensure([(2 << 20, 5 << 20)])
     assert not entries[0].data_path or not entries[0].data_path.exists()
     assert entries[1].data_path and entries[1].data_path.exists()

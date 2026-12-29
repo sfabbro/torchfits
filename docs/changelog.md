@@ -254,6 +254,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fetched again.
 - The partial files of killed jobs do not take the budget of the cache away from good
   files, which were then fetched again and again. They are the first to go.
+- `TORCHFITS_CACHE_MAX_BYTES` with many files: a cache with 30,000 of them, as full as it
+  may be, took 1.3 s for each new file on a local disk, and takes 6 ms now. So did
+  `TORCHFITS_RANGE_CACHE_BYTES` with parts of 5,000 files: half a second for each new part.
+  What is evicted does not leave the file of its lock any more.
 - A dataset can be larger than the disk of the cache. The files that it fetched ahead took
   the room that was made for the next one, and `CacheFullError` ended the training at a
   random place.

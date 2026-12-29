@@ -6,6 +6,7 @@ from __future__ import annotations
 import errno
 import os
 import signal
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -45,7 +46,7 @@ def _remove_ranges(tmp_path: Path) -> None:
 def _evict_here(tmp_path: Path) -> None:
     """The same, but done by this process."""
     cache = range_cache.default_range_cache()
-    for digest in cache._usage():
+    for digest in cache._usage()[0]:
         cache._evict(digest)
 
 
@@ -169,6 +170,61 @@ def test_removed_files_take_no_room(web, tmp_path, monkeypatch, folder):
     assert left == (["mine.fits"] if folder else [])
 
 
+def test_many_ranges_go_without_a_list_of_the_folder_for_each(web, monkeypatch):
+    """With parts of 5,000 files, a small read took half a second when their budget was
+    used up, and the first one half a minute."""
+    for number in range(6):
+        web.files[f"{number}.fits"] = image(number)
+        torchfits.read_subset(web.url(f"{number}.fits"), 0, 3, 3, 9, 9)
+    root = range_cache.range_cache_root()
+    for path in list(root.iterdir()):
+        for number in range(50):
+            if path.suffix != ".lock":
+                other = path.name.replace(path.name[:26], f"{number:026x}")
+                (root / other).write_bytes(path.read_bytes())
+    monkeypatch.setattr(range_cache, "EVICT_GRACE_S", -1.0)
+    monkeypatch.setattr(range_cache, "LOOK_AGAIN_S", 0.0)
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_BYTES", "1")
+    lists = []
+    for name in ("listdir", "scandir"):
+
+        def look(path=".", real=getattr(os, name)):
+            lists.append(path)
+            return real(path)
+
+        monkeypatch.setattr(os, name, look)
+    web.files["last.fits"] = image(7)
+    assert torchfits.read_subset(web.url("last.fits"), 0, 3, 3, 9, 9)[0, 0] == 7
+    assert 1 <= len(lists) < 10
+    left = sorted(path.suffix for path in root.iterdir())
+    assert left == [".fits", ".json", ".lock"]  # those of the last one
+
+
+def test_a_lock_whose_file_goes_while_somebody_waits(tmp_path):
+    """The next one makes a new file. Both must not have a lock then."""
+    path, inside = tmp_path / "a.lock", []
+
+    def wait() -> None:
+        with range_cache._flock(path):
+            inside.append(path.exists())
+            assert len(inside) == 1
+            time.sleep(0.05)
+            inside.pop()
+
+    waiting = [threading.Thread(target=wait) for _ in range(4)]
+    with range_cache._flock(path):
+        for thread in waiting:
+            thread.start()
+        time.sleep(0.05)
+        path.unlink()
+    with range_cache._flock(path):
+        assert not inside and path.exists()
+        time.sleep(0.05)
+        assert not inside
+    for thread in waiting:
+        thread.join()
+
+
 # --- a full disk ---------------------------------------------------------------------
 
 
@@ -180,7 +236,7 @@ def test_a_full_disk_gets_room_from_what_nobody_uses(web, monkeypatch):
     write = _posix.pwrite_all
 
     def full(fd, data, offset):
-        if len(cache._usage()) > 1:  # there is room for one file
+        if len(cache._usage()[0]) > 1:  # there is room for one file
             raise OSError(errno.ENOSPC, "No space left on device")
         return write(fd, data, offset)
 
