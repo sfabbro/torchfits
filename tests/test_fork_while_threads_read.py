@@ -282,7 +282,10 @@ while time.monotonic() < end:
         pass
 is_armed = False
 assert not lock.locked()
-assert not gate()._is_owned()
+if sys.version_info < (3, 14):
+    # Since then, an exception can come between any lock and the block behind `with`.
+    # The gate then stays shut for forks in other threads, which go on after 10 s.
+    assert not gate()._is_owned()
 assert not torchfits._ATTR_LOCK._is_owned()
 assert not _posix._forks._taken
 """

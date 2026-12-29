@@ -175,8 +175,8 @@ class _Forks:
             _take(locks, 0.001, taken)
             if len(taken) == len(locks) and not _is_loading():
                 threads = self._threads()
-                _take(threads, max(end - time.monotonic(), 0.0), taken)
-                if len(taken) == len(locks) + len(threads) and not _is_loading():
+                _take(threads, _MOST_WAIT_AT_GATE_S, taken)
+                if len(taken) < len(locks) + len(threads) or not _is_loading():
                     return
             if time.monotonic() >= end:
                 return
@@ -246,6 +246,8 @@ class NoFork:
 _LOADED_LATE = frozenset(("torchfits", "torch", "numpy", "pyarrow", "obstore"))
 #: Loading PyTorch from a slow network drive can take this long.
 _MOST_WAIT_S = 60.0
+#: Opening one file takes this long if the file system does not answer.
+_MOST_WAIT_AT_GATE_S = 10.0
 
 
 def _is_loading() -> bool:
