@@ -3,10 +3,14 @@ or a job that cleans up. The entry is made again, and no two processes write one
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 import pytest
 
@@ -19,6 +23,7 @@ from torchfits._io_engine import range_cache
 from torchfits.data import FitsImageDataset, remote
 
 fcntl = pytest.importorskip("fcntl")
+T = TypeVar("T")
 
 
 @pytest.fixture(autouse=True)
@@ -106,18 +111,47 @@ def test_the_folder_goes_during_one_of_many_transfers(
     assert found == [[0], [1], [2], [3]]
 
 
-def test_what_another_process_has_begun_is_not_looked_at(web, cache, monkeypatch):
+def _wait_for(found: Callable[[], T]) -> T:
+    end = time.monotonic() + 20
+    while not (it := found()):
+        assert time.monotonic() < end
+        time.sleep(0.001)
+    return it
+
+
+@pytest.mark.parametrize("breaks_off", [False, True])
+def test_what_another_process_has_begun_is_not_looked_at(
+    web: Web, cache: Path, monkeypatch, breaks_off: bool
+):
     """After the folder has gone, the new partial file of an entry can be of anybody."""
-    web.files["a.fits"] = image(5)
-    asked = _remove_during(web, cache, 1)
-    validate, looked = store._validate_payload, []
-    monkeypatch.setattr(
-        store,
-        "_validate_payload",
-        lambda *args: (looked.append(len(asked)), validate(*args))[1],
-    )
+    web.files["a.fits"] = image(5, side=900)
+    begun = []
+
+    def halfway(path: str) -> None:
+        if begun:
+            return
+        entry = _wait_for(lambda: list(cache.rglob("*.partial")))[0]
+        shutil.rmtree(cache)
+        entry.parent.mkdir(parents=True)
+        # Of another process that has just begun: all of the length, and no data yet.
+        entry.write_bytes(bytes(len(web.files["a.fits"])))
+        begun.append(os.stat(entry))
+        if breaks_off:
+            raise ConnectionError
+
+    web.halfway = halfway
+    looked = []
+    validate = store._validate_payload
+
+    def look(source, tmp, result):
+        looked.append(os.path.samestat(os.stat(tmp), begun[0]))
+        return validate(source, tmp, result)
+
+    monkeypatch.setattr(store, "_validate_payload", look)
     assert _stage(web.url("a.fits")) == [5]
-    assert looked == [2]
+    assert len(web.sent) == 2
+    assert len(looked) == 1
+    assert not list(cache.rglob("*.partial"))
 
 
 def test_the_folder_goes_again_and_again(web: Web, cache: Path):
@@ -204,6 +238,41 @@ def test_a_file_system_that_does_not_count_names(cache: Path, monkeypatch):
     with pytest.raises(store.EntryRemoved):
         store.check_lock(entry)
     held.release()
+
+
+def test_a_lock_file_that_nfs_removes(cache: Path, monkeypatch):
+    """It gives an open file another name on this computer, and on the others the file
+    is not known any more."""
+    entry = cache / "a.fits"
+    held = store.acquire_entry_lock(entry)
+    path = store.lock_path(entry)
+    path.rename(cache / ".nfs0001")
+    for _ in range(2):
+        with pytest.raises(store.EntryRemoved):
+            store.check_lock(entry)
+        path.touch()  # by another process
+    held.release()
+
+    held = store.acquire_entry_lock(entry)
+
+    def is_stale(fd: int) -> os.stat_result:
+        raise OSError(errno.ESTALE, "Stale file handle")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fstat", is_stale)
+        with pytest.raises(store.EntryRemoved):
+            store.check_lock(entry)
+    held.release()
+
+
+def test_a_file_system_that_does_not_know_its_files_again(cache: Path, monkeypatch):
+    """Locks are of no use there, and nobody waits for ever."""
+    entry = cache / "a.fits"
+    monkeypatch.setattr(store, "_lockless_dirs", set())
+    with monkeypatch.context() as patch:
+        patch.setattr(os.path, "samestat", lambda one, other: False)
+        store.acquire_entry_lock(entry).release()
+    assert store._lockless(entry)
 
 
 PLACES = ["_create_data_file", "_write_index", "_touch"]

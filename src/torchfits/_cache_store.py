@@ -54,7 +54,7 @@ import time
 import urllib.parse
 import zipfile
 import zlib
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator, TypeVar
@@ -497,6 +497,9 @@ _thread_locks_guard = threading.Lock()
 _held: dict[str, int] = {}
 #: How often an entry is begun again that somebody removes while it is filled.
 MOST_NEW_ENTRIES = 4
+#: How often in a row the file of a lock can be gone when the lock has been taken. After
+#: that, the file system does not seem to know its files again.
+MOST_NEW_LOCKS = 100
 
 
 class HeldLock:
@@ -528,13 +531,16 @@ class HeldLock:
 
 def _is_removed(fd: int, path: Path) -> bool:
     """Whether the open file *fd* does not have its name *path* any more."""
-    opened = os.fstat(fd)
-    if opened.st_nlink:
-        return False
-    try:  # some file systems do not count the names of a file
-        return not os.path.samestat(opened, os.stat(path))
+    # Its number of names is not enough: some file systems do not count them, and NFS
+    # gives an open file another name when it is removed.
+    try:
+        return not os.path.samestat(os.fstat(fd), os.stat(path))
     except FileNotFoundError:
         return True
+    except OSError as exc:
+        if exc.errno == errno.ESTALE:  # NFS, where another computer has removed it
+            return True
+        raise
 
 
 def acquire_entry_lock(entry: Path, make_dir: MakeDir | None = None) -> HeldLock:
@@ -543,6 +549,7 @@ def acquire_entry_lock(entry: Path, make_dir: MakeDir | None = None) -> HeldLock
         lock = _thread_locks.setdefault(str(entry), threading.Lock())
     lock.acquire()
     try:
+        left = MOST_NEW_LOCKS
         while not _lockless(entry):
             _ensure_dir(entry.parent, make_dir)
             path = lock_path(entry)
@@ -558,7 +565,8 @@ def acquire_entry_lock(entry: Path, make_dir: MakeDir | None = None) -> HeldLock
             if locked and is_there:
                 return HeldLock(lock, fd, str(entry))
             _base.close_lock_file(_fcntl, fd)
-            if not locked:
+            left -= 1
+            if not locked or not left:
                 _lockless_dirs.add(str(entry.parent))
         return HeldLock(lock, None, str(entry))
     except BaseException:
@@ -642,6 +650,9 @@ def _try_entry_lock(entry: Path) -> int | None:
         if _base.flock_unsupported(exc, entry.parent):
             _lockless_dirs.add(str(entry.parent))
             return -1
+        return None
+    if _is_removed(fd, lock_path(entry)):  # another process can have the new one
+        _base.close_lock_file(_fcntl, fd)
         return None
     return fd
 
@@ -1306,17 +1317,6 @@ def set_pinned_locked(entry: Path, pinned: bool) -> None:
 # Fetch, validate, promote.
 
 
-def name_version(entry: Path, version: SourceVersion) -> None:
-    """Note that *entry* has this version, or a later one, if its transfer brought no
-    name: some servers name the version of a file only when they are asked for it."""
-    with entry_lock(entry):
-        meta = read_sidecar(entry)
-        known = SourceVersion.from_json(meta.get("version"))
-        if entry.is_file() and (known is None or known.tag is None):
-            meta["version"] = version.to_json()
-            write_sidecar(entry, meta)
-
-
 def forget_missing(entry: Path) -> None:
     """Remove the sidecar of an *entry* that is not there."""
     with entry_lock(entry):
@@ -1476,7 +1476,7 @@ def _entry_meta(
     source: Source, result: FetchResult, size: int, datasum: Any, *, pinned: bool
 ) -> dict[str, Any]:
     """The sidecar metadata of a just-fetched entry."""
-    return {
+    meta = {
         "uri": redact_uri(source.cache_key),
         "version": result.version.to_json() if result.version else None,
         "size": size,
@@ -1484,6 +1484,11 @@ def _entry_meta(
         "pinned": bool(pinned),
         "datasum": datasum,
     }
+    # Some servers name a version, or name it well, only when they are asked for it.
+    # The entry has the version that they named before the transfer, or a later one.
+    if source.asked is not None and source.asked.same_as(result.version) is not False:
+        meta["asked"] = source.asked.to_json()
+    return meta
 
 
 def _mark_verified(entry: Path) -> tuple[int, int]:
@@ -1783,26 +1788,50 @@ def copy_between_tiers(
     check: CancelCheck | None = None,
     make_dir: MakeDir | None = None,
 ) -> Path:
-    """Copy a validated *upstream* entry into *dest* (caller holds dest lock)."""
+    """Copy a validated *upstream* entry into *dest* (caller holds dest lock).
+
+    Any number of nodes copy it at the same time, without its lock. If one of them
+    replaces it meanwhile, the copy begins again, for it could have the bytes of one
+    version and the name of another. The last attempt has the lock.
+    """
     from torchfits._sources.fs import copy_file
 
     (make_dir or _mkdir)(dest.parent)
     tmp = partial_path(dest)
-    try:
-        copy_file(upstream, tmp)
-        if tmp.stat().st_size != upstream.stat().st_size:
-            raise OSError(f"{upstream}: short copy into {dest.parent}")
-        if check is not None:
-            check()
-        tmp.replace(dest)
-    except BaseException:
+    for left in reversed(range(MOST_NEW_ENTRIES)):
+        with nullcontext() if left else entry_lock(upstream):
+            check_lock(dest)  # otherwise another process can be writing to *tmp*
+            before = _state_of(upstream)
+            try:
+                copy_file(upstream, tmp)
+                if check is not None:
+                    check()
+                is_whole = (
+                    tmp.stat().st_size == before[0] and _state_of(upstream) == before
+                )
+                check_lock(dest)
+                if is_whole:
+                    tmp.replace(dest)
+                    break
+            except EntryRemoved:
+                raise  # *tmp* can be the file of another process now
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+    else:
         tmp.unlink(missing_ok=True)
-        raise
-    meta = read_sidecar(upstream)
-    meta["pinned"] = is_pinned(dest)
+        raise OSError(f"{upstream}: changed during each copy into {dest.parent}")
+    meta = {**before[-1], "pinned": is_pinned(dest)}
     write_sidecar(dest, meta)
     enforce_budget(dest)
     return dest
+
+
+def _state_of(entry: Path) -> tuple[int, int, int, dict[str, Any]]:
+    """What is different when *entry* has been replaced: its size comes first, and what is
+    known about it last."""
+    st = os.stat(entry)
+    return st.st_size, st.st_mtime_ns, st.st_ino, read_sidecar(entry)
 
 
 def upstream_for(key: str, dest: Path) -> Path | None:
@@ -2052,10 +2081,17 @@ def revalidate(source: Source, entry: Path) -> bool:
 
     if isinstance(source, FileSource):
         return file_entry_is_current(source.path, entry)
-    recorded = SourceVersion.from_json(read_sidecar(entry).get("version"))
-    if recorded is None:
-        return False
-    return source.stat().matches(recorded)
+    return compare(source, entry) is True
+
+
+def compare(source: Source, entry: Path) -> bool | None:
+    """Ask *source* for its version, and whether *entry* has that one. ``None`` if nobody
+    knows, for lack of a name that both have."""
+    now = source.asked = source.stat()
+    meta = read_sidecar(entry)
+    known = (SourceVersion.from_json(meta.get(name)) for name in ("version", "asked"))
+    answers = {now.same_as(version) for version in known}
+    return False if False in answers else True if True in answers else None
 
 
 def ensure(

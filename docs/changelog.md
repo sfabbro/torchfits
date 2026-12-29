@@ -255,6 +255,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `stage(refresh=True)` keeps the copy and its pin until the new one is complete, and
   fetches again what comes from a server that names no version. For an object store that
   gives neither an `ETag` nor a time, it kept the old copy
+- A node that copies a file from the shared tier while another one replaces it gets the
+  new version. It could keep the old one under the name of the new one, so that even
+  `stage(refresh=True)` left it there, or end with `short copy`
+- A file that has not changed is not fetched again with each read when the server names
+  its version in one way with the file, and in another way when it is asked for it (an
+  `ETag` in one of the two answers only, or one with `W/`), or, as VOSpace, only when it
+  is asked
+- `stage(refresh=True)` and reads of a URL that is signed for `GET` only: the question for
+  the version of the file, which such a URL refuses, is asked with `GET`
 - A transfer, a partial read, or a file that is decoded for the cache, begins again when
   somebody removes the whole folder of the cache in the meantime, up to three times. It
   ended with a `FileNotFoundError`, or two processes wrote the same entry

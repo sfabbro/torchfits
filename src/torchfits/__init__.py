@@ -227,7 +227,6 @@ def __getattr__(name: str) -> Any:
         if known is not None:
             return known
 
-        _posix.come_before_logging()
         if name in _NAMESPACES:
             value: Any = import_module(_NAMESPACES[name])
         elif name in _ROOT_FUNCTIONS:

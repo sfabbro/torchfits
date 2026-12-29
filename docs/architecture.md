@@ -292,6 +292,8 @@ half-loaded module in a child. It waits for a minute at the most, and then goes 
 without that. Lock files of the cache that are open at that moment do not stay open in
 the child (`_sources/base.py`). All of this is one pair of hooks (`_posix._Forks`),
 because Python runs a hook that is registered while a fork waits only after that fork.
+`_posix` imports `logging` and `concurrent.futures` so that their hooks are there first.
+Otherwise a fork would hold their locks while it waits for a thread that needs them.
 Only an object that another thread was just using (a `SubsetReader`, an open `HDUList`)
 is of no use in the child: open the file again there.
 

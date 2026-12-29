@@ -56,7 +56,6 @@ from torchfits._fits_structure import (
     iter_fits_hdus,
 )
 from torchfits._sources.base import (
-    SourceVersion,
     is_no_answer,
     redact_uri,
     scrub_secrets,
@@ -128,8 +127,9 @@ def reads_parts(url: Any) -> bool:
 
 # When a whole copy was last compared with its source, by its path.
 _compared: dict[str, float] = {}
-# Whole copies of which the server has another version now, and which one.
-_outdated: dict[str, SourceVersion] = {}
+# Whole copies of which the server has another version: when it has said so, and of
+# which file with this path.
+_outdated: dict[str, tuple[float, tuple[int, int]]] = {}
 
 
 def _has_whole_copy(url: str) -> bool:
@@ -138,6 +138,7 @@ def _has_whole_copy(url: str) -> bool:
     A server is asked for its version as often as for that of a file whose parts are
     in the cache. The copy counts unless the server has another version: if the server
     does not answer, and if it has no names for its versions, too, as for datasets.
+    An outdated copy stays until something needs the whole file.
     """
     from torchfits import _cache_store as store
     from torchfits._sources import open_source
@@ -146,17 +147,23 @@ def _has_whole_copy(url: str) -> bool:
     try:
         for tier in store.tiers():
             copy = store.entry_path(source.cache_key, tier.root)
-            if not copy.is_file():
+            try:
+                st = os.stat(copy)
+            except FileNotFoundError:
                 continue
             if store.offline():
                 return True
-            now = time.monotonic()
+            now, ttl = time.monotonic(), range_cache_ttl()
+            this = (st.st_ino, st.st_mtime_ns)
+            when, which = _outdated.get(str(copy), (0.0, None))
+            if which == this and now - when < ttl:
+                return False
             before = _compared.get(str(copy))
-            if before is not None and now - before < range_cache_ttl():
+            if before is not None and now - before < ttl:
                 return True
-            other = _other_version(source, copy)
-            if other is not None:
-                _outdated[str(copy)] = other
+            if _is_outdated(source, copy):
+                _outdated[str(copy)] = (now, this)
+                _compared.pop(str(copy), None)
                 return False
             _outdated.pop(str(copy), None)
             _note_comparison(copy, now)
@@ -185,13 +192,10 @@ def _replace_outdated(url: str) -> None:
     source = open_source(url)
     try:
         copies = [store.entry_path(source.cache_key, t.root) for t in store.tiers()]
-        known = {
-            name: _outdated[name] for name in map(str, copies) if name in _outdated
-        }
+        known = [name for name in map(str, copies) if name in _outdated]
         if known:
             now = time.monotonic()
             copy, _ = store.ensure(source, refresh=True)
-            store.name_version(copy, next(iter(known.values())))
             _note_comparison(copy, now)
             for name in known:
                 _outdated.pop(name, None)
@@ -199,12 +203,13 @@ def _replace_outdated(url: str) -> None:
         source.release()
 
 
-def _other_version(source: Any, copy: Path) -> SourceVersion | None:
-    """What the server has now, if that is another version than *copy*."""
+def _is_outdated(source: Any, copy: Path) -> bool:
+    """Whether the server has another version than *copy*, or names one, and nobody knows
+    whether *copy* has it."""
     from torchfits import _cache_store as store
 
     try:
-        now = source.stat()
+        is_same = store.compare(source, copy)
     except OSError as exc:
         if not is_no_answer(exc):
             raise
@@ -213,14 +218,11 @@ def _other_version(source: Any, copy: Path) -> SourceVersion | None:
             source.display,
             scrub_secrets(str(exc)),
         )
-        return None
-    then = SourceVersion.from_json(store.read_sidecar(copy).get("version"))
-    if then is not None and now.tag is None:
-        # Only the size is left, which one of them can lack, too.
-        is_same = None in (now.size, then.size) or now.size == then.size
-    else:
-        is_same = now.matches(then)
-    return None if is_same else now
+        return False
+    if is_same is None:
+        has_name = source.asked.tag is not None
+        return has_name or not store.read_sidecar(copy).get("version")
+    return not is_same
 
 
 def whole_file(url: str) -> str:

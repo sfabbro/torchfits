@@ -25,6 +25,7 @@ from torchfits import _cache_store as store
 from torchfits import _decoded as decoded
 from torchfits._io_engine import range_cache, remote_partial
 from torchfits._io_engine.range_fetch import RangeSourceChanged
+from torchfits._sources import fs, open_source
 from torchfits.data import FitsImageDataset, remote
 
 pytestmark = pytest.mark.fuzz
@@ -129,6 +130,19 @@ WHOLE = {
 }
 
 
+def _names(kind: str, where: str) -> Any:
+    """What a server does to the names of a version in its answers to HEAD or GET."""
+
+    def change(command: str, names: dict[str, str]) -> dict[str, str]:
+        if command != where:
+            return names
+        if kind == "weak":
+            return {k: "W/" * (k == "ETag") + name for k, name in names.items()}
+        return {k: name for k, name in names.items() if k != kind}
+
+    return change
+
+
 class Story:
     def __init__(self, web: Web, versions: Any, folder: Path, patch: Any, seed: int):
         self.web, self.versions, self.folder, self.patch = web, versions, folder, patch
@@ -139,6 +153,7 @@ class Story:
         self.least = dict.fromkeys(versions, 1)
         self.is_well = True
         self.is_online = True
+        self.has_weak_names = False
         for name in versions:
             self.next_version(name)
         # A budget that has room for one of the files, or less.
@@ -167,8 +182,13 @@ class Story:
         web = self.web
         what = self.chance.choice(
             ["has_etag", "has_times", "has_names_in_get"]
-            + ["has_ranges", "has_conditions", "chunk"]
+            + ["has_ranges", "has_conditions", "chunk", "names"]
         )
+        if what == "names":
+            kind = self.chance.choice(["", "weak", "ETag", "Last-Modified"])
+            where = self.chance.choice(["HEAD", "GET"])
+            web.names, self.has_weak_names = _names(kind, where), kind == "weak"
+            return f"names: {kind or 'all'} {where}"
         if what == "chunk":
             web.is_chunked = not web.is_chunked
             return f"chunked: {web.is_chunked}"
@@ -187,11 +207,13 @@ class Story:
         return f"online: {self.is_online}"
 
     def clean(self) -> str:
-        how = self.chance.choice(["all", "some", "clear_cache", "ranges"])
+        how = self.chance.choice(["all", "some", "clear_cache", "ranges", "near"])
         if how == "clear_cache":
             cache.clear_cache(disk=True)
         elif how == "all":
             shutil.rmtree(self.folder, ignore_errors=True)
+        elif how == "near":
+            shutil.rmtree(self.folder / "near", ignore_errors=True)
         else:
             for path in sorted(self.folder.rglob("*")):
                 wanted = how == "ranges" and "ranges" in str(path)
@@ -226,8 +248,11 @@ class Story:
     def a_url(self) -> tuple[str, str]:
         name = self.chance.choice(list(self.now))
         scheme = self.chance.choice(SCHEMES)
-        # Every object store gives parts, and the length of an object.
-        if scheme == "s3" and self.web.has_ranges and not self.web.is_chunked:
+        # Every object store gives parts, the length of an object, and names that it
+        # knows again.
+        web = self.web
+        is_store = web.has_ranges and not (web.is_chunked or self.has_weak_names)
+        if scheme == "s3" and is_store:
             return name, f"s3://sky/{name}"
         return name, self.web.url(f"sky/{name}")
 
@@ -236,7 +261,8 @@ class Story:
         is_partial = self.chance.random() < 0.7
         how = self.chance.choice(list(PARTS if is_partial else WHOLE))
         before = self.now[name]
-        trouble = self.trouble(name) if self.chance.random() < 0.4 else ""
+        copy_file = fs.copy_file
+        trouble = self.trouble(name, url) if self.chance.random() < 0.4 else ""
         self.told.append(f"{how} {url} {trouble}")
         is_fine = self.is_well and self.is_online
         try:
@@ -250,18 +276,29 @@ class Story:
         finally:
             self.web.wait = lambda path: 0.0
             self.web.cut = lambda path: None
+            fs.copy_file = copy_file
         assert len(found) == 1, f"{self}\n{found}"
         (version,) = found
         least = self.least.get(url, 1)
-        if is_partial and is_fine and (self.web.has_etag or self.web.has_times):
+        if is_partial and is_fine and self.names_versions():
             least = before
         assert least <= version <= self.now[name], f"{self}\n{version}"
         return f"gives {version}"
 
-    def trouble(self, name: str) -> str:
+    def names_versions(self) -> bool:
+        """Whether the server does so when it is asked."""
+        web = self.web
+        names = {"ETag": web.has_etag, "Last-Modified": web.has_times}
+        there = {name: "" for name, is_there in names.items() if is_there}
+        return bool(web.names("HEAD", there))
+
+    def trouble(self, name: str, url: str) -> str:
         """Something that happens at one of the next answers."""
         left = [self.chance.randrange(4)]
-        kind = self.chance.choice(["changes", "breaks", "is cleaned"])
+        kinds = ["changes", "breaks", "is cleaned"]
+        if "two levels" in self.told:
+            kinds.append("changes, says another node")
+        kind = self.chance.choice(kinds)
         answer = left[0]
 
         def is_time() -> bool:
@@ -271,6 +308,9 @@ class Story:
         if kind == "breaks":
             many = self.chance.choice([0, 1000, 100_000])
             self.web.cut = lambda path: many if is_time() else None
+        elif kind == "changes, says another node":
+            self.a_node_comes_between(name, url)
+            return kind
         elif kind == "changes":
             self.web.wait = lambda path: (
                 self.next_version(name) or 0.0 if is_time() else 0
@@ -282,6 +322,26 @@ class Story:
                 else 0
             )
         return f"{kind} at answer {answer}"
+
+    def a_node_comes_between(self, name: str, url: str) -> None:
+        """It replaces the copy that all nodes share while this one copies it."""
+        copy_file, times = fs.copy_file, self.chance.randrange(1, 4)
+
+        def copy(there: Path, here: Path) -> None:
+            nonlocal times
+            copy_file(there, here)
+            times -= 1
+            if times < 0:  # the last copy has the lock
+                return
+            self.next_version(name)
+            try:
+                store.ensure(
+                    open_source(url), cache_dir=store.tiers()[1].root, refresh=True
+                )
+            except OSError as error:
+                assert not (self.is_well and self.is_online), f"{self}\n{error!r}"
+
+        fs.copy_file = copy
 
     def go_on(self) -> None:
         steps = {

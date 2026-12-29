@@ -67,33 +67,58 @@ class SourceVersion:
     ``size`` is the byte length when known; ``tag`` is the strongest validator
     the source offers: an HTTP/object-store ETag (or ``Last-Modified``), a
     VOSpace MD5, or ``"<dev>:<ino>:<mtime_ns>"`` for a filesystem path.
+    ``modified`` is the ``Last-Modified`` of an HTTP answer, also beside an ETag:
+    some servers name both in one answer, and only one of them in the next.
     """
 
     size: int | None
     tag: str | None
+    modified: str | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {"size": self.size, "tag": self.tag}
+        named = {"size": self.size, "tag": self.tag}
+        return named if self.modified is None else {**named, "modified": self.modified}
 
     @classmethod
     def from_json(cls, data: Any) -> "SourceVersion | None":
         if not isinstance(data, Mapping):
             return None
-        size = data.get("size")
-        tag = data.get("tag")
+        size, tag, modified = map(data.get, ("size", "tag", "modified"))
         return cls(
             size if isinstance(size, int) else None,
             tag if isinstance(tag, str) else None,
+            modified if isinstance(modified, str) else None,
         )
 
-    def matches(self, other: "SourceVersion | None") -> bool:
-        """True when *other* names the same content. Without a tag, nobody knows: a new
-        version can have the same size."""
-        if other is None or self.tag is None or self.tag != other.tag:
+    def same_as(self, other: "SourceVersion | None") -> bool | None:
+        """Whether *other* names the same content. ``None`` if nobody knows: a new version
+        can have the same size, and the two may have no name in common."""
+        if other is None:
+            return None
+        if None not in (self.size, other.size) and self.size != other.size:
             return False
-        if self.size is not None and other.size is not None:
-            return self.size == other.size
-        return True
+        if self.tag is not None and _weak(self.tag) == _weak(other.tag):
+            return True
+        for mine, theirs in (
+            (self._etag, other._etag),
+            (self.modified, other.modified),
+        ):
+            if mine is not None and theirs is not None:
+                return _weak(mine) == _weak(theirs)
+        return None
+
+    def matches(self, other: "SourceVersion | None") -> bool:
+        """True when *other* certainly names the same content."""
+        return self.same_as(other) is True
+
+    @property
+    def _etag(self) -> str | None:
+        return None if self.tag == self.modified else self.tag
+
+
+def _weak(tag: str | None) -> str | None:
+    """An ETag without the mark ``W/``, which some servers put on some answers only."""
+    return tag if tag is None else tag.removeprefix("W/")
 
 
 @dataclass(frozen=True)
@@ -130,6 +155,9 @@ class Source(ABC):
     #: The cache demands a FITS signature in the payload (an HTTP 200 may be
     #: an HTML error page); other sources serve exactly the stored bytes.
     require_fits_magic = False
+    #: What :meth:`stat` has said to the cache when it last compared an entry. An entry
+    #: that is fetched after that keeps it, if the transfer brings no name to compare.
+    asked: SourceVersion | None = None
 
     def __init__(self, uri: str) -> None:
         self.uri = uri

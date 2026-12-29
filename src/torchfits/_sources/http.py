@@ -97,7 +97,7 @@ def _is_other_version(stored: dict[str, Any], headers: Any, size: int | None) ->
 def _version_from_headers(headers: Any, size: int | None) -> SourceVersion:
     etag = headers.get("ETag") if headers is not None else None
     last_modified = headers.get("Last-Modified") if headers is not None else None
-    return SourceVersion(size, etag or last_modified or None)
+    return SourceVersion(size, etag or last_modified or None, last_modified or None)
 
 
 @contextlib.contextmanager
@@ -166,9 +166,10 @@ class HttpSource(Source):
                     size = _content_length(resp.headers.get("Content-Length"))
                     return _version_from_headers(resp.headers, size)
             except urllib.error.HTTPError as exc:
-                if exc.code not in (405, 501):
+                if exc.code not in (403, 405, 501):
                     raise
-            # HEAD refused: a one-byte Range GET carries the same validators.
+            # HEAD refused, as with 403 for a URL that is signed for GET only: a
+            # one-byte Range GET carries the same validators.
             with http_open(self.uri, headers={"Range": "bytes=0-0"}) as resp:
                 parsed = _parse_http_content_range(resp.headers.get("Content-Range"))
                 size = parsed[2] if parsed is not None else None
@@ -388,7 +389,9 @@ class HttpSource(Source):
             size = expected
         return FetchResult(
             framed=framed,
-            version=SourceVersion(size, etag or last_modified or None),
+            version=SourceVersion(
+                size, etag or last_modified or None, last_modified or None
+            ),
             payload=None if kept is None else b"".join(kept),
             resume_state=resumable or leftover,
         )

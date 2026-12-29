@@ -8,6 +8,7 @@ from __future__ import annotations
 import gzip
 import logging
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -154,6 +155,128 @@ def test_a_server_that_names_its_versions_only_when_asked(web: Web, monkeypatch)
     assert web.sent.count(("a.fits.gz", 200)) == 2
     web.files["a.fits.gz"] = packed[1]
     assert torchfits.read(there).unique().tolist() == [2]
+
+
+def _without(name: str, *commands: str):
+    """A server that leaves out this name in its answers to these commands."""
+    return lambda command, names: {
+        key: value
+        for key, value in names.items()
+        if key != name or command not in commands
+    }
+
+
+def _weak_in(command_of_weak: str):
+    def names(command: str, names: dict[str, str]) -> dict[str, str]:
+        mark = "W/" if command == command_of_weak else ""
+        return {**names, "ETag": mark + names["ETag"]}
+
+    return names
+
+
+#: How a server names a version, and how often it sends a file before it is known by a
+#: name: once more, if the answer with the file has nothing in common with the one before.
+WAYS = {
+    "the same": (lambda command, names: names, 1),
+    "ETag only in HEAD": (_without("ETag", "GET"), 1),
+    "ETag only in GET": (_without("ETag", "HEAD"), 1),
+    "time only in HEAD": (_without("Last-Modified", "GET"), 1),
+    "weak in HEAD": (_weak_in("HEAD"), 1),
+    "weak in GET": (_weak_in("GET"), 1),
+    "nothing in GET": (lambda command, names: names if command == "HEAD" else {}, 2),
+    "different names": (
+        lambda command, names: {
+            key: names[key] for key in ["Last-Modified" if command == "GET" else "ETag"]
+        },
+        2,
+    ),
+}
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_a_server_that_names_one_version_in_two_ways(web: Web, monkeypatch, way: str):
+    """A file that has not changed is not fetched each time, and a changed one is."""
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "0")
+    web.has_times = True
+    web.names, most = WAYS[way]
+    there = web.url("a.fits.gz")
+    for value in (1, 2, 3):
+        web.files["a.fits.gz"] = gzip.compress(image(value))
+        web.sent.clear()
+        for _ in range(4):
+            assert torchfits.read(there).unique().tolist() == [value]
+        torchfits.stage(there, refresh=True)
+        whole = web.sent.count(("a.fits.gz", 200))
+        assert whole == (most if value == 1 else 1)
+
+
+@pytest.mark.parametrize("status", [403, 405, 501])
+def test_a_server_that_refuses_the_question(web: Web, monkeypatch, status: int):
+    """A URL can be signed for GET only, and some servers do not know HEAD."""
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "0")
+    web.status_of_head = status
+    there = web.url("a.fits.gz")
+    for value in (1, 2):
+        web.files["a.fits.gz"] = gzip.compress(image(value))
+        for _ in range(3):
+            assert torchfits.read(there).unique().tolist() == [value]
+        torchfits.stage(there, refresh=True)
+        assert web.sent.count(("a.fits.gz", 200)) == value
+
+
+def test_a_second_change_within_a_second(web: Web, monkeypatch):
+    """The time in the answer with the file is the same then, and the ETag, which only
+    the answer to HEAD has, is another one."""
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "0")
+    web.has_times, web.names = True, _without("ETag", "GET")
+    there = web.url("a.fits.gz")
+    for value, second in ((1, "first"), (2, "next"), (3, "next")):
+        web.files["a.fits.gz"] = gzip.compress(image(value), 0)  # of one size
+        monkeypatch.setattr(web, "time_of", lambda path, etag, second=second: second)
+        for _ in range(3):
+            assert torchfits.read(there).unique().tolist() == [value]
+    assert web.sent.count(("a.fits.gz", 200)) == 3
+
+
+def test_an_outdated_copy_is_compared_as_often_as_a_current_one(web: Web, monkeypatch):
+    """Reads of parts leave the copy as it is, and ask for the version now and then."""
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "0")
+    web.files["a.fits"] = image(1)
+    there = web.url("a.fits")
+    torchfits.stage(there)
+    web.files["a.fits"] = image(2)
+    assert torchfits.read(there).unique().tolist() == [2]
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "60")
+    web.log.clear()
+    for _ in range(5):
+        assert torchfits.read(there).unique().tolist() == [2]
+    assert web.log == []
+    # What needs the whole file replaces the copy, and then every read has it.
+    torchfits.stage(there, refresh=True)
+    web.log.clear()
+    assert torchfits.read(there).unique().tolist() == [2]
+    assert len(web.log) == 1
+    web.log.clear()
+    assert torchfits.read(there).unique().tolist() == [2]
+    assert web.log == []
+
+
+@pytest.mark.parametrize("has_names_in_get", [False, True])
+def test_many_threads_replace_an_outdated_copy_once(
+    web: Web, monkeypatch, has_names_in_get: bool
+):
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "0")
+    web.has_names_in_get = has_names_in_get
+    web.files["a.fits.gz"] = gzip.compress(image(1))
+    there = web.url("a.fits.gz")
+    torchfits.stage(there)
+    web.files["a.fits.gz"] = gzip.compress(image(2))
+    web.wait = lambda path: 0.02
+    web.sent.clear()
+    with ThreadPoolExecutor(12) as pool:
+        values = pool.map(lambda _: torchfits.read(there).unique().tolist(), range(12))
+        assert list(values) == [[2]] * 12
+    assert web.sent.count(("a.fits.gz", 200)) == 1
 
 
 def test_a_copy_of_an_unknown_version(web: Web):

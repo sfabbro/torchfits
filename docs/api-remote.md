@@ -256,14 +256,15 @@ tier and copied to the local one; a shared-tier hit is only copied. Without
 one, the shared tier is read directly. A dataset's explicit `cache_dir=` is a
 single directory with neither tiers nor budget.
 
-Each tier holds flat entries named `<sha256(uri)[:32]><suffix>`, keyed by the
-source URI without credentials or URL signatures (a re-signed presigned URL
-hits the same entry; see [Security](#security) for what is dropped). Beside
-a remote entry, a hidden `.<entry>.json` records the source URI (redacted),
-the version fetched (size plus ETag, `Last-Modified` or
-VOSpace MD5), the fetch time, the `DATASUM` result and the pin flag; its
-modification time is the entry's last use. Remote entries are trusted until
-`stage(..., refresh=True)`.
+Each tier holds flat entries named `<sha256(uri)[:32]><suffix>`, keyed by the source URI
+without credentials or URL signatures (a re-signed presigned URL hits the same entry;
+see [Security](#security) for what is dropped). Beside a remote entry, a hidden
+`.<entry>.json` records the source URI (redacted), the version fetched (size plus ETag,
+`Last-Modified` or VOSpace MD5), the fetch time, the `DATASUM` result and the pin flag;
+its modification time is the entry's last use. If a server names the version only when
+it is asked for it, and not with the file, the answer to that question is there too. Two
+names of one kind are compared with each other, and a `W/` in front of an ETag does not
+count. Remote entries are trusted until `stage(..., refresh=True)`.
 
 A copy of a filesystem file is stamped with its source's mtime. A FITS copy
 under 4 MiB has no sidecar unless it is pinned, and its access time is its
@@ -303,13 +304,15 @@ local tier).
   `torchfits cache pin`) so eviction never removes it from under a job.
   `stage()` without `pin=` warns when the files that it staged do not all fit the
   budget. Datasets then fetch a file again when they want it.
-- **Versions.** Datasets, `open()` and the other functions that need the whole file trust
-  an entry until `stage(refresh=True)` or `torchfits cache prune` replaces or removes it.
-  Partial reads ask the server for the version again after `TORCHFITS_RANGE_CACHE_TTL`
-  seconds. They read the entry of a file that is whole in the cache, unless the server has
-  another version, and transfer the ranges of that one. A server that does not answer
-  leaves the entry in use, with a warning in the log. A server without `ETag` and
-  `Last-Modified` has another version if the size is another one.
+- **Versions.** Datasets, `open()` and the other functions that need the whole file
+  trust an entry until `stage(refresh=True)` or `torchfits cache prune` replaces or
+  removes it. Partial reads ask the server for the version again after
+  `TORCHFITS_RANGE_CACHE_TTL` seconds. They read the entry of a file that is whole in
+  the cache, unless the server has another version, and transfer the ranges of that one.
+  Two nodes can copy an entry of the shared tier while a third one replaces it: they
+  then copy the new one. A server that does not answer leaves the entry in use, with a
+  warning in the log. A server without `ETag` and `Last-Modified` has another version if
+  the size is another one.
 - **Damaged entries.** Each resolve checks an entry's size and modification
   time, and walks its headers again when they changed. A torchfits dataset
   skips that check on warm epochs while the entry's directory is unchanged.

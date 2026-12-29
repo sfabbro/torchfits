@@ -156,9 +156,7 @@ MOMENTS = textwrap.dedent(
     import torchfits
     from torchfits import _posix
 
-    assert "logging" not in sys.modules
-    import logging
-
+    import logging  # as in a program that needs it after the import of torchfits
     warnings.simplefilter("ignore")
     folder = sys.argv[1]
     torchfits.__path__.append(folder)
@@ -226,10 +224,14 @@ module("slow", '''
     sys.modules["started"].set()
     time.sleep(0.3)
     logging.getLogger("somebody")
+    from concurrent.futures import ThreadPoolExecutor
 ''')
-torchfits._NAMESPACES["slow"] = "torchfits.slow"
-thread = in_thread(lambda: torchfits.slow)
-assert fork(lambda: torchfits.slow) < 5
+
+def use():
+    from torchfits import slow
+
+thread = in_thread(use)
+assert fork(use) < 5
 thread.join()
 """
 
@@ -307,6 +309,7 @@ def test_a_fork_at_a_bad_moment(tmp_path, script):
         timeout=100,
     )
     assert done.returncode == 0, done.stderr[-3000:]
+    assert "Exception ignored" not in done.stderr
 
 
 SERVERS = textwrap.dedent(

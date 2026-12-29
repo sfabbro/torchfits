@@ -44,6 +44,14 @@ class Web:
         self.has_names_in_get = True
         #: Whether it says when the file has changed, as many servers do.
         self.has_times = False
+        #: The answer to HEAD, if it is another one than to GET.
+        self.status_of_head: int | None = None
+        #: What becomes of these names in the answer to HEAD or GET.
+        self.names: Callable[[str, dict[str, str]], dict[str, str]] = (
+            lambda command, names: names
+        )
+        #: Is called when half of an answer has gone.
+        self.halfway: Callable[[str], None] | None = None
         self._changes: dict[tuple[str, str], int] = {}
         self.has_ranges = True
         #: Whether it knows If-Range, which asks for the rest of the same version only.
@@ -110,6 +118,8 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
             path = unquote(urlsplit(self.path).path.lstrip("/"))
             time.sleep(web.wait(path))
             data, other = web.files.get(path), web.status(path)
+            if self.command == "HEAD" and web.status_of_head is not None:
+                other = web.status_of_head
             if data is None or other is not None:
                 other = 404 if other is None else other
                 web.log.append((path, other, 0))
@@ -135,10 +145,11 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
                 status = 206 if first < last else 416
             web.log.append((path, status, first))
             self.send_response(status)
-            if web.has_etag and is_named:
-                self.send_header("ETag", etag)
+            names = {"ETag": etag} if web.has_etag and is_named else {}
             if time_of_change is not None:
-                self.send_header("Last-Modified", time_of_change)
+                names["Last-Modified"] = time_of_change
+            for name, value in web.names(self.command, names).items():
+                self.send_header(name, value)
             if web.has_ranges:
                 self.send_header("Accept-Ranges", "bytes")
             if status == 416:
@@ -160,7 +171,11 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
                 return
             self.send_header("Content-Length", str(last - first))
             self.end_headers()
-            if with_body:
+            if with_body and web.halfway is not None:
+                self.wfile.write(body[: len(body) // 2])
+                web.halfway(path)
+                self.wfile.write(body[len(body) // 2 :])
+            elif with_body:
                 self.wfile.write(body if cut is None else body[:cut])
             if cut is not None and cut < len(body):
                 self.close_connection = True

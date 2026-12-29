@@ -9,12 +9,15 @@ bytes): ``open`` adds ``O_BINARY``, and positional I/O is emulated with
 ``lseek`` + ``read`` / ``write`` under one lock (file descriptors are shared
 by threads, and the emulation moves the file offset).
 
-Torch-free and import-free, like :mod:`torchfits._errors`.
+Torch-free, and imports nothing of this package, like :mod:`torchfits._errors`.
 """
 
 from __future__ import annotations
 
+# Their hooks for forks have to be there before ours.
+import concurrent.futures.thread  # noqa: F401
 import importlib
+import logging  # noqa: F401
 import os
 import sys
 import threading
@@ -129,36 +132,25 @@ class _Forks:
     Python runs every hook that is there *after* a fork, also those that were registered
     while the hooks *before* it ran. With a pair for each lock, such a fork would release
     what it never took. This one notes what each fork has taken.
+
+    The hooks *before* a fork run in the reverse order of their registration. So those of
+    ``logging`` have to be there first, for the thread that a fork waits for may need its
+    lock: ``import torch`` does. The only other ones of Python that take a lock are those
+    of ``concurrent.futures``, with a pair for its lock. It is here for the same reasons.
     """
 
     def __init__(self) -> None:
         self.locks: list[Any] = []
         self.gates: list[NoFork] = []
         self._taken: dict[int, list[Any]] = {}
-        self._is_before_logging = False
-        # Twice: a Ctrl-C during the fork ends the first hook before it has begun.
-        self._register()
-        self._register()
-
-    def _register(self) -> None:
-        """Any number of times: the first hook that Python calls does the work."""
-        if hasattr(os, "register_at_fork"):
+        # Twice: a Ctrl-C during the fork ends the first hook before it has begun. The
+        # first one that Python calls does the work.
+        for _ in range(2 if hasattr(os, "register_at_fork") else 0):
             os.register_at_fork(
                 before=self._take_all,
                 after_in_parent=self._free_all,
                 after_in_child=self._begin_in_child,
             )
-
-    def come_before_logging(self) -> None:
-        """Wait for other threads before ``logging`` takes its lock for the fork.
-
-        Hooks run in the reverse order of their registration, and the thread that a fork
-        waits for may need that lock: ``import torch`` does."""
-        if not self._is_before_logging:
-            import logging  # noqa: F401 - registers its hooks
-
-            self._register()
-            self._is_before_logging = True
 
     def _threads(self) -> list[Any]:
         return [lock for gate in self.gates for lock in gate.locks()]
@@ -262,7 +254,6 @@ def _is_loading() -> bool:
 
 
 _forks = _Forks()
-come_before_logging = _forks.come_before_logging
 
 
 def hold_over_fork(lock: Any) -> Any:
@@ -294,7 +285,6 @@ def owned_by_other_user(st: os.stat_result) -> bool:
 __all__ = [
     "NoFork",
     "O_BINARY",
-    "come_before_logging",
     "hold_over_fork",
     "make_folder",
     "open",
