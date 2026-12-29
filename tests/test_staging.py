@@ -228,11 +228,11 @@ def test_a_copy_is_stamped_past_its_sources_clock_tick(tmp_path):
     copy.write_bytes(b"x" * 2880)
     fd = os.open(copy, os.O_RDWR)
     try:
-        os.utime(fd, ns=(1, 2))
+        os.utime(fd, ns=(1_000, 2_000))  # CephFS keeps no nanoseconds
         same_tick = os.fstat(fd).st_ctime_ns  # the source's change time
-        stamp_mtime(fd, copy, 2, same_tick)
+        stamp_mtime(fd, copy, 2_000, same_tick)
         assert os.fstat(fd).st_ctime_ns > same_tick
-        assert os.fstat(fd).st_mtime_ns == 2
+        assert os.fstat(fd).st_mtime_ns == 2_000
     finally:
         os.close(fd)
 

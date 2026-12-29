@@ -193,7 +193,7 @@ def test_concurrent_threads_under_a_budget_leave_only_whole_entries(
 def test_kill_9_mid_transfer_leaves_a_resumable_partial(server, cache):
     base, log = server
     # Bodies are read in 1 MiB slices: the partial grows once per slice.
-    url = f"{base}/slow.fits?k=7&size=3000000&rate=2000000"
+    url = f"{base}/slow.fits?k=7&size=3000000&rate=1000000"
     proc = _client(f"remote.resolve_local_path({url!r})", cache)
     dest = remote.cache_path_for_url(url)
     partial = store.partial_path(dest)

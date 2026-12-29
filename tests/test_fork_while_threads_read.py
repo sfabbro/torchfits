@@ -357,7 +357,9 @@ SERVERS = textwrap.dedent(
                     cache.clear_cache(disk=True)
 
         def child(number, scheme):
-            faulthandler.register(signal.SIGALRM, chain=True)
+            # Not through sys.stderr: another thread can have its lock during the fork,
+            # and then nobody gives it back here. That is so for all of Python's files.
+            faulthandler.register(signal.SIGALRM, file=2, chain=True)
             signal.alarm(20)
             url = url_of(number, scheme)
             assert value(url) == {number}

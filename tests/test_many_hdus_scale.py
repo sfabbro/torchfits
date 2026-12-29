@@ -14,10 +14,10 @@ from __future__ import annotations
 
 import os
 import sys
-import time
 
 import numpy as np
 import pytest
+from clock_ticks import wait_until_settled
 
 import torchfits
 
@@ -89,11 +89,6 @@ def _bytes_read(fn) -> int:
 
 N_EXT = 400
 
-# Learned offsets are only recorded for a file version older than
-# The fixed 3 s minimum age: a younger one could still
-# be rewritten within its filesystem's timestamp granularity.
-MIN_AGE_S = 3.0
-
 
 @pytest.fixture(scope="module")
 def aged_mefs(tmp_path_factory):
@@ -103,7 +98,7 @@ def aged_mefs(tmp_path_factory):
     for n_ext in (N_EXT, 50, 120):
         paths[n_ext] = str(root / f"mef{n_ext}.fits")
         _write_mef(paths[n_ext], n_ext)
-    time.sleep(MIN_AGE_S + 0.5)
+    wait_until_settled(*paths.values())
     return paths
 
 

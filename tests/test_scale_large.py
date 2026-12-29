@@ -13,10 +13,10 @@ from __future__ import annotations
 import os
 import shutil
 import sys
-import time
 
 import numpy as np
 import pytest
+from clock_ticks import wait_until_settled
 
 import torchfits
 import torchfits.table as T
@@ -364,8 +364,8 @@ def test_ten_thousand_hdu_file(tmp_path, capsys):
     p = str(path)
     torchfits.clear_all_caches()
     # Learned HDU offsets are only recorded for a file version older than
-    # the fixed minimum age (3 s).
-    time.sleep(3.5)
+    # the minimum age.
+    wait_until_settled(p)
 
     before = _rchar()
     with torchfits.open(p) as hdul:

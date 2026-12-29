@@ -16,10 +16,10 @@ import os
 import subprocess
 import sys
 import textwrap
-import time
 
 import pytest
 import torch
+from clock_ticks import wait_until_settled
 
 import torchfits
 
@@ -60,9 +60,6 @@ _FD_PROBE = textwrap.dedent(
 
 N_FILES = 40
 CAP = 8
-# Files younger than this can change once more without a new time stamp, so
-# their images are not kept.
-MIN_AGE_S = 3.0
 
 
 @pytest.fixture(scope="module")
@@ -72,7 +69,7 @@ def paths(tmp_path_factory):
     paths = [os.path.realpath(root / f"f{i:03d}.fits") for i in range(N_FILES)]
     for path in paths:
         torchfits.write(path, data)
-    time.sleep(MIN_AGE_S + 0.5)
+    wait_until_settled(*paths)
     return paths
 
 

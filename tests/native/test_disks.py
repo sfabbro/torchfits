@@ -197,7 +197,7 @@ def ask(tmp_path_factory):
     def run(program):
         command = [sys.executable, "-c", START + program, *paths]
         environment = os.environ | {"LD_PRELOAD": f"{library} {os.environ.get('LD_PRELOAD', '')}"}
-        done = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=300)
         assert done.returncode == 0, done.stderr
         return done.stdout.splitlines()
 

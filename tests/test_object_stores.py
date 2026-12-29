@@ -314,7 +314,7 @@ def in_a_child(work):
     child = os.fork()
     if child == 0:
         done = 1
-        faulthandler.register(signal.SIGUSR1)
+        faulthandler.register(signal.SIGUSR1, file=2)  # sys.stderr can be locked
         try:
             done = 0 if work() else 1
         except BaseException as error:  # noqa: BLE001 - the parent shows it

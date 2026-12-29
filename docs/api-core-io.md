@@ -1675,5 +1675,7 @@ CPUs on its own ([Workers and threads](performance.md#datasets-and-loaders)); on
 A child of `os.fork()` can read and write files with torchfits, whatever its
 parent did. PyTorch with several threads and Polars cannot promise that: if the
 parent has used them, the same step can hang in the child. The workers of a
-`DataLoader` give PyTorch one thread and are safe. For Polars, or for processes
-of your own, use `multiprocessing.get_context("spawn")`.
+`DataLoader` give PyTorch one thread and are safe. Python has the same limit for its
+own files: if another thread is writing to `sys.stderr`, or to any other file with a
+buffer, at the moment of the fork, the child hangs when it uses that file. For Polars,
+or for processes of your own, use `multiprocessing.get_context("spawn")`.

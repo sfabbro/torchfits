@@ -28,6 +28,8 @@ const MOST_WINDOWS: usize = 4;
 const DIRECT: usize = 1 << 15;
 /// Windows start at multiples of this. No system has smaller pages.
 const PAGE: u64 = 1 << 12;
+/// A window remembers so many parts that have changed, with others between them that have not.
+const MOST_PARTS: usize = 4;
 /// What is read bit by bit from one end to the other gets windows that are up to so many times longer.
 const GROWTH: usize = 16;
 
@@ -218,8 +220,9 @@ impl Over<'_> {
 struct Window {
     start: u64,
     bytes: Vec<u8>,
-    /// Which of the bytes have to be written.
-    changed: Range<usize>,
+    /// Which of the bytes have to be written, from the front to the back. Those between two of these parts are what the
+    /// file has. If reads take long, a window is long, and the header in it can have a write of its own, as the last one.
+    changed: Vec<Range<usize>>,
 }
 
 impl Window {
@@ -229,7 +232,7 @@ impl Window {
 
     /// Where the first byte goes that has to be written.
     fn first_change(&self) -> Option<u64> {
-        (!self.changed.is_empty()).then(|| self.start + self.changed.start as u64)
+        self.changed.first().map(|part| self.start + part.start as u64)
     }
 
     /// Which bytes of the window, and which ones of a range of the file from `at` on, are the same.
@@ -240,12 +243,21 @@ impl Window {
         (start < end).then(|| (part(self.start), part(at)))
     }
 
-    fn change(&mut self, part: Range<usize>) {
-        self.changed = if self.changed.is_empty() {
-            part
-        } else {
-            self.changed.start.min(part.start)..self.changed.end.max(part.end)
-        };
+    /// Say that these bytes have to be written. They go together with others that are less than a page away.
+    fn change(&mut self, mut part: Range<usize>) {
+        let (near, changed) = (PAGE as usize, &mut self.changed);
+        let first = changed.partition_point(|other| other.end + near < part.start);
+        let count = changed[first..].partition_point(|other| other.start <= part.end + near);
+        if let [start, .., end] | [start @ end] = &changed[first..first + count] {
+            part = part.start.min(start.start)..part.end.max(end.end);
+        }
+        changed.splice(first..first + count, [part]);
+        if changed.len() > MOST_PARTS {
+            let gap = |&at: &usize| changed[at].start - changed[at - 1].end;
+            let at = (1..changed.len()).min_by_key(gap).unwrap_or(1);
+            changed[at - 1].end = changed[at].end;
+            changed.remove(at);
+        }
     }
 }
 
@@ -353,11 +365,13 @@ impl Storage {
         {
             (self.target, self.stored, self.length) = (None, 0, 0);
             if !bytes.is_empty() {
-                self.windows.push(Window {
+                let mut window = Window {
                     start: 0,
-                    changed: 0..bytes.len(),
                     bytes,
-                });
+                    changed: Vec::new(),
+                };
+                window.change(0..window.bytes.len());
+                self.windows.push(window);
             }
         }
         Ok(())
@@ -481,7 +495,7 @@ impl Storage {
         self.windows.push(Window {
             start,
             bytes,
-            changed: 0..0,
+            changed: Vec::new(),
         });
         Ok(self.used(self.windows.len() - 1))
     }
@@ -534,16 +548,21 @@ impl Storage {
             .old
             .size
             .saturating_sub(window.start)
-            .min(window.changed.end as u64) as usize;
-        let new = window.changed.start.max(old)..window.changed.end;
+            .min(window.bytes.len() as u64) as usize;
+        let first = window.changed.partition_point(|part| part.end <= old);
         if let Place::Disk(disk) = &self.place
-            && !new.is_empty()
+            && let [start, .., end] | [start @ end] = &window.changed[first..]
         {
+            // What nobody has written between them is new as well, and zero.
+            let (start, new) = (start.start, start.start.max(old)..end.end);
             disk.change()
                 .write_all_at(&window.bytes[new.clone()], window.start + new.start as u64)?;
             self.stored = self.stored.max(window.start + new.end as u64);
             self.length = self.length.max(self.stored);
-            window.changed.end = new.start;
+            window.changed.truncate(first);
+            if start < old {
+                window.changed.push(start..old);
+            }
         }
         Ok(())
     }
@@ -579,9 +598,11 @@ impl Storage {
             .filter(changes)
             .max_by_key(|window| window.start)
         {
-            let start = window.start + window.changed.start as u64;
-            self.old.write(disk, &window.bytes[window.changed.clone()], start)?;
-            window.changed = 0..0;
+            while let Some(part) = window.changed.last() {
+                self.old
+                    .write(disk, &window.bytes[part.clone()], window.start + part.start as u64)?;
+                window.changed.pop();
+            }
         }
         Ok(())
     }
@@ -606,7 +627,7 @@ impl Storage {
                     if let Some((to, from)) = window.shared(at, bytes.len()) {
                         window.bytes[to.clone()].copy_from_slice(&bytes[from]);
                         if to.len() == window.bytes.len() {
-                            window.changed = 0..0;
+                            window.changed.clear();
                         }
                     }
                 }
@@ -833,7 +854,7 @@ impl Storage {
                     self.windows.push(Window {
                         start: at,
                         bytes,
-                        changed: 0..0,
+                        changed: Vec::new(),
                     });
                     self.used(self.windows.len() - 1)
                 }
@@ -908,7 +929,10 @@ impl Storage {
         for window in &mut self.windows {
             let length = size.saturating_sub(window.start).min(window.bytes.len() as u64) as usize;
             window.bytes.truncate(length);
-            window.changed = window.changed.start.min(length)..window.changed.end.min(length);
+            window.changed.retain_mut(|part| {
+                part.end = part.end.min(length);
+                part.start < part.end
+            });
         }
         self.windows.retain(|window| !window.bytes.is_empty());
         Ok(())
@@ -1166,6 +1190,52 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// A long window writes what has changed, from its end to its front, and nothing in between. Here somebody else
+    /// changes that meanwhile.
+    #[test]
+    fn a_window_writes_only_what_has_changed() {
+        let path = std::env::temp_dir().join(format!("torchfits-storage-parts-{}", std::process::id()));
+        let old = vec![1; 200_000];
+        std::fs::write(&path, &old).unwrap();
+        let file = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        let mut storage = Storage::disk(file, Instant::now()).unwrap();
+        let parts = |storage: &Storage| storage.windows[0].changed.clone();
+        // The two at the front are near each other.
+        for (at, length) in [(3000, 80), (150_000, 5), (100, 80), (190_000, 20_000)] {
+            storage.least = 1 << 18; // whatever the last read took
+            storage.write(at, &vec![2; length]).unwrap();
+        }
+        assert_eq!(storage.windows.len(), 1);
+        assert_eq!(parts(&storage), [100..3080, 150_000..150_005, 190_000..210_000]);
+        std::fs::write(&path, vec![3; 200_000]).unwrap();
+        storage.save_all_new().unwrap();
+        assert_eq!((parts(&storage).pop(), storage.lost()), (Some(190_000..200_000), None));
+        storage.flush().unwrap();
+        assert!(parts(&storage).is_empty());
+        let mut wanted = vec![3; 200_000];
+        wanted.resize(210_000, 2);
+        wanted[190_000..].fill(2);
+        wanted[150_000..150_005].fill(2);
+        wanted[100..3080].copy_from_slice(&storage.windows[0].bytes[100..3080]);
+        assert!(std::fs::read(&path).unwrap() == wanted);
+
+        // If there are too many of them, those with the least between them go together.
+        for at in [0, 20_000, 40_000, 49_000, 100_000] {
+            storage.write(at, &[4]).unwrap();
+        }
+        assert_eq!(
+            parts(&storage),
+            [0..1, 20_000..20_001, 40_000..49_001, 100_000..100_001]
+        );
+        storage.write(10_000, &[4; 31_000]).unwrap();
+        assert_eq!(parts(&storage), [0..1, 10_000..49_001, 100_000..100_001]);
+        storage.truncate(30_000).unwrap();
+        assert_eq!(parts(&storage), [0..1, 10_000..30_000]);
+        storage.truncate(10_000).unwrap();
+        assert_eq!((parts(&storage).len(), storage.lost()), (1, Some(10_000..210_000)));
+        std::fs::remove_file(path).unwrap();
+    }
+
     /// Whatever is read, written, grown and cut, it looks like plain bytes, on disk and in memory, and where these
     /// begin in memory and go on in a file.
     #[test]
@@ -1199,6 +1269,7 @@ mod tests {
                 let length = [1, 80, 2880, 5000, 40_000][next(&mut state, 5) as usize];
                 let bytes: Vec<u8> = (0..length).map(|i| (i * 7 + step) as u8).collect();
                 let what = next(&mut state, 40);
+                (disk.least, later.least) = (SOURCES[seed as usize % 3].2, SOURCES[seed as usize % 3].2);
                 for storage in [&mut disk, &mut memory, &mut later] {
                     match what {
                         0 => storage.flush().unwrap(),

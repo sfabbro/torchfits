@@ -271,7 +271,7 @@ def test_an_image_that_is_not_complete_is_no_file(tmp_path):
 # It stands before the system. Of all calls that change a file, one fails. If it has many bytes, a half of them is
 # written, and the call after it fails. Or the program ends there, or all others that follow fail as well. The first
 # time that somebody closes a file after something was written to it is such a call as well, because only that tells
-# whether a server had room for everything. It also counts the calls that come before others can know that the file
+# whether a server had room for everything. Reads can take as long as those from such a server. It also counts the calls that come before others can know that the file
 # changes, and how often a file has to be on the disk itself, which nobody has to wait for.
 HOOK = r"""
 #define _GNU_SOURCE
@@ -284,9 +284,10 @@ HOOK = r"""
 #include <unistd.h>
 
 enum { ONE_FAILS, PROGRAM_ENDS, ALL_FAIL };
-static int calls, last, how, secrets, syncs;
+static int calls, last, how, secrets, syncs, is_slow;
 static ino_t written;
 void arm(int number, int what) { calls = secrets = syncs = written = 0; last = number; how = what; }
+void take_long(void) { is_slow = 1; }
 int count(void) { return calls; }
 int count_secrets(void) { return secrets; }
 int count_syncs(void) { return syncs; }
@@ -329,6 +330,14 @@ static int fail(void) {
     }
 WRITE(pwrite)
 WRITE(pwrite64)
+#define READ(name) \
+    ssize_t name(int file, void *bytes, size_t size, off_t at) { \
+        ssize_t (*read)(int, void *, size_t, off_t) = dlsym(RTLD_NEXT, #name); \
+        if (is_slow) usleep(1500 + size / 50); \
+        return read(file, bytes, size, at); \
+    }
+READ(pread)
+READ(pread64)
 #define TRUNCATE(name) \
     int name(int file, off_t size) { \
         int (*truncate)(int, off_t) = dlsym(RTLD_NEXT, #name); \
@@ -431,9 +440,16 @@ def stream_in_spite_of_errors(path, new, written):
     rows.close()
 
 
-def fail_everywhere(folder, hook):
+def fail_everywhere_and_read_slowly(folder, hook):
+    """The same if reads take long. Then much more is in memory at once."""
+    hook.take_long()
+    fail_everywhere(folder, hook, ["a table at the end"])
+
+
+def fail_everywhere(folder, hook, kinds=KINDS):
     """Every change with every write that fails, and with every one that the program does not come to."""
-    for kind, (has_arrays, is_followed, _) in KINDS.items():
+    for kind in kinds:
+        has_arrays, is_followed, _ = KINDS[kind]
         disk = Disk(folder, hook, kind)
         for name, change in changes(kind).items():
             assert (disk.run(change), disk.secrets) == (None, 0), (kind, name)
@@ -449,10 +465,9 @@ def fail_everywhere(folder, hook):
                 assert is_right or disk.can_be_last(change, number, count), what
                 if is_behind_all:
                     assert disk.die(change, number) or number > count - 2, what
-                    # If reads take long, the last write has the header together with much that stays as it is, and a
-                    # half of that can be all of the change.
+                    # Only the header remains, and it comes last, in one piece.
                     now = read_all(disk.path)
-                    assert now in ([disk.old, done] if number > count - 2 else [disk.old]), what
+                    assert now in ([disk.old, done] if number > count - 1 else [disk.old]), what
                     if now == disk.old:
                         # What it has left is in the way of nobody.
                         change(str(disk.path), disk.new)
@@ -583,7 +598,7 @@ def tell_of_everything(folder, hook):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="it needs LD_PRELOAD")
-@pytest.mark.parametrize("what", ["fail_everywhere", "tell_of_everything"])
+@pytest.mark.parametrize("what", ["fail_everywhere", "fail_everywhere_and_read_slowly", "tell_of_everything"])
 def test_a_write_that_fails_and_a_program_that_dies(tmp_path, what):
     (tmp_path / "hook.c").write_text(HOOK)
     hook = tmp_path / "hook.so"

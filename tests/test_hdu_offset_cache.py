@@ -26,13 +26,11 @@ import time
 
 import numpy as np
 import pytest
+from clock_ticks import wait_until_settled
 
 import torchfits
 
 BLOCK = 2880
-# The fixed 3 s minimum age: a file version younger than
-# this is never recorded.
-MIN_AGE_S = 3.0
 
 A = [0, 0, 2]  # extension sizes 2, 2, 4 blocks: E3 starts at block 5
 B = [2, 0, 0]  # extension sizes 4, 2, 2 blocks: E2 starts at block 5
@@ -126,7 +124,7 @@ def aged(tmp_path_factory):
         add(f"table_{mode}", lambda p: _write(p, A, "table"))
     add("writer_thread", lambda p: _write(p, A))
     add("positive", lambda p: _write_mef(p, 200))
-    time.sleep(MIN_AGE_S + 0.5)
+    wait_until_settled(*paths.values())
     return paths
 
 
@@ -327,7 +325,7 @@ def test_backwards_wall_clock_step_turns_the_offset_cache_off(tmp_path):
         pytest.skip(f"cannot build the clock shim: {built.stderr[-300:]}")
     path = str(tmp_path / "mef.fits")
     _write_mef(path, 200)
-    time.sleep(MIN_AGE_S + 0.5)
+    wait_until_settled(path)
     marker = str(tmp_path / "stepped")
     env = dict(
         os.environ,

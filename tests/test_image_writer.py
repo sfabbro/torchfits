@@ -17,6 +17,7 @@ import pytest
 import torch
 
 import torchfits
+from torchfits import _posix
 
 
 def _hdu_layout(raw: bytes) -> list[tuple[int, int, int]]:
@@ -451,7 +452,9 @@ def test_multi_gb_cube_writes_in_bounded_memory(tmp_path):
     try:
         logical = os.path.getsize(out)
         assert logical >= 4 * (1 << 30)
-        assert os.stat(out).st_blocks * 512 < logical // 2  # still sparse
+        about = os.stat(out)
+        if not _posix.counts_holes(about.st_dev):
+            assert about.st_blocks * 512 < logical // 2  # still sparse
         # One plane's big-endian copy (128 MiB) is the only large allocation.
         assert peak < 160 * (1 << 20)
         assert rss_growth < 320 * (1 << 20)

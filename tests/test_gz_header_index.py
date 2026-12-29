@@ -11,12 +11,12 @@ import os
 import shutil
 import struct
 import sys
-import time
 import zlib
 
 import numpy as np
 import pytest
 import torch
+from clock_ticks import wait_until_settled
 
 import torchfits
 from torchfits import HDUList, TensorHDU, _core_api
@@ -75,7 +75,7 @@ def test_metadata_calls_share_one_decompression(gz_mef):
     # the clock, and is looked at anew each time.
     with open(gz_mef, "ab") as file:
         file.write(b"\0" * 100_000)
-    time.sleep(3.1)
+    wait_until_settled(gz_mef)
     before = _bytes_read()
     assert torchfits.read_header(gz_mef, 2)["EXTNAME"] == "AUX"
     once = _bytes_read()
