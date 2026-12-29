@@ -3,10 +3,14 @@ in the cache already."""
 
 from __future__ import annotations
 
+import email.utils
+import time
+
 import pytest
 import torch
 
 import torchfits
+from _web import image
 from torchfits import OfflineError, table
 from torchfits._io_engine import range_cache, remote_partial
 from torchfits.data import (
@@ -228,3 +232,79 @@ def test_a_busy_server_is_asked_again_for_the_version(web, both, monkeypatch):
     with pytest.raises(OSError):
         torchfits.stage(there, refresh=True)
     assert not waits
+
+
+def _at(web, monkeypatch, seconds):
+    """Files whose only version is their time, so many seconds ago."""
+    web.has_etag, web.has_times = False, True
+    when = email.utils.formatdate(time.time() - seconds, usegmt=True)
+    monkeypatch.setattr(web, "time_of", lambda path, etag: when)
+
+
+def test_the_time_of_an_old_file_is_enough_to_read_parts(web, monkeypatch):
+    """As at IRSA, whose server gives no ETag: a header brought all 67 MB of an image."""
+    side = 1000
+    data = image(1, side)
+    web.files["a.fits"] = data
+    _at(web, monkeypatch, 90)
+    url = web.url("a.fits")
+    range_cache.range_cache_stats(reset=True)
+    assert torchfits.read_header(url, 0)["NAXIS1"] == side
+    assert (torchfits.read_subset(url, 0, 500, 900, 510, 920) == 1).all()
+    assert {status for _, status in web.sent} == {206}
+    assert range_cache.range_cache_stats()["bytes_fetched"] < len(data) / 4
+    # It stays so in another process, and a new version has another time.
+    monkeypatch.setattr(range_cache, "_default", None)
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "0")
+    asked = len(web.log)
+    assert (torchfits.read_subset(url, 0, 500, 900, 510, 920) == 1).all()
+    assert len(web.log) == asked + 1
+    web.files["a.fits"] = image(2, side)
+    _at(web, monkeypatch, 70)
+    assert (torchfits.read_subset(url, 0, 500, 900, 510, 920) == 2).all()
+    assert {status for _, status in web.sent} == {206}
+
+
+@pytest.mark.parametrize("has_conditions", [False, True])
+def test_a_file_that_changes_between_two_parts(web, monkeypatch, has_conditions):
+    """Also on a server that does not know If-Range."""
+    web.has_conditions = has_conditions
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "3600")
+    web.files["a.fits"] = image(1, 1000)
+    _at(web, monkeypatch, 5000)
+    url = web.url("a.fits")
+    assert (torchfits.read_subset(url, 0, 0, 500, 10, 510) == 1).all()
+    web.files["a.fits"] = image(2, 1000)
+    _at(web, monkeypatch, 90)
+    assert (torchfits.read_subset(url, 0, 0, 900, 10, 910) == 2).all()
+    assert (torchfits.read_subset(url, 0, 0, 500, 10, 510) == 2).all()
+
+
+def test_the_time_of_a_new_file_is_not_enough_to_read_parts(web, monkeypatch):
+    """It can change again within the same second, and with the same size."""
+    web.files["a.fits"] = image(1, 1000)
+    _at(web, monkeypatch, 20)
+    url = web.url("a.fits")
+    assert (torchfits.read_subset(url, 0, 0, 500, 10, 510) == 1).all()
+    assert web.sent[-1] == ("a.fits", 200)
+
+
+@pytest.mark.parametrize(("seconds", "statuses"), [(20, {200}), (90, {200, 206})])
+def test_a_transfer_goes_on_only_if_its_version_is_sure(
+    web, monkeypatch, seconds, statuses
+):
+    data = [image(value, 1000) for value in (1, 2)]
+    web.files["a.fits"] = data[0]
+    _at(web, monkeypatch, seconds)
+    cuts = iter([2_000_000])
+
+    def cut(path):
+        at = next(cuts, None)
+        if at is not None and seconds < 60:
+            web.files["a.fits"] = data[1]  # for the next answer
+        return at
+
+    web.cut = cut
+    [path] = torchfits.stage(web.url("a.fits"))
+    assert torchfits.read(path).unique().tolist() == [2 if seconds < 60 else 1]
+    assert {status for _, status in web.sent} == statuses

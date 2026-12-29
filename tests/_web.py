@@ -194,7 +194,7 @@ def serve() -> Iterator[Web]:
     server.daemon_threads = True
     web.port = int(server.server_address[1])
     web.base = f"http://127.0.0.1:{web.port}"
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
         yield web

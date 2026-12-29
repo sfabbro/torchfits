@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import bz2
+import gzip
+import json
 import subprocess
 import sys
 import time
@@ -20,6 +23,7 @@ from torchfits.cli.cmds_probe import (
 )
 from torchfits.cli.cmds_transform import CLI_TRANSFORM_NAMES, _build_transform
 from torchfits.cli.common import IoError
+from torchfits.cli.main import main
 from torchfits.hdu import Header
 
 
@@ -263,6 +267,50 @@ def test_http_probe_parses_multi_block_header(monkeypatch) -> None:
     )
     assert record["bitpix"] == 16
     assert record["naxis2"] == 13
+
+
+def _long_header(cards: int) -> bytes:
+    """Another word that begins like END is in the middle."""
+    begin = ["SIMPLE  =                    T", "BITPIX  =                   16"]
+    begin += ["NAXIS   =                    0", "COMMENT END       END     "]
+    middle = [f"KEY{i:05d}= {i:20d}" for i in range(cards)]
+    text = "".join(card.ljust(80) for card in [*begin, *middle, "END"])
+    return text.ljust(-(-len(text) // 2880) * 2880).encode("ascii")
+
+
+@pytest.mark.parametrize("has_ranges", [True, False])
+@pytest.mark.parametrize(
+    ("cards", "requests"), [(1, 1), (100, 1), (1000, 2), (9000, 4)]
+)
+def test_probe_reads_on_until_the_end_of_the_header(
+    web, capsys, monkeypatch, cards, requests, has_ranges
+) -> None:
+    """It gave up after 5,760 bytes, and most headers of archives are longer."""
+    monkeypatch.setattr(
+        probe_module,
+        "_call_with_deadline",
+        lambda operation, *args, deadline_seconds, **kwargs: operation(*args, **kwargs),
+    )
+    web.has_ranges = has_ranges
+    web.files["a.fits"] = _long_header(cards) + bytes(3_000_000)
+    web.files["short.fits"] = _long_header(cards)[:-2880]
+    web.files["a.fits.gz"] = gzip.compress(web.files["a.fits"])
+    web.files["a.fits.bz2"] = bz2.compress(web.files["a.fits"])
+    web.files["page"] = b"<!DOCTYPE html>" + bytes(1_000_000)
+    assert main(["probe", web.url("a.fits"), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["bitpix"] == 16
+    assert len(web.log) == (requests if has_ranges else 1)
+    assert main(["probe", web.url("a.fits.gz"), web.url("a.fits.bz2"), "--json"]) == 0
+    assert [each["bitpix"] for each in json.loads(capsys.readouterr().out)] == [16, 16]
+    assert main(["probe", web.url("short.fits")]) == 3
+    told = capsys.readouterr().err
+    assert "truncated before END within" in told or "too short" in told
+    web.log.clear()
+    assert main(["probe", web.url("page")]) == 3
+    assert "not a FITS file, for it begins with b'<!DOCTYPE html>" in (
+        capsys.readouterr().err
+    )
+    assert len(web.log) == 1
 
 
 def test_vos_probe_parses_multi_block_header(monkeypatch) -> None:

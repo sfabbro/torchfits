@@ -386,7 +386,7 @@ def http_root(tmp_path, monkeypatch):
     )
     handler.log_message = lambda *args: None  # type: ignore[method-assign]
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     monkeypatch.setenv("TORCHFITS_ALLOW_PRIVATE_HOSTS", "1")
     warnings.filterwarnings("ignore", "TORCHFITS_ALLOW_PRIVATE_HOSTS")

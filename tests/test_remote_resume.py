@@ -396,7 +396,7 @@ def test_truncated_real_fits_from_loopback_server_is_not_cached(tmp_path, monkey
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     monkeypatch.setattr(hu, "_is_blocked_ip", lambda ip: False)
     url = f"http://127.0.0.1:{server.server_port}/img.fits"
     cache = tmp_path / "cache"
@@ -720,7 +720,7 @@ def test_make_loader_workers_fetch_each_remote_once(tmp_path, monkeypatch):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     monkeypatch.setattr(hu, "_is_blocked_ip", lambda ip: False)
     urls = [f"http://127.0.0.1:{server.server_port}/f{i}.fits" for i in range(4)]
     try:

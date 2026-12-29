@@ -325,8 +325,8 @@ keep-alive connections; a file whose `ETag`,
 `Last-Modified` or size changed is fetched afresh, never mixed with the
 cached bytes (object-store ranges are pinned to the ETag with `If-Match`).
 Failed requests are retried like [remote fetches](api-remote.md#integrity-and-failures).
-A file partial reads cannot serve -- gzip-wrapped, served without a strong
-`ETag`, or a server without Range support -- is downloaded whole into the
+A file partial reads cannot serve -- gzip-wrapped, from a server that does not say which
+version it sends, or from one without Range support -- is downloaded whole into the
 [remote cache](api-remote.md), and
 `TORCHFITS_HTTP_PARTIAL=0` forces that for every read. A list of URLs
 passed to `read()` or `read_batch()` is read partially, URL by URL;

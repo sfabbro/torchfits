@@ -25,8 +25,8 @@ which ranges are present and which version of the object they belong to::
   against them, and an entry not checked for ``TORCHFITS_RANGE_CACHE_TTL``
   seconds is re-validated before use. A changed object gets a fresh, empty
   data file; bytes of two versions are never mixed. An object served
-  without a strong ETag is not read partially: a rewrite that keeps its
-  size and (one-second) Last-Modified could not be seen.
+  without a strong ETag, and with no Last-Modified or one of the last minute, is
+  not read partially: a rewrite in the same second could not be seen.
 * **Integrity**: data is written with ``pwrite`` *before* the index (written
   to a temporary and renamed) says it is there, so an interrupted fetch
   leaves at worst unreferenced bytes. ``TORCHFITS_FSYNC=1`` also syncs the
@@ -565,6 +565,7 @@ class RangeEntry:
             "size": stat.size,
             "etag": stat.etag,
             "last_modified": stat.last_modified,
+            "has_old_time": stat.has_old_time,
             "data": data_name,
             "ranges": [[s, e] for s, e in ranges],
             "validated": time.time(),
@@ -591,6 +592,7 @@ class RangeEntry:
             size=int(raw["size"]),
             etag=raw.get("etag"),
             last_modified=raw.get("last_modified"),
+            has_old_time=raw.get("has_old_time") is True,
         )
         data_path = self._cache.root / str(raw["data"])
         ranges = coalesce(
@@ -683,9 +685,9 @@ class RangeEntry:
         return fd
 
     def _validators_trusted(self, stat: SourceStat) -> bool:
-        """Whether *stat*'s validators can prove the cached bytes current:
-        only a strong ETag can (an index written without one is reset)."""
-        return stat.strong_etag is not None
+        """Whether *stat*'s validators can prove the cached bytes current
+        (an index written without such ones is reset)."""
+        return stat.pin is not None
 
     def _file_is_current(self) -> bool:
         """The data file at :attr:`data_path` is still the one this entry
@@ -880,15 +882,15 @@ class RangeEntry:
             else:
                 current = _with_retries(self.source.stat, self.source)
                 _count(requests=1)
-            if not current.strong_etag:
-                # Without a strong ETag a change of the object cannot be seen:
-                # a rewrite that keeps the size and the (one-second)
-                # Last-Modified reads as the same version, and its bytes
-                # would be mixed with the old ones.
+            if current.pin is None:
+                # A change of the object could not be seen: a rewrite that keeps the
+                # size and the (one-second) Last-Modified reads as the same version,
+                # and its bytes would be mixed with the old ones.
                 if body is not None:
                     body.close()
                 raise PartialUnsupported(
-                    f"{_shown(self.source)}: no strong ETag to pin the version "
+                    f"{_shown(self.source)}: neither a strong ETag nor a "
+                    "Last-Modified of more than a minute ago to pin the version "
                     "of cached ranges"
                 )
             with _flock(self.lock_path):

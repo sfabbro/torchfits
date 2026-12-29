@@ -478,11 +478,15 @@ file to a reader, or to a training loop, download it:
 | Datasets, `stage()`, `make_loader(stage=...)`, `torchfits cache stage` | Whole, into the cache | Whole, into the cache | Whole, into the cache |
 
 A file partial reads cannot serve -- gzip-wrapped (`.fits.gz`), from a
-server without `Range` support or without a strong `ETag` (nothing would
-pin the version of the cached ranges), a URL that ends in an extension or an
+server without `Range` support, from one that does not say which version of the
+file it sends, a URL that ends in an extension or an
 image section (`url[1][1:10,1:10]`), or any URL with
 `TORCHFITS_HTTP_PARTIAL=0` -- is downloaded whole into the cache, where the
-next read finds it. The functions in the first line of the table above notice a new
+next read finds it. What says the version is a strong `ETag`, or, without one, a
+`Last-Modified` that is more than a minute before the `Date` of the answer: a file that
+has just changed can change again within the same second. A service that makes a file for
+each request, such as one for cutouts, and does not know `Range` is asked once. The
+functions in the first line of the table above notice a new
 version of such a file as they do for any other one, and download it. For the last two,
 and for the functions that always need the whole file, the copy stays in use until
 `stage(url, refresh=True)`.

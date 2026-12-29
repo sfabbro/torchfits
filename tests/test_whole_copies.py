@@ -308,3 +308,44 @@ def test_nothing_is_there(web: Web, monkeypatch):
     web.status = lambda path: 503
     with pytest.raises(TransientFetchError):
         torchfits.read(web.url("a.fits"))
+
+
+@pytest.mark.parametrize("name", ALL)
+def test_a_server_that_makes_the_file_is_asked_once(
+    web: Web,
+    files,  # noqa: F811
+    tmp_path: Path,
+    name: str,
+):
+    """A service for cutouts knows no Range. Its first answer, which took it seconds, was
+    thrown away, and the file was asked for once more."""
+    here = tmp_path / "all.fits"
+    here.write_bytes(files["all.fits"])
+    web.has_ranges = web.has_etag = False
+    web.files["all.fits"] = files["all.fits"]
+    there = web.url("all.fits")
+    right = ALL[name](str(here), tmp_path)
+    for _ in range(2):
+        assert _is_same(ALL[name](there, tmp_path), right)
+        assert web.log == [("all.fits", 200, 0)]
+
+
+def test_the_answer_with_the_whole_file_breaks(web: Web):
+    web.has_ranges = False
+    web.files["a.fits"] = image(1, 1000)
+    cuts = iter([2_000_000, 100])
+    web.cut = lambda path: next(cuts, None)
+    assert torchfits.read(web.url("a.fits")).unique().tolist() == [1]
+    assert [status for _, status, _ in web.log] == [200] * 3
+
+
+def test_an_answer_that_nobody_needs_is_closed(web: Web):
+    """A thread keeps one such answer at most."""
+    web.has_ranges = False
+    for name in ("a.fits", "b.fits"):
+        web.files[name] = image(1, 1000)
+        assert remote_partial.localize_subset(web.url(name), 0, 0, 0, 5, 5) is None
+    last = remote_partial._answers.last
+    assert last is not None and last[0] == web.url("b.fits")
+    assert remote_partial._answers.take(web.url("a.fits")) is None
+    assert last[1]._conn is None and remote_partial._answers.last is None

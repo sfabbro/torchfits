@@ -214,7 +214,7 @@ def test_dropping_a_signature_keeps_the_query_as_spelled(tmp_path, monkeypatch):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     monkeypatch.setattr(http_util, "_is_blocked_ip", lambda ip: False)
     base = f"http://127.0.0.1:{server.server_port}/a.fits"
     u1 = f"{base}?file=a%20b&X-Amz-Signature=sig1&X-Amz-Credential=AKIA"
@@ -405,7 +405,7 @@ def test_resume_records_never_write_through_a_symlink(tmp_path, monkeypatch):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     monkeypatch.setattr(http_util, "_is_blocked_ip", lambda ip: False)
     tmp, victim = _plant_meta_symlink(tmp_path, "HTTP")
     try:

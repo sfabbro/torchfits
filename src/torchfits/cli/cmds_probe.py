@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import bz2
+import contextlib
 import importlib
 import importlib.util
 import math
 import multiprocessing
 import time
+import zlib
 from collections.abc import Callable
 from multiprocessing.connection import Connection
 from typing import Any, cast
@@ -43,7 +46,9 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-_DEFAULT_HEADER_BYTES = 2880 * 2
+#: What the first request asks for. Headers of more than two blocks are the rule in
+#: archives, and most have less than ten.
+_FIRST_HEADER_BYTES = 2880 * 10
 _DEFAULT_TIMEOUT = 30.0
 _MAX_HEADER_BYTES = 16 * 1024 * 1024
 
@@ -67,8 +72,8 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         default=None,
         dest="header_bytes",
         help=(
-            f"remote header fetch limit (default: {_DEFAULT_HEADER_BYTES}; "
-            f"maximum: {_MAX_HEADER_BYTES}); missing END is an error"
+            "read no more than this of a remote header (default and maximum: "
+            f"{_MAX_HEADER_BYTES}); missing END is an error"
         ),
     )
     parser.add_argument(
@@ -87,6 +92,31 @@ _VOS_MISSING = (
 )
 
 
+def _read_header(read: Callable[[int], bytes], most: int) -> bytes:
+    """What ``read(size)`` gives until the header has its end, or *most* bytes have come,
+    or nothing more does. A file that is all gzip or bzip2 is unpacked."""
+    chunk, unpack, came = b"", None, 0
+    while _end_of_header(chunk) is None and max(came, len(chunk)) < most:
+        more = read(min(4 * came or _FIRST_HEADER_BYTES, most - came))
+        if not more:
+            break
+        if not came:
+            unpack = _unpacker(more)
+        came += len(more)
+        chunk += more if unpack is None else unpack.decompress(more, most - len(chunk))
+        if chunk and not chunk.startswith(b"SIMPLE"):
+            raise OSError(f"this is not a FITS file, for it begins with {chunk[:16]!r}")
+    return chunk
+
+
+def _unpacker(begin: bytes) -> Any:
+    if begin.startswith(b"\x1f\x8b"):
+        return zlib.decompressobj(wbits=31)
+    if begin.startswith(b"BZh"):
+        return bz2.BZ2Decompressor()
+    return None
+
+
 def _probe_vos_now(path: str, *, header_bytes: int) -> dict[str, Any]:
     """Header probe via optional ``vos`` client (CANFAR VOSpace)."""
     # importlib: optional dep; avoids mypy import-not-found vs import-untyped flip-flop
@@ -99,7 +129,7 @@ def _probe_vos_now(path: str, *, header_bytes: int) -> dict[str, Any]:
     try:
         client = vos.Client()
         handle = client.open(uri, mode="rb")
-        chunk = handle.read(header_bytes)
+        chunk = _read_header(handle.read, header_bytes)
     except Exception as exc:
         error = IoError(f"{path}: {exc}")
         if handle is not None:
@@ -208,12 +238,20 @@ def _cards_map(header_text: str) -> dict[str, Any]:
     return dict(Header._from_text(header_text))
 
 
+def _end_of_header(chunk: bytes) -> int | None:
+    """Where the card ``END`` begins."""
+    offset = chunk.find(b"END     ")
+    while offset > 0 and offset % 80:
+        offset = chunk.find(b"END     ", offset + 1)
+    return offset if 0 <= offset <= len(chunk) - 80 else None
+
+
 def _complete_header_text(chunk: bytes, path: str) -> str:
     if len(chunk) < 2880:
         raise IoError(f"{path}: response too short for one FITS header block")
-    for offset in range(0, len(chunk) - 79, 80):
-        if chunk[offset : offset + 8] == b"END     ":
-            return header_text_from_bytes(chunk[: offset + 80])
+    offset = _end_of_header(chunk)
+    if offset is not None:
+        return header_text_from_bytes(chunk[: offset + 80])
     raise IoError(
         f"{path}: FITS header truncated before END within {len(chunk)} fetched bytes"
     )
@@ -240,16 +278,55 @@ def _remote_record(path: str, cards: dict[str, Any], *, source: str) -> dict[str
     return record
 
 
-def _probe_http_now(url: str, *, header_bytes: int, timeout: float) -> dict[str, Any]:
-    from ..http_util import HttpBlockedError, http_open
+class _HttpBody:
+    """The bytes of a file on a server from the first one on, in one request for each part.
+    A server that sends the whole file, whatever it is asked for, gets one request."""
 
+    def __init__(self, url: str, timeout: float) -> None:
+        self._url, self._timeout = url, timeout
+        self._at, self._is_over = 0, False
+        self._whole: Any = None
+
+    def read(self, size: int) -> bytes:
+        from urllib.error import HTTPError
+
+        from ..http_util import http_open
+
+        if self._is_over:
+            return b""
+        if self._whole is None:
+            part = {"Range": f"bytes={self._at}-{self._at + size - 1}"}
+            try:
+                response = http_open(self._url, headers=part, timeout=self._timeout)
+            except HTTPError as exc:
+                if exc.code != 416:
+                    raise
+                self._is_over = True  # the last part has ended with the file
+                return b""
+            if self._at and getattr(response, "status", 206) != 206:
+                response.close()
+                raise OSError("the server gave a part of the file, and then all of it")
+            self._whole = response
+        more: bytes = self._whole.read(size)
+        if getattr(self._whole, "status", 206) == 206:
+            self.close()
+        self._at += len(more)
+        self._is_over = len(more) < size
+        return more
+
+    def close(self) -> None:
+        whole, self._whole = self._whole, None
+        if whole is not None:
+            whole.close()
+
+
+def _probe_http_now(url: str, *, header_bytes: int, timeout: float) -> dict[str, Any]:
+    from ..http_util import HttpBlockedError
+
+    body = _HttpBody(url, timeout)
     try:
-        with http_open(
-            url,
-            headers={"Range": f"bytes=0-{header_bytes - 1}"},
-            timeout=timeout,
-        ) as response:
-            chunk = response.read(header_bytes)
+        with contextlib.closing(body):
+            chunk = _read_header(body.read, header_bytes)
     except HttpBlockedError as exc:
         raise IoError(str(exc)) from exc
     except Exception as exc:
@@ -284,7 +361,7 @@ def run(args: argparse.Namespace) -> int:
         raise UsageError("--hdu applies only to local probe")
 
     header_bytes = (
-        _DEFAULT_HEADER_BYTES if args.header_bytes is None else int(args.header_bytes)
+        _MAX_HEADER_BYTES if args.header_bytes is None else int(args.header_bytes)
     )
     if header_bytes < 2880 or header_bytes > _MAX_HEADER_BYTES:
         raise UsageError(f"--header-bytes must be between 2880 and {_MAX_HEADER_BYTES}")

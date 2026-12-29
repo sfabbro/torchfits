@@ -33,18 +33,19 @@ from torchfits.http_util import (
 from torchfits.http_util import http_open_keepalive as http_open
 
 from .base import (
-    O_CLOEXEC,
-    O_NOFOLLOW,
     CancelCheck,
     FetchResult,
+    O_CLOEXEC,
+    O_NOFOLLOW,
     Progress,
     Source,
     SourceVersion,
     TransientFetchError,
     durable,
-    write_resume_state,
+    is_settled,
     parse_retry_after,
     transport_error,
+    write_resume_state,
 )
 
 _CHUNK = 1024 * 1024
@@ -150,6 +151,11 @@ class HttpSource(Source):
             payload=body,
             resume_state=False,
         )
+
+    def go_on_with(self, response: Any) -> None:
+        """Take the unread *response* of a request for this file as the first answer."""
+        self.release()
+        self._primed = response
 
     def release(self) -> None:
         primed, self._primed = self._primed, None
@@ -291,6 +297,8 @@ class HttpSource(Source):
         validators = json.dumps(
             {"etag": etag, "last_modified": last_modified, "size": expected}
         )
+        # A file that has just changed can change again within the same second.
+        is_pinned = bool(etag) or is_settled(response.headers)
         resumable = append
         if not append:
             # Capture validators so a later interrupted attempt can resume
@@ -298,9 +306,7 @@ class HttpSource(Source):
             # small body records them only if it fails (below): writing and
             # removing a file per small object is a large share of its cost,
             # and a killed process merely refetches it.
-            if (etag or last_modified) and (
-                expected is None or expected >= RESUME_MIN_BYTES
-            ):
+            if is_pinned and (expected is None or expected >= RESUME_MIN_BYTES):
                 write_resume_state(meta_path, validators)
                 resumable = True
             elif leftover:
@@ -311,7 +317,7 @@ class HttpSource(Source):
             last_modified = last_modified or stored.get("last_modified")
 
         def keep_for_resume() -> bool:
-            if not resumable and (etag or last_modified) and wrote > 0:
+            if not resumable and is_pinned and wrote > 0:
                 try:
                     write_resume_state(meta_path, validators)
                 except OSError:

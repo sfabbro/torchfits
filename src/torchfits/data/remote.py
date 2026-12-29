@@ -463,13 +463,28 @@ def resolve_local_path(
     *,
     cache_dir: Path | None = None,
     download: bool = True,
+    answer: Any = None,
 ) -> str:
     """Return a local filesystem path for *path* (fetch remote URLs if needed).
 
     With ``TORCHFITS_OFFLINE=1`` a cached copy is served and a miss raises
     :class:`torchfits.cache.OfflineError` instead of fetching. An HDU or a section
     behind the name (``url[1][1:10,1:10]``) stands behind the local one, too.
+    *answer* is the unread response of a server that has already begun to send the file.
     """
+    if answer is not None:
+        source = HttpSource(path)
+        source.go_on_with(answer)
+        try:
+            return _resolve_local_path(path, cache_dir, download, source)
+        finally:
+            source.release()
+    return _resolve_local_path(path, cache_dir, download)
+
+
+def _resolve_local_path(
+    path: str, cache_dir: Path | None, download: bool, source: Source | None = None
+) -> str:
     if not is_remote_url(path):
         return path
     url = cfitsio_base_path(path)
@@ -516,7 +531,7 @@ def resolve_local_path(
         raise prefetch_error
     if not download:
         return str(dest)
-    fetched = _download_once(cache_key, path, dest)
+    fetched = _download_once(cache_key, path, dest, source=source)
     _note_fetched_size(fetched)
     _cleanup_state(key)
     return str(fetched)

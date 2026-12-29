@@ -43,7 +43,7 @@ class _RedirectHandler(http.server.BaseHTTPRequestHandler):
 @pytest.fixture()
 def redirect_server():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
         yield f"127.0.0.1:{server.server_address[1]}"
@@ -317,7 +317,7 @@ def test_http_open_goes_through_configured_proxy(monkeypatch):
     """With ``http_proxy`` set the socket must reach the proxy, not the
     target's pinned address at the proxy's port."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ProxyHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     _ProxyHandler.seen = []
     for name in ("no_proxy", "NO_PROXY", "HTTP_PROXY"):

@@ -247,6 +247,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- `torchfits probe URL` reads the header to its end. It gave up after two blocks, and the
+  headers of most archives are longer. It also takes `.fits.gz` and `.fits.bz2`, and says
+  what a page begins with that is not a FITS file. `--header-bytes` is only a limit now.
 - Two computers that stage the same file into a shared folder write a file each, also with
   `stage(to=)` and `cache_dir=`. On a file system whose locks do not go from one computer
   to the other, both wrote into one, and wrong pixels could stay in the cache when one
@@ -637,6 +640,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Where a name leaves no room for its text at all, that is a `ValueError`
 
 ### Performance
+- Partial reads work for servers that give a `Last-Modified` and no `ETag`, if the file is
+  older than a minute. IRSA (WISE, 2MASS, ZTF) is one of them: a header of a WISE atlas
+  image brought all 67 MB in 18 s, and takes 0.8 s now.
+- A server that does not know `Range` and sends the whole file is asked for it once, and
+  not twice. Services that make a cutout for each request need seconds for it.
 - Read an image and its header in one step. That takes a sixth of the time for a small
   image, and a fifteenth if its header has 150 cards
 - Take a window of an open image, as in `hdul[0].data[3:9, 4:9]`, in half the time

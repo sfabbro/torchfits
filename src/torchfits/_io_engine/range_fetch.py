@@ -30,7 +30,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from torchfits.http_util import (
@@ -38,6 +38,7 @@ from torchfits.http_util import (
     HttpBlockedError,
     HttpRangeNotSatisfied,
     ValidatingRedirectHandler,
+    _PooledResponse,
     _parse_http_content_range,
     _pool_for,
     _refuse_when_offline,
@@ -54,6 +55,7 @@ from torchfits._sources.base import (
     _TRANSIENT_HTTP,
     SourceAuthError,
     TransientFetchError,
+    is_settled,
     parse_retry_after,
     redact_uri,
 )
@@ -68,6 +70,9 @@ class SourceStat:
     size: int
     etag: str | None = None
     last_modified: str | None = None
+    #: Whether the server gave *last_modified* so long after that time that a later
+    #: change has to have another one (:func:`is_settled`).
+    has_old_time: bool = field(default=False, compare=False)
 
     @property
     def strong_etag(self) -> str | None:
@@ -75,6 +80,13 @@ class SourceStat:
         if self.etag and not self.etag.startswith("W/"):
             return self.etag
         return None
+
+    @property
+    def pin(self) -> str | None:
+        """What proves that two answers are about the same bytes, and what ``If-Range``
+        asks for: a strong ETag, or the time of a file that is older than a minute
+        (RFC 9110, 8.8.2.2)."""
+        return self.strong_etag or (self.last_modified if self.has_old_time else None)
 
     @property
     def version(self) -> str:
@@ -87,13 +99,13 @@ class SourceStat:
         Sizes must match. A validator present on both sides must match; an
         ETag missing on one side (a CDN that drops ``ETag`` on ranged
         answers to an ``If-Range``/``If-Match`` request pinned to it) is not
-        proof of a change. Without an ETag on either side nothing proves
-        the same body: a rewrite can keep the size and the one-second
-        ``Last-Modified``.
+        proof of a change. Without an ETag on either side, only an old time
+        proves the same body: a rewrite can keep the size and, within the same
+        second, the ``Last-Modified``.
         """
         if self.size != other.size:
             return False
-        if not self.etag and not other.etag:
+        if not self.etag and not other.etag and self.pin is None:
             return False
         if self.etag and other.etag and self.etag != other.etag:
             return False
@@ -108,6 +120,16 @@ class SourceStat:
 
 class RangeSourceChanged(OSError, TorchFitsError):
     """The remote object changed while (or since) it was being read."""
+
+
+class WholeAnswer(HttpRangeNotSatisfied):
+    """A server that does not know ``Range`` has answered the first request with the whole
+    file. Its body is still to be read from :attr:`response`: a service that makes the
+    file for each request would need as long for another one."""
+
+    def __init__(self, shown: str, response: Any) -> None:
+        super().__init__(f"{shown}: server ignored the Range request (HTTP 200)")
+        self.response = response
 
 
 class RangeSource(Protocol):
@@ -161,6 +183,7 @@ def _stat_from_headers(headers: Any, total: int | None) -> SourceStat | None:
         size=int(total),
         etag=headers.get("ETag") or None,
         last_modified=headers.get("Last-Modified") or None,
+        has_old_time=is_settled(headers),
     )
 
 
@@ -210,7 +233,7 @@ class HttpRangeSource:
     ) -> dict[str, str]:
         headers = {"Range": f"bytes={start}-{end - 1}"}
         if expect is not None:
-            if_range = expect.strong_etag or expect.last_modified
+            if_range = expect.pin or expect.last_modified
             if if_range:
                 headers["If-Range"] = if_range
         return headers
@@ -279,7 +302,10 @@ class HttpRangeSource:
                 for name in auth_headers():
                     request.remove_header(name.capitalize())
             opener = build_http_opener()
-            with opener.open(request, timeout=http_timeout()) as response:
+            answer = opener.open(request, timeout=http_timeout())
+            if answer.getcode() == 200 and not start and "If-Range" not in headers:
+                raise WholeAnswer(self._shown, answer)
+            with answer as response:
                 status = getattr(response, "status", None) or response.getcode()
                 if status == 206 or status == 200 and "If-Range" in headers:
                     data = bytes(response.read(end - start)) if status == 206 else b""
@@ -350,6 +376,10 @@ class HttpRangeSource:
                 )
             if status == 206:
                 data = response.read()
+            elif status == 200 and not start and "If-Range" not in headers:
+                raise WholeAnswer(
+                    self._shown, _PooledResponse(url, conn, response, pool)
+                )
             else:
                 # Never download a whole object by accident: drop the
                 # connection instead of draining a 200 body.
@@ -410,6 +440,8 @@ class HttpRangeSource:
         except Exception as exc:
             raise transport_error(self._shown, exc) from exc
         status = getattr(response, "status", None) or response.getcode()
+        if status == 200 and not start:
+            raise WholeAnswer(self._shown, response)
         parsed = _parse_http_content_range(response.headers.get("Content-Range"))
         st = _stat_from_headers(response.headers, None if parsed is None else parsed[2])
         if status != 206 or parsed is None or parsed[0] != start or st is None:

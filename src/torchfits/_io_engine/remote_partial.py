@@ -28,7 +28,9 @@ cache (:func:`whole_file`).
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import http.client
 import logging
 import os
 import re
@@ -62,6 +64,7 @@ from torchfits._sources.base import (
 )
 from torchfits.http_util import HttpBlockedError, HttpRangeNotSatisfied
 
+from .range_fetch import WholeAnswer
 from .range_cache import (
     DEFAULT_GAP_BYTES,
     FILL_RACE_RETRIES,
@@ -225,6 +228,28 @@ def _is_outdated(source: Any, copy: Path) -> bool:
     return not is_same
 
 
+class _Answers(threading.local):
+    """What :func:`_run` has learned about the last URL that this thread could not read in
+    parts: the answer to its request, if that is the whole file."""
+
+    last: tuple[str, Any] | None = None
+
+    def keep(self, url: str, response: Any) -> None:
+        self.take("")
+        self.last = url, response
+
+    def take(self, url: str) -> Any:
+        last, self.last = self.last, None
+        if last is None or last[0] == url:
+            return None if last is None else last[1]
+        with contextlib.suppress(OSError, http.client.HTTPException):
+            last[1].close()
+        return None
+
+
+_answers = _Answers()
+
+
 def whole_file(url: str) -> str:
     """The local copy of *url*, for a read that partial reads cannot serve.
 
@@ -232,13 +257,19 @@ def whole_file(url: str) -> str:
     integrity checks). An extension or a section (``url[1][1:10,1:10]``)
     selects from the copy.
     """
+    from torchfits import _cache_store as store
     from torchfits.data.remote import resolve_local_path
 
     from .paths import cfitsio_base_path
 
     base = cfitsio_base_path(url)
     _replace_outdated(base)
-    copy = FetchedCopy(resolve_local_path(base) + url[len(base) :])
+    begin, now = time.time(), time.monotonic()
+    path = resolve_local_path(base, answer=_answers.take(base))
+    if path != base and store.read_sidecar(Path(path)).get("fetched", 0) >= begin:
+        # Nobody has to ask the server right away whether that is the current version.
+        _note_comparison(Path(path), now)
+    copy = FetchedCopy(path + url[len(base) :])
     copy.url = redact_uri(url)
     return copy
 
@@ -905,6 +936,8 @@ def _run(
                 redact_uri(url),
                 scrub_secrets(str(exc)),
             )
+            if isinstance(exc, WholeAnswer):
+                _answers.keep(url, exc.response)
             return None
         except HttpBlockedError:
             raise

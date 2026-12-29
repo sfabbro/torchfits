@@ -748,6 +748,24 @@ def parse_retry_after(value: str | None, *, now: float | None = None) -> float |
     return max(0.0, when.timestamp() - (time.time() if now is None else now))
 
 
+#: Seconds after which the time of a file on a server tells its versions apart. Times have
+#: whole seconds, and the clock of a web server is not always the one of its files.
+OLD_TIME_S = 60.0
+
+
+def is_settled(headers: Any) -> bool:
+    """Whether the ``Last-Modified`` of an answer is so much older than its ``Date`` that
+    a file which changes after the answer cannot keep it (RFC 9110, 8.8.2.2)."""
+    try:
+        changed, answered = (
+            email.utils.parsedate_to_datetime(headers.get(name)).timestamp()
+            for name in ("Last-Modified", "Date")
+        )
+    except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
+        return False
+    return answered - changed >= OLD_TIME_S
+
+
 def http_status(exc: BaseException) -> int | None:
     if isinstance(exc, urllib.error.HTTPError):
         return int(exc.code)
