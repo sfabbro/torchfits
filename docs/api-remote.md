@@ -500,6 +500,18 @@ export GOOGLE_APPLICATION_CREDENTIALS=$HOME/key.json
 export AZURE_STORAGE_ACCOUNT_NAME=...  AZURE_STORAGE_ACCOUNT_KEY=...
 ```
 
+The name of an object is all that follows the bucket, letter by letter, as for
+`aws s3` and `gsutil`: write `s3://survey/night 1#2.fits`, without `%20`.
+`?versionId=...` at the end asks for one version of it. An Azure URL has the
+account in it, `abfss://container@account.dfs.core.windows.net/key.fits`, or
+takes the one from the environment, `az://container/key.fits`. The cache keeps
+objects from different endpoints and accounts apart, so set the same variables
+where a job runs without a network.
+
+DataLoader workers can be forked from a process that has read objects. obstore
+works with threads that a fork does not copy, so each worker loads a copy of it
+once, which takes some 6 ms.
+
 Every read API also accepts these URLs and reads them partially -- only
 the headers, HDU, rows, columns or compressed tiles a call needs, by ranged
 GETs pinned to the object's ETag -- exactly as for

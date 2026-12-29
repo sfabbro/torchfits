@@ -102,6 +102,10 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
                 self.send_error(other)
                 return
             etag = '"' + hashlib.sha256(data).hexdigest()[:16] + '"'
+            if self.headers.get("If-Match", etag) != etag:
+                web.log.append((path, 412, 0))
+                self.send_error(412)
+                return
             size, first, last = len(data), 0, len(data)
             asked = self.headers.get("Range", "") if web.has_ranges else ""
             condition = self.headers.get("If-Range") if web.has_conditions else None

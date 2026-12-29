@@ -48,6 +48,7 @@ from torchfits._sources.base import env_snapshot
 from torchfits._sources.http import (  # noqa: F401
     _read_resume_validators as _read_resume_validators,
 )
+from torchfits._sources.objstore import server_env
 from torchfits._threads import DaemonPool
 from torchfits.cache import remote_cache_root
 from torchfits.vos_uri import is_vos_path as is_vos_path
@@ -277,6 +278,8 @@ def _placement(url: str, cache_dir: Path | None) -> tuple[str, Path, str]:
         if cache_dir is not None
         else (url, None, env_snapshot(_CACHE_ENV), str(_store._CANFAR_ARC))
     )
+    if url[:4].lower() != "http":  # an object is on the server that is named there
+        memo_key = (*memo_key, server_env(url))
     hit = _placements.get(memo_key)
     if hit is not None:
         return hit

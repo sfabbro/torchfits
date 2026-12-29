@@ -597,7 +597,15 @@ class VosSource(Source):
                 byte_range=f"bytes={offset}-{offset + length - 1}",
             )
             try:
-                return bytes(handle.read(length))
+                data = bytes(handle.read(length))
+                # The client asks a second server for all of the file.
+                status = getattr(getattr(handle, "resp", None), "status_code", None)
+                if status == 200 and offset > 0:
+                    raise TransientFetchError(
+                        f"{self.display}: the server sent the whole file, and not "
+                        f"{length} bytes from {offset}"
+                    )
+                return data
             finally:
                 handle.close()
 

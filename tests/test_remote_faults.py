@@ -436,7 +436,10 @@ def test_s3_objects_reach_datasets_and_stage(s3, cache, monkeypatch):
     local = Path(remote.resolve_local_path(url))
     assert local.read_bytes() == big
     meta = store.read_sidecar(local)
-    assert meta["uri"] == url and meta["version"]["size"] == len(big)
+    # The entry says which server it is from.
+    server = os.environ["AWS_ENDPOINT_URL"]
+    assert meta["uri"] == f"s3+{server}/torchfits/deep/big.fits"
+    assert meta["version"]["size"] == len(big)
     small = {f"tiles/t{i}.fits": fault.fits_bytes(3000 + i) for i in range(12)}
     urls = [s3(k, v) for k, v in small.items()]
     staged = torchfits.stage(urls, workers=6)

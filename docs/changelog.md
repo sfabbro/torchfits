@@ -257,6 +257,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of others from a `TORCHFITS_RANGE_CACHE` directory, and raise `CacheFullError` for a
   full disk after they have made what room they can. `clear_cache(disk=True)` clears
   this cache as well
+- The name of an object is taken as it is after the bucket, as `aws s3` and `gsutil` do:
+  `s3://b/a%20b.fits` and `s3://b/a#1.fits` were read as the objects `a b.fits` and `a`
+- An object of the same name on another server (`AWS_ENDPOINT_URL`), or for another Azure
+  account, has a place of its own in the cache. The copy from the first server was read for
+  the second one, too
+- Workers that are forked can read `s3://`, `gs://` and `az://` files after their parent
+  has read some. They waited for ever
+- `abfss://container@account.dfs.core.windows.net/key.fits` works
+- Files called `m31-403.fits` or `timeout.fits` do not change what an error of an object
+  store means: a busy server had refused the credentials, it seemed, so that nothing tried
+  again. An object without any bytes is a `FITSFormatError`, and one whose server names no
+  `ETag` can be read
 - A connection that a server has closed in the meantime does not cost a retry
 - Every function that reads a URL uses the copy that `stage()` or a dataset has fetched,
   also without a network. `read()`, `read_subset()`, the header readers and the readers of
@@ -279,9 +291,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that they are. They were stored less the offset of their type, so that small `uint64`
   and `uint32` numbers beside it lost all of their digits: 3 was read as 0
 - Floating-point numbers beside a NaN go into columns of unsigned integers as they are.
-- A fraction that `table.write` drops for an integer `format` is warned about beside a NaN,
-  too.
   `append_rows()`, `insert_rows()` and `update_rows()` stored 9.0 as 0 or 16
+- A fraction that `table.write()` drops for an integer `format` is warned about beside a
+  NaN, too
 - An integer that is too large for `float64` is a `ValueError` in a variable-length column
   with a null, also if the null is in another cell. It was rounded. Cells of one length
   keep it with a `TNULLn`

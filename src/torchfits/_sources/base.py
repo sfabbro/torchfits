@@ -290,11 +290,16 @@ def _split(uri: str) -> urllib.parse.SplitResult | None:
         return None
 
 
+AZURE_SCHEMES = ("az", "azure", "abfs", "abfss")
+
+
 def _netloc_without_userinfo(parts: urllib.parse.SplitResult, mask: str) -> str:
     netloc = parts.netloc
     if "@" not in netloc:
         return netloc
-    host = netloc.rsplit("@", 1)[1]
+    user, host = netloc.rsplit("@", 1)
+    if parts.scheme in AZURE_SCHEMES and ":" not in user:
+        return netloc  # container@account
     return f"{mask}@{host}" if mask else host
 
 

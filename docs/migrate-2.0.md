@@ -73,6 +73,7 @@ an `hdu`:
 | `mem://`, `shmem://`, `stdin://`, `httpmem://` and CFITSIO's other schemes | the same error: pass a file name or the `http(s)://` URL |
 | `torchfits.open(url)`, and reads that cannot fetch parts of the file, downloaded an `http(s)://` file at every call | downloaded once, into the [remote cache](api-remote.md#cache-layout-and-tiers); `stage(url, refresh=True)` fetches it again |
 | `url[1][1:100,1:200]` for `http(s)://` only | for `s3://`, `gs://`, `az://` and `vos:` URLs too |
+| `s3://b/a%20b.fits` was the object `a b.fits`, and `s3://b/a#1.fits` the object `a` | an object's name is taken as it is, as `aws s3` and `gsutil` do. Only `?versionId=` at its end, and the parameters of a signature, are no part of it |
 | `https://` needed a build with libcurl | works in every build |
 | An `@` anywhere in an `http(s)://` URL was refused | only credentials (`https://user:password@host/`) are refused: set [`TORCHFITS_HTTP_AUTHORIZATION`](architecture.md#environment-variables) |
 

@@ -143,6 +143,31 @@ def test_a_short_range_body_raises(fake_vos, monkeypatch):
     assert source.read_range(100, 10) == b"AA"
 
 
+@pytest.mark.parametrize("status", [200, 206])
+def test_a_whole_file_is_no_answer_to_a_range(fake_vos, monkeypatch, status):
+    """The client asks the next server of its list without the range."""
+    from types import SimpleNamespace
+
+    from torchfits._sources.base import TransientFetchError
+
+    class RangeClient:
+        def open(self, uri, view=None, byte_range=None):
+            return SimpleNamespace(
+                resp=SimpleNamespace(status_code=status),
+                read=lambda n: b"x" * n,
+                close=lambda: None,
+            )
+
+    monkeypatch.setattr(fake_vos, "Client", RangeClient)
+    source = vos_source.VosSource("vos:alice/a.fits")
+    assert source.read_range(0, 10) == b"x" * 10
+    if status == 206:
+        assert source.read_range(100, 10) == b"x" * 10
+    else:
+        with pytest.raises(TransientFetchError, match="whole file"):
+            source.read_range(100, 10)
+
+
 def test_a_negative_node_length_is_no_size(fake_vos, monkeypatch):
     """stat() of a node whose length is '-1' returned
     SourceVersion(size=-1, tag='abc')."""

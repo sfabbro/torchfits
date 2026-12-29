@@ -64,10 +64,12 @@ def test_jobs_that_have_not_begun_can_be_cancelled():
 
 
 CODE = """
-    import sys, time
+    import signal, sys, time
     import torchfits
     from torchfits.data import FitsImageDataset
 
+    # Programs that a shell starts in the background ignore Ctrl-C.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     urls = [f"{sys.argv[1]}/{number}.fits" for number in range(9)]
 """
 LOOKS_AT_TWO_ITEMS = """
