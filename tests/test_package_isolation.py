@@ -297,13 +297,12 @@ def test_files_are_opened_with_a_buffer_of_our_own_size() -> None:
     """Python's own is as long as the file system suggests: 4 MiB on CephFS and Lustre,
     which come from a server, also if somebody needs nine bytes."""
     pattern = re.compile(
-        r"""(?<![\w.])(?:io\.)?open\([^)\n]*["']rb["'](?!, buffering=)"""
+        r"""(?<![\w.`])(?:io\.)?open\([^)\n]*["']rb["'](?!, buffering=)"""
     )
     offenders = [
         f"{path.relative_to(PACKAGE_ROOT)}: {found.group()}"
         for path in PACKAGE_ROOT.rglob("*.py")
         for found in pattern.finditer(path.read_text(encoding="utf-8"))
-        if "``" not in found.group()
     ]
     assert not offenders, "take _posix.open_file: " + "; ".join(offenders)
 

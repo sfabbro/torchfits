@@ -248,7 +248,12 @@ already:
   error.
 
 Changes that this process makes with torchfits are known to it. A scan goes on after them
-with the new values, unless rows were inserted or deleted, and so does an open file.
+with the new values, unless rows were inserted or deleted, and so does an open file. The
+HDUs of an open file stay the same ones if others in front of them are inserted or
+deleted. One that is deleted or replaced raises `FileChangedError` when more of it is
+read, and so do all of them if the whole file is written again. So
+`hdul.write(path, overwrite=True)` can put the HDUs in another order into their own file,
+and reads all of them first.
 
 The times of the file tell what has changed, and two ways of writing do not always
 show there, so nobody can notice them:

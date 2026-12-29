@@ -263,3 +263,79 @@ def test_light_curves_of_two_missions(tmp_path, capsys):
     assert join(tmp_path, "fits") == 2
     said = "column TIME is in BJD - 2457000, days, but in BJD - 2454833"
     assert said in capsys.readouterr().err
+
+
+def three(tmp_path: Path, *headers: dict[str, Any], **columns: Any) -> int:
+    paths = [
+        table(tmp_path / f"{n}.fits", header, unit=None, **columns)
+        for n, header in enumerate(headers)
+    ]
+    (tmp_path / "out.csv").unlink(missing_ok=True)
+    return main(["convert", *paths, str(tmp_path / "out.csv")])
+
+
+def test_a_table_without_a_unit_does_not_join_two_others(tmp_path, capsys):
+    """Each table agreed with the first one, and Jy came behind mJy."""
+    unit = [{}, {"TUNIT1": "Jy"}, {"TUNIT1": "mJy"}]
+    for order in ([0, 1, 2], [1, 0, 2], [1, 2, 0]):
+        assert three(tmp_path, *(unit[n] for n in order)) == 2, order
+        assert "column FLUX is in mJy, but in Jy in" in capsys.readouterr().err
+    assert three(tmp_path, {}, unit[1], {}, unit[1], {"TUNIT1": " Jy"}) == 0
+
+
+@pytest.mark.parametrize(
+    "one, other",
+    [
+        ("BJD - 2454833", "BJD - 2454833, days"),
+        ("d", "day"),
+        ("s", "sec"),
+        ("hr", "h"),
+        ("yr", "a"),
+    ],
+)
+def test_the_same_times_in_other_words(tmp_path, one, other):
+    times = {"TIME": np.arange(3.0)}
+    assert three(tmp_path, {"TUNIT1": one}, {"TUNIT1": other}, **times) == 0
+
+
+SKY = {
+    **{"TCTYP1": "RA---TAN", "TCTYP2": "DEC--TAN", "TCRPX1": 5.0, "TCRPX2": 5.0},
+    **{"TCRVL1": 10.0, "TCRVL2": 20.0, "TCDLT1": -0.1, "TCDLT2": 0.1},
+}
+
+
+@pytest.mark.parametrize(
+    "header, other, said",
+    [
+        ({"TCROT2": 0.0}, {"TCROT2": 45.0}, "column Y has TCROT2 = 45.0, but TCROT2 ="),
+        ({}, {"TCROT2": 45.0}, "column Y has TCROT2 = 45.0, but TCROT2 = 0.0"),
+        ({}, {"TP1_2": 0.5}, "column X has pixels of the size -0.1 for X, -0.05 for Y"),
+        ({}, {"TPC1_2": 0.5}, "column X has pixels of the size"),
+        ({"TC1_1": 1.0, "TC1_2": 0.1}, {"TC1_1": 1.0}, "column X has pixels"),
+        ({"RADESYS": "ICRS"}, {"RADESYS": "FK4"}, "places in FK4 1950.0, but in ICRS"),
+        ({"RADESYS": "FK5"}, {"EQUINOX": 1950.0}, "places in FK4 1950.0, but in FK5"),
+        ({"EQUINOX": 2000.0}, {"EQUINOX": 1975.0}, "places in FK4 1975.0, but in FK5"),
+    ],
+)
+def test_planes_that_are_turned(tmp_path, capsys, header, other, said):
+    """With another angle, the same X and Y are another place on the sky."""
+    rows = {"X": np.arange(3.0), "Y": np.arange(3.0)}
+    assert three(tmp_path, SKY | header, SKY | header, **rows) == 0
+    assert three(tmp_path, SKY | header, SKY | other, **rows) == 2
+    assert said in capsys.readouterr().err
+
+
+def test_planes_that_are_the_same_in_other_words(tmp_path):
+    rows = {"X": np.arange(3.0), "Y": np.arange(3.0)}
+    for header in (
+        {"TCROT2": 0.0},
+        {"TP1_1": 1.0, "TPC2_2": 1.0, "TP1_2": 0.0},
+        {"TC1_1": -0.1, "TC2_2": 0.1},
+        {"RADESYS": "FK5"},
+    ):
+        assert three(tmp_path, SKY, SKY | header, **rows) == 0, header
+    fk5 = [{"RADESYS": "FK5"}, {"RADECSYS": "FK5", "EQUINOX": 2000.0}]
+    assert three(tmp_path, SKY | fk5[0], SKY | fk5[1], **rows) == 0
+    # Of places in the galaxy, the frame says nothing.
+    galaxy = SKY | {"TCTYP1": "GLON-TAN", "TCTYP2": "GLAT-TAN"}
+    assert three(tmp_path, galaxy | {"RADESYS": "FK4"}, galaxy | fk5[0], **rows) == 0

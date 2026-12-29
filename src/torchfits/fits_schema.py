@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 import functools
 import itertools
@@ -443,7 +443,7 @@ def stored_null_map(header_map: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-# Keywords indexed by table column (FITS 4.0 sec. 7.2-7.3, WCS paper III, and the
+# Keywords indexed by table column (FITS 4.0 sec. 7.2-7.3 and table 22, and the
 # description, UCD and utype of a column that VizieR and STILTS write), optionally
 # followed by a WCS alternate-version letter. Such a keyword has
 # at most 8 characters and a column index of 1 to 3 ASCII digits (TFIELDS
@@ -452,12 +452,66 @@ def stored_null_map(header_map: Mapping[str, Any]) -> dict[str, Any]:
 # \Z, not $: "$" also matches before a trailing newline, so "TUNIT9\n" was
 # taken for column 9's card and dropped, where the writers refuse the key.
 _COLUMN_CARD_RE = re.compile(
-    r"^(?=.{1,8}\Z)"
-    r"(TTYPE|TFORM|TUNIT|TNULL|TSCAL|TZERO|TDISP|TDIM|TBCOL|TLMIN|TLMAX|TDMIN"
-    r"|TDMAX|TCTYP|TCUNI|TCRPX|TCRVL|TCDLT|TCROT|TCRDE|TCSYE|TCNAM|TRPOS"
-    r"|TCOMM|TUCD|TUTYP)"
-    r"([0-9]{1,3})([A-Z]?)\Z"
+    r"""(?x) ^(?=.{1,8}\Z) (?:
+    (TTYPE|TFORM|TUNIT|TNULL|TSCAL|TZERO|TDISP|TDIM|TBCOL|TLMIN|TLMAX|TDMIN|TDMAX
+      |TCTYP|TCUNI|TCRPX|TCRVL|TCDLT|TCROT|TCRDE|TCSYE|TCNAM|TCRD|TCSY|TCNA|TWCS
+      |TRPOS|TRDIR|TCOMM|TUCD|TUTYP
+      # axis 1 of the images in column 5 (1CTYP5), and its axes 1 and 2 (12PC5)
+      |[1-9][0-9]?(?:CTYP|CUNI|CRPX|CRVL|CDLT|CROT|CNA|CRD|CSY)|[1-9][1-9](?:PC|CD)
+    ) ([0-9]{1,3}) ([A-Z]?)
+    # Short ones, which need the letter.
+    |(T(?:CTY|CUN|CRP|CRV|CDE)|[1-9][0-9]?(?:CTY|CUN|CRP|CRV|CDE)
+    ) ([0-9]{1,3}) ([A-Z])
+    # Parameter 1 of the projection of column 5: TPV5_1, 2PV5_1.
+    |((?:T|[1-9][0-9]?)(?:PV|V|PS|S)) ([0-9]{1,3}) (_[0-9]{1,2}[A-Z]?)
+    # Columns 5 and 6 are the axes of a plane: TPC5_6, TCD5_6.
+    |(TPC?|TCD?) ([0-9]{1,3}) (_[0-9]{1,3}[A-Z]?)
+    )\Z"""
 )
+_PAIR_STEMS = frozenset(("TP", "TPC", "TC", "TCD"))
+# The other names of table 22, for column numbers that leave no room for these.
+_SHORTER_STEMS = {
+    **{"TCTYP": "TCTY", "TCUNI": "TCUN", "TCRPX": "TCRP", "TCRVL": "TCRV"},
+    **{"TCDLT": "TCDE", "TPC": "TP", "TCD": "TC", "TPV": "TV", "TPS": "TS"},
+}
+
+
+class ColumnCard(NamedTuple):
+    """The name of a card that is about a column, in its parts."""
+
+    stem: str
+    column: int
+    #: A letter, or ``_`` and the number of a parameter, or of the second column.
+    rest: str
+
+    @property
+    def columns(self) -> tuple[int, ...]:
+        """This column, and the one behind the ``_`` of ``TPCn_k`` and ``TCDn_k``."""
+        if self.stem not in _PAIR_STEMS:
+            return (self.column,)
+        return (self.column, int(self.rest.strip("_ABCDEFGHIJKLMNOPQRSTUVWXYZ")))
+
+    def for_columns(self, columns: Sequence[int]) -> str:
+        """The name of this card if its columns had these numbers."""
+        column, rest = columns[0], self.rest
+        if self.stem in _PAIR_STEMS:
+            letter = rest[-1] if rest[-1].isalpha() else ""
+            rest = f"_{columns[1]}{letter}"
+        name = f"{self.stem}{column}{rest}"
+        if len(name) > 8 and self.stem in _SHORTER_STEMS:
+            name = f"{_SHORTER_STEMS[self.stem]}{column}{rest}"
+        return name
+
+
+@functools.lru_cache(maxsize=4096)
+def column_card(name: str) -> ColumnCard | None:
+    """The parts of the name of a card, as the writers write it, if it is about a
+    column, so that it goes with this column."""
+    match = _COLUMN_CARD_RE.match(name)
+    if match is None:
+        return None
+    stem, column, rest = (part for part in match.groups() if part is not None)
+    return ColumnCard(stem, int(column), rest)
 
 
 def remap_table_column_cards(
@@ -484,17 +538,19 @@ def remap_table_column_cards(
         # Matched by the keyword the writers write: a padded or HIERARCH
         # spelling is that column's card too, and a key that is not printable
         # ASCII is none ("tunıt1".upper() is "TUNIT1"); the writers refuse it.
-        match = _COLUMN_CARD_RE.match(name_of(key))
-        if match is None:
+        about = column_card(name_of(key))
+        if about is None:
             out.append(card)
             continue
-        stem, index, alt = match.groups()
-        if stem in drop:
+        if about.stem in drop:
             continue
-        target = new_index.get(old_names.get(int(index), ""))
-        if target is None:
-            continue
-        out.append(type(card)(f"{stem}{target}{alt}", value, comment))
+        targets = [
+            place
+            for column in about.columns
+            if (place := new_index.get(old_names.get(column, ""))) is not None
+        ]
+        if len(targets) == len(about.columns):
+            out.append(type(card)(about.for_columns(targets), value, comment))
     return out
 
 

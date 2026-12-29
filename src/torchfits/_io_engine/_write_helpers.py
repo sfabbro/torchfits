@@ -51,7 +51,8 @@ else:
 
 from ..fits_schema import (
     _ASCII_INTEGER_TNULL_RE,
-    _COLUMN_CARD_RE,
+    ColumnCard,
+    column_card,
     _tfields_count,
     ascii_field_range,
     parse_tform,
@@ -399,8 +400,8 @@ def _fitting_column_cards(
         card = _column_annotation(key)
         if card is None:
             continue
-        key_u, _, index = card
-        if index > ncols:
+        key_u, (index, *_) = card
+        if max(card[1]) > ncols:
             dropped.add(key_u)
         elif key_u == f"TDIM{index}":
             tdims[key_u] = value
@@ -790,17 +791,15 @@ _DERIVED_COLUMN_STEMS = frozenset(("TTYPE", "TFORM", "TSCAL", "TZERO", "TBCOL"))
 
 
 @functools.lru_cache(maxsize=4096)
-def _column_annotation(key: Any) -> Optional[tuple[str, str, int]]:
-    """``(KEY, stem, n)`` of a card that annotates table column *n*, else
-    None (``fits_schema._COLUMN_CARD_RE``, the derived stems left out).
+def _column_annotation(key: Any) -> Optional[tuple[str, tuple[int, ...]]]:
+    """``(KEY, (n,))`` of a card that annotates table column *n*, ``(KEY, (n, k))`` if
+    two of them, else None (``fits_schema.column_card``, the derived stems left out).
     Cached: every table write with a header asks for each of its keys."""
     key_u = written_key_name(key)
-    if key_u[:1] != "T":
+    about = column_card(key_u)
+    if about is None or about.stem in _DERIVED_COLUMN_STEMS:
         return None
-    match = _COLUMN_CARD_RE.match(key_u)
-    if match is None or match.group(1) in _DERIVED_COLUMN_STEMS:
-        return None
-    return key_u, match.group(1), int(match.group(2))
+    return key_u, about.columns
 
 
 def _parse_binary_tform(tform: Any) -> Optional[tuple[int, str, str]]:
@@ -909,10 +908,11 @@ def _preserved_table_tform_cards(
         card = _column_annotation(key)
         if card is None:
             continue
-        if card[2] > ncols:
+        if max(card[1]) > ncols:
             stale.add(card[0])
         else:
-            by_index.setdefault(card[2], []).append(card[0])
+            for index in card[1]:
+                by_index.setdefault(index, []).append(card[0])
 
     for i, (name, value) in enumerate(prepared_data.items(), start=1):
         source_name = given.get(f"TTYPE{i}")
@@ -962,7 +962,12 @@ def _preserved_table_tform_cards(
                     formats[str(name)] = f"{s_repeat}A"
             elif kind == "vla":
                 rest = s_rest.strip().upper()
-                if s_code in ("P", "Q") and s_repeat in (0, 1) and rest[:1] == d_code:
+                if (text := _text_of_any_length(tform)) and d_code == "B":
+                    # They are read as lists of bytes. The writer decides between 'P'
+                    # and 'Q', and says how long the longest one is.
+                    formats[str(name)] = text
+                    same_cells = True
+                elif s_code in ("P", "Q") and s_repeat in (0, 1) and rest[:1] == d_code:
                     bound = rest[1:].strip()
                     if bound == "" or bound == f"({d_repeat})":
                         # The same cells. A 'Q' TFORM is the writer's to
@@ -1064,6 +1069,54 @@ def text_bytes_for_format(value: Any, tform: Any, each: int | None = None) -> An
         return value
     widths = None if each is None else {"v": each}
     return _char_matrices_as_strings({"v": value}, {"v": f"{width}A"}, widths)[0]["v"]
+
+
+_LONG_TEXT_TFORM_RE = re.compile(r"\s*[01]?\s*([PQ])\s*A\s*(\(.*)?", re.IGNORECASE)
+
+
+def _text_of_any_length(tform: Any) -> str | None:
+    """``PA`` or ``QA`` for the TFORM of a column whose texts lie in the heap."""
+    match = None if tform is None else _LONG_TEXT_TFORM_RE.fullmatch(str(tform))
+    return None if match is None else f"{match.group(1).upper()}A"
+
+
+def is_character_codes(cell: Any) -> bool:
+    """Whether a cell has the bytes of a text. One without any has any type."""
+    if isinstance(cell, np.ndarray) or is_tensor(cell):
+        return cell.ndim == 1 and (len(cell) == 0 or dtype_name(cell) == "uint8")
+    return False
+
+
+def long_texts(
+    table_dict: Dict[str, Any], schema: Any, header: Any
+) -> tuple[Dict[str, Any], Dict[str, str]]:
+    """``(data, {name: "PA"})`` for the columns with a list of bytes in each row, as text
+    of any length is read, that have no format in the *schema* and are text by their
+    ``TFORMn`` in *header* (aligned to the columns)."""
+    from ._ragged import Ragged
+
+    numbers = {
+        number: str(name)
+        for number, (name, value) in enumerate(table_dict.items(), 1)
+        if isinstance(value, (list, tuple, Ragged))
+        or getattr(getattr(value, "dtype", None), "kind", "") == "O"
+    }
+    if not numbers or not header:
+        return table_dict, {}
+    keys = frozenset(f"TFORM{number}" for number in numbers)
+    cards = written_values(_as_card_header(header), keys)
+    data, formats = table_dict, {}
+    for number, name in numbers.items():
+        text = _text_of_any_length(cards.get(f"TFORM{number}"))
+        if text is None or _schema_format((schema or {}).get(name)) is not None:
+            continue
+        value = table_dict.get(name)
+        if isinstance(value, Ragged):
+            value = value.cells() if value.dtype == np.uint8 else None
+        if value is not None and len(value) and all(map(is_character_codes, value)):
+            data = {**data, name: value}
+            formats[name] = text
+    return data, formats
 
 
 def text_byte_formats(
@@ -1791,6 +1844,8 @@ def _frame_column(series: Any) -> Any:
             lists = pa.chunked_array([lists])
         return _arrow_column_values(lists)
     masked = _masked_frame_column(series)
+    if masked is None and str(getattr(series, "dtype", "")) == "category":
+        masked = _masked_categories(series)
     if masked is not None:
         return masked
     no_rows = _frame_empty_list_cells(series)
@@ -1830,6 +1885,18 @@ def _frame_column(series: Any) -> Any:
         return values  # no nulls: a plain bool array
     nulls = [_is_null(v) for v in values]
     return logical_nulls([not m and bool(v) for v, m in zip(values, nulls)], nulls)
+
+
+def _masked_categories(series: Any) -> Any:
+    """A pandas column of categories that are integers, with missing cells, as a NumPy
+    masked array, None for any other. ``to_numpy`` gives ``float64``, which has not
+    every integer beyond 2**53."""
+    kinds, codes = series.cat.categories, np.asarray(series.cat.codes)
+    dtype = getattr(kinds.dtype, "numpy_dtype", kinds.dtype)
+    missing = codes < 0
+    if not len(kinds) or getattr(dtype, "kind", "") not in "iu" or not missing.any():
+        return None
+    return np.ma.MaskedArray(kinds.to_numpy(dtype=dtype)[codes], mask=missing)
 
 
 def _masked_frame_column(series: Any) -> Any:
@@ -5181,12 +5248,12 @@ _NAMING_CARD_RE = re.compile(r"(TTYPE|TFORM|TDIM)([0-9]{1,3})\Z")
 
 
 @functools.lru_cache(maxsize=4096)
-def _column_card(key: str) -> tuple[Optional[int], bool]:
-    """The column that a card of this name is about, and whether the name has
+def _columns_of_card(key: str) -> tuple[tuple[int, ...], bool]:
+    """The columns that a card of this name is about, and whether the name has
     one of ``_NAMING_KEY_PARTS`` in it."""
-    match = _COLUMN_CARD_RE.match(written_key_name(key))
-    number = None if match is None else int(match.group(2))
-    return number, any(part in key.upper() for part in _NAMING_KEY_PARTS)
+    about = column_card(written_key_name(key))
+    numbers = () if about is None else about.columns
+    return numbers, any(part in key.upper() for part in _NAMING_KEY_PARTS)
 
 
 def _header_column_positions(
@@ -5225,9 +5292,8 @@ def _header_column_positions(
     named: List[Any] = []
     carded: set[int] = set()
     for key in keys:
-        number, is_naming = _column_card(key)
-        if number is not None:
-            carded.add(number)
+        numbers, is_naming = _columns_of_card(key)
+        carded.update(numbers)
         if is_naming:
             named.append(Card(key, header[key], ""))
     naming = Header(written_cards(named))
@@ -5287,14 +5353,19 @@ def _header_column_positions(
 # compares each written column with (the write drops them afterwards).
 # Left in place, a reordered or subset table's TNULLn was checked against
 # another column's ZFORMn.
-_ALIGNED_CARD_RE = re.compile(
-    _COLUMN_CARD_RE.pattern.replace("(TTYPE|", "(ZFORM|ZCTYP|TTYPE|", 1)
-)
+_ZTABLE_CARD_RE = re.compile(r"(ZFORM|ZCTYP)([0-9]{1,3})\Z")
+
+
+def _aligned_card(name: str) -> Optional[ColumnCard]:
+    match = _ZTABLE_CARD_RE.match(name)
+    if match is not None:
+        return ColumnCard(match.group(1), int(match.group(2)), "")
+    return column_card(name)
 
 
 @functools.lru_cache(maxsize=4096)
 def _is_aligned_card(key: str) -> bool:
-    return _ALIGNED_CARD_RE.match(written_key_name(key)) is not None
+    return _aligned_card(written_key_name(key)) is not None
 
 
 def _aligned_table_header(header: Any, columns: List[Any]) -> Any:
@@ -5351,18 +5422,19 @@ def _aligned_table_header(header: Any, columns: List[Any]) -> Any:
         first.setdefault(written_key_name(cards[at][0]), at)
     moved = []
     for name, card in named_written_cards([cards[at] for at in slots]):
-        match = _ALIGNED_CARD_RE.match(name)
-        if match is None:
+        about = _aligned_card(name)
+        if about is None:
             continue
-        stem, index, alt = match.groups()
-        target = positions.get(int(index))
-        if target is None:
+        targets = [positions[n] for n in about.columns if n in positions]
+        if len(targets) < len(about.columns):
             continue
+        target = targets[0]
         # The column's own name: the writer writes TTYPEn from the data,
         # and the rewrites match a source card to its column by it.
-        value = columns[target - 1] if stem == "TTYPE" and not alt else card[1]
+        named = about.stem == "TTYPE" and not about.rest
+        value = columns[target - 1] if named else card[1]
         moved.append(
-            (target, first[name], Card(f"{stem}{target}{alt}", value, card[2]))
+            (target, first[name], Card(about.for_columns(targets), value, card[2]))
         )
     # The cards kept take the places of the cards kept, in the order of the
     # written columns: renumbered in place, TUNIT2 came before TUNIT1.
@@ -5530,6 +5602,9 @@ def _prepare_unsigned_table_data_for_write(
     # as the native writer takes them (values_for_format). A byte matrix
     # under a character format is text (text_byte_columns).
     table_dict = text_byte_columns(table_dict, prepared_schema, header)
+    table_dict, of_long_texts = long_texts(table_dict, prepared_schema, header)
+    for name, form in of_long_texts.items():
+        prepared_schema.setdefault(name, {})["format"] = form
     table_dict = {
         name: values_for_format(
             str(name),
@@ -5549,7 +5624,7 @@ def _prepare_unsigned_table_data_for_write(
         )
         for name, value in table_dict.items()
     }
-    changed = False
+    changed = bool(of_long_texts)
     if ascii_table:
         table_dict = {
             name: null_marked_column(value, str(name))
@@ -5568,9 +5643,9 @@ def _prepare_unsigned_table_data_for_write(
         _check_ascii_table_columns(table_dict, prepared_schema)
     else:
         table_dict, complexed = _complex_format_values(table_dict, prepared_schema)
-        table_dict, changed = _binary_null_cells(table_dict, prepared_schema)
+        table_dict, marked = _binary_null_cells(table_dict, prepared_schema)
         table_dict, converted = _integer_format_nulls(table_dict, prepared_schema)
-        changed = changed or converted or complexed
+        changed = changed or marked or converted or complexed
     if zeros is None:
         zeros = _caller_zeros(header, list(table_dict))
 

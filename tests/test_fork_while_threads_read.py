@@ -226,6 +226,77 @@ AFTER_THE_LAST_LOOK = textwrap.dedent(
 )
 
 
+AFTER_THE_LONGEST_WAIT = textwrap.dedent(
+    """
+    import os, signal, sys, threading, types, warnings
+
+    warnings.simplefilter("ignore")
+    import torch, torchfits
+    from torchfits import Header, HDUNotFoundError, _posix
+
+    folder = sys.argv[1]
+    path = os.path.join(folder, "f.fits")
+    torchfits.write(path, torch.zeros(2, 2))
+    here = types.SimpleNamespace(begun=threading.Event(), goes_on=threading.Event())
+    sys.modules["here"] = here
+    modules = {
+        "slow": "import torchfits.slow_part, slow_other; late = lambda: 3",
+        "slow_part": "import torchfits; five = 5",
+        "slow_other": "import here; here.begun.set(); here.goes_on.wait(); four = 4",
+    }
+    for name, text in modules.items():
+        with open(os.path.join(folder, name + ".py"), "w") as file:
+            file.write(text)
+    torchfits.__path__.append(folder)
+    sys.path.insert(0, folder)
+
+    def use():
+        import torchfits.slow
+        assert torchfits.slow.late() == 3
+        assert sys.modules["slow_other"].four == 4
+
+    _posix._MOST_WAIT_S = 0.2
+    thread = threading.Thread(target=use)
+    thread.start()
+    here.begun.wait()
+    before = {name: it for name, it in sys.modules.items() if name[:9] == "torchfits"}
+    pid = os.fork()
+    if pid == 0:
+        signal.alarm(10)
+        here.goes_on = threading.Event()
+        here.goes_on.set()
+        done = False
+        try:
+            again = [name for name, it in before.items() if sys.modules.get(name) is not it]
+            assert again == ["torchfits.slow"], again
+            import torchfits
+            assert torchfits.Header is Header
+            try:
+                torchfits.read_tensor(path, hdu=9)
+            except HDUNotFoundError:
+                use()
+                done = True
+        finally:
+            os._exit(0 if done else 1)
+    failed = os.waitpid(pid, 0)[1]
+    here.goes_on.set()
+    thread.join()
+    sys.exit(f"the child ended with status {failed}" if failed else 0)
+    """
+)
+
+
+def test_a_module_that_takes_longer_than_a_fork_waits(tmp_path):
+    """All that is complete stays: a second copy of a class is another class."""
+    done = subprocess.run(
+        [sys.executable, "-c", AFTER_THE_LONGEST_WAIT, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+
+
 @pytest.mark.parametrize("what", ["nothing of it", "a half of it"])
 def test_a_thread_begins_to_load_after_the_last_look(tmp_path, what):
     """At that moment, nothing can keep the fork from happening."""

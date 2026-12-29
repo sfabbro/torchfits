@@ -1728,8 +1728,10 @@ def _characters_of_rows(
 ) -> "list[np.ndarray]":
     """The bytes of each text for a column whose cells have as many characters as they
     need. The texts can also be bytes already, as ``table.read_torch`` gives them."""
+    from .._io_engine._write_helpers import is_character_codes
+
     cells = value if isinstance(value, np.ndarray) else _cell_list(value)
-    if isinstance(cells, list) and cells and all(map(_is_character_codes, cells)):
+    if isinstance(cells, list) and cells and all(map(is_character_codes, cells)):
         texts = [np.asarray(cell).astype(np.uint8) for cell in cells]
         if expected_rows is not None and len(texts) != expected_rows:
             raise ValueError(
@@ -1748,13 +1750,6 @@ def _characters_of_rows(
             )
     words = _coerce_table_string_values(name, value, expected_rows=expected_rows)
     return [np.frombuffer(word.encode(), np.uint8).copy() for word in words]
-
-
-def _is_character_codes(cell: Any) -> bool:
-    """Whether a cell has the bytes of a text. One without any has any type."""
-    if isinstance(cell, (np.ndarray, torch.Tensor)):
-        return cell.ndim == 1 and (len(cell) == 0 or str(cell.dtype).endswith("uint8"))
-    return False
 
 
 def _coerce_vla_rows(

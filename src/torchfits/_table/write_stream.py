@@ -1308,12 +1308,15 @@ class _StreamTableWriter(TableWriter):
         if self._text_formats is None:
             self._text_formats = {}
             if any(
-                getattr(value, "ndim", 0) == 2 and dtype_name(value) == "uint8"
+                isinstance(value, list)
+                or is_ragged(value)
+                or (getattr(value, "ndim", 0) == 2 and dtype_name(value) == "uint8")
                 for value in cols.values()
             ):
                 # (Only then: _begin names the header's columns once.)
                 from .._io_engine._write_helpers import (
                     _aligned_table_header,
+                    long_texts,
                     text_byte_formats,
                     text_byte_widths,
                 )
@@ -1324,6 +1327,13 @@ class _StreamTableWriter(TableWriter):
                 self._text_widths = text_byte_widths(
                     formats, cols, self._schema, header
                 )
+                cols, of_long_texts = long_texts(cols, self._schema, header)
+                for name, form in of_long_texts.items():
+                    meta = (self._schema or {}).get(name) or {}
+                    self._schema = {
+                        **(self._schema or {}),
+                        name: {**meta, "format": form},
+                    }
         if self._text_formats:
             from .._io_engine._write_helpers import _char_matrices_as_strings
 

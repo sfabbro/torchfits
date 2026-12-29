@@ -311,7 +311,7 @@ def test_default_leaves_columns_as_stored(tmp_path):
         ({"TIMESYS": "UT1"}, "TIMESYS = 'UT1' cannot be converted"),
         ({"TIMESYS": "LOCAL"}, "TIMESYS = 'LOCAL' cannot be converted"),
         ({"TIMESYS": "MARS"}, "not a FITS time scale"),
-        ({"TIMESYS": "TT", "TIMEUNIT": "yr"}, "supported time units"),
+        ({"TIMESYS": "TT", "TIMEUNIT": "fortnight"}, "supported time units"),
         ({"TIMESYS": "UTC", "MJDREF": 40000.0}, "before 1972"),
         ({"TIMESYS": "TT", "JDREF": 0.0}, "outside the nanosecond timestamp range"),
     ],

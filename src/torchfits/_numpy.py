@@ -69,6 +69,8 @@ def array_tensor(array: Any) -> Any:
     if has_numpy():
         import torch
 
+        if getattr(getattr(array, "dtype", None), "char", "") == "Q":
+            array = array.view("uint64")  # PyTorch knows only one of NumPy's two
         return torch.as_tensor(array)
     return array.tensor()
 

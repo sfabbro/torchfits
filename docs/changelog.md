@@ -305,6 +305,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MeshBackgroundSubtract`, the background is a constant, as in all other transforms
 - A child of `os.fork()` could wait for ever if another thread loaded a module of torchfits
   for the first time at that moment
+- A child of `os.fork()` keeps all modules of torchfits that are complete, also if the fork
+  has waited 60 seconds for a thread that loads another one. It loaded all of them again,
+  and a `FITSFileNotFoundError` of the parent was another class there
+- An `HDUList` can be written over its own file with its HDUs in another order, and keeps
+  the right data when HDUs are inserted or deleted in front of them. Two images of one
+  shape could get the pixels of each other
+- Weight maps of integers keep their values in all transforms. Their scaled weights were
+  cut to integers, mostly 0, which means that there is no data
+- Workers and ranks of the iterable datasets draw different random numbers. Two of four
+  workers often drew the same cutouts
+- `TableHDU.append_rows()` refuses values that a column cannot hold: 40000 became -25536 in
+  a column of `int16`, NaN became an integer, and complex numbers lost a part. It takes
+  texts for a text column
+- Text columns of any length (`PA`, `QA`) stay text when an `HDUList` or a table with its
+  header is written again. They became columns of bytes
+- The WCS cards of a pair of columns, or of images in a column (`TPn_k`, `TCn_k`, `iCTYPn`
+  and others), and long names in their short forms follow their columns when a table gets
+  others or loses some
+- pandas: large integers stay exact in categories with missing cells, in cells with
+  several integers, and in `to_pandas()` of a scan or of batches
+- `torchfits convert` compares the meaning of columns with all inputs before, also
+  rotations, matrices and the frame of the coordinates. With a first input that says no
+  unit, the others could have different ones
+- `torchfits cache prune` leaves files that are not of torchfits, such as `.settings.json`
+  in a folder of `stage --to`
+- Random groups are written with all digits of `PSCALn` and `PZEROn`, and a parameter that
+  integers cannot hold is an error. NaN became 0
 - Every read of a remote file goes on when another program cleans the cache meanwhile, or
   has no more room for it, and also when `cache.clear_cache(disk=True)` runs in another
   thread. `table.scan()`, `open_subset_reader()` and `read_cutouts()` gave zeros, and other

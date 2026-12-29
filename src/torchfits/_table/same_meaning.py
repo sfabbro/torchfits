@@ -1,70 +1,185 @@
-"""Whether columns of one name in two tables hold the same quantity.
+"""Whether columns of one name in several tables hold the same quantity.
 
 Rows of several files become one table only if their numbers mean the same: a flux in
 ``mJy`` behind one in ``Jy``, or times from another reference date, are wrong without
 a word. A card that is not there says nothing, except that FITS gives times without
-one a meaning (UTC, seconds, MJD 0).
+one a meaning (UTC, seconds, MJD 0), and that a plane without a matrix is not rotated.
 """
 
 from __future__ import annotations
 
 from typing import Any, Mapping
 
+from ..fits_schema import column_card
 from .described import _is_same_unit, unit_text
 from .time_columns import TimeAxis, columns_by_name, time_axis
 
 # How the columns of an event list become places on the sky, one card for each column.
-_PLACES = ("TCTYP", "TCUNI", "TCRPX", "TCRVL", "TCDLT")
+_PLACES = ("TCTYP", "TCUNI", "TCRPX", "TCRVL")
+# The size of a pixel and the matrix, which columns share. The first two are one
+# matrix with another name, and the size of the pixels is a factor of it.
+_TURNS, _DELTAS = ("TP", "TPC"), ("TC", "TCD")
 # What says how the numbers of a time column count.
 _TIMES = ("TUNIT", "TCTYP", "TRPOS")
 _ALL_TIMES = (
     *("TIMESYS", "TREFPOS", "TIMEUNIT", "TIMEZERO", "TIMEOFFS", "MJDREF", "MJDREFI"),
     *("MJDREFF", "JDREF", "JDREFI", "JDREFF", "DATEREF"),
 )
+_FRAMES = ("RADESYS", "RADECSYS", "EQUINOX")
+# Coordinates that count from an equinox or another direction of their frame.
+_IN_A_FRAME = ("RA--", "DEC-", "ELON", "ELAT")
 # Days. A single MJDREF is a number of 64 bits, which has steps of 0.6 microseconds,
 # and other files have the same date as MJDREFI and MJDREFF.
 _SAME_DATE = 1e-11
 
 
-def difference(
-    header: Mapping[str, Any], first: Mapping[str, Any], name: str
-) -> str | None:
-    """What sets the column *name* of the table with this *header* apart from the one
-    of the table with the header *first*, as ``"is in Jy, but in mJy"``. None if
-    nothing does, or if one of them has no such column."""
-    here, there = columns_by_name(header).get(name), columns_by_name(first).get(name)
-    if here is None or there is None:
+class Meanings:
+    """What a header says about its columns."""
+
+    def __init__(self, header: Mapping[str, Any]) -> None:
+        self.header = header
+        self.columns = columns_by_name(header)
+        self._cards: dict[int, dict[str, Any]] = {}
+        for key in header:
+            about = column_card(str(key).upper())
+            if about is not None:
+                for column in about.columns:
+                    self._cards.setdefault(column, {})[key] = header[key]
+        keys = (*_ALL_TIMES, *_FRAMES)
+        self._all = tuple(repr(header.get(key)) for key in keys)
+
+    def of(self, name: str) -> Any:
+        """All that can matter for a column, to know at once which tables say the same.
+        None if there is no such column."""
+        column = self.columns.get(name)
+        if column is None:
+            return None
+        return column, self._all, repr(sorted(self._cards.get(column, {}).items()))
+
+    def card(self, stem: str, name: str) -> Any:
+        return self.header.get(f"{stem}{self.columns[name]}")
+
+    def matrix(self, name: str) -> dict[str, float] | None:
+        """By how much the place on this axis changes for each pixel in a column. None
+        if this is no axis of a plane, or its cards are no numbers."""
+        if self.card("TCRVL", name) is None:
+            return None
+        column, names = (
+            self.columns[name],
+            {n: name for name, n in self.columns.items()},
+        )
+        size = self.card("TCDLT", name)
+        turns: dict[str, Any] = {name: 1.0}
+        deltas: dict[str, Any] = {}
+        for key, value in self._cards[column].items():
+            about = column_card(str(key).upper())
+            if about is None or about.stem not in _TURNS + _DELTAS:
+                continue
+            row, other = about.columns
+            if row == column and about.rest[-1].isdigit() and other in names:
+                into = turns if about.stem in _TURNS else deltas
+                into[names[other]] = value
+        try:
+            if deltas:
+                return {key: float(value) for key, value in deltas.items()}
+            by = 1.0 if size is None else float(size)
+            return {key: by * float(value) for key, value in turns.items()}
+        except (TypeError, ValueError):
+            return None
+
+    def frame(self) -> tuple[str, float | None] | None:
+        """The frame of places on the sky, and its equinox. None if nothing says it."""
+        get = self.header.get
+        name, equinox = get("RADESYS") or get("RADECSYS"), get("EQUINOX")
+        try:
+            year = None if equinox is None else float(equinox)
+        except (TypeError, ValueError):
+            return None
+        if name is None and year is None:
+            return None
+        if name is None:  # as FITS has it
+            name = "FK4" if year is not None and year < 1984 else "FK5"
+        known = str(name).strip().upper()
+        usual = {"FK4": 1950.0, "FK4-NO-E": 1950.0, "FK5": 2000.0}.get(known)
+        return known, usual and (year or usual)
+
+
+def difference(here: Meanings, there: Meanings, name: str) -> str | None:
+    """What sets the column *name* of the table *here* apart from the one *there*, as
+    ``"is in Jy, but in mJy"``. None if nothing does, or if one of them has no such
+    column."""
+    if name not in here.columns or name not in there.columns:
         return None
-    unit = unit_text(header.get(f"TUNIT{here}"))
-    unit_there = unit_text(first.get(f"TUNIT{there}"))
+    unit, unit_there = (unit_text(it.card("TUNIT", name)) for it in (here, there))
+    units = None
     if unit and unit_there and not _is_same_unit(unit, unit_there):
-        return f"is in {unit}, but in {unit_there}"
+        units = f"is in {unit}, but in {unit_there}"
     try:
-        axis, axis_there = time_axis(header, name), time_axis(first, name)
+        axis, axis_there = (time_axis(it.header, name) for it in (here, there))
     except ValueError:  # nobody can read them, but they can say the same
-        keys = [(f"{key}{here}", f"{key}{there}") for key in _TIMES]
-        for key, key_there in keys + [(key, key) for key in _ALL_TIMES]:
-            value, value_there = header.get(key), first.get(key_there)
-            if value is None or value_there is None:
-                is_same = value is value_there
-            else:
-                is_same = _is_same(value, value_there)
-            if not is_same:
-                told = f"no {key}" if value is None else f"{key} = {value!r}"
-                told_there = f"no {key_there}"
-                if value_there is not None:
-                    told_there = f"{key_there} = {value_there!r}"
-                return f"has {told}, but {told_there}"
-        return None
+        return units or _other_words_for_times(here, there, name)
     if axis is not None or axis_there is not None:
-        if axis is None or axis_there is None or not _is_same_time(axis, axis_there):
-            return f"holds {axis or 'no times'}, but {axis_there or 'no times'}"
-        return None
-    for key in _PLACES:
-        value, value_there = header.get(f"{key}{here}"), first.get(f"{key}{there}")
-        if None not in (value, value_there) and not _is_same(value, value_there):
-            return f"has {key}{here} = {value!r}, but {key}{there} = {value_there!r}"
+        if axis is not None and axis_there is not None:
+            if _is_same_time(axis, axis_there):
+                return None  # also if one says "d" and the other "BJD - 2457000, days"
+        return units or f"holds {axis or 'no times'}, but {axis_there or 'no times'}"
+    return units or _other_places(here, there, name)
+
+
+def _other_words_for_times(here: Meanings, there: Meanings, name: str) -> str | None:
+    keys = [f"{key}{it.columns[name]}" for it in (here, there) for key in _TIMES]
+    pairs = list(zip(keys, keys[len(_TIMES) :]))
+    for key, key_there in pairs + [(key, key) for key in _ALL_TIMES]:
+        value, value_there = here.header.get(key), there.header.get(key_there)
+        if value is None or value_there is None:
+            is_same = value is value_there
+        else:
+            is_same = _is_same(value, value_there)
+        if not is_same:
+            told = f"no {key}" if value is None else f"{key} = {value!r}"
+            told_there = f"no {key_there}"
+            if value_there is not None:
+                told_there = f"{key_there} = {value_there!r}"
+            return f"has {told}, but {told_there}"
     return None
+
+
+def _other_places(here: Meanings, there: Meanings, name: str) -> str | None:
+    column, column_there = here.columns[name], there.columns[name]
+    matrices = here.matrix(name), there.matrix(name)
+    # Without a matrix, the angle says how the plane is turned: 0 if nothing does.
+    is_plane = None not in matrices
+    for stem in (*_PLACES, *(("TCROT",) if is_plane else ("TCDLT", "TCROT"))):
+        value, value_there = here.card(stem, name), there.card(stem, name)
+        if stem == "TCROT" and is_plane and value is not value_there:
+            value, value_there = value or 0.0, value_there or 0.0
+        if None not in (value, value_there) and not _is_same(value, value_there):
+            told = f"{stem}{column} = {value!r}"
+            return f"has {told}, but {stem}{column_there} = {value_there!r}"
+    if is_plane and not _is_same_matrix(*matrices):
+        told, told_there = (
+            ", ".join(f"{size:.10g} for {key}" for key, size in (matrix or {}).items())
+            for matrix in matrices
+        )
+        return f"has pixels of the size {told}, but {told_there}"
+    kind = str(here.card("TCTYP", name) or "").strip().upper()
+    frame, frame_there = here.frame(), there.frame()
+    if kind.startswith(_IN_A_FRAME) and None not in (frame, frame_there):
+        if frame != frame_there:
+            told, told_there = (
+                " ".join(str(part) for part in one or () if part)
+                for one in (frame, frame_there)
+            )
+            return f"has places in {told}, but in {told_there}"
+    return None
+
+
+def _is_same_matrix(one: Any, other: Any) -> bool:
+    largest = max(map(abs, [*one.values(), *other.values()]))
+    return all(
+        abs(one.get(key, 0.0) - other.get(key, 0.0)) <= 1e-9 * largest
+        for key in one.keys() | other.keys()
+    )
 
 
 def _is_same_time(one: TimeAxis, other: TimeAxis) -> bool:

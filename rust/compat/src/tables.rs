@@ -662,7 +662,7 @@ pub enum About {
     /// Those that CFITSIO knows. The others stay where they are, and are then about the next column.
     Cfitsio,
     /// All of the standard, with the letter of another coordinate system behind the number, and those that VizieR and
-    /// STILTS write.
+    /// STILTS write. The same as `column_card` in `src/torchfits/fits_schema.py`.
     All,
 }
 
@@ -672,21 +672,104 @@ const NUMBERED: [&[u8]; 19] = [
     b"TDMAX", b"TCTYP", b"TCRPX", b"TCRVL", b"TCDLT", b"TCROT", b"TCUNI", b"TDIM",
 ];
 /// Those that CFITSIO does not know.
-const MORE: [&[u8]; 7] = [b"TCRDE", b"TCSYE", b"TCNAM", b"TRPOS", b"TCOMM", b"TUCD", b"TUTYP"];
+const MORE: [&[u8]; 12] = [
+    b"TCRDE", b"TCSYE", b"TCNAM", b"TCRD", b"TCSY", b"TCNA", b"TWCS", b"TRPOS", b"TRDIR", b"TCOMM", b"TUCD", b"TUTYP",
+];
+/// Behind the `T` of a list of events, or the number of an axis of the images in a column. They need a letter.
+const SHORT: [&[u8]; 5] = [b"CTY", b"CUN", b"CRP", b"CRV", b"CDE"];
+/// Behind the number of an axis of the images in a column.
+const OF_IMAGES: [&[u8]; 9] = [
+    b"CTYP", b"CUNI", b"CRPX", b"CRVL", b"CDLT", b"CROT", b"CNA", b"CRD", b"CSY",
+];
+/// Parameters of a projection, with their own number behind that of the column.
+const PARAMETERS: [&[u8]; 4] = [b"PV", b"V", b"PS", b"S"];
+/// About two columns, which are the axes of a plane.
+const PAIRS: [&[u8]; 4] = [b"TPC", b"TP", b"TCD", b"TC"];
 
-/// The beginning of this keyword, the number of its column, and the letter behind that.
-fn parts_of(name: &[u8], about: About) -> Option<(&[u8], i64, &[u8])> {
-    let more = if about == About::All { &MORE[..] } else { &[] };
-    let root = NUMBERED.iter().chain(more).find(|root| name.starts_with(root))?;
-    let (root, rest) = name.split_at(root.len());
-    if name.len() > 8 {
-        return None;
+/// The name of a card that is about a column.
+struct Parts<'a> {
+    root: &'a [u8],
+    number: i64,
+    /// The second column.
+    other: Option<i64>,
+    /// The number of a parameter, and a letter.
+    rest: &'a [u8],
+}
+
+impl<'a> Parts<'a> {
+    fn of(name: &'a [u8], about: About) -> Option<Self> {
+        if name.len() > 8 {
+            return None;
+        }
+        if about == About::Cfitsio {
+            let root = NUMBERED.iter().find(|root| name.starts_with(root))?;
+            let (root, number) = name.split_at(root.len());
+            return Some(Self {
+                root,
+                number: cards::whole_long(number).ok()?,
+                other: None,
+                rest: &[],
+            });
+        }
+        let letter = usize::from(name.last()?.is_ascii_uppercase());
+        let (root, digits, rest) = split_number(name, letter)?;
+        let number = |digits| cards::whole_long(digits).ok();
+        if let Some(first) = root.strip_suffix(b"_") {
+            let (root, column, _) = split_number(first, 0)?;
+            let (other, rest) = match PAIRS.contains(&root) {
+                true => (Some(number(digits)?), rest),
+                false if digits.len() < 3 && PARAMETERS.contains(&split_axis(root)?.1) => (None, &name[first.len()..]),
+                false => return None,
+            };
+            return Some(Self {
+                root,
+                number: number(column)?,
+                other,
+                rest,
+            });
+        }
+        let is_known = NUMBERED.iter().chain(&MORE).any(|known| *known == root)
+            || split_axis(root).is_some_and(|(axis, kind)| match axis {
+                b"T" => letter == 1 && SHORT.contains(&kind),
+                [_, b'1'..=b'9'] if matches!(kind, b"PC" | b"CD") => true,
+                _ => OF_IMAGES.contains(&kind) || letter == 1 && SHORT.contains(&kind),
+            });
+        is_known.then_some(Self {
+            root,
+            number: number(digits)?,
+            other: None,
+            rest,
+        })
     }
-    let (number, letter) = match rest {
-        [number @ .., b'A'..=b'Z'] if about == About::All => rest.split_at(number.len()),
-        _ => (rest, &[][..]),
-    };
-    Some((root, cards::whole_long(number).ok()?, letter))
+
+    /// Its name without the column `gone`, or none if it is about this one. The last column has the number `last`.
+    fn without(&self, gone: i64, last: i64) -> Option<Vec<u8>> {
+        let new = |number: i64| (number != gone).then_some(number - i64::from((gone..=last).contains(&number)));
+        let mut name = [self.root, new(self.number)?.to_string().as_bytes()].concat();
+        if let Some(other) = self.other {
+            name.extend(format!("_{}", new(other)?).bytes());
+        }
+        name.extend(self.rest);
+        Some(name)
+    }
+}
+
+/// What stands before the one to three digits in front of the last `rest` bytes, these digits, and the rest.
+fn split_number(name: &[u8], rest: usize) -> Option<(&[u8], &[u8], &[u8])> {
+    let (body, rest) = name.split_at(name.len() - rest);
+    let digits = body.iter().rev().take_while(|byte| byte.is_ascii_digit()).count();
+    let (root, number) = body.split_at(body.len() - digits);
+    (1..=3).contains(&digits).then_some((root, number, rest))
+}
+
+/// `T`, or the number of an axis, and what is behind it.
+fn split_axis(root: &[u8]) -> Option<(&[u8], &[u8])> {
+    let digits = root.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    match root.first()? {
+        b'T' => Some(root.split_at(1)),
+        b'1'..=b'9' if digits <= 2 => Some(root.split_at(digits)),
+        _ => None,
+    }
 }
 
 /// Remove the keywords of the column `gone`. Those of the columns behind it, of which the last one has the number
@@ -696,25 +779,24 @@ fn renumber(file: &mut File, gone: usize, last: usize, about: About) -> Done {
     let mut at = 8;
     while let Some(card) = file.cards().get(at) {
         let name = header::name(card);
-        let Some((root, number, letter)) = parts_of(name, about) else {
+        let Some(parts) = Parts::of(name, about) else {
             at += 1;
             continue;
         };
-        if number == gone as i64 {
+        let Some(new_name) = parts.without(gone as i64, last as i64) else {
             let value = cards::parse(cards::text(card)).map_or(Vec::new(), |(value, _)| value);
             file.remove(at)?;
             // CFITSIO leaves the cards CONTINUE of a long text. Then they belong to the card before.
             file.remove_rest(&value, true)?;
             continue;
-        }
-        if (gone as i64..=last as i64).contains(&number) {
+        };
+        if new_name != name {
             // The name is not always the first of a card, because of HIERARCH, and some have their `=` right behind it.
             let mut new = *card;
             let at_name = card.windows(name.len()).position(|part| part == name).unwrap_or(0);
             let place = &mut new[at_name..][..name.len()];
             place.fill(b' ');
-            let name = [root, (number - 1).to_string().as_bytes(), letter].concat();
-            place[..name.len()].copy_from_slice(&name);
+            place[..new_name.len()].copy_from_slice(&new_name);
             file.replace(at, &new)?;
         }
         at += 1;

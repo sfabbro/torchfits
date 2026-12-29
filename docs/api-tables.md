@@ -765,7 +765,7 @@ character format also takes a `(rows, w)` `uint8` byte matrix of text, how
 `torchfits.write`, `table.writer` and an `HDUList`, so a table read with
 `read_torch` and written back under its header keeps its strings (bytes
 that are not printable ASCII stay a `wB` byte column under a header's
-`TFORMn`). torchfits 1.4.0 wrote such a matrix as a `wB` byte column, and
+`TFORMn`). The same goes for lists of bytes where the header says `PA` or `QA`. torchfits 1.4.0 wrote such a matrix as a `wB` byte column, and
 failed on it in an ASCII table, a column write and a row mutation. Under a
 variable-length format, a value per row is a cell of one value, the rows of
 a 2-D array or tensor are its cells, and a masked, `None` or `pandas.NA`
@@ -1726,6 +1726,10 @@ arrow_table = torchfits.to_arrow(cols, time_columns=True, header=hdr)
 pandas makes `float64` of an integer column with nulls, and `float64` does not have every
 integer beyond 2**53. A column with such numbers and nulls gets the nullable type `Int64`
 or `UInt64` from `table.to_pandas()`, so that identifiers of sources stay what they are.
+If its cells have several integers, they are arrays of Python's integers with `None`.
+With `stream=True`, each frame chooses its types alone, by the rows that are in it. So
+`pandas.concat()` can make `float64` of the frames: use `to_pandas(scan(...))` instead,
+which joins the rows first.
 With `types_mapper=` or `integer_object_nulls=`, which go to pandas, you choose yourself.
 
 ---

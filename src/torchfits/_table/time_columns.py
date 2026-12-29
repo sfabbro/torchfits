@@ -66,6 +66,11 @@ _UNIT_NS = {
     "a": 36525 * _NS_PER_DAY // 100,  # Julian year, 365.25 d
     "cy": 36525 * _NS_PER_DAY,  # Julian century
 }
+# As files spell them, too.
+_OTHER_NAMES = {
+    **{"sec": "s", "second": "s", "seconds": "s", "minute": "min", "minutes": "min"},
+    **{"hr": "h", "hour": "h", "hours": "h", "day": "d", "days": "d", "yr": "a"},
+}
 _ABSOLUTE_NAMES = {"MJD": 0.0, "JD": _JD_MINUS_MJD}
 _AUTO_NAMES = {"TIME", *_ABSOLUTE_NAMES}
 _INTERVAL_NAMES = {"START", "STOP", "TSTART", "TSTOP"}
@@ -269,9 +274,13 @@ def _unit_and_reference(
     return _NS_PER_DAY, whole, rest, f"TUNIT{index}"
 
 
+def _known_unit(raw: str) -> int | None:
+    unit = raw.strip().lower()
+    return _UNIT_NS.get(_OTHER_NAMES.get(unit, unit))
+
+
 def _unit_ns(raw: str | None, column: str) -> int:
-    unit = (raw or "s").strip()
-    found = _UNIT_NS.get(unit) or _UNIT_NS.get(unit.lower())
+    found = _known_unit(raw or "s")
     if found is None:
         raise ValueError(
             f"time column {column!r} has unit {raw!r}; supported time units: "
@@ -350,8 +359,7 @@ def time_axis(header: Mapping[str, Any], name: str) -> TimeAxis | None:
     upper = name.strip().upper()
     unit = _text(header.get(f"TUNIT{index}"))
     if not _wanted(True, [name], header):
-        known = _UNIT_NS.keys() if unit is None else {unit, unit.lower()}
-        if upper not in _INTERVAL_NAMES or not known & _UNIT_NS.keys():
+        if upper not in _INTERVAL_NAMES or unit and _known_unit(unit) is None:
             return None
         if unit is None and _reference_mjd(header)[2].startswith("default"):
             return None  # numbers of anything
@@ -429,7 +437,7 @@ def _convert_column(
     clean = np.where(valid, values, 0.0)
     meta: dict[str, str] = {"fits_timesys": scale}
     if absolute is not None:
-        if tunit is not None and tunit.lower() not in ("d", "day"):
+        if tunit is not None and _known_unit(tunit) != _NS_PER_DAY:
             raise ValueError(
                 f"time column {name!r} holds Julian Dates but has unit {tunit!r} "
                 "(expected 'd')"

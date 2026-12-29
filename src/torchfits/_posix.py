@@ -186,6 +186,10 @@ class _Forks:
                 if len(taken) < len(locks) + len(threads) or not _is_loading():
                     return
             if time.monotonic() >= end:
+                # What is complete can stay as it is, and the child needs it: another
+                # copy of a class is another class.
+                modules = list(sys.modules.items())
+                self._loaded[me] = {name for name, it in modules if _is_complete(it)}
                 return
             _free(taken)
             time.sleep(0.001)
@@ -275,12 +279,18 @@ def _is_loading() -> bool:
     return any(name.partition(".")[0] in _LOADED_LATE for name in _loading())
 
 
+def _is_complete(module: Any) -> bool:
+    spec = getattr(module, "__spec__", None)
+    return not getattr(spec, "_initializing", False)
+
+
 def _forget_loading(before: set[str]) -> None:
     """Let a child load the modules of this package that a thread of its parent was
     loading, and what these need, as if that thread had not begun.
 
     *before* has the names of all modules that were there at the last moment when nobody
-    did so. Others of this package may have seen one that is not complete."""
+    did so, or that were complete when a fork had waited long enough. Others of this
+    package may have seen one that is not complete."""
 
     def is_ours(name: str) -> bool:
         return name.partition(".")[0] == "torchfits"
@@ -294,8 +304,7 @@ def _forget_loading(before: set[str]) -> None:
         importlib._bootstrap._module_locks.pop(name, None)  # type: ignore[attr-defined]
     for name, module in list(sys.modules.items()):
         is_new = is_ours(name) and name not in before
-        spec = getattr(module, "__spec__", None)
-        if is_new or name in names and getattr(spec, "_initializing", False):
+        if is_new or name in names and not _is_complete(module):
             del sys.modules[name]
             parent, _, last = name.rpartition(".")
             package = getattr(sys.modules.get(parent), "__dict__", {})

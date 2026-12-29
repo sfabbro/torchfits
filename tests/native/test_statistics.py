@@ -557,7 +557,8 @@ def shown(red, green, blue, q, stretch):
     colours = torch.stack([red, green, blue], -1) * torch.where(brightness > 0, factor, 0.0)[..., None]
     colours = colours.clamp_min(0.0)
     top = colours.amax(-1, keepdim=True)
-    return torch.where(top > 1, colours / top, colours)
+    # A channel that is infinite or missing takes the others with it.
+    return torch.where(brightness.isfinite()[..., None], torch.where(top > 1, colours / top, colours), NAN)
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])

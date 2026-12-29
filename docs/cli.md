@@ -482,8 +482,9 @@ with the same Arrow types (and, for a FITS output, the same stored `TFORMn`,
 error (exit `2`) naming the file and column; project common columns with
 `--columns`. The columns have to mean the same as well, for every output format, or
 nobody could tell which rows are in which unit. So it is also a usage error if a column
-has another `TUNITn` than in the first input (`Msun` and `solMass` are the same), or, for
-`X` and `Y` of an event list, other places on the sky (`TCRPXn`, `TCRVLn`, `TCDLTn`). A
+has another `TUNITn` than in one of the inputs before (`Msun` and `solMass` are the same),
+or, for `X` and `Y` of an event list, other places on the sky (`TCRPXn`, `TCRVLn`,
+`TCDLTn`, `TCROTn`, `TPn_k`, `TCn_k`, and `RADESYS` and `EQUINOX`). A
 card that one of the inputs lacks is no contradiction. Times (columns named `TIME`, `MJD`
 or `JD`, those with a time scale as `TCTYPn`, and the `START` and `STOP` of intervals)
 need the same scale (`TIMESYS`), unit, reference (`MJDREF`, `TIMEZERO`, ...) and place
@@ -986,7 +987,7 @@ Without it they act on every managed tier, and all of them but `du` take
 | `stage SOURCE... [--to DIR] [-j/--workers N] [--pin] [--refresh] [--manifest PATH] [--decode LAYOUT] [--progress]` | Fetch URLs and copy filesystem paths in parallel (`-j`: transfers at a time, default 32; `--progress`: one `[k/N] fetched SIZE SOURCE` line, `cached` for a hit or `failed`, on stderr per source, where SIZE is the bytes transferred so far by the whole run); prints `SOURCE<TAB>LOCAL-PATH` per source (the decoded entry with `--decode fits` or `--decode blocks`). `@FILE` reads sources from a file |
 | `derive LAYOUT [PATTERN...] [--pin]` | Derive the [decoded layout](api-remote.md#decoded-cache-layouts) `fits` or `blocks` from each cached raw entry; prints `SOURCE<TAB>DECODED-PATH`; current entries are reused; exit code 4 when any fails |
 | `verify [PATTERN...] [--layout L] [--remove]` | Re-check entries are complete FITS with a matching `DATASUM` (`blocks` entries: every block's CRC-32); exit code 4 when any fails. An entry that is not FITS fails only when its source is (an HTTP download, or a name such as `.fits`, `.fits.gz` or `.fz`), so a staged README or catalog passes |
-| `prune [PATTERN...] [--layout L] [--max-bytes SIZE] [--older-than AGE] [--all] [-n/--dry-run]` | Remove unpinned entries, least recently used first; with no criterion, apply `TORCHFITS_CACHE_MAX_BYTES`. `--layout` alone removes every unpinned entry of that layout (`raw` drops downloads whose decoded entries stay usable). Stale partial transfers, orphan sidecars and sidecar temp files left by a cut-short write are always cleaned |
+| `prune [PATTERN...] [--layout L] [--max-bytes SIZE] [--older-than AGE] [--all] [-n/--dry-run]` | Remove unpinned entries, least recently used first; with no criterion, apply `TORCHFITS_CACHE_MAX_BYTES`. `--layout` alone removes every unpinned entry of that layout (`raw` drops downloads whose decoded entries stay usable). What transfers that were cut short have left for more than a day is always cleaned, and so are sidecars and locks without an entry. Files that torchfits did not make stay, for example in a folder of `stage --to` |
 | `pin PATTERN...` / `unpin PATTERN...` | Protect entries from eviction (or release them) |
 
 ```bash
