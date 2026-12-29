@@ -257,7 +257,9 @@ def test_no_longer_tiles_of_hcompress(tmp_path):
             continue
         pixels = np.ones(shape, {8: "u1", 32: "i4", -32: "f4"}[kind])
         call = ours.functions.fits_write_pixels
-        call(handle, CODES[pixels.dtype.str[1:]], 1, pixels.size, pixels.ctypes.data, 1, None, None, ctypes.byref(status))
+        call(
+            handle, CODES[pixels.dtype.str[1:]], 1, pixels.size, pixels.ctypes.data, 1, None, None, ctypes.byref(status)
+        )
         assert not status.value, ours.messages()
     ours.functions.ffclos(handle, ctypes.byref(status))
     assert not status.value

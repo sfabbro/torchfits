@@ -20,6 +20,8 @@ import warnings
 
 import pytest
 
+import torchfits
+
 from torchfits._fits_verify import check_standard, parse_value
 from torchfits.cli.main import main
 
@@ -441,3 +443,31 @@ def test_character_tform_suffixes_stay_valid(tmp_path):
     path = tmp_path / "a.fits"
     path.write_bytes(image() + bintable([("S", "12A4", 12), ("T", "8A:SSTR4", 8)], 2))
     assert [i for i in check_standard(path) if i.severity == "error"] == []
+
+
+@pytest.mark.parametrize("tool", ["torchfits", "astropy"])
+@pytest.mark.parametrize("dtype", ["int16", "uint16", "float32"])
+def test_a_compressed_image_has_the_cards_of_an_image(tmp_path, capsys, tool, dtype):
+    """``fitsverify`` allows them there, and they were errors here."""
+    np = pytest.importorskip("numpy")
+    cards = {"BUNIT": "Jy/beam", "DATAMIN": 0.0, "DATAMAX": 99.0}
+    pixels = np.arange(100, dtype=dtype).reshape(10, 10)
+    path = tmp_path / "small.fits.fz"
+    if tool == "torchfits":
+        whole = tmp_path / "small.fits"
+        torchfits.write(whole, pixels, header=cards)
+        assert main(["compress", str(whole), str(path)]) == 0
+    else:
+        fits = pytest.importorskip("astropy.io.fits")
+        hdu = fits.CompImageHDU(pixels, compression_type="GZIP_1")
+        hdu.header.update(cards)
+        hdu.writeto(path)
+    capsys.readouterr()
+    assert main(["verify", "--strict", str(path)]) == 0, capsys.readouterr()
+
+
+def test_a_table_has_no_cards_of_an_image(tmp_path, capsys):
+    path = tmp_path / "small.fits"
+    torchfits.table.write(path, {"x": [1, 2]}, header={"BUNIT": "Jy"})
+    main(["verify", "--strict", str(path)])
+    assert "BUNIT is not allowed in a table" in capsys.readouterr().out

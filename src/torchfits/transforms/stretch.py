@@ -6,7 +6,7 @@ from typing import cast
 import torch
 
 from .base import FITSTransform
-from .helpers import _stretch_dtype, _upcast_for_precision
+from .helpers import _for_gradients, _stretch_dtype, _upcast_for_precision
 
 
 class ArcsinhStretch(FITSTransform):
@@ -27,8 +27,9 @@ class ArcsinhStretch(FITSTransform):
     propagate_ivar : bool
         Propagate a companion ``ivar`` through the stretch by the delta method
         (``d/dx arcsinh(a x) = a / sqrt(1 + (a x)**2)``), so the uncertainty
-        stays consistent with the stretched flux.  Off by default, where
-        ``ivar`` is passed through unchanged and a warning is emitted.
+        stays consistent with the stretched flux, and back again by
+        ``inverse()``.  Off by default, where ``ivar`` is passed through
+        unchanged and a warning is emitted.
     """
 
     propagates_ivar = False
@@ -48,7 +49,7 @@ class ArcsinhStretch(FITSTransform):
 
         def stretched(flux: torch.Tensor) -> torch.Tensor:
             # In float64: a * x overflows float32 for large |x| (-1e38 * 10).
-            wide = _upcast_for_precision(flux, precision="float64")
+            wide = _upcast_for_precision(_for_gradients(flux), precision="float64")
             out = torch.arcsinh(wide * self.a).div_(self._norm)
             return out.to(_stretch_dtype(flux))
 
@@ -74,11 +75,20 @@ class ArcsinhStretch(FITSTransform):
         self, x: torch.Tensor, mask: torch.Tensor | None = None
     ) -> torch.Tensor:
         def restored(flux: torch.Tensor) -> torch.Tensor:
-            wide = _upcast_for_precision(flux) * self._norm
+            wide = _upcast_for_precision(_for_gradients(flux)) * self._norm
             return torch.sinh(wide).div_(self.a).to(_stretch_dtype(flux))
 
+        def slope(flux: torch.Tensor) -> torch.Tensor:
+            # d/dy [sinh(n y) / a] = n cosh(n y) / a
+            wide = _upcast_for_precision(flux, precision="float64") * self._norm
+            return torch.cosh(wide) * (self._norm / self.a)
+
         view = self.view(x, mask=mask)
-        return cast(torch.Tensor, view.stretched(restored, "sinh", self.a, self._norm))
+        way = slope if self.propagate_ivar else None
+        return cast(
+            torch.Tensor,
+            view.stretched(restored, "sinh", self.a, self._norm, slope=way),
+        )
 
     def __repr__(self) -> str:
         return f"ArcsinhStretch(a={self.a})"
@@ -103,9 +113,10 @@ class LogStretch(FITSTransform):
         Floor value to prevent ``log(0)``. Since the argument is
         ``1 + a * max(x, 0) >= 1`` this only matters for pathological inputs.
     propagate_ivar : bool
-        Propagate a companion ``ivar`` through the stretch by the delta method.
-        Off by default, where ``ivar`` is passed through unchanged and a
-        warning is emitted.
+        Propagate a companion ``ivar`` through the stretch by the delta method,
+        and back again by ``inverse()``. A pixel that was clamped keeps an
+        ``ivar`` of 0. Off by default, where ``ivar`` is passed through
+        unchanged and a warning is emitted.
     """
 
     propagates_ivar = False
@@ -175,8 +186,17 @@ class LogStretch(FITSTransform):
             val = torch.pow(10.0, exponent).sub_(1.0).div_(self.a)
             return val.clamp_max(torch.finfo(orig_dtype).max).to(orig_dtype)
 
+        def slope(flux: torch.Tensor) -> torch.Tensor:
+            # d/dy [(10**(n y) - 1) / a] = n ln(10) 10**(n y) / a
+            wide = _upcast_for_precision(flux, precision="float64") * self._norm
+            return torch.pow(10.0, wide) * (self._norm * math.log(10.0) / self.a)
+
         view = self.view(x, mask=mask)
-        return cast(torch.Tensor, view.stretched(restored, "power", self.a, self._norm))
+        way = slope if self.propagate_ivar else None
+        return cast(
+            torch.Tensor,
+            view.stretched(restored, "power", self.a, self._norm, slope=way),
+        )
 
     def __repr__(self) -> str:
         return f"LogStretch(a={self.a}, eps={self.eps})"
@@ -201,8 +221,10 @@ class SqrtStretch(FITSTransform):
     ----------
     propagate_ivar : bool
         Propagate a companion ``ivar`` through the stretch by the delta method
-        (``d/dx sqrt(x) = 1 / (2 sqrt(x))``).  Off by default, where ``ivar``
-        is passed through unchanged and a warning is emitted.
+        (``d/dx sqrt(x) = 1 / (2 sqrt(x))``), and back again by
+        ``inverse()``. A pixel that was clamped keeps an ``ivar`` of 0.  Off by
+        default, where ``ivar`` is passed through unchanged and a warning is
+        emitted.
     """
 
     propagates_ivar = False
@@ -243,7 +265,13 @@ class SqrtStretch(FITSTransform):
         def restored(flux: torch.Tensor) -> torch.Tensor:
             return torch.square(_upcast_for_precision(flux)).to(_stretch_dtype(flux))
 
-        return cast(torch.Tensor, self.view(x, mask=mask).apply(restored))
+        view = self.view(x, mask=mask)
+        if view.ivar is None or not self.propagate_ivar:
+            return cast(torch.Tensor, view.apply(restored))
+        # d/dy y**2 = 2 y
+        slope = 2.0 * _upcast_for_precision(view.flux)
+        ivar = self.delta_ivar(view.ivar, slope)
+        return cast(torch.Tensor, view.apply(restored, ivar=ivar))
 
     def __repr__(self) -> str:
         return "SqrtStretch()"

@@ -17,6 +17,7 @@ from .common import (
     IoError,
     UsageError,
     add_hdu_arg,
+    split_path,
     reject_same_path,
     staged_output,
 )
@@ -318,6 +319,52 @@ def _row_bounds(
 _RAW_CHUNK_BYTES = 8 << 20
 
 
+def _table_of(path: str, hdu: int | None) -> tuple[str, Any]:
+    """The file and its table HDU: the one of ``-e``, or the one that the path names,
+    as in ``catalog.fits[2]``, or HDU 1."""
+    found = split_path(path)
+    if found is None:
+        return path, 1 if hdu is None else hdu
+    file, named = found
+    if hdu is not None and hdu != named:
+        raise UsageError(
+            f"{path} names an HDU, and -e {hdu} is another one: pass only one of them"
+        )
+    return file, named
+
+
+def _header_of_table(path: str, hdu: Any) -> Any:
+    """The header, or an error if this HDU is no table (a primary HDU without data has
+    no rows either, and would become an empty file)."""
+    header = torchfits.read_header(path, hdu, decompress=False)
+    if "TFIELDS" not in header:
+        raise IoError(f"{path}: HDU {hdu} is not a table; name one with -e")
+    return header
+
+
+def _check_same_meaning(
+    tables: list[tuple[str, Any]], headers: list[Any], columns: list[str] | None
+) -> None:
+    """Refuse to append rows whose numbers mean something else than those of the first
+    table: another unit, another time scale or reference date, other places."""
+    from torchfits import fits_schema
+    from torchfits._table.same_meaning import difference
+
+    first = headers[0]
+    names = columns or [column.name for column in fits_schema.iter_table_columns(first)]
+    for (path, _), header in zip(tables[1:], headers[1:], strict=True):
+        for name in names:
+            try:
+                found = difference(header, first, name)
+            except ValueError as exc:
+                raise UsageError(f"{path}: column {name}: {exc}") from exc
+            if found is not None:
+                raise UsageError(
+                    f"{path}: column {name} {found} in {tables[0][0]}; bring the "
+                    "tables to the same first, or leave the column out with --columns"
+                )
+
+
 def _uncompressed(path: str, hdu: int, folder: str) -> tuple[str, int]:
     """The table, or a copy of it in ``folder`` if it is compressed."""
     from torchfits._table import ztable
@@ -499,7 +546,7 @@ def _convert_table_to_fits_streamed(
 
     path, hdu, header_map = sources[0]
     schema = _stored_column_schema(header_map, selected)
-    header = _rewrite_table_header(path, hdu, header_map, selected)
+    header = _rewrite_table_header(path, hdu, header_map, selected, is_copy=True)
     ascii_table = str(header_map.get("XTENSION", "")).strip().upper() == "TABLE"
 
     with _StreamTableWriter(
@@ -629,7 +676,7 @@ def _convert_table_to_fits_materialized(
             if "A" in fmt and "P" not in fmt and "Q" not in fmt:
                 # The native writer cannot type an empty list of strings.
                 data[name] = np.array([], dtype="S1")
-    header = _rewrite_table_header(path, target_hdu, header_map, selected)
+    header = _rewrite_table_header(path, target_hdu, header_map, selected, is_copy=True)
     inputs.check()
     table_type = (
         "ascii"
@@ -664,19 +711,21 @@ def _convert_table(args: argparse.Namespace, fmt: str) -> int:
     ):
         if given:
             raise UsageError(f"{flag} applies only to png convert")
-    hdu = 1 if args.hdu is None else args.hdu
     columns = _parse_columns(args.columns)
     where = args.where
     row_range = _parse_row_slice(args.row_slice)
     if row_range is not None and len(args.inputs) > 1:
         raise UsageError("--row-slice applies to a single input table")
-    tables = [(src, hdu) for src in args.inputs]
+    tables = [_table_of(src, args.hdu) for src in args.inputs]
     for src, src_hdu in tables:
         if columns or where:
             # A bad --columns / --where is a usage error (exit 2), raised
             # before the output is touched; an unreadable file or HDU stays
             # exit 3.
             _validate_selection(src, src_hdu, columns, where)
+    headers = [_header_of_table(*table) for table in tables]
+    if len(tables) > 1:
+        _check_same_meaning(tables, headers, columns)
     path, hdu = tables[0]
     if fmt == "fits":
         inputs = Inputs(*args.inputs)

@@ -16,6 +16,7 @@ from .helpers import (
     _broadcast_shape,
     _by_pixel,
     _finite,
+    _for_gradients,
     _goes_in_parts,
     _half_up,
     _is_plain,
@@ -269,7 +270,7 @@ class PayloadView:
             least: torch.Tensor | None,
             most: torch.Tensor | None,
         ) -> torch.Tensor:
-            flux = _stats_upcast(flux)
+            flux = _stats_upcast(_for_gradients(flux, offset, scale))
             if least is not None:
                 flux = torch.clamp(flux, least, most)
             if offset is not None:
@@ -310,7 +311,7 @@ class PayloadView:
             scale: torch.Tensor | float,
             offset: torch.Tensor | float | None,
         ) -> torch.Tensor:
-            flux = _half_up(flux) * scale
+            flux = _half_up(_for_gradients(flux, scale, offset)) * scale
             return flux if offset is None else flux + offset
 
         def natively(flux: torch.Tensor, keep: torch.Tensor | None) -> Any:

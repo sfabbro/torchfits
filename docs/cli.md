@@ -258,7 +258,7 @@ warnings about headers and file structure:
 | error | A mandatory keyword (`SIMPLE`/`XTENSION`, `BITPIX`, `NAXIS`, `NAXISn`, `PCOUNT`, `GCOUNT`, `TFIELDS`) is missing, out of order, duplicated, not in fixed format, of the wrong type or has an illegal value (`GCOUNT`/`PCOUNT` of an `IMAGE` or `TABLE` extension, `BITPIX`/`NAXIS` of a table, `NAXISn` beyond `NAXIS`) |
 | error | A card has a character outside ASCII 32-126, an illegal keyword name, a value that does not parse (string without closing quote, malformed number or complex), or a comment not separated by `/` |
 | error | A reserved keyword has the wrong value type (`BSCALE`, `BZERO`, `BLANK`, `EXTNAME`, `EXTVER`, `TFORMn`, `TTYPEn`, `TSCALn`, `TNULLn`, `DATE`, ...); `XTENSION`, `TFORMn`, `TDISPn` or `TDIMn` has leading spaces |
-| error | A keyword in the wrong HDU: `XTENSION` in the primary; `SIMPLE`, `EXTEND` or `BLOCKED` in an extension; table keywords in an image; `BSCALE`, `BZERO`, `BUNIT`, `BLANK`, `DATAMIN`, `DATAMAX` in a table; `TDIMn`/`THEAP` in an ASCII table; `TBCOLn` in a binary table; `THEAP` with `PCOUNT = 0`; `BLANK` in a floating-point image |
+| error | A keyword in the wrong HDU: `XTENSION` in the primary; `SIMPLE`, `EXTEND` or `BLOCKED` in an extension; table keywords in an image; `BSCALE`, `BZERO`, `BUNIT`, `BLANK`, `DATAMIN`, `DATAMAX` in a table that is not a compressed image; `TDIMn`/`THEAP` in an ASCII table; `TBCOLn` in a binary table; `THEAP` with `PCOUNT = 0`; `BLANK` in a floating-point image |
 | error | Table columns: a missing or invalid `TFORMn` (or `TBCOLn`), a column keyword whose index exceeds `TFIELDS`, `TFORMn` widths that do not add up to `NAXIS1`, an ASCII column that does not fit in `NAXIS1`, `TNULLn` on a floating-point column, `TSCALn`/`TZEROn` on a character, logical or bit column, a `TDIMn` larger than the column |
 | error | Fill bytes: an `END` card not blank in columns 9-80, header fill after `END` not all blanks, data fill not all zeros (blanks for ASCII tables), a missing final 2880-byte pad, bytes after the last HDU |
 | warning | `SIMPLE = F`; deprecated `BLOCKED` / `EPOCH`; `BSCALE` or `TSCALn` = 0; a duplicated keyword; a missing `TTYPEn` or one with characters other than letters, digits and `_`; a `rAw` `TFORMn` whose `r` is not a multiple of `w`; two HDUs with the same `EXTNAME`, `EXTVER` and `EXTLEVEL` (compared case-insensitively, as HDU lookup by name is); a non-standard `XTENSION` |
@@ -392,6 +392,14 @@ The preview (in every output format) is strict JSON:
 
 Extracts a sub-region from an image HDU and writes it to a new FITS file. The output header is a copy of the source header with the reference pixel moved to the cutout origin: `CRPIX1` / `CRPIX2` (and alternate-WCS `CRPIX1a` / `CRPIX2a`) are shifted by the cutout's offset in both coordinate formats, so the stamp stays on the sky. Other WCS cards are copied unchanged, except that a section with a step or a reversed axis (`[1:200:2,-*]`) rescales or flips `CDELTn` / `CDi_j` and the reference pixel to match, as `imcopy` does. `DATAMIN` / `DATAMAX` describe the full source image and are dropped.
 
+`imcopy` leaves some headers with wrong coordinates, and `cutout` does not. With a step
+or a reversed axis, it changes the matrix `PCi_j` and the polynomials of SIP (`A_p_q`,
+`B_p_q`, `AP_p_q`, `BP_p_q`) as well. It adds the `CRPIXn` (0 by default) and `CDELTn`
+(1 by default) that a header leaves out if the cutout needs other ones. Every pixel
+keeps its value, too: `imcopy` makes missing pixels of infinite ones, and zeros of those
+below 1.2e-38. Lookup tables of a distortion (`CPDISn`, `D2IMDISn`) stay as they are, so
+cut images that have them without a step, and with care.
+
 Supports two coordinate formats:
 
 1. **Section in the file name (1-based inclusive):**
@@ -400,7 +408,9 @@ Supports two coordinate formats:
    # A section of extension 1: put the extension in the path
    torchfits cutout 'science.fits[1][101:256,101:256]' cutout.fits
    ```
-   A bare section always applies to the primary HDU, so combining it with `-e N` (N ≠ 0) is a usage error (exit 2).
+   The first pixel is 1; a section with pixel 0 is an error. A section without an
+   extension belongs to the first HDU with data, so combining it with `-e N` (N ≠ 0) is
+   a usage error (exit 2).
 2. **Bounding Box Syntax (0-based half-open `x1,y1,x2,y2`):**
    ```bash
    torchfits cutout science.fits -o cutout.fits --box 100,100,256,256
@@ -451,11 +461,11 @@ other text), `TUNITn` becomes `unit`, vector cells get `arraysize` (their
 `TDIMn` shape when they have one), nulls are empty cells (inside an array of
 an Arrow input: `?` for booleans, the column's `TNULLn` for integers,
 declared as `<VALUES null=...>`; FITS input has no null array elements to
-write), times are UTC ISO 8601 (`xtype="timestamp"`) and the table is named
-after the HDU's `EXTNAME`. A column or value VOTable cannot hold (an array
-of strings -- a FITS `nA` column with a `TDIMn` of two or more axes too --,
-a complex column, a `uint64` past `2**63 - 1`, a null integer array element
-without a `TNULLn`) is a usage error (exit `2`) naming the column.
+write) and the table is named after the HDU's `EXTNAME`. A column or value
+VOTable cannot hold (an array of strings -- a FITS `nA` column with a `TDIMn`
+of two or more axes too --, a complex column, a `uint64` past `2**63 - 1`, a
+null integer array element without a `TNULLn`) is a usage error (exit `2`)
+naming the column.
 
 `--row-slice START:STOP` exports the 0-based, half-open row range
 `[START, STOP)`; either end may be left out (`:100` is the first 100 rows,
@@ -470,7 +480,18 @@ rows appended in the order given: every input must have the selected columns
 with the same Arrow types (and, for a FITS output, the same stored `TFORMn`,
 `TSCALn`/`TZEROn`, `TNULLn` and `TDIMn`), otherwise the command is a usage
 error (exit `2`) naming the file and column; project common columns with
-`--columns`. `--where` applies to every input. A FITS output takes its header
+`--columns`. The columns have to mean the same as well, for every output format, or
+nobody could tell which rows are in which unit. So it is also a usage error if a column
+has another `TUNITn` than in the first input (`Msun` and `solMass` are the same), or, for
+`X` and `Y` of an event list, other places on the sky (`TCRPXn`, `TCRVLn`, `TCDLTn`). A
+card that one of the inputs lacks is no contradiction. Times (columns named `TIME`, `MJD`
+or `JD`, those with a time scale as `TCTYPn`, and the `START` and `STOP` of intervals)
+need the same scale (`TIMESYS`), unit, reference (`MJDREF`, `TIMEZERO`, ...) and place
+(`TREFPOS`), however the header spells them; without `TIMESYS` they are in UTC. The
+message names the file, the column and both meanings. Bring the tables to the same first,
+or leave the column out with `--columns`.
+
+`--where` applies to every input. A FITS output takes its header
 (EXTNAME, column cards, other keywords) from the first input and streams the
 stored rows like a single-input convert; it does not accept variable-length
 (`P`/`Q`) columns from several inputs (convert to Parquet or Arrow instead).
@@ -478,8 +499,11 @@ stored rows like a single-input convert; it does not accept variable-length
 
 `--to fits` (or a `.fits` OUTPUT) copies the table HDU in its stored form:
 column formats (`TFORMn`), `TSCALn`/`TZEROn`, `TNULLn` sentinels, `TDIMn`,
-`TUNITn` and other per-column cards (renumbered for `--columns`), `EXTNAME`,
-and the HDU's other non-structural keywords are kept.
+`TUNITn` and other per-column cards (renumbered for `--columns`) with their comments,
+`EXTNAME`, and the HDU's other non-structural keywords are kept.
+
+An INPUT can name its HDU itself (`catalog.fits[2]`, `catalog.fits[EVENTS]`), instead of
+`-e`. An HDU that is no table, such as an empty primary HDU, is an error (exit `3`).
 
 Output is streamed batch by batch, with or without `--columns`/`--where`, so
 memory stays bounded by the batch size. FITS output copies the stored row bytes
@@ -785,7 +809,8 @@ from the shell. Supported names are `AffineTransform`, `ArcsinhStretch`,
 `AsymmetricSigmaClip`, `BackgroundSubtract`, `GlobalScalarNorm`,
 `InterquantileScale`, `LogStretch`, `MeshBackgroundSubtract`,
 `MinMaxNormalize`, `PercentileClipNormalize`, `RobustNormalize`, `SigmaClip`,
-`SigmaNormalize`, `SqrtStretch`, and `ZScaleNormalize`. Constructor values after `:` are parsed as booleans,
+`SigmaNormalize`, `SqrtStretch`, and `ZScaleNormalize`. Without `-e` it takes the first
+image of the file, which is HDU 1 in a compressed `.fits.fz` file. Constructor values after `:` are parsed as booleans,
 integers, floats, or strings; duplicate and unknown names are usage errors.
 
 ```bash

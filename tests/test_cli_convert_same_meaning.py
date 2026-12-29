@@ -1,0 +1,222 @@
+"""``torchfits convert`` with several tables joins only what means the same, and what a
+header says about the columns stays with them."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+import torchfits
+from torchfits.cli.main import main
+
+FORMATS = ["fits", "parquet", "csv", "votable"]
+EVENTS = {"MJDREFI": 51910, "MJDREFF": 7.428703703703703e-4, "TIMESYS": "TT"}
+
+
+def table(
+    path: Path, header: dict[str, Any], *, unit: str | None = "Jy", **columns: Any
+) -> str:
+    columns = columns or {"FLUX": np.arange(3.0), "TIME": np.arange(3.0)}
+    cards = dict(header)
+    if unit is not None:
+        cards["TUNIT1"] = unit
+    torchfits.table.write(str(path), columns, header=cards, overwrite=True)
+    return str(path)
+
+
+def join(tmp_path: Path, form: str, *more: str) -> int:
+    paths = [str(tmp_path / name) for name in ("a.fits", "b.fits")]
+    out = tmp_path / "out"
+    code = main(["convert", *paths, str(out), "--to", form, *more])
+    assert out.exists() == (code == 0)
+    return code
+
+
+@pytest.mark.parametrize("form", FORMATS)
+def test_other_units(tmp_path, capsys, form):
+    """1000 mJy behind 2 Jy became 1000 Jy."""
+    first = table(tmp_path / "a.fits", {}, unit="Jy")
+    second = table(tmp_path / "b.fits", {}, unit="mJy")
+    assert join(tmp_path, form) == 2
+    said = capsys.readouterr().err
+    assert f"{second}: column FLUX is in mJy, but in Jy in {first}" in said
+    # Without the column, there is nothing to mix up.
+    assert join(tmp_path, form, "-c", "TIME") == 0
+
+
+@pytest.mark.parametrize("form", FORMATS)
+@pytest.mark.parametrize(
+    "header, said",
+    [
+        (EVENTS | {"MJDREFI": 50814}, "TT times in s from MJD 50814.00074287037"),
+        (EVENTS | {"TIMESYS": "TDB"}, "TDB times in s from MJD 51910.00074287037"),
+        (EVENTS | {"TIMEZERO": 100.0}, "TT times in s from MJD 51910.0019002"),
+        ({}, "UTC times in s from MJD 0.0"),
+        (EVENTS | {"TUNIT2": "d"}, "TT times in d from"),
+        (EVENTS | {"TIMEUNIT": "min"}, "TT times in min from"),
+    ],
+)
+def test_other_times(tmp_path, capsys, form, header, said):
+    """Seconds since 1998 and since 2001 became one column."""
+    table(tmp_path / "a.fits", EVENTS)
+    table(tmp_path / "b.fits", header)
+    assert join(tmp_path, form) == 2
+    error = capsys.readouterr().err
+    assert f"column TIME holds {said}" in error
+    assert "but TT times in s from MJD 51910.00074287037" in error
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        EVENTS,
+        {"MJDREF": 51910 + 7.428703703703703e-4, "TIMESYS": "tt"},
+        {"MJDREFI": 51909, "MJDREFF": 1.0007428703703703, "TIMESYS": "TDT"},
+        EVENTS | {"TUNIT2": "s", "TIMEUNIT": "d"},
+        {"JDREFI": 2451910, "JDREFF": 0.5007428703703703, "TIMESYS": "TT"},
+        EVENTS | {"MJDREFI": 51909, "TIMEZERO": 86400.0},
+    ],
+)
+def test_the_same_time_in_other_words(tmp_path, header):
+    table(tmp_path / "a.fits", EVENTS)
+    table(tmp_path / "b.fits", header)
+    assert join(tmp_path, "fits") == 0
+    joined = torchfits.table.read(str(tmp_path / "out"))
+    assert joined["TIME"].to_pylist() == [0.0, 1.0, 2.0] * 2
+
+
+def test_times_at_the_sun_and_at_the_earth(tmp_path, capsys):
+    table(tmp_path / "a.fits", EVENTS | {"TREFPOS": "TOPOCENTER"})
+    table(tmp_path / "b.fits", EVENTS | {"TREFPOS": "BARYCENTER"})
+    assert join(tmp_path, "fits") == 2
+    assert "at BARYCENTER, but" in capsys.readouterr().err
+    # FITS looks at eight characters, and a place that is not given is unknown.
+    for same in ("TOPOCENT", None):
+        header = EVENTS if same is None else EVENTS | {"TREFPOS": same}
+        table(tmp_path / "b.fits", header)
+        assert join(tmp_path, "fits") == 0
+        (tmp_path / "out").unlink()
+
+
+def test_good_time_intervals_and_other_starts(tmp_path, capsys):
+    """START is a time where its unit says so, and a pixel elsewhere."""
+    rows = {"START": np.arange(2.0), "STOP": np.arange(2.0) + 1}
+    table(tmp_path / "a.fits", EVENTS, unit="s", **rows)
+    table(tmp_path / "b.fits", EVENTS | {"MJDREFI": 1}, unit="s", **rows)
+    assert join(tmp_path, "fits") == 2
+    assert "column START holds TT times in s from MJD 1.0007" in capsys.readouterr().err
+    table(tmp_path / "a.fits", EVENTS, unit="pixel", STOPS=rows["STOP"], **rows)
+    table(tmp_path / "b.fits", {}, unit="pixel", STOPS=rows["STOP"], **rows)
+    assert join(tmp_path, "fits", "-c", "STOPS") == 0
+
+
+def test_julian_dates_need_no_reference(tmp_path, capsys):
+    rows = {"FLUX": np.arange(2.0), "MJD": np.arange(2.0) + 6e4}
+    table(tmp_path / "a.fits", EVENTS, **rows)
+    table(tmp_path / "b.fits", EVENTS | {"MJDREFI": 5}, **rows)
+    assert join(tmp_path, "fits") == 0
+    (tmp_path / "out").unlink()
+    table(tmp_path / "b.fits", {}, **rows)
+    assert join(tmp_path, "fits") == 2
+    assert "column MJD holds UTC times in d, but TT times in d" in (
+        capsys.readouterr().err
+    )
+
+
+def test_positions_of_other_pointings(tmp_path, capsys):
+    """The X and Y of an event list are pixels of a plane that the header places."""
+    sky = {"TCTYP1": "RA---TAN", "TCRPX1": 100.5, "TCRVL1": 83.6, "TCDLT1": -0.001}
+    rows = {"X": np.arange(3.0), "PI": np.arange(3)}
+    table(tmp_path / "a.fits", sky, unit="pixel", **rows)
+    table(tmp_path / "b.fits", sky, unit="pixel", **rows)
+    assert join(tmp_path, "fits") == 0
+    (tmp_path / "out").unlink()
+    table(tmp_path / "b.fits", sky | {"TCRVL1": 83.7}, unit="pixel", **rows)
+    assert join(tmp_path, "fits") == 2
+    assert "column X has TCRVL1 = 83.7, but TCRVL1 = 83.6 in" in capsys.readouterr().err
+    assert join(tmp_path, "fits", "-c", "PI") == 0
+
+
+def test_units_that_only_one_table_names(tmp_path):
+    table(tmp_path / "a.fits", {}, unit=None)
+    table(tmp_path / "b.fits", {}, unit="mJy")
+    assert join(tmp_path, "csv") == 0
+
+
+@pytest.fixture
+def described(tmp_path):
+    """A table whose header tells what the columns are."""
+    from astropy.io import fits
+
+    columns = [
+        fits.Column("RA", "D", array=np.arange(3.0), unit="deg"),
+        fits.Column("MAG", "E", array=np.arange(3.0), unit="mag", disp="F8.3"),
+        fits.Column("N", "J", array=[1, -99, 3], null=-99),
+        fits.Column("LONG", "PJ()", array=np.array([[1], [2, 3], []], dtype=object)),
+    ]
+    hdu = fits.BinTableHDU.from_columns(columns, name="CAT")
+    comments = {
+        "TTYPE1": "right ascension (ICRS)",
+        "TUNIT1": "degrees of arc",
+        "TTYPE2": "PSF magnitude",
+        "TFORM2": "four bytes",
+        "TNULL3": "not seen",
+        "TTYPE4": "label for field   4",
+    }
+    for key, comment in comments.items():
+        hdu.header.comments[key] = comment
+    hdu.header["TNULLX"] = (3, "of somebody else")
+    path = tmp_path / "described.fits"
+    hdu.writeto(path)
+    return path
+
+
+def said_about(path: Path) -> dict[str, tuple[Any, str]]:
+    header = torchfits.read_header(str(path), 1)
+    return {card.key: (card.value, card.comment) for card in header.cards}
+
+
+@pytest.mark.parametrize(
+    "options, first, second",
+    [
+        (["-c", "RA,MAG"], 1, 2),
+        (["-c", "MAG,RA"], 2, 1),
+        (["-c", "MAG,RA", "-w", "RA > 0"], 2, 1),
+        ([], 1, 2),  # with a column of variable length
+    ],
+)
+def test_comments_of_columns_stay(tmp_path, described, options, first, second):
+    """They tell what a column is, and were gone."""
+    out = tmp_path / "out.fits"
+    assert main(["convert", str(described), str(out), *options]) == 0
+    cards = said_about(out)
+    assert cards[f"TTYPE{first}"] == ("RA", "right ascension (ICRS)")
+    assert cards[f"TUNIT{first}"] == ("deg", "degrees of arc")
+    assert cards[f"TTYPE{second}"] == ("MAG", "PSF magnitude")
+    assert cards[f"TFORM{second}"][1] == "four bytes"
+    assert cards[f"TDISP{second}"][0] == "F8.3"
+    assert cards["TNULLX"] == (3, "of somebody else")
+
+
+def test_a_comment_with_the_number_of_a_column_goes(tmp_path, described):
+    out = tmp_path / "out.fits"
+    assert main(["convert", str(described), str(out), "-c", "LONG"]) == 0
+    assert "4" not in said_about(out)["TTYPE1"][1]
+
+
+def test_comments_of_columns_through_write(tmp_path, described):
+    """A header that goes with the data annotates the columns of the same names."""
+    header = torchfits.read_header(str(described), 1)
+    data = torchfits.table.read(str(described), columns=["N", "RA"])
+    out = tmp_path / "out.fits"
+    torchfits.table.write(str(out), data, header=header)
+    cards = said_about(out)
+    assert cards["TTYPE1"][0] == "N"
+    assert "right" not in cards["TTYPE1"][1]
+    assert cards["TTYPE2"] == ("RA", "right ascension (ICRS)")
+    renamed = data.rename_columns(["N", "DEC"])
+    torchfits.table.write(str(out), renamed, header=header, overwrite=True)
+    assert "right" not in said_about(out)["TTYPE2"][1]

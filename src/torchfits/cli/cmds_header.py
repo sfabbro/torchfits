@@ -20,6 +20,7 @@ from .common import (
     iter_file_hdu_pairs,
     resolve_emit_format,
     resolve_paths,
+    without_hierarch,
 )
 
 
@@ -247,7 +248,7 @@ def _print_headers_text(
 
 def run(args: argparse.Namespace) -> int:
     paths = resolve_paths(args.paths, use_stdin=args.stdin)
-    keywords = list(args.keywords or [])
+    keywords = [without_hierarch(keyword) for keyword in args.keywords or []]
     if args.keyword_table and not keywords:
         raise UsageError("--keyword-table requires at least one --keyword")
 

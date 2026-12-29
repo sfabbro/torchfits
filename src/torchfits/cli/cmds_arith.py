@@ -30,6 +30,7 @@ from .common import (
     ensure_unique_split_stems,
     hdu_out_of_range,
     hdu_type_name,
+    refuse_named_hdus,
     reject_same_path,
     resolve_file_jobs,
     run_file_jobs,
@@ -789,6 +790,7 @@ def _planned_destinations(
 
 def run(args: argparse.Namespace) -> int:
     a_paths, value, operand2 = _resolve_operands(args)
+    refuse_named_hdus(a_paths)
     if args.out and args.out_dir:
         raise UsageError("use either --out-dir or -o/--out, not both")
     if len(a_paths) > 1 and not args.out_dir:

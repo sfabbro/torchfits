@@ -153,8 +153,9 @@ def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
         lists_with_gaps,
         nan_in_lists,
     )
+    from .arrow_types import plain_column
 
-    column = in_one_piece(column)
+    column = in_one_piece(plain_column(pa, column, name))
 
     typ = column.type
     of = typ

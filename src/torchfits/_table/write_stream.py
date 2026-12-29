@@ -152,7 +152,7 @@ def _vla_batch_cells(name: str, value: Any) -> Any:
     return None if cells is None else list(_typed_cells(name, cells))
 
 
-def _arrow_of_frame_column(value: Any) -> Any:
+def _arrow_of_frame_column(value: Any, name: str) -> Any:
     """Batch column *value* as Arrow when it is an Arrow array or chunked
     array, or a pandas or polars Series Arrow holds; None for any other
     column (a pandas object column of mixed types goes the NumPy way, and
@@ -162,16 +162,24 @@ def _arrow_of_frame_column(value: Any) -> Any:
         return None
     import pyarrow as pa
 
-    if isinstance(value, (pa.Array, pa.ChunkedArray)):
-        return value
-    if type(value).__name__ != "Series":
+    from .arrow_types import plain_column
+
+    if type(value).__name__ == "Series":
+        try:
+            if package == "polars":
+                value = value.to_arrow()
+            else:
+                value = pa.Array.from_pandas(value)
+        except (
+            pa.ArrowInvalid,
+            pa.ArrowTypeError,
+            pa.ArrowNotImplementedError,
+            OverflowError,  # an integer beyond 2**63 in a column of objects
+        ):
+            return None
+    if not isinstance(value, (pa.Array, pa.ChunkedArray)):
         return None
-    try:
-        if package == "polars":
-            return value.to_arrow()
-        return pa.Array.from_pandas(value)
-    except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError):
-        return None
+    return plain_column(pa, value, name)
 
 
 def _is_untyped(value: Any) -> bool:
@@ -1051,6 +1059,11 @@ class _StreamTableWriter(TableWriter):
     def _columns_of_arrow_batch(self, batch: Any) -> dict[str, Any]:
         """Lists for a column of fixed cells go the way of lists of Python: their type
         does not say that they are all as long."""
+        import pyarrow as pa
+
+        from .arrow_types import plain_batch
+
+        batch = plain_batch(pa, batch)
         names = [str(name) for name in batch.column_names]
         lists = {}
         for at, name in enumerate(names):
@@ -1082,7 +1095,9 @@ class _StreamTableWriter(TableWriter):
         if hasattr(batch, "column_names") and hasattr(batch, "column"):
             return self._columns_of_arrow_batch(batch)
         if isinstance(batch, Mapping):
-            cols = {str(k): v for k, v in batch.items()}
+            from .._io_engine._write_helpers import plain_objects
+
+            cols = {str(k): plain_objects(v) for k, v in batch.items()}
         else:
             from .._io_engine._write_helpers import _normalize_table_input
 
@@ -1130,7 +1145,7 @@ class _StreamTableWriter(TableWriter):
             if rows:
                 nulls = self._column_nulls(name, rows)
                 value = value if nulls is None else nulls
-            arrow = _arrow_of_frame_column(value)
+            arrow = _arrow_of_frame_column(value, name)
             if arrow is not None and self._has_lists_for_fixed_cells(name, arrow.type):
                 # Their type does not say that they are all as long.
                 self._untyped.add(name)
@@ -1465,7 +1480,9 @@ class _StreamTableWriter(TableWriter):
         from .write import _encode_text_vla_cells, _resolve_table_hdu_index_and_columns
 
         from ._cell_shape import layout_of_texts, shape_cells_for_write
+        from .arrow_types import refuse_unwritable
 
+        refuse_unwritable(cols)
         cols = _encode_text_vla_cells(cols, self._schema)
 
         if self._auto_tnull:

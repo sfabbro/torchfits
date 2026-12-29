@@ -106,7 +106,29 @@ def resolve_paths(paths: list[str] | None, *, use_stdin: bool) -> list[str]:
                 resolved.append(item)
     if not resolved:
         raise UsageError("no input paths (argv or stdin)")
+    refuse_named_hdus(resolved)
     return resolved
+
+
+def refuse_named_hdus(paths: Iterable[str], *, has_option: bool = True) -> None:
+    """``image.fits[2]``, for a command that takes a file, and an HDU of it with ``-e``
+    if it *has_option*."""
+    for path in paths:
+        found = split_path(path)
+        if found is None or found[1] == 0:  # [0] was always the file
+            continue
+        file, hdu = found
+        how = ""
+        if has_option:
+            how = f" with -e {hdu}" if isinstance(hdu, int) else " with -e NUMBER"
+        raise UsageError(f"{path} names an HDU, and a file is wanted: pass {file}{how}")
+
+
+def split_path(path: str) -> tuple[str, Any] | None:
+    """The file and the HDU of ``image.fits[2]`` or ``image.fits[SCI,1]``, or None."""
+    from torchfits import _native
+
+    return None if _native.is_plain(path) else _native.split_name(path)
 
 
 def parse_hdu_list(hdu: str | None) -> list[int] | None:
@@ -398,6 +420,13 @@ def add_keyword_arg(parser: Any, **kwargs: Any) -> None:
         "filter to keyword(s); repeat for multiple",
     )
     parser.add_argument("-k", "--keyword", **kwargs)
+
+
+def without_hierarch(keyword: str) -> str:
+    """The name of a keyword as ``HIERARCH ESO TEL ALT`` gives it, which is how it looks
+    in the file."""
+    first, _, rest = keyword.strip().partition(" ")
+    return rest.strip() if rest and first.upper() == "HIERARCH" else keyword
 
 
 def add_jobs_arg(parser: Any) -> None:

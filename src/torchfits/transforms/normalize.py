@@ -12,6 +12,7 @@ from .helpers import (
     _amin_amax,
     _max_samples,
     _median,
+    _normalize_dims,
     _quantile,
     _stats_upcast,
     _weighted_dispersion,
@@ -484,7 +485,7 @@ class GlobalScalarNorm(FITSTransform):
         flux = view.flux
         effective = view.effective_mask(mask)
         dim = self.dim if self.dim is not None else tuple(range(flux.ndim))
-        dims = tuple(dim)
+        dims = _normalize_dims(flux.ndim, tuple(dim))
         with torch.no_grad():
             if self.stat == "median":
                 scalar = (

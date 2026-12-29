@@ -32,7 +32,7 @@ from __future__ import annotations
 import datetime as _dt
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, Union
+from typing import Any, NamedTuple, Union
 
 from .. import fits_schema
 from .._errors import UnknownColumnError
@@ -66,6 +66,7 @@ _UNIT_NS = {
 }
 _ABSOLUTE_NAMES = {"MJD": 0.0, "JD": _JD_MINUS_MJD}
 _AUTO_NAMES = {"TIME", *_ABSOLUTE_NAMES}
+_INTERVAL_NAMES = {"START", "STOP", "TSTART", "TSTOP"}
 _TIME_CTYPES = frozenset({"TIME", *_UTC_SCALES, *_NAIVE_SCALES})
 
 
@@ -258,13 +259,13 @@ def _unit_ns(raw: str | None, column: str) -> int:
 TimeColumnsSpec = Union[bool, str, Sequence[str], None]
 
 
-def _columns_by_name(header: Mapping[str, Any]) -> dict[str, int]:
+def columns_by_name(header: Mapping[str, Any]) -> dict[str, int]:
     return {col.name: col.index for col in fits_schema.iter_table_columns(header)}
 
 
 def _wanted(spec: Any, names: list[str], header: Mapping[str, Any]) -> list[str]:
     """The column names *spec* selects among *names* (a table's columns)."""
-    index = _columns_by_name(header)
+    index = columns_by_name(header)
     if spec is True:
         picked = []
         for name in names:
@@ -287,6 +288,66 @@ def _wanted(spec: Any, names: list[str], header: Mapping[str, Any]) -> list[str]
     if missing:
         raise UnknownColumnError.for_names(missing, names, prefix="time_columns: ")
     return list(dict.fromkeys(requested))
+
+
+class TimeAxis(NamedTuple):
+    """What the numbers of a time column mean, for a comparison."""
+
+    scale: str
+    #: Nanoseconds, or None for a column of texts.
+    unit: int | None
+    #: Whole days (MJD) and the rest of a day at which the column counts from 0,
+    #: with TIMEZERO and TIMEOFFS. None for dates themselves (MJD, JD, texts).
+    start: tuple[int, float] | None
+    place: str | None
+
+    def __str__(self) -> str:
+        parts = [f"{self.scale} times"]
+        if self.unit is not None:
+            parts.append(f"in {_unit_name(self.unit)}")
+        if self.start is not None:
+            parts.append(f"from MJD {sum(self.start)!r}")
+        if self.place is not None:
+            parts.append(f"at {self.place}")
+        return " ".join(parts)
+
+
+def time_axis(header: Mapping[str, Any], name: str) -> TimeAxis | None:
+    """The meaning of the column *name* if FITS or its name marks it as a time.
+
+    Also of ``START``, ``STOP``, ``TSTART`` and ``TSTOP``, the times of intervals,
+    if their unit is one of time. ``ValueError`` for cards that make no sense.
+    """
+    index = columns_by_name(header).get(name)
+    if index is None:
+        return None
+    upper = name.strip().upper()
+    unit = _text(header.get(f"TUNIT{index}"))
+    if not _wanted(True, [name], header):
+        known = _UNIT_NS.keys() if unit is None else {unit, unit.lower()}
+        if upper not in _INTERVAL_NAMES or not known & _UNIT_NS.keys():
+            return None
+        if unit is None and _reference_mjd(header)[2].startswith("default"):
+            return None  # numbers of anything
+    ctype = (_text(header.get(f"TCTYP{index}")) or "").upper()
+    scale = ctype if ctype in _TIME_CTYPES - {"TIME"} else None
+    scale = (scale or _text(header.get("TIMESYS")) or "UTC").upper()
+    scale = {**_UTC_SCALES, **_NAIVE_SCALES}.get(scale, scale)
+    place = _text(header.get(f"TRPOS{index}")) or _text(header.get("TREFPOS"))
+    place = place.upper() if place else None
+    if fits_schema.parse_tform(str(header.get(f"TFORM{index}", ""))).code == "A":
+        return TimeAxis(scale, None, None, place)
+    if upper in _ABSOLUTE_NAMES:
+        return TimeAxis(scale, _NS_PER_DAY, None, place)
+    unit_ns = _unit_ns(unit or _text(header.get("TIMEUNIT")), name)
+    whole, rest, _ = _reference_mjd(header)
+    zero = (_number(header, "TIMEZERO") or 0.0) + (_number(header, "TIMEOFFS") or 0.0)
+    more, rest = _split_days(rest + zero * (unit_ns / _NS_PER_DAY))
+    return TimeAxis(scale, unit_ns, (whole + more, rest), place)
+
+
+def _unit_name(unit_ns: int) -> str:
+    return next(name for name, size in _UNIT_NS.items() if size == unit_ns)
 
 
 def check_spec(spec: Any) -> bool:
@@ -319,7 +380,7 @@ def _convert_column(
     pa: Any, array: Any, name: str, header: Mapping[str, Any]
 ) -> tuple[Any, Any]:
     """``(timestamp array, field)`` for one column."""
-    index = _columns_by_name(header).get(name)
+    index = columns_by_name(header).get(name)
     array = in_one_piece(array)
     if not (pa.types.is_floating(array.type) or pa.types.is_integer(array.type)):
         raise TypeError(
@@ -376,7 +437,7 @@ def _convert_column(
         base_ns = int(round(ref_frac * _NS_PER_DAY))
         meta["fits_time_kind"] = "relative"
         meta["fits_time_reference"] = f"MJD {ref_days + ref_frac!r} ({ref_key})"
-        meta["fits_timeunit"] = next(k for k, v in _UNIT_NS.items() if v == unit_ns)
+        meta["fits_timeunit"] = _unit_name(unit_ns)
     # Range check before any integer arithmetic (int64 nanoseconds cover
     # 1677-09-21 .. 2262-04-11).
     approx_days = base_days + days * (unit_ns / _NS_PER_DAY) - _MJD_UNIX_EPOCH

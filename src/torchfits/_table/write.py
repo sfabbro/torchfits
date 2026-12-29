@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tempfile
 from dataclasses import replace
 from typing import Any, Callable
@@ -12,6 +13,7 @@ from .._errors import HDUNotFoundError
 from .._io_engine._hdu_lookup import call_with_lookup
 from .._io_engine.caches import invalidate_path_caches
 from .._progress import Progress
+from .arrow_types import refuse_unwritable
 from .write_stream import TableWriter, _StreamTableWriter
 
 # Internal write/mutation helpers re-exported on torchfits.io (not a public API).
@@ -197,6 +199,7 @@ def _write_single_table(
     if not isinstance(data, dict) or not data:
         raise no_table(data, "data")
     data = {**data, **fixed} if fixed else data
+    refuse_unwritable(data)
     from ._schema_keys import warn_unknown_schema_columns
 
     warn_unknown_schema_columns(schema, data)
@@ -751,38 +754,47 @@ _TABLE_STRUCTURAL_SKIP_KEYS: frozenset[str] = frozenset(
 _TABLE_COLUMN_REDERIVED: frozenset[str] = frozenset(
     {"TTYPE", "TFORM", "TUNIT", "TDIM", "TNULL", "TSCAL", "TZERO", "TBCOL"}
 )
+_DERIVED_CARD = re.compile(rf"({'|'.join(sorted(_TABLE_COLUMN_REDERIVED))})[1-9]\d*")
 
 
 def _rewrite_table_header(
-    path: str, hdu: int, header_map: dict[str, Any], new_columns: list[str]
+    path: str,
+    hdu: int,
+    header_map: dict[str, Any],
+    new_columns: list[str],
+    *,
+    is_copy: bool = False,
 ) -> Any:
     """Header cards to carry onto a table rewritten with ``new_columns``.
 
     Typed cards from ``read_header`` (numbers stay numbers, every HISTORY /
     COMMENT line survives), minus structural keywords and the column cards
     the writer re-derives; other column-indexed cards (TDISPn, TLMINn,
-    TCTYPn, ...) are renumbered by column name.
+    TCTYPn, ...) are renumbered by column name. If the columns are stored as
+    they were (*is_copy*), those that the writer derives stay when they have
+    a comment, which it does not know.
     """
     import torchfits
+    from .._io_engine._write_helpers import _NO_COMMENT
     from ..fits_schema import remap_table_column_cards
 
-    source = torchfits.read_header(path, hdu)
-    cards = [
-        card
-        for card in source.cards
-        if str(card.key).upper() not in _TABLE_STRUCTURAL_SKIP_KEYS
-        # A text TNULL is kept (it is no schema null); any other is rederived.
-        and not (
-            str(card.key).upper().startswith("TNULL")
-            and not _text_tnull(header_map, card.value)
-        )
-    ]
+    def stays(card: Any) -> bool:
+        key = str(card.key).upper()
+        if key in _TABLE_STRUCTURAL_SKIP_KEYS:
+            return False
+        match = _DERIVED_CARD.fullmatch(key)
+        if match is None:
+            return True
+        if match.group(1) == "TNULL" and _text_tnull(header_map, card.value):
+            return True  # it is no schema null
+        return is_copy and not _NO_COMMENT.fullmatch(card.comment)
+
     return torchfits.Header(
         remap_table_column_cards(
-            cards,
+            [card for card in torchfits.read_header(path, hdu).cards if stays(card)],
             _column_name_index_map(header_map),
             new_columns,
-            drop=_TABLE_COLUMN_REDERIVED - {"TNULL"},
+            drop=frozenset({"TBCOL"}),
         )
     )
 

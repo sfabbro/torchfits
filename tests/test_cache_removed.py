@@ -90,11 +90,13 @@ def test_the_folder_goes_during_one_of_many_transfers(
     names = [f"{number}.fits" for number in range(4)]
     web.files.update({name: image(int(name[0]), side=750) for name in names})
     asked: list[str] = []
+    is_gone = threading.Event()
 
     def cut(path: str) -> None:
         asked.append(path)
         if len(asked) == when:
             shutil.rmtree(cache, ignore_errors=True)
+            is_gone.set()
 
     web.cut = cut
     urls = [web.url(name) for name in names]
@@ -107,6 +109,8 @@ def test_the_folder_goes_during_one_of_many_transfers(
         found = [images[number].unique().tolist() for number in range(4)]
     else:
         remote.prefetch_urls(urls)
+        # On a slow disk the files go one after the other, also those that are new.
+        assert is_gone.wait(60)
         found = [_resolve(url) for url in urls]
     assert found == [[0], [1], [2], [3]]
 

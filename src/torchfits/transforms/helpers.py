@@ -834,7 +834,8 @@ def _weighted_dispersion(
     w = _weight_flat(flat, dims=dims, ivar=None if ivar is None else ivar.expand_as(xf))
     w = torch.where(valid, w, torch.zeros_like(w))
     c = _flatten_dims(center.to(xf.dtype), dims)
-    d2 = torch.where(valid, (flat - c) ** 2, torch.zeros_like(flat))
+    # The square of a missing pixel would make NaN of every gradient.
+    d2 = torch.where(valid, flat - c, torch.zeros_like(flat)) ** 2
     num = _unflatten_result((w * d2).sum(dim=-1, keepdim=True), xf.shape, dims)
     den = _unflatten_result(w.sum(dim=-1, keepdim=True), xf.shape, dims)
     var = torch.where(
@@ -875,6 +876,16 @@ def _upcast_for_precision(x: torch.Tensor, *, precision: str = "auto") -> torch.
     if x.dtype == torch.float32:
         return x
     return x.float()
+
+
+def _for_gradients(x: torch.Tensor, *others: Any) -> torch.Tensor:
+    """*x* with 0 for a missing pixel if there are gradients to come, of *x* or of
+    the *others* that it meets. The answer is blanked there, and still it would give
+    NaN to the gradient of that pixel, and of every tensor that all pixels share."""
+    tensors = [t for t in (x, *others) if isinstance(t, torch.Tensor)]
+    if not (torch.is_grad_enabled() and any(t.requires_grad for t in tensors)):
+        return x
+    return torch.where(torch.isfinite(x), x, torch.zeros_like(x))
 
 
 def _stretch_dtype(x: torch.Tensor) -> torch.dtype:

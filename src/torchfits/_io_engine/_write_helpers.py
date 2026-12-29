@@ -345,7 +345,48 @@ def _without_unfit_column_cards(
     says the columns go to an ASCII table, whose ``TNULLn`` is a string. A
     binary table's ``TNULLn`` is an integer: one the header gives as text
     is written as an integer or goes (:func:`_binary_tnull_cards`).
+
+    What *source* says about a column in the comment of its ``TTYPEn`` stays.
     """
+    kept = _fitting_column_cards(header, data, schema, source, ascii_table)
+    told = _column_name_cards(source, list(data))
+    if not told:
+        return kept
+    given = kept.cards if isinstance(kept, Header) else Header(kept or {}).cards
+    return Header._from_cards([*given, *told])
+
+
+# The writers give each TTYPEn this comment, with the number of the column in it.
+_NO_COMMENT = re.compile(r"(?:label for field\s*\d*)?\s*")
+_TTYPE_KEY = re.compile(r"TTYPE([1-9][0-9]{0,2})")
+
+
+def _column_name_cards(source: Any, columns: List[str]) -> List[Card]:
+    """The ``TTYPEn`` cards of *source* that name the written column in their place and
+    have a comment, which often says what the column holds."""
+    named = _as_card_header(source)
+    if not isinstance(named, Header):  # a dict of values has no comments
+        return []
+    found = []
+    for card in named.cards:
+        if not card[0].startswith("TTYPE"):  # there can be 100,000 cards
+            continue
+        match = _TTYPE_KEY.fullmatch(card[0])
+        if match is None or not card[2] or _NO_COMMENT.fullmatch(card[2]):
+            continue
+        index = int(match.group(1))
+        if index <= len(columns) and card[1] == columns[index - 1]:
+            found.append(card)
+    return found
+
+
+def _fitting_column_cards(
+    header: Any,
+    data: Dict[str, Any],
+    schema: Optional[Dict[str, Any]],
+    source: Any,
+    ascii_table: bool,
+) -> Any:
     if not header:
         return header
     ncols = len(data)
@@ -1304,17 +1345,20 @@ def _arrow_column_values(
         lists_with_gaps,
         nan_in_lists,
     )
+    from .._table.arrow_types import plain_column
 
     try:
         import pyarrow as pa
 
+        name = field.name if field is not None else name
+        column = plain_column(pa, column, name)
         inner = column.type
         levels = []
         while pa.types.is_fixed_size_list(inner) or pa.types.is_list(inner):
             levels.append(getattr(inner, "list_size", None))
             inner = inner.value_type
         if pa.types.is_boolean(inner):
-            name = field.name if field is not None else ("?" if name is None else name)
+            name = "?" if name is None else name
             column = in_one_piece(column)
             if None in levels:
                 # A variable-length axis: its null cells are empty cells (the
@@ -1450,9 +1494,6 @@ def _arrow_texts(pa: Any, column: Any) -> Any:
     from torchfits import _native
 
     typ = column.type
-    if typ == pa.string_view():
-        typ = pa.large_string()
-        column = column.cast(typ)
     if typ not in (pa.string(), pa.large_string()) or column.null_count:
         return None
     column = in_one_piece(column)
@@ -1676,7 +1717,7 @@ def _dict_column(value: Any, name: Any = None, *, ragged: bool = False) -> Any:
     native writer ("Unsupported table dtype"). Texts become an array of bytes at
     once (:func:`_joined_texts`)."""
     if type(value) in (list, np.ndarray):
-        return _joined_texts(value)
+        return _joined_texts(plain_objects(value))
     package = type(value).__module__.split(".")[0]
     if package == "pyarrow" and not hasattr(value, "column_names"):
         import pyarrow as pa
@@ -1696,6 +1737,22 @@ def _dict_column(value: Any, name: Any = None, *, ragged: bool = False) -> Any:
             # (every writer but table.writer refused one).
             return _frame_column(pd.Series(value, copy=False))
     return value
+
+
+def plain_objects(value: Any) -> Any:
+    """An array of objects that are all numbers or booleans as a list of them, which
+    the writers know how to type (pandas has such columns after some merges, and NumPy
+    makes float64 of integers). Any other value as given."""
+    if type(value) is not np.ndarray or value.dtype != np.object_ or value.ndim != 1:
+        return value
+    plain = (bool, int, float, complex, np.generic)
+    if not len(value) or not isinstance(value[0], plain):
+        return value
+    cells = value.tolist()
+    is_plain = all(
+        isinstance(cell, plain) and not isinstance(cell, (str, bytes)) for cell in cells
+    )
+    return cells if is_plain else value
 
 
 def _joined_texts(value: Any) -> Any:
@@ -1761,9 +1818,14 @@ def _frame_column(series: Any) -> Any:
             texts = _arrow_texts(pa, series.to_arrow() if polars else pa.array(series))
             if texts is not None:
                 return texts
+    if str(dtype) == "category" and series.isna().all():
+        # Its categories, if any, say nothing of the values.
+        return np.full(len(series), None, dtype=object)
     values = series.to_numpy()
     if str(getattr(series, "dtype", "")).lower() != "boolean":
-        return _joined_texts(values) if type(values) is np.ndarray else values
+        if type(values) is np.ndarray:
+            return _joined_texts(plain_objects(values))
+        return values
     if not (isinstance(values, np.ndarray) and values.dtype == np.object_):
         return values  # no nulls: a plain bool array
     nulls = [_is_null(v) for v in values]
@@ -2805,13 +2867,12 @@ def encode_logical_nulls(table_dict: Dict[str, Any]) -> Dict[str, Any]:
 
 def unwritable_columns_error(data: Dict[str, Any]) -> ValueError:
     """The error for a table that :func:`_can_use_cpp_table_writer` refuses."""
-    names = [n for n, v in data.items() if not _can_use_cpp_table_writer({n: v})]
-    which = f"cannot write column {names[0]!r}: " if names else ""
-    return ValueError(
-        f"{which}a table column holds numbers, booleans or strings, or lists of "
-        "numbers or booleans (a variable-length column); convert dates, objects "
-        "and structured values before writing"
-    )
+    from .._table.arrow_types import refusal
+
+    for name, value in data.items():
+        if not _can_use_cpp_table_writer({name: value}):
+            return refusal(name, getattr(value, "dtype", type(value).__name__))
+    return ValueError("a table needs at least one column")
 
 
 def _can_use_cpp_table_writer(table_dict: Dict[str, Any]) -> bool:

@@ -499,7 +499,8 @@ def is_series_of_nulls(value: Any) -> bool:
         return False
     from .._io_engine._write_helpers import _LISTS_OF_FRAMES
 
-    if not str(getattr(value, "dtype", "")).startswith(_LISTS_OF_FRAMES):
+    kind = str(getattr(value, "dtype", "")).lower()
+    if not kind.startswith((*map(str.lower, _LISTS_OF_FRAMES), "category")):
         return False
     is_null = value.is_null() if hasattr(value, "is_null") else value.isna()
     return bool(len(value)) and bool(is_null.all())

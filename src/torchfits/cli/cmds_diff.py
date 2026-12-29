@@ -17,7 +17,15 @@ from torchfits import _native
 import torchfits
 import torchfits.io
 
-from .common import EXIT_DIFF, EXIT_OK, IoError, UsageError, hdu_type_name
+from .common import (
+    EXIT_DIFF,
+    EXIT_OK,
+    IoError,
+    UsageError,
+    hdu_type_name,
+    refuse_named_hdus,
+    without_hierarch,
+)
 
 
 # The name of a keyword, its value and its comment.
@@ -118,7 +126,7 @@ class _Options:
 
 def _patterns(values: list[str]) -> tuple[str, ...]:
     return tuple(
-        part.strip().upper()
+        without_hierarch(part.strip()).upper()
         for value in values
         for part in value.split(",")
         if part.strip()
@@ -253,6 +261,18 @@ def _table_diffs(
             return []
     index_b = index if index_b is None else index_b
     label = f"HDU {index}" if index == index_b else f"HDU {index}/{index_b}"
+    sides = (path_a, index), (path_b, index_b)
+    kinds_a, kinds_b = (_kinds(*side, changed, options) for side in sides)
+    numbers = [n for n in kinds_a if _COMPLEX & {kinds_a[n], kinds_b.get(n)}]
+    if numbers and list(kinds_a) == list(kinds_b):
+        # Arrow has no complex numbers.
+        found = [_complex_diff(name, sides, options) for name in numbers]
+        others = [name for name in kinds_a if name not in numbers]
+        return [f"{label} table {line}" for line in found if line] + (
+            _table_diffs(path_a, path_b, index, options, index_b, others)
+        )
+    if numbers:
+        return [f"{label} table columns: {list(kinds_a)!r} vs {list(kinds_b)!r}"]
     table_a = tf_table.read(path_a, hdu=index, columns=changed)
     table_b = tf_table.read(path_b, hdu=index_b, columns=changed)
     diffs: list[str] = []
@@ -283,6 +303,66 @@ def _table_diffs(
                 "rows differ"
             )
     return diffs
+
+
+_COMPLEX = {"C", "M"}
+
+
+def _kinds(
+    path: str, index: int, changed: list[str] | None, options: _Options
+) -> dict[str, str]:
+    """The names of the columns to compare, and the letters of their ``TFORMn``."""
+    from torchfits import fits_schema
+
+    header = torchfits.read_header(path, index)
+    return {
+        column.name: column.tform_info.code or ""
+        for column in fits_schema.iter_table_columns(header)
+        if (changed is None or column.name in changed)
+        and not _ignored_field(column.name, options)
+    }
+
+
+def _complex_diff(
+    name: str, sides: tuple[tuple[str, int], tuple[str, int]], options: _Options
+) -> str | None:
+    """How two columns differ of which one or both have complex numbers. The two parts
+    of a number are compared like two numbers."""
+    import torch
+
+    from torchfits import table as tf_table
+
+    one, other = (
+        tf_table.read_torch(path, hdu=index, columns=[name])[name]
+        for path, index in sides
+    )
+    if len(one) != len(other):
+        return f"rows: {len(one)} vs {len(other)}"
+
+    def kind(cells: Any) -> str:
+        if not isinstance(cells, torch.Tensor):  # a tensor for each row
+            return f"list of {cells[0].dtype}" if len(cells) else "list"
+        return f"{cells.dtype} {list(cells.shape[1:])}"
+
+    if kind(one) != kind(other):
+        return f"column {name!r} type: {kind(one)} vs {kind(other)}"
+
+    def is_same(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        a, b = torch.view_as_real(a), torch.view_as_real(b)
+        same = (a == b) | (a.isnan() & b.isnan())
+        if options.tolerant:
+            near = (a - b).abs() <= options.atol + options.rtol * b.abs()
+            same |= near & a.isfinite() & b.isfinite()
+        return same.flatten(1).all(1)
+
+    if isinstance(one, torch.Tensor):
+        rows = int((~is_same(one, other)).sum())
+    else:
+        rows = sum(
+            a.shape != b.shape or not bool(is_same(a, b).all())
+            for a, b in zip(one, other)
+        )
+    return f"column {name!r}: {rows} of {len(one)} rows differ" if rows else None
 
 
 def _count_rows(col_a: Any, col_b: Any, options: _Options) -> int:
@@ -465,6 +545,7 @@ def run(args: argparse.Namespace) -> int:
         rtol=float(args.rtol),
         atol=float(args.atol),
     )
+    refuse_named_hdus((args.path_a, args.path_b), has_option=False)
     diffs = _diff_pair(args.path_a, args.path_b, options)
     if not diffs:
         return EXIT_OK

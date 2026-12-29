@@ -5,7 +5,9 @@ larger than memory converts in bounded memory. Each Arrow type maps to the
 VOTable ``datatype`` that holds it exactly; FITS units (``TUNITn``, carried as
 ``fits_tunit`` field metadata) become ``unit=`` attributes and ``TDIMn`` cell
 shapes become ``arraysize``. Nulls are empty cells, as VOTable 1.3+ defines
-them for every datatype; float NaN is written ``NaN``.
+them for every datatype; float NaN is written ``NaN``. The time scale of a
+converted time column is a ``TIMESYS`` element, to which its field refers:
+times in ``xtype="timestamp"`` are in UTC for a reader who finds none.
 """
 
 from __future__ import annotations
@@ -20,6 +22,14 @@ VOTABLE_NS = "http://www.ivoa.net/xml/VOTable/v1.3"
 
 # XML 1.0 cannot carry these characters at all, escaped or not.
 _XML_INVALID = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+# The places where a time is measured, which FITS cuts to eight characters, in the
+# words of the IVOA. It has none for the others.
+_PLACES = {
+    name[:8]: name
+    for name in ("TOPOCENTER", "GEOCENTER", "BARYCENTER", "HELIOCENTER", "EMBARYCENTER")
+}
 
 
 def _xml_attr(value: str) -> str:
@@ -76,11 +86,18 @@ class _Field:
         self.array = bool(dims)
         self.datatype = _scalar_datatype(pa, typ, self.name)
         self.time = pa.types.is_timestamp(typ) or pa.types.is_date(typ)
+        #: Time scale and place, of a column that ``time_columns=`` has converted.
+        self.clock: Optional[tuple[str, str]] = None
+        self.ref: Optional[str] = None
         self.text = self.datatype == "char"  # 'unicodeChar' below is text too
         # Arrow nests the outermost axis first; VOTable lists the fastest
         # (innermost) axis first, as FITS TDIM does.
         sizes = list(reversed(dims))
         meta = field.metadata or {}
+        if self.time and b"fits_timesys" in meta:
+            place = meta.get(b"fits_trefpos", b"").decode("ascii", "replace").upper()
+            scale = meta[b"fits_timesys"].decode("ascii", "replace")
+            self.clock = scale, _PLACES.get(place[:8], "UNKNOWN")
         if self.text:  # strings and ISO 8601 times: one char array per cell
             tdim = meta.get(b"fits_tdim")
             axes = (
@@ -147,6 +164,8 @@ class _Field:
             attrs.append(f'arraysize="{self.arraysize}"')
         if self.time:
             attrs.append('xtype="timestamp"')
+        if self.ref:
+            attrs.append(f"ref={_xml_attr(self.ref)}")
         if self.unit:
             attrs.append(f"unit={_xml_attr(self.unit)}")
         if self.null is not None:
@@ -199,6 +218,17 @@ def write_batches(
     out.write('<?xml version="1.0" encoding="UTF-8"?>\n')
     out.write(f'<VOTABLE version="1.4" xmlns="{VOTABLE_NS}">\n')
     out.write('<RESOURCE type="results">\n')
+    for number, clock in enumerate(dict.fromkeys(field.clock for field in fields)):
+        if clock is not None:
+            # A date says for itself from when it counts, so there is no timeorigin.
+            scale, place = clock
+            out.write(
+                f'<TIMESYS ID="timesys_{number}" timescale={_xml_attr(scale)} '
+                f'refposition="{place}"/>\n'
+            )
+            for field in fields:
+                if field.clock == clock:
+                    field.ref = f"timesys_{number}"
     table_attr = f" name={_xml_attr(name)}" if name else ""
     out.write(f"<TABLE{table_attr}>\n")
     for field in fields:

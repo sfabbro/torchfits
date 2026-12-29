@@ -457,12 +457,41 @@ def _stream_ipc(dest: Any, data: Any, ipc: Any, write_options: Any) -> None:
             writer.close()
 
 
+def _large_integers_with_nulls(table: Any) -> list[str]:
+    """The integer columns with nulls that ``float64``, which pandas takes for them,
+    cannot hold: beyond 2**53 it has not every integer."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    found = []
+    for about, column in zip(table.schema, table.columns):
+        if column.null_count and about.type in (pa.int64(), pa.uint64()):
+            ends = pc.min_max(column).as_py()
+            if ends["max"] is not None and (
+                ends["max"] > 2**53 or ends["min"] < -(2**53)
+            ):
+                found.append(about.name)
+    return found
+
+
 def _pandas_with_time_scales(table: Any, pandas_kwargs: dict[str, Any]) -> Any:
     """``table.to_pandas()``; converted time columns' scales (which pandas
-    drops with the Arrow field metadata) go to ``DataFrame.attrs``."""
+    drops with the Arrow field metadata) go to ``DataFrame.attrs``. Large integers
+    with nulls get a nullable type of pandas, and keep their values."""
     from .time_columns import time_scales
 
+    large = []
+    if not {"types_mapper", "integer_object_nulls"} & pandas_kwargs.keys():
+        large = _large_integers_with_nulls(table)
     frame = table.to_pandas(**pandas_kwargs)
+    for name in large:
+        import pandas as pd
+        import pyarrow as pa
+
+        nullable = {pa.int64(): pd.Int64Dtype(), pa.uint64(): pd.UInt64Dtype()}
+        column = table.column(name).to_pandas(types_mapper=nullable.get)
+        column.index = frame.index
+        frame[name] = column
     scales = time_scales(table)
     if scales:
         frame.attrs["fits_time_scales"] = scales
@@ -772,6 +801,9 @@ def _arrow_column_to_astropy(
         filled = chunked_arr.fill_null(0)
     elif pa.types.is_boolean(arr_type):
         filled = chunked_arr.fill_null(False)
+    elif pa.types.is_timestamp(arr_type):
+        # The smallest number is NumPy's "not a time".
+        filled = chunked_arr.fill_null(pa.scalar(-(2**63), pa.int64()).cast(arr_type))
     elif pa.types.is_string(arr_type) or pa.types.is_large_string(arr_type):
         filled = chunked_arr.fill_null("")
     else:
@@ -856,6 +888,15 @@ def arrow_to_astropy(table: Any, meta: dict[str, dict[str, Any]], *, own: bool) 
     }
     made = module.Table(columns, copy=not own)
     for column in table.schema:
+        if pa.types.is_timestamp(column.type):
+            # Dates, whatever unit the numbers of the file have. NumPy knows no scale.
+            notes = {
+                key.decode(): value.decode("utf-8", "replace")
+                for key, value in (column.metadata or {}).items()
+                if key in (b"fits_timesys", b"fits_trefpos", b"fits_trefdir")
+            }
+            made[column.name].meta.update(notes)
+            continue
         unit = meta.get(column.name, {}).get("unit")
         if unit is None and column.metadata:
             unit = column.metadata.get(b"fits_tunit", b"").decode("utf-8").strip()

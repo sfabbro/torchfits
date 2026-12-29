@@ -194,6 +194,8 @@ One table covers every transform (identity transforms excepted, see
 | An empty tensor (any zero-size dim) | — | empty, same shape, output dtype as below | empty |
 | A pixel `SigmaClip` / `AsymmetricSigmaClip` rejects | excluded from later passes | the `fill` value (`NaN` with `fill="nan"`) | passed through (with a warning) |
 
+The gradient of a missing pixel is 0, and it does not touch those of its neighbours.
+
 Mask a pixel whose `ivar` you do not trust with
 `combine_masks(mask, mask_from_ivar(ivar))`; transforms never drop a pixel
 for its `ivar` alone.
@@ -1045,7 +1047,9 @@ Lupton asinh RGB from three single-band tensors (same shape). Returns a
 inputs). `float32` and `float64` inputs keep their dtype (mixed bands promote);
 integer, `float16` and list inputs return `float64`. `dtype=` casts the result
 to another floating dtype (integer dtypes raise `TypeError`). Matches Astropy's
-`make_lupton_rgb` / `LuptonAsinhStretch` mapping. See
+`make_lupton_rgb` / `LuptonAsinhStretch` mapping. A pixel that is missing in one of the
+bands (`NaN` or infinite) is `NaN` in all three channels, and black in the file of
+`write_rgb_image`. See
 `examples/example_lupton_rgb_sdss.py`.
 
 #### Writing a custom transform

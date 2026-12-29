@@ -23,8 +23,8 @@ pub struct Lupton {
 }
 
 impl Lupton {
-    /// The channels are between 0 and 1 afterwards. One that is not a number stays so. A brightness that is not greater
-    /// than 0 gives black, and one that is infinite gives no number.
+    /// The channels are between 0 and 1 afterwards. A brightness that is not greater than 0 gives black. If it is infinite
+    /// or not a number, because one of the channels is, then none of the three is a number.
     #[inline(always)]
     fn show(self, pixels: &mut Pixels) {
         let steepness = self.q / self.stretch;
@@ -38,8 +38,12 @@ impl Lupton {
             // One division for both cases: the brightest channel becomes 1 if it would be more.
             let is_full = top * shown > brightness;
             let factor = (if is_full { 1.0 } else { shown }) / if is_full { top } else { brightness };
-            let factor = if brightness < f64::INFINITY { factor } else { f64::NAN };
             let factor = if brightness > 0.0 { factor } else { 0.0 };
+            let factor = if brightness.abs() < f64::INFINITY {
+                factor
+            } else {
+                f64::NAN
+            };
             red[i] = between_0_and_1(r * factor);
             green[i] = between_0_and_1(g * factor);
             blue[i] = between_0_and_1(b * factor);
@@ -217,6 +221,9 @@ mod tests {
     fn slowly([r, g, b]: [f64; 3], how: Lupton) -> [f64; 3] {
         let brightness = (r + g + b) / 3.0;
         let shown = (how.q * brightness / how.stretch).asinh() * 0.1 / (0.1 * how.q).asinh();
+        if !brightness.is_finite() {
+            return [f64::NAN; 3];
+        }
         let factor = if brightness > 0.0 { shown / brightness } else { 0.0 };
         let all = [r, g, b].map(|x| x * factor).map(|x| if x < 0.0 { 0.0 } else { x });
         let top = all.into_iter().fold(0.0, f64::max);
@@ -244,10 +251,10 @@ mod tests {
                 );
             }
         }
-        // What is not a number stays so in its own channel, and black in the others.
-        assert!(out[9].is_nan() && out[10..12] == [0.0, 0.0]);
-        assert!(out[15..18].iter().all(|x| x.is_nan()));
-        assert!(out[21..23] == [0.0, 0.0] && out[23].is_nan());
+        // A pixel that lacks a band has no color.
+        for i in [3, 5, 7] {
+            assert!(out[3 * i..][..3].iter().all(|x| x.is_nan()));
+        }
     }
 
     #[test]

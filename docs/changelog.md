@@ -229,6 +229,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- A missing value in a column of categories (`dictionary`) of an Arrow table is a null in
+  the file, as in a column of the same texts or numbers. `table.write()` wrote one of the
+  other categories in its place, without a word. `append_rows()`, `insert_rows()` and
+  `insert_column()` refused such columns
+- A column of objects that are all numbers or booleans, as pandas has them after some
+  merges, is written as a list of them would be. `table.write()` refused it unless a value
+  was missing, and `insert_column()` made `float64` of integers beyond 2**53
+- A column of the Arrow type `map` is an error, and no longer texts such as `a1` or wrong
+  numbers. The errors for dates, decimals and other types that FITS does not have name the
+  column and its type
+- `torchfits convert` with several inputs refuses to join columns that do not mean the
+  same: another unit, times with another reference, scale or unit, or an event list with
+  other places on the sky. It put a flux in mJy behind one in Jy, and seconds since 1998
+  behind seconds since 2001, without a word
+- The `inverse()` of `ArcsinhStretch`, `LogStretch` and `SqrtStretch` with
+  `propagate_ivar=True` gives the `ivar` of the pixels back. It left the one of the
+  stretched pixels, which can be thousands of times off
+- A cutout with a step or a reversed axis keeps its place on the sky when the header has
+  a matrix `PCi_j` or the polynomials of SIP, and every cutout when `CRPIXn` or `CDELTn`
+  are missing, which means 0 and 1. CFITSIO leaves these headers wrong
+- A section in a file name keeps infinite and very small pixels, which became NaN and 0,
+  and refuses pixel 0, which meant the last one: `image.fits[0:3,*]` was most of the image
+  upside down
+- `torchfits transform` takes the first image of a file without `-e`. It took HDU 0, and
+  wrote an empty image for each `.fits.fz` file. An image without pixels is an error now
+- `torchfits convert` of an HDU that is no table is an error for every format. An empty
+  primary HDU became an empty CSV, Parquet, Arrow or VOTable file
+- `torchfits diff` compares columns of complex numbers. It ended with an error if one of
+  their rows was another one
+- `table.write_votable(time_columns=True)` says in which time scale the times are
+  (`TIMESYS`). Without it, readers take times in TT for UTC, which is 69 seconds off
+- `table.read_astropy(time_columns=True)` gives dates without the unit of the numbers in
+  the file, with their time scale in the `meta` of the column, and also as `datetime64`
+  when some are missing. Those were Python objects
+- `table.to_pandas()` keeps integers beyond 2**53 in columns with nulls. pandas makes
+  `float64` of them, and 9007199254740993 became 9007199254740992
+- The comments of `TTYPEn` stay when a header goes with the data into `table.write()` and
+  its relatives, and those of all column cards in `torchfits convert`, which also lost
+  keywords such as `TNULLX`
+- The gradient beside a missing pixel is a number in every transform. One NaN in an image
+  made the gradients of a whole network NaN
+- `lupton_rgb()` gives no color to a pixel that lacks one of its bands. It was black, or
+  had two channels of three
+- `GlobalScalarNorm(stat="mean")` and `"rms"` raise `ValueError` for a `dim` that is not
+  there, as the others do
+- `table.group_members()` finds a member whose relative URL has escapes, such as
+  `raw%20data/a.fits`
+- `torchfits verify --strict` accepts `BSCALE`, `BZERO`, `BUNIT`, `BLANK`, `DATAMIN` and
+  `DATAMAX` in the header of a compressed image, as `fitsverify` does. It called files of
+  `torchfits compress` and of `fpack` invalid
+- All commands take `HIERARCH ESO TEL ALT` as the name of a keyword, and say which `-e` to
+  use for a name such as `image.fits[2]`. `convert` takes it as it is
 - Images of 16-bit integers that are wider than 32768 pixels keep their pixels with
   `HCOMPRESS_1`. CFITSIO adds them in 32 bits, and with the usual tiles of 16 whole rows
   bright pixels became other ones, without an error. The tiles are narrower there now,

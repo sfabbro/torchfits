@@ -124,15 +124,10 @@ fn copy_image(from: &mut File, to: &mut File, section: &[u8]) -> Done {
     let mut rest = section;
     let mut ranges = Vec::new();
     for (axis, &length) in (1..).zip(&axes) {
-        let (first, last, step) = numbers(&mut rest).inspect_err(|_| {
+        let (first, last, step) = numbers(&mut rest, length).inspect_err(|_| {
             push("error parsing the following image section specifier:");
             push(section);
         })?;
-        let (first, last) = match (first, last) {
-            (first, 0) => (first, length),
-            (0, last) => (length, last),
-            both => both,
-        };
         if first > length || last > length {
             push("image section exceeds dimensions of input image:");
             return fail(status::BAD_NAXIS, section);
@@ -170,20 +165,28 @@ fn is_own(card: &Card) -> bool {
         || OWN_TEXTS.iter().any(|text| card.starts_with(text))
 }
 
-/// The next range of a section, `first:last:step`, as it is written (`fits_get_section_range`). An end that is not
-/// given is 0, and `*` gives only the first one, `-*` only the last one.
-fn numbers(rest: &mut &[u8]) -> Done<(i64, i64, i64)> {
+/// The next range of a section, `first:last:step`, for an axis of this length (`fits_get_section_range`). `*` is the
+/// whole axis, and `-*` the same in reverse. Pixels are counted from 1. CFITSIO takes 0 for the last one, so that
+/// `0:3` would be a part of the image upside down.
+fn numbers(rest: &mut &[u8], length: i64) -> Done<(i64, i64, i64)> {
     let token = word(rest, b" ,:")?;
     let (first, last) = if matches!(token, [] | [b'*', ..]) {
-        (1, 0)
+        (1, length)
     } else if token.starts_with(b"-*") {
-        (0, 1)
+        (length, 1)
     } else {
         let first = number(token)?;
         if !skip(rest, b':') {
             return Err(Fail(status::URL_PARSE_ERROR));
         }
-        (first, number(word(rest, b" ,:")?)?)
+        let last = number(word(rest, b" ,:")?)?;
+        if first == 0 || last == 0 {
+            return fail(
+                status::URL_PARSE_ERROR,
+                "The first pixel of an image section is 1, not 0",
+            );
+        }
+        (first, last)
     };
     let step = if skip(rest, b':') {
         number(word(rest, b" ,")?)?
@@ -233,15 +236,31 @@ fn change(to: &mut File, name: &str, value: &[u8]) -> Done {
 }
 
 /// Let the world coordinates of all pixels stay where they are, also those with a letter behind their names.
-fn change_coordinates(from: &mut File, to: &mut File, axis: i32, range: &Range) -> Done {
+///
+/// CFITSIO changes CRPIXj, CDELTj and the column j of the matrix CDi_j, and only if there is a CRPIXj. This is all that
+/// such a header needs. But a CRPIXj that is not there means 0, and a CDELTj 1, so that they have to be added. A matrix
+/// PCi_j gives distances in the unit of CDELTi for steps of the axis j, and the polynomials of SIP have pixels on both
+/// sides, so that they depend on the steps too.
+fn change_coordinates(from: &mut File, to: &mut File, axis: usize, range: &Range) -> Done {
     let step = range.step as f64;
-    for letter in once(String::new()).chain(('A'..='Z').map(String::from)) {
+    let letters = [String::new()].into_iter().chain(('A'..='Z').map(String::from));
+    for letter in letters {
+        let is_there = |name: &str| from.find(format!("{name}{letter}"), 0).is_some();
+        // An axis that no card tells of has coordinates too, when another one has. They are its pixels.
+        let has_coordinates = ["CTYPE#", "CUNIT#", "CRVAL#", "CDELT#", "CD#_#", "PC#_#"]
+            .map(is_there)
+            .contains(&true);
+        let has_size = is_there("CD#_#") || is_there(&format!("CDELT{axis}"));
+
         let name = format!("CRPIX{axis}{letter}");
-        let Ok(pixel) = from.header.real(name.as_bytes()) else {
+        let new = |pixel: f64| cards::from_f64((pixel - range.first as f64) / step + 1.0, 15);
+        if let Ok(pixel) = from.header.real(name.as_bytes()) {
+            change(to, &name, &new(pixel)?)?;
+        } else if has_coordinates && from.find(&name, 0).is_none() {
+            add(to, &name, &new(0.0)?)?;
+        } else {
             continue;
-        };
-        let pixel = (pixel - range.first as f64) / step + 1.0;
-        change(to, &name, &cards::from_f64(pixel, 15)?)?;
+        }
         if range.step == 1 {
             continue;
         }
@@ -251,8 +270,56 @@ fn change_coordinates(from: &mut File, to: &mut File, axis: i32, range: &Range) 
                 change(to, &name, &cards::from_f64(size * step, 15)?)?;
             }
         }
+        if has_coordinates && !has_size {
+            add(to, &format!("CDELT{axis}{letter}"), &cards::from_f64(step, 15)?)?;
+        }
+        // What is on the diagonal stays, because the CDELT of the same axis has changed.
+        for other in (1..=9).filter(|other| *other != axis) {
+            multiply(to, &format!("PC{other}_{axis}{letter}"), step)?;
+            multiply(to, &format!("PC{axis}_{other}{letter}"), 1.0 / step)?;
+        }
+    }
+    if range.step != 1 && axis <= 2 {
+        change_distortion(to, axis, step)?;
     }
     Ok(())
+}
+
+/// The polynomials of SIP give an offset in pixels for one in pixels: for the first axis, the sum of all
+/// `A_p_q * u**p * v**q`, and for the second one the same with `B`. `AP` and `BP` are for the way back.
+fn change_distortion(to: &mut File, axis: usize, step: f64) -> Done {
+    for (name, of) in [("A", 1), ("B", 2), ("AP", 1), ("BP", 2)] {
+        if to.find(format!("{name}_ORDER"), 0).is_none() {
+            continue;
+        }
+        for p in 0..=9 {
+            for q in 0..=9 {
+                let power = [p, q][axis - 1] - i32::from(of == axis);
+                multiply(to, &format!("{name}_{p}_{q}"), step.powi(power))?;
+            }
+        }
+        if of == axis {
+            multiply(to, &format!("{name}_DMAX"), 1.0 / step.abs())?;
+        }
+    }
+    Ok(())
+}
+
+/// Multiply the number of a card of the copy, if it is there.
+fn multiply(to: &mut File, name: &str, factor: f64) -> Done {
+    let Some(at) = to.find(name, 0).filter(|_| factor != 1.0) else {
+        return Ok(());
+    };
+    let value = cards::parse(cards::text(&to.cards()[at]))?.0;
+    match cards::real(&value) {
+        Ok(number) if number != 0.0 => to.set_value(at, name.as_bytes(), &cards::from_f64(number * factor, 15)?),
+        _ => Ok(()),
+    }
+}
+
+/// Add a card behind the others of the copy.
+fn add(to: &mut File, name: &str, value: &[u8]) -> Done {
+    to.append(&cards::make(name.as_bytes(), value, b"")?)
 }
 
 /// Copy the pixels, which take `SIZE` bytes each. Long rows are read in pieces, and short ones several at once.
@@ -378,26 +445,22 @@ fn take<const SIZE: usize>(bytes: &[u8], step: i64) -> Vec<u8> {
     taken.into_flattened()
 }
 
-/// CFITSIO reads the pixels as numbers and writes them again. All that are not finite become the same NaN, also the one
-/// number that means a missing pixel there, and those that are too small for a normal number become 0.
+/// Missing pixels become the same NaN, as in CFITSIO. That reads the pixels as numbers and writes them again, and
+/// infinite ones are lost there as well, those too small for a normal number, and the one number that means a missing
+/// pixel to it. Here they stay as they are.
 fn tidy(pixels: &mut [u8], bitpix: i32) {
     macro_rules! tidy {
-        ($bits:ty, $exponent:expr, $missing:expr) => {
+        ($number:ty) => {
             for pixel in pixels.as_chunks_mut().0 {
-                let bits = <$bits>::from_be_bytes(*pixel);
-                let new = match bits & $exponent {
-                    0 => 0,
-                    $exponent => <$bits>::MAX,
-                    _ if bits == $missing => <$bits>::MAX,
-                    _ => bits,
-                };
-                *pixel = new.to_be_bytes();
+                if <$number>::from_be_bytes(*pixel).is_nan() {
+                    *pixel = [0xFF; size_of::<$number>()];
+                }
             }
         };
     }
     match bitpix {
-        -32 => tidy!(u32, 0x7F80_0000, (-9.11912e-36f32).to_bits()),
-        -64 => tidy!(u64, 0x7FF0_0000_0000_0000, (-9.1191291391491e-36f64).to_bits()),
+        -32 => tidy!(f32),
+        -64 => tidy!(f64),
         _ => {}
     }
 }

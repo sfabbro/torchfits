@@ -43,6 +43,7 @@ from .common import (
     ensure_unique_split_stems,
     hdu_type_name,
     is_compressed_image,
+    refuse_named_hdus,
     reject_same_path,
     reject_input_output_overlap,
     staged_output,
@@ -234,8 +235,10 @@ def _resolve_file_pairs(
     # matrix (including basename collision checks and CFITSIO-section naming).
     # --out-dir names follow fpack / funpack: compress adds ".fz", decompress
     # drops it.
+    paths = [str(path) for path in args.paths]
+    refuse_named_hdus(paths)
     return resolve_batch_io_pairs(
-        [str(p) for p in args.paths],
+        paths,
         out=args.out,
         out_dir=args.out_dir,
         refuse_same_path=True,

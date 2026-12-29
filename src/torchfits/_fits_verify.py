@@ -481,8 +481,10 @@ def _check_placement(hdu: _Hdu, kind: str) -> None:
                 f"BLANK is not allowed in a floating-point image (BITPIX = {bitpix})"
             )
     elif kind in ("table", "bintable"):
+        # A compressed image has the cards of the image.
+        compressed = hdu.values.get("ZIMAGE", ("", ""))[1] == "T"
         for key in _IMAGE_ONLY:
-            if key in present:
+            if key in present and not compressed:
                 hdu.error(f"{key} is not allowed in a table")
         if kind == "table":
             for key in sorted(present):

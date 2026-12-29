@@ -54,6 +54,7 @@ def _change_without_permission(folder: Path, what: str) -> None:
         if name.startswith(OTHERS):
             change(str(path))
         before = _files(folder)
+        mode = path.stat().st_mode  # an access list of the folder can say more than 644
         if what == "file":
             path.chmod(0o444)
             is_possible = name in WRITERS or name.startswith(OTHERS)
@@ -72,7 +73,8 @@ def _change_without_permission(folder: Path, what: str) -> None:
         else:
             assert is_possible, name
             assert _files(folder).keys() == before.keys(), name
-            assert path.stat().st_mode & 0o777 == (0o444 if what == "file" else 0o644)
+            mode = 0o444 if what == "file" else mode & 0o777
+            assert path.stat().st_mode & 0o777 == mode, name
         folder.chmod(0o755)
 
 

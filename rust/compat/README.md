@@ -41,6 +41,9 @@ crash, or read memory that is not its own.
 | names with expressions that select rows, columns or pixels, histograms, templates, IRAF images | does what they say | status 125 (URL_PARSE_ERROR) and a message. Known are `file.fits`, `file.fits.gz`, `file.fits[2]`, `file.fits[SCI,1]` and sections of images such as `file.fits[1:100,1:200]` |
 | `[1:100]` behind a table | reads columns | 233 (NOT_IMAGE) |
 | a number with an exponent in a section, such as `[1:1e2,*]` | reads it up to the `e`, here as `[1:1,*]` | 125 |
+| pixel 0 in a section, such as `[0:3,*]` | takes 0 for the last pixel, so that most of the image comes upside down | 125. The first pixel is 1 |
+| the header of a section with steps or in reverse | changes `CRPIXj`, `CDELTj` and `CDi_j`, if there is a `CRPIXj` | also the matrix `PCi_j` and the polynomials of SIP. `CRPIXj` and `CDELTj` that are not there mean 0 and 1, and are added when the section needs others. So each pixel keeps its place in the world |
+| pixels of a section that are infinite, smaller than 1.2e-38 (or 2.2e-308 with 64 bits), or -9.11912e-36 (or -9.1191291391491e-36) | missing ones (NaN), 0, and missing ones | stay as they are |
 | a section with steps backwards in a compressed image, such as `[13:4:2,*]` | begins with pixel 12, although CRPIX1 is that of pixel 13 | begins with pixel 13, as in other images |
 | networks, shared memory, pipes | has drivers for them | 124. Files are on disk, or packed as a whole with gzip, compress or bzip2 and unpacked into memory. Their first bytes tell that, not their name, and if several packed files follow each other, all of them count |
 | opening a file for writing that is open for reading | 104 | works |

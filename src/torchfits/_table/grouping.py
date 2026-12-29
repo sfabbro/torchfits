@@ -80,7 +80,14 @@ def _member_path(base: str, location: str | None, uri_type: str | None) -> str:
         return location
     if has_url_scheme(base):
         return urllib.parse.urljoin(base, location)
-    return os.path.normpath(os.path.join(os.path.dirname(base), location))
+    path = os.path.normpath(os.path.join(os.path.dirname(base), location))
+    if "%" in location and not os.path.exists(path):
+        # A URL has no blanks, so that `my%20image.fits` is the file `my image.fits`.
+        plain = urllib.parse.unquote(location)
+        decoded = os.path.normpath(os.path.join(os.path.dirname(base), plain))
+        if os.path.exists(decoded):
+            return decoded
+    return path
 
 
 def _find_hdu(

@@ -141,6 +141,32 @@ def test_file_url_locations_name_the_absolute_path(tmp_path, spelling):
     assert torchfits.read(member.path, hdu=member.hdu).flatten()[0] == 9.0
 
 
+def test_a_relative_url_with_escapes(tmp_path):
+    """A URL has ``%20`` for a blank. The member was not found, and its HDU stayed a
+    name."""
+    folder = tmp_path / "raw data"
+    folder.mkdir()
+
+    def write(path, value):
+        image = _image(value, EXTNAME="SCI")
+        torchfits.write(str(path), torchfits.HDUList([image]))
+
+    write(folder / "a b.fits", 1.0)
+    main = tmp_path / "group.fits"
+    write(main, 0.0)
+    location = "raw%20data/a%20b.fits"
+    _grouping(main, [("IMAGE", "SCI", 0, 0, location, "URL")])
+    (member,) = torchfits.table.group_members(str(main), hdu="GROUPING")
+    assert member.path == str(folder / "a b.fits")
+    assert member.hdu == 0
+    assert member.location == location
+    # A file whose name has these characters comes first.
+    (tmp_path / "raw%20data").mkdir()
+    write(tmp_path / location, 2.0)
+    (member,) = torchfits.table.group_members(str(main), hdu="GROUPING")
+    assert member.path == str(tmp_path / location)
+
+
 def test_file_url_for_another_host_is_not_a_local_file(tmp_path):
     # file://not-a-host/abs ignored the host and read the local decoy (42.0).
     decoy = tmp_path / "decoy.fits"

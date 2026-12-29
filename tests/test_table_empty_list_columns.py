@@ -195,10 +195,13 @@ def test_a_column_write_of_no_rows_is_its_elements_cells(
     assert _read_type(path, name) == pa.list_(arrow)
 
 
-@pytest.mark.parametrize("element", [pa.string(), pa.float16()])
+@pytest.mark.parametrize(
+    ("element", "message"),
+    [(pa.string(), "cannot infer a FITS format"), (pa.float16(), "type list<.*half")],
+)
 def test_a_list_column_of_no_rows_with_no_fits_element_still_asks_for_a_format(
-    tmp_path, element
+    tmp_path, element, message
 ):
     data = pa.table({"v": pa.array([], pa.list_(element))})
-    with pytest.raises(ValueError, match="cannot infer a FITS format"):
+    with pytest.raises(ValueError, match=message):
         table.write(str(tmp_path / "t.fits"), data, overwrite=True)

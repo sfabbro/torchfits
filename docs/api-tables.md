@@ -342,7 +342,10 @@ only (no WCS); the default `None` leaves every column as stored.
 - Each converted field keeps its scale in the Arrow field metadata
   (`fits_timesys`, plus `fits_time_kind`, `fits_time_reference`,
   `fits_timeunit` and `TREFPOS` / `TREFDIR` / `PLEPHEM` when present);
-  `to_pandas` puts the scales in `DataFrame.attrs["fits_time_scales"]`.
+  `to_pandas` puts the scales in `DataFrame.attrs["fits_time_scales"]`,
+  `to_astropy` and `read_astropy` put them in the `meta` of the column (a
+  `datetime64[ns]`, without a unit), and `write_votable` writes them as
+  `TIMESYS` elements.
 - Nulls and NaN read as null. A time outside 1677-2262 (the nanosecond
   range) raises `ValueError`.
 
@@ -874,7 +877,12 @@ column as `float32` NaN, and refused a pandas `string` column of nulls.
 An Arrow table or batch converts its columns as follows: a fixed-size list of
 numbers or booleans (how the readers return a vector column) is written as a
 fixed-width vector column (`TFORM rX`, with `TDIM` when nested), and its
-nulls as above.
+nulls as above. Categories (`dictionary`), runs (`run_end_encoded`) and the
+types of views are written as the values that they stand for, with their
+nulls. Every way to write a column raises `ValueError` for a type that FITS
+does not have: `timestamp`, `date`, `time`, `duration`, `decimal`, `map`,
+`struct`, unions and `float16`. Write times as texts of ISO 8601 or as
+numbers with a unit, and decimals as `float64` (`column.cast(pa.float64())`).
 
 **Nulls in vector and N-D cells** keep that fixed layout (`table.write`):
 
@@ -1609,8 +1617,11 @@ as written (a `.gz` name is not gzip-wrapped).
 to a path or a text file object. Each column is declared with the
 VOTable `datatype` that holds it exactly (`boolean`, `unsignedByte`, `short`,
 `int`, `long`, `float`, `double`; `char` for the text of a FITS column,
-`unicodeChar` for other text; timestamps as UTC ISO 8601 `char` with
-`xtype="timestamp"`, a time-zone-aware one converted to UTC), with `unit`
+`unicodeChar` for other text; timestamps as ISO 8601 `char` with
+`xtype="timestamp"`, a time-zone-aware one converted to UTC). A column that
+[`time_columns=`](#time-columns) has converted refers to a `TIMESYS` element
+with its time scale and, from `TREFPOS`, its reference position; other
+timestamps are in UTC for a reader. Columns come with `unit`
 from `TUNITn` and `arraysize` from vector cells (their `TDIMn` shape when
 they have one); a null scalar is an empty cell and float NaN is `NaN`.
 Inside an array cell a null boolean is `?` and a null integer is the
@@ -1710,6 +1721,11 @@ arrow_table = torchfits.to_arrow(table_dict, decode_bytes=True, decode_errors="r
 cols, hdr = torchfits.table.read_torch("events.fits", return_header=True)
 arrow_table = torchfits.to_arrow(cols, time_columns=True, header=hdr)
 ```
+
+pandas makes `float64` of an integer column with nulls, and `float64` does not have every
+integer beyond 2**53. A column with such numbers and nulls gets the nullable type `Int64`
+or `UInt64` from `table.to_pandas()`, so that identifiers of sources stay what they are.
+With `types_mapper=` or `integer_object_nulls=`, which go to pandas, you choose yourself.
 
 ---
 

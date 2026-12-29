@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import inspect
+import math
 from typing import Any
 
 import torchfits
@@ -118,7 +119,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
             "choices: " + ", ".join(CLI_TRANSFORM_NAMES)
         ),
     )
-    add_hdu_arg(parser, type=int, default=0, help="source HDU index")
+    add_hdu_arg(parser, type=int, help="source HDU index (default: the first image)")
     parser.add_argument("-o", "--out", default=None, help="output FITS path")
     parser.add_argument(
         "--out-dir",
@@ -150,8 +151,14 @@ def _build_transform(name_spec: str) -> tuple[str, Any]:
         raise UsageError(f"invalid {name} constructor: {exc}") from exc
 
 
-def _read_image(path: str, hdu: int) -> tuple[Any, Any]:
-    return torchfits.read_tensor(path, hdu=hdu), torchfits.read_header(path, hdu)
+def _read_image(path: str, hdu: int | None) -> tuple[Any, Any]:
+    # A compressed file begins with an HDU without data.
+    which = "auto" if hdu is None else hdu
+    image = torchfits.read_tensor(path, hdu=which)
+    if not math.prod(image.shape):
+        where = "" if hdu is None else f" in HDU {hdu}"
+        raise IoError(f"{path}: no pixels{where}; name an image with -e")
+    return image, torchfits.read_header(path, which)
 
 
 def _transform_one(
@@ -159,7 +166,7 @@ def _transform_one(
     *,
     name: str,
     transform: Any,
-    hdu: int,
+    hdu: int | None,
 ) -> None:
     import torch
 
@@ -169,7 +176,7 @@ def _transform_one(
     try:
         tensor, header = of_one_version(input_path, _read_image, input_path, hdu)
         if not isinstance(tensor, torch.Tensor):
-            raise IoError(f"{input_path}:{hdu} read_tensor did not return a tensor")
+            raise IoError(f"{input_path}: read_tensor did not return a tensor")
         if not tensor.is_floating_point():
             # float32 holds every 8- and 16-bit integer, not int32 16777217.
             wide = tensor.element_size() > 2
@@ -224,7 +231,7 @@ def run(args: argparse.Namespace) -> int:
             transform=transform
             if transform is not None
             else _build_transform(args.name)[1],
-            hdu=int(args.hdu),
+            hdu=args.hdu,
         ),
         file_jobs,
         torch_runtime=True,

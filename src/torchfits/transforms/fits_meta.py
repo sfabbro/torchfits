@@ -621,7 +621,9 @@ class FITSHeaderNormalize(FITSTransform):
             usable = finite & ~constant
             span = torch.where(usable, vmax - vmin, torch.ones_like(vmin))
             low = torch.where(usable, vmin, torch.zeros_like(vmin))
-            out = (flux - low) / span
+            # (A missing pixel would make NaN of the gradients of both limits.)
+            seen = torch.where(torch.isfinite(flux), flux, low)
+            out = (seen - low) / span
             out = torch.where(constant, torch.zeros_like(out), out)
             out = torch.where(finite, out, torch.full_like(out, float("nan")))
             return stamp_state(

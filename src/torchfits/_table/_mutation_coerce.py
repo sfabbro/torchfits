@@ -344,12 +344,16 @@ def column_write_cells(name: str, value: Any) -> Any:
 
         return _frame_column(value)
     if not module.startswith("pyarrow"):
-        return value
+        from .._io_engine._write_helpers import plain_objects
+
+        return plain_objects(value)
     import pyarrow as pa
 
+    from .arrow_types import plain_column
     from .utils import _masked_arrow_cells, arrow_rows
 
-    value = in_one_piece(value)
+    if isinstance(value, (pa.Array, pa.ChunkedArray)):
+        value = in_one_piece(plain_column(pa, value, name))
     if not isinstance(value, pa.Array):
         return value
     if pa.types.is_null(value.type):
@@ -1381,8 +1385,10 @@ def _coerce_rows_from_arrow(rows: Any) -> Any:
     nulls per column, see :func:`_split_null_cells`). Any other value comes
     back as given."""
     from ._cell_shape import is_series_of_nulls
+    from .arrow_types import plain_columns
 
     if isinstance(rows, dict):
+        rows = plain_columns(rows)
         # The column of the table, and not this one, says what a missing cell is.
         nulls = {
             name: [None] * len(value)
