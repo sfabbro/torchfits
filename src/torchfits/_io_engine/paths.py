@@ -186,6 +186,8 @@ def coerce_fits_path(path: Any) -> Any:
     argument validation still produces its own error.
     """
     if isinstance(path, str):
+        if type(path).__module__ == "numpy":  # an element of an array of names
+            path = str(path)
         if path[:1] == " " and is_remote_read_url(path):
             return cfitsio_open_name(path)
         return file_url_local_path(at_home(path))

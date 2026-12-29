@@ -239,7 +239,9 @@ impl Edit {
         Ok(edit)
     }
 
-    fn new(file: File, path: &str) -> Edit {
+    fn new(mut file: File, path: &str) -> Edit {
+        // A file that ends too early should not look whole after a change.
+        file.keeps_cut = true;
         Edit {
             file,
             path: path.to_owned(),

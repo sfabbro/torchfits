@@ -477,6 +477,8 @@ class _StreamTableWriter(TableWriter):
         self._columns: Optional[list[str]] = None
         self._kinds: dict[str, tuple[Any, ...]] = {}
         self._widths: dict[str, int] = {}
+        # The shapes of the characters of its columns of text (layout_of_texts).
+        self._cells_of_text: dict[str, tuple[int, ...] | None] = {}
         # Each column's TFORM as the first batch laid it out: a later batch
         # holds values of a kind it stores (check_column_kind).
         self._tforms: dict[str, str] = {}
@@ -1095,9 +1097,14 @@ class _StreamTableWriter(TableWriter):
                 self._native.write(_normalize_cpp_table_data(batch))
                 return
         if self._native is None:
-            from .described import with_notes
+            from .described import nulls_of, with_notes
 
+            # A null that the table names is no null that the caller chose: a value of a
+            # later batch that equals it is refused.
+            given = {name for name in nulls_of(batch) if self._user_tnull(name) is None}
             self._schema = with_notes(self._schema, batch)
+            for name in given:
+                self._auto_tnull[name] = self._user_tnull(name)
         cols = self._batch_columns(batch)
         names = list(cols)
         if not names:
@@ -1267,11 +1274,12 @@ class _StreamTableWriter(TableWriter):
             _without_unfit_column_cards,
             _write_boundary_header,
             _write_header_cards_if_supported,
+            is_unnamed_table,
             split_logical_nulls,
         )
         from .write import _encode_text_vla_cells, _resolve_table_hdu_index_and_columns
 
-        from ._cell_shape import shape_cells_for_write
+        from ._cell_shape import layout_of_texts, shape_cells_for_write
 
         cols = _encode_text_vla_cells(cols, self._schema)
 
@@ -1345,6 +1353,7 @@ class _StreamTableWriter(TableWriter):
             ascii=self._ascii,
             cards=_replay_cards(header),
             logical_nulls=nulls,
+            unnamed=is_unnamed_table(self._caller_header),
         )
         if replay_header:
             _write_header_cards_if_supported(self._temp, 1, replay_header)
@@ -1352,8 +1361,12 @@ class _StreamTableWriter(TableWriter):
         _, header_map, _, tforms = _resolve_table_hdu_index_and_columns(self._temp, 1)
         self._columns = list(cols)
         self._tforms = {name: tforms[name] for name in cols if name in tforms}
+        if not self._ascii:
+            texts = layout_of_texts(header_map, set(cols))
+            self._cells_of_text = {name: shape for name, (_, shape) in texts.items()}
         for name, value in cols.items():
-            kind = _column_kind(value)
+            is_text = name in self._cells_of_text
+            kind = ("str",) if is_text else _column_kind(value)
             if kind[0] == "vla" and kind[1] is None:
                 # Only None cells: no cell typed the column, which holds what
                 # the writer laid out (1PE, or the schema's format). Unchecked,
@@ -1376,9 +1389,15 @@ class _StreamTableWriter(TableWriter):
             is_logical_nulls,
             split_logical_nulls,
         )
+        from ._cell_shape import flatten_cells, joined_texts
         from .write import _encode_text_vla_cells
 
         cols = _encode_text_vla_cells(cols, self._schema)
+        for name, shape in self._cells_of_text.items():
+            # The texts of a cell have their places in it, whatever their lengths.
+            texts = joined_texts(name, cols[name], shape, self._fitting_texts)
+            if texts is not None:
+                cols[name] = texts
 
         for name, value in cols.items():
             if is_ragged(value):
@@ -1458,8 +1477,6 @@ class _StreamTableWriter(TableWriter):
                             )
                     cols[name] = _cast_vla_cells(value, want[1])
 
-        from ._cell_shape import flatten_cells
-
         cols = {name: flatten_cells(name, value)[0] for name, value in cols.items()}
         # The first batch's schema and the header's TZEROn: a caller's TZERO
         # stores every batch alike. Looked up again per batch, a header of
@@ -1476,14 +1493,25 @@ class _StreamTableWriter(TableWriter):
             _normalize_cpp_table_data(prepared, fixed_strings=True)
         )
         for name, width in self._widths.items():
-            texts = data[name]
-            if isinstance(texts, _FixedWidthStrings):  # which are ASCII
-                if texts.width <= width:
+            values = data[name]
+            if isinstance(values, _FixedWidthStrings):  # which are ASCII
+                if values.width <= width:
                     continue
                 # Most of it can be padding.
-                texts = data[name] = texts.tolist()
-            self._check_strings(name, texts, width)
+                values = data[name] = values.tolist()
+            self._check_strings(name, values, width)
         self._native.write(data, nulls)
+
+    def _fitting_texts(self, name: str, values: list[str], width: int) -> list[str]:
+        """*values*, which are texts of cells that have several of them."""
+        longest = max(map(len, values), default=0)
+        if longest > width:
+            raise ValueError(
+                f"column {name!r}: a {longest}-character string does not fit the "
+                f"{width} characters that each text of a cell has, fixed by the first "
+                "batch or the schema"
+            )
+        return values
 
     def _check_strings(self, name: str, values: list[str], width: int) -> None:
         longest = 0

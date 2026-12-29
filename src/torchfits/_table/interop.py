@@ -14,7 +14,7 @@ from torchfits import _native
 # -- helpers shared with table.py ------------------------------------------------
 
 from .._io_engine.one_version import of_one_version  # noqa: E402
-from .._io_engine.paths import has_url_scheme  # noqa: E402
+from .._io_engine.paths import at_home, has_url_scheme  # noqa: E402
 from .._table.utils import _require_pyarrow, _TABLE_IO_KEYS  # noqa: E402
 from .._table.read import read, scan, reader  # noqa: E402
 from .._numpy import in_one_piece, np
@@ -31,12 +31,9 @@ def _split_io_kwargs(kwargs: dict[str, Any]) -> tuple[dict[str, Any], dict[str, 
 
 def _as_input_path(data: Any) -> Optional[str]:
     """Return *data* as a filesystem path string, or None for in-memory inputs."""
-    if isinstance(data, str):
-        return data
     if isinstance(data, os.PathLike):
-        fspath: str | bytes = os.fspath(data)
-        return fspath.decode() if isinstance(fspath, bytes) else fspath
-    return None
+        data = os.fsdecode(data)
+    return at_home(data) if isinstance(data, str) else None
 
 
 def _reject_detached_kwargs(fn: str, kwargs: dict[str, Any]) -> None:

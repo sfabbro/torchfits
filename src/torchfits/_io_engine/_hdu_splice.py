@@ -73,18 +73,21 @@ def _logical_card(cards: Sequence[str], key: str) -> bool:
     return False
 
 
-def scan_hdus(path: str) -> List[Tuple[int, int, int, bytes]]:
+def scan_hdus(
+    path: str, *, to_change: bool = False
+) -> List[Tuple[int, int, int, bytes]]:
     """``(header_start, data_start, end, raw_header)`` of every HDU.
 
     Offsets are into the FITS byte stream (after any whole-file decompression);
     ``end`` is the record-aligned start of the next HDU. Like CFITSIO, the scan
     stops at bytes after an HDU that do not begin with an ``XTENSION`` card
-    (trailing junk, zero or blank padding).
+    (trailing junk, zero or blank padding). Whoever is about *to_change* a file that is
+    compressed as a whole gets an error if its end is missing.
     """
     from torchfits import _native
 
     try:
-        return _native.read_places(path)
+        return _native.read_places(path, to_change=to_change)
     except FileNotFoundError:
         # Also a RuntimeError, as every reader's (FITSFileNotFoundError).
         raise FITSFileNotFoundError(f"FITS file not found: {path}") from None

@@ -94,19 +94,35 @@ def _is_fits_rec(data: Any) -> bool:
     return type(data).__name__ == "FITS_rec" and hasattr(data, "columns")
 
 
+def nulls_in_rec(data: Any) -> dict[str, int | float]:
+    """The value that stands for a null in each column of a ``FITS_rec`` with a
+    ``TNULLn``. It has the scale of the column by now: an integer, also in an unsigned
+    column, or a float."""
+    nulls: dict[str, int | float] = {}
+    if not _is_fits_rec(data):
+        return nulls
+    for column in data.columns:
+        if type(column.null) is not int:
+            continue
+        scale, zero = column.bscale or 1, column.bzero or 0  # None or "" without one
+        kind = data[column.name].dtype.kind
+        if kind in "iu":
+            nulls[column.name] = column.null + int(zero)
+        elif kind == "f":
+            nulls[column.name] = float(column.null) * scale + zero
+    return nulls
+
+
 def nulls_of(data: Any) -> dict[str, int]:
     """The ``TNULLn`` that an Arrow table, or a table of ``astropy.io.fits``, names for
-    columns of plain integers."""
+    columns of integers, as ``schema=`` has it. The one of an Arrow table stays away if
+    a cell with this value is no null, as after a calculation."""
     nulls = {}
-    if _is_fits_rec(data):
-        for column in data.columns:
-            scale = (column.bscale or 1, column.bzero or 0)  # None or "" without one
-            is_integer = data.dtype[column.name].base.kind in "iu"
-            if type(column.null) is int and scale == (1, 0) and is_integer:
-                nulls[column.name] = column.null
-        return nulls
+    for name, null in nulls_in_rec(data).items():
+        if isinstance(null, int):
+            nulls[name] = null
     for name, notes, kind in _fields(data):
-        if _NULL not in notes or not str(kind).startswith("int"):
+        if _NULL not in notes or _INTEGERS.match(str(kind)) is None:
             continue
         try:
             # Of a scaled or an unsigned column, it is a stored number, and no value.
@@ -114,12 +130,37 @@ def nulls_of(data: Any) -> dict[str, int]:
                 nulls[name] = int(notes[_NULL])
         except ValueError:  # the text of an ASCII table
             pass
+    if nulls and hasattr(data, "column"):  # and no reader, which has no rows yet
+        for name in [name for name, null in nulls.items() if _has(data, name, null)]:
+            del nulls[name]
     return nulls
+
+
+# The types of Arrow for integers, and for cells with a fixed number of them.
+_INTEGERS = re.compile(r"(?:fixed_size_list<[^:]*: )*u?int[0-9]+")
+
+
+def _has(data: Any, name: str, value: int) -> bool:
+    """Whether a column of an Arrow table has a number with this value."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    from .._numpy import in_one_piece
+    from ._cell_shape import flat_slots
+
+    numbers, missing = flat_slots(pa, in_one_piece(data.column(name)))
+    try:
+        wanted = pa.scalar(value, numbers.type)
+    except (pa.ArrowInvalid, OverflowError):
+        return False
+    is_wanted = pc.equal(numbers, wanted).fill_null(False)
+    return bool(pc.any(pc.and_not(is_wanted, pa.array(missing))).as_py())
 
 
 # Keywords that say how a table is stored, which the writers know better.
 _OF_LAYOUT = re.compile(
-    r"T[A-Z]{3,4}[0-9]+|XTENSION|SIMPLE|EXTEND|BITPIX|NAXIS[0-9]*|[PG]COUNT|TFIELDS"
+    r"T(?:TYPE|FORM|UNIT|NULL|SCAL|ZERO|DISP|DIM|BCOL)[0-9]+"
+    r"|XTENSION|SIMPLE|EXTEND|BITPIX|NAXIS[0-9]*|[PG]COUNT|TFIELDS"
     r"|THEAP|END|CHECKSUM|DATASUM|CONTINUE"
 )
 
@@ -195,13 +236,27 @@ def with_unit_cards(header: Any, units: Mapping[str, str], names: list[str]) -> 
 
 
 def _is_same_unit(one: str, other: str) -> bool:
-    if one == other:
+    """Whether two texts name one unit, by the rules of FITS or, as in
+    ``read_astropy()``, by those of astropy: files have ``1/s`` and ``Msun`` as well."""
+    if one.replace(" ", "") == other.replace(" ", ""):
         return True
+    ours, theirs = _readings(one), _readings(other)
+    return any(bool(here == there) for here in ours for there in theirs)
+
+
+def _readings(text: str) -> list[Any]:
+    """The units of astropy that a text can stand for. None without astropy."""
     try:
         unit = importlib.import_module("astropy.units").Unit
-        return bool(unit(one, format="fits") == unit(other, format="fits"))
-    except Exception:  # no astropy, or nothing that it knows
-        return one.replace(" ", "") == other.replace(" ", "")
+    except ImportError:
+        return []
+    found = []
+    for rules in ("fits", None):
+        try:
+            found.append(unit(text, format=rules))
+        except Exception:  # not by these rules
+            pass
+    return found
 
 
 def check_units(units: Mapping[str, str], header: Mapping[str, Any], what: str) -> None:

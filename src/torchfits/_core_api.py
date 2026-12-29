@@ -21,7 +21,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "check_open_name",
-    "find_hdu",
     "first_with_data",
     "read_colnames",
     "read_hdu_type",
@@ -85,11 +84,6 @@ def read_header_and_version(path: str, hdu: int | str) -> tuple[str, Any]:
     always the one that has the name before or after the call.
     """
     return _native.read_header_and_version(guard_fits_path(path), hdu)
-
-
-def find_hdu(path: str, name: str) -> int:
-    """The number of the first HDU with this ``EXTNAME`` or ``HDUNAME``."""
-    return _native.find_hdu(guard_fits_path(path), name)
 
 
 def first_with_data(path: str) -> int | None:

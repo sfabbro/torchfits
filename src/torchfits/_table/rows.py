@@ -7,7 +7,7 @@ the decoding of text are in the native library.
 from __future__ import annotations
 
 import codecs
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from torchfits import _native
@@ -18,6 +18,7 @@ from .._io_engine.one_version import Changed, ScanWatch, Watch, until_same
 from .._io_engine.which_hdu import is_auto, which_hdu
 from .._string_decode import column_decode_context, decode_errors_of
 from .._where import parse_where_expression, where_columns_from_ast
+from ._cell_shape import header_cell_shapes
 from .utils import _normalize_row_slice
 
 if TYPE_CHECKING:
@@ -177,7 +178,10 @@ class OpenTable:
             native = until_same(self.path, find_and_read)
         batch = pa.record_batch(native)
         if text.decodes:
-            batch = _decoded(pa, batch, text)
+            # The native library knows the cells of several texts, where a zero byte
+            # ends only one of them.
+            split = () if encoding is not None else header_cell_shapes(self.header())
+            batch = _decoded(pa, batch, text, split)
         if header is None:
             return batch
         # All batches of a scan have the same columns.
@@ -440,28 +444,29 @@ def _moved(value: Any, device: Any, **moves: bool) -> Any:
     return move_table_columns({"": value}, device, **moves)[""]
 
 
-def _decoded(pa: Any, batch: Any, text: Text) -> Any:
-    """Decode the text that the native library has left as bytes."""
+def _decoded(pa: Any, batch: Any, text: Text, split: Container[str] = ()) -> Any:
+    """Decode the text that the native library has left as bytes. The columns in *split*
+    have several texts in each cell."""
 
-    def is_bytes(typ: Any) -> bool:
-        tests = (
-            pa.types.is_fixed_size_binary,
-            pa.types.is_binary,
-            pa.types.is_large_binary,
-        )
-        return any(test(typ) for test in tests)
-
-    if not any(map(is_bytes, batch.schema.types)):
+    of_bytes = (
+        pa.lib.Type_FIXED_SIZE_BINARY,
+        pa.lib.Type_BINARY,
+        pa.lib.Type_LARGE_BINARY,
+    )
+    schema = batch.schema
+    is_bytes = [typ.id in of_bytes for typ in schema.types]
+    if True not in is_bytes:
         return batch
     columns = [
-        decode(pa, column, text, name) if is_bytes(column.type) else column
-        for name, column in zip(batch.schema.names, batch.columns)
+        decode(pa, column, text, name, name in split) if has_bytes else column
+        for name, column, has_bytes in zip(schema.names, batch.columns, is_bytes)
     ]
-    return pa.RecordBatch.from_arrays(columns, batch.schema.names)
+    return pa.RecordBatch.from_arrays(columns, schema.names)
 
 
-def decode(pa: Any, cells: Any, text: Text, name: str) -> Any:
-    """Strings from a column of bytes, whose cells can have the same length or not."""
+def decode(pa: Any, cells: Any, text: Text, name: str, is_split: bool = False) -> Any:
+    """Strings from a column of bytes, whose cells can have the same length or not. If
+    each *is_split* into several texts, all of these stay in the string."""
     codec, is_fixed = text.codec, pa.types.is_fixed_size_binary(cells.type)
     width = cells.type.byte_width if is_fixed else 0
     if codec in _NATIVE_ENCODINGS and len(cells) and width:
@@ -477,10 +482,12 @@ def decode(pa: Any, cells: Any, text: Text, name: str) -> Any:
             return strings
     # An encoding that it does not know, or bytes that are wrong in it.
     errors = decode_errors_of(text.encoding)
+    parts = [
+        cell.replace(b"\0", b" ") if is_split else cell.split(b"\0", 1)[0]
+        for cell in cells.to_pylist()
+    ]
     with column_decode_context(name):
-        found = [
-            cell.split(b"\0", 1)[0].decode(codec, errors) for cell in cells.to_pylist()
-        ]
+        found = [part.decode(codec, errors) for part in parts]
     if text.strips:
         found = [string.rstrip(" ") for string in found]
     return pa.array(found, pa.string())

@@ -187,21 +187,23 @@ class HDUList:
         whose EXTVER is that of a ``NamedHDU``.
 
         Same rule as ``read(path, hdu=name)`` (``fits_movnam_hdu``): the match
-        is case-insensitive and surrounding blanks are ignored. Scanned
+        is case-insensitive and blanks at the end are ignored. Scanned
         live (a few header.get calls per lookup): a cached name index went
         stale as soon as a caller renamed EXTNAME on a live header, and HDU
         counts are tiny.
         """
         name, version = getattr(name, "name_and_version", (name, None))
-        wanted = name.strip().upper()
+        wanted = name.rstrip(" ").upper()
         for i, hdu in enumerate(self._hdus):
             if version is not None and hdu.header.get("EXTVER", 1) != version:
                 continue
             for keyword in ("EXTNAME", "HDUNAME"):
                 value = hdu.header.get(keyword)
-                if isinstance(value, str) and value.strip().upper() == wanted:
+                if isinstance(value, str) and value.rstrip(" ").upper() == wanted:
                     return i
-        return None
+        # The first HDU has this name, too, if no other one has it.
+        is_first = wanted == "PRIMARY" and version in (None, 1) and self._hdus
+        return 0 if is_first else None
 
     def __contains__(self, key: object) -> bool:
         key = as_hdu(key)

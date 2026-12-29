@@ -14,7 +14,7 @@ use pyo3::{IntoPyObjectExt, ffi, wrap_pyfunction};
 use torchfits_compat::cards as raw;
 
 use super::file::Name;
-use super::{VersionTuple, away, detached, from_files, from_headers, hdu_of, raised, version_tuple, warn};
+use super::{VersionTuple, away, detached, from_files, from_headers, hdu_of, raised, table_of, version_tuple, warn};
 use crate::cards::{self, Entry, Value};
 use crate::tables::packed;
 use crate::{Fits, Hdu, Which, about, cut, names, stacks};
@@ -31,6 +31,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(read_header_string, module)?)?;
     module.add_function(wrap_pyfunction!(read_header_and_version, module)?)?;
     module.add_function(wrap_pyfunction!(find_hdu, module)?)?;
+    module.add_function(wrap_pyfunction!(find_table, module)?)?;
     module.add_function(wrap_pyfunction!(split_name, module)?)?;
     module.add_function(wrap_pyfunction!(names_of_hdus, module)?)?;
     module.add_function(wrap_pyfunction!(first_with_data, module)?)?;
@@ -412,6 +413,17 @@ fn find_hdu(py: Python<'_>, filename: &str, name: Which) -> PyResult<i64> {
     from_headers(py, filename, |fits| fits.number(&name))
 }
 
+/// The number of the table with this name, or of the first one without a name, or None if the file has no table. An
+/// image can have the same name, and does not count.
+#[pyfunction]
+#[pyo3(signature = (filename, name=None))]
+fn find_table(py: Python<'_>, filename: &str, name: Option<Which>) -> PyResult<Option<i64>> {
+    from_headers(py, filename, |fits| match &name {
+        Some(name) => fits.number_of_table(name).map(Some),
+        None => fits.first_table(),
+    })
+}
+
 /// The number of the HDU to read if nobody says which one, or None if no HDU has any data.
 #[pyfunction]
 fn first_with_data(py: Python<'_>, filename: &str) -> PyResult<Option<i64>> {
@@ -462,13 +474,13 @@ fn read_hdu_type(py: Python<'_>, filename: &str, hdu: Which) -> PyResult<&'stati
 
 #[pyfunction]
 fn read_nrows(py: Python<'_>, filename: &str, hdu: Which) -> PyResult<i64> {
-    let hdu = hdu_of(py, filename, &hdu, "read_nrows")?;
+    let hdu = table_of(py, filename, &hdu, "read_nrows")?;
     about::rows(&hdu, "read_nrows").map_err(|error| raised(in_table(filename, error)))
 }
 
 #[pyfunction]
 fn read_colnames<'py>(py: Python<'py>, filename: &str, hdu: Which) -> PyResult<Bound<'py, PyList>> {
-    let hdu = hdu_of(py, filename, &hdu, "read_colnames")?;
+    let hdu = table_of(py, filename, &hdu, "read_colnames")?;
     PyList::new(py, &about::columns(&hdu, "read_colnames").map_err(raised)?.names)
 }
 
@@ -499,7 +511,7 @@ pub(super) fn table_info<'py>(py: Python<'py>, file: &str, hdu: &Hdu) -> PyResul
 /// `nrows`, `colnames` and `tforms` of a table.
 #[pyfunction]
 fn read_table_info<'py>(py: Python<'py>, filename: &str, hdu: Which) -> PyResult<Bound<'py, PyDict>> {
-    table_info(py, filename, &*hdu_of(py, filename, &hdu, "read_table_info")?)
+    table_info(py, filename, &*table_of(py, filename, &hdu, "read_table_info")?)
 }
 
 pub(super) fn keywords<'py>(

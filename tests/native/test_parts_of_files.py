@@ -188,7 +188,13 @@ def test_what_nobody_can_change(tmp_path):
         (path, "NONE", [0, 0], one, "NONE"),
         (empty, 2, [], one, r"HDU 2 has no data \(NAXIS = 0\)"),
         (packed, 5, [0, 0], one, "it is compressed as a whole, and its pixels cannot be changed in their place"),
-        (short, 5, [0, 0], np.ones((3, 4)), r"is truncated: the pixels end at byte \d+, and the file has \d+ bytes"),
+        (
+            short,
+            5,
+            [0, 0],
+            np.ones((3, 4)),
+            r"it is truncated: its header declares pixels up to byte \d+, and the file has \d+",
+        ),
         (path, 5, [0, 0], one * 1j, "complex"),
     ]
     contents = {name: name.read_bytes() for name in tmp_path.iterdir()}

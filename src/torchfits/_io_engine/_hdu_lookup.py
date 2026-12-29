@@ -27,6 +27,7 @@ from .._errors import (
     HDUTypeError,
     TruncatedFITSError,
     UnknownColumnError,
+    path_text,
 )
 from .paths import has_url_scheme, is_remote_read_url, local_read_path
 
@@ -276,8 +277,10 @@ def raise_lookup_failure(
     format_problem = format_error(path, hdu)
     if format_problem is not None:
         raise format_problem from exc
-    if isinstance(exc, TruncatedFITSError):
-        exc.path = path  # a file that is packed as a whole
+    if isinstance(exc, TruncatedFITSError):  # a file that is packed as a whole
+        if str(path_text(path)) not in str(exc):
+            raise TruncatedFITSError.for_path(path, f"is incomplete ({exc})") from exc
+        exc.path = path
         raise exc
     if expect is not None and not isinstance(exc, HDUTypeError):
         kind_problem = hdu_kind_error(path, hdu, expect)

@@ -242,6 +242,47 @@ fn write_sums(name: &str, hdu: usize) {
 }
 
 #[test]
+fn what_a_file_has_lost_is_no_zeros_after_a_change_before_it() {
+    let data: Vec<u8> = (1..=2000i32).flat_map(i32::to_be_bytes).collect();
+    let cards = [
+        "XTENSION= 'IMAGE   '",
+        "BITPIX  =                   32",
+        "NAXIS   =                    1",
+    ];
+    let last = hdu(
+        &[
+            &cards[..],
+            &["NAXIS1  =                 2000", "PCOUNT  =                    0"],
+        ]
+        .concat(),
+        &data,
+    );
+    let whole = [all_kinds(), last].concat();
+    let bytes = bytes_of(&[-1i16; 900], |v| v.to_ne_bytes());
+    let new = plain(&bytes, DType::Int16, &[900]);
+    // 640 bytes of the last record are fill, which nobody misses.
+    for cut in [1, 640, 641, 2879, BLOCK + 7] {
+        let file = Temporary::new("cut", &whole[..whole.len() - cut]);
+        let still = |step: &str| {
+            let fits = Fits::open_path(file.name()).unwrap();
+            let pixels = fits
+                .image(2)
+                .and_then(|image| torchfits::images::read_whole(&image, false, 1));
+            assert_eq!(pixels.is_ok(), cut <= 640, "{step} {cut}");
+        };
+        still("before");
+        rows::append(At::new(file.name(), 1), batch(&new), WAY).unwrap();
+        still("append");
+        rows::insert(At::new(file.name(), 1), 100, batch(&new), WAY).unwrap();
+        still("insert");
+        writing::make_room_for_sums(At::new(file.name(), 1), "a test").unwrap();
+        still("header");
+        rows::delete(At::new(file.name(), 1), 2, 2000).unwrap();
+        still("delete");
+    }
+}
+
+#[test]
 fn a_header_gets_room_for_checksums_before_its_data_come() {
     // With two more cards it takes another block.
     let more: Vec<String> = (0..30).map(|i| format!("{:8}= {i:20}", format!("KEY{i}"))).collect();

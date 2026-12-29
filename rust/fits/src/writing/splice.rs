@@ -11,6 +11,7 @@ use bolide_base::{Error, Result, copying, file, pool};
 use super::check_source;
 use super::edit::Out;
 use crate::Fits;
+use crate::fits::CUT_OFF;
 use crate::tables::copy_cells;
 
 /// What comes next in a new file.
@@ -143,8 +144,15 @@ impl End<'_> {
     fn copy(&mut self, path: &str, from: u64, to: Option<u64>) -> Result<()> {
         let fits = Fits::open_path(path)?;
         let source = fits.source();
-        let range = from..to.unwrap_or(source.size());
-        file::check(&range, source.size())?;
+        let size = source.size();
+        let range = from..to.unwrap_or(size);
+        if range.end > size && range.start <= size {
+            return Err(Error::File(format!(
+                "{path}: {CUT_OFF} data through offset {} but the file holds only {size} bytes",
+                range.end
+            )));
+        }
+        file::check(&range, size)?;
         let Some(file) = fits.file().filter(|_| source.version().is_some()) else {
             // It was packed as a whole, and is in memory now.
             return self.write(&source.read_range(range)?);

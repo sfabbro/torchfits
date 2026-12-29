@@ -379,18 +379,18 @@ is the column's repeat count.
 
 **String arrays.** On a string (`A`) column, `TDIM = '(w,a,b)'` describes a
 `(b, a)` array of strings of `w` characters each. By default the column
-reads as one string per row (the elements back to back, blank padded). With
-`shape_cells=True`:
+reads as one string per row: the elements back to back, each one filled up with
+blanks to its width, whether the file has blanks or NUL bytes there (Astropy
+and fitsio write NUL). With `shape_cells=True`:
 
 | Call | `TDIM = '(5,2)'`, `TFORM = '10A'` |
 |---|---|
 | `read_torch`, `scan_torch` | `uint8` tensor of shape `(N, 2, 5)` (the raw bytes) |
 | `read`, `scan`, `reader`, `schema` | `FixedSizeList<string>[2]`; each element decoded and stripped like a string cell (`FixedSizeList<fixed_size_binary[5]>[2]` with `decode_bytes=False`) |
 
-Elements are cut from the raw bytes, so NUL-padded elements (astropy writes
-them) read whole. A `where=` that compares a string column decodes the rows
-first; then an element after an ASCII NUL inside the row is lost, as in a
-plain string read.
+A `where=` compares the string that a plain read gives: `NAMES = 'ab   cd'`
+for the elements `ab` and `cd`. `decode_bytes=False` and `read_torch` give the
+bytes of the file as they are.
 
 Writing works the other way round, with no option: a column of shape
 `(N, d1, d2, ...)` -- numpy or torch, a nested Arrow `FixedSizeList`, an
@@ -408,12 +408,16 @@ An `(N, d1, d2, ...)` array of strings (numpy `U`/`S`, or an Arrow
 array's declared width (numpy) or the longest element (Arrow; at least the
 `fits_tdim` width when the field carries one). A `dim=` must describe the
 same cell, and its width must fit every element. A `format` in `schema=`
-of fewer characters gives each element its share (`'4A'` for an `(N, 2)`
-array: `TDIM = '(2,2)'`) when every element fits it, and raises
-`ValueError` otherwise. A string column read back
+gives each element its share of the characters (`'4A'` for an `(N, 2)` array:
+`TDIM = '(2,2)'`), and raises `ValueError` if the elements cannot share them
+equally, or if one does not fit into its share. A string column read back
 flat with `fits_tdim` metadata keeps its `TFORM` and `TDIM` when written.
-Row updates (`append_rows`, ...) of a string-array column take the joined
-row strings.
+
+`append_rows`, `insert_rows`, `update_rows`, and later batches of
+`table.writer` take such cells in any of these forms, as lists of lists too,
+and put each element into its place in the cell. So do they take the joined
+row strings. Another number of elements than the column has is a `ValueError`.
+A null or masked element is a blank one.
 
 ```python
 import numpy as np

@@ -24,9 +24,10 @@ from .._errors import (
     FITSFormatError,
     FITSPermissionError,
     TruncatedFITSError,
+    _ImageNotFoundError,
 )
-from .._io_engine.paths import at_home
-from .._io_engine.which_hdu import which_hdu
+from .._io_engine.paths import at_home, coerce_fits_path
+from .._io_engine.which_hdu import is_auto, which_hdu
 from . import tensors
 from .tensors import (
     CODES,
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
 CLOSED = "the image is closed"
 NEEDED = "path should be the name of a file, a file that is open, or the bytes of one"
 MOST = (1 << 31) - 1  # the largest number that fits into an int32_t
+VERSION_0 = -1 << 63  # BL_VERSION_0: EXTVER = 0, where 0 itself is any version
 
 
 def open(
@@ -77,9 +79,9 @@ def open(
         or bzip2 has packed the whole file, all of it is unpacked into memory at once,
         and again in each process that opens it.
     hdu: the number of the HDU, counted from 0, or its name, which is EXTNAME or HDUNAME
-        in letters of any size, or its name and its EXTVER as in ("SCI", 2), where 0
-        stands for any version. The first image that fits counts. None takes the one
-        that the index is about, or the first HDU that holds pixels of an image.
+        in letters of any size, or its name and its EXTVER as in ("SCI", 2). The first
+        image that fits counts. None or "auto" takes the one that the index is about, or
+        the first HDU that holds pixels of an image.
         `torchfits.image.info` lists them.
     index: a file that `Image.save_index` wrote. Without it, a tile is decoded from its
         start when it is needed, as any other reader does all the time. The second time
@@ -104,7 +106,11 @@ def open(
         `torchfits.image.Numbers`, for which this function of any library makes a
         tensor.
     """
-    path, hdu = which_hdu(at_home(path), hdu)
+    if isinstance(path, (str, os.PathLike)):
+        path = coerce_fits_path(path)
+    path, hdu = which_hdu(path, hdu)
+    if is_auto(hdu):
+        hdu = None
     return Image(path, hdu, index, cell_px, keep, readers, gap, header, framework)
 
 
@@ -615,10 +621,11 @@ def which(hdu: Any) -> tuple[int, bytes | None, int]:
     name, version = getattr(hdu, "name_and_version", hdu), 0
     if isinstance(name, (tuple, list)) and len(name) == 2:
         name, version = name
+        version = whole(version, "the version of an HDU") or VERSION_0
     if (
         isinstance(name, str) and "\0" not in name
     ):  # which ends a text in C, and is in no header
-        return -1, name.encode(), whole(version, "the version of an HDU")
+        return -1, name.encode(), version
     try:
         return whole(hdu, "hdu"), None, 0
     except ValueError:
@@ -808,6 +815,8 @@ def about_file(text: str) -> OSError:
         ("another program has written to the file", FileChangedError),
         ("the file ends at byte", TruncatedFITSError),
         ("there is no memory", OSError),
+        (": there is no image ", _ImageNotFoundError),
+        (", without HDU ", _ImageNotFoundError),
     ):
         if part in text:
             return kind(text)

@@ -39,10 +39,9 @@ file. docs/image-errors.md names two ways of writing that nobody can see.
   bzip2 has packed the whole file, all of it is unpacked into memory at once, and again
   in each process that opens it.
 - **`hdu`**: the number of the HDU, counted from 0, or its name, which is EXTNAME or
-  HDUNAME in letters of any size, or its name and its EXTVER as in ("SCI", 2), where 0
-  stands for any version. The first image that fits counts. None takes the one that the
-  index is about, or the first HDU that holds pixels of an image. `torchfits.image.info`
-  lists them.
+  HDUNAME in letters of any size, or its name and its EXTVER as in ("SCI", 2). The first
+  image that fits counts. None or "auto" takes the one that the index is about, or the
+  first HDU that holds pixels of an image. `torchfits.image.info` lists them.
 - **`index`**: a file that `Image.save_index` wrote. Without it, a tile is decoded from
   its start when it is needed, as any other reader does all the time. The second time
   puts it into the index, and later ones are fast.

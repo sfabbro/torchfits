@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import cache, partial
 from typing import TYPE_CHECKING, Any, Tuple, cast
 
@@ -302,9 +302,23 @@ class DataView:
         return len(self.shape)
 
     def __len__(self) -> int:
-        if not self.shape:
+        shape = self.shape
+        if not shape:
             raise TypeError("an HDU without pixels has no length")
-        return self.shape[0]
+        if len(shape) > 2:
+            # Python takes it for the number of the parts data[0], data[1], ...
+            raise TypeError(
+                f"an image with {len(shape)} axes has no single length: hdu.data[y, x] "
+                f"cuts all of its planes, hdu.data[...] has all pixels, and "
+                f"hdu.data.shape is {tuple(shape)}"
+            )
+        return shape[0]
+
+    def __bool__(self) -> bool:
+        return bool(self.shape) and 0 not in self.shape
+
+    def __iter__(self) -> Iterator[Tensor]:
+        return (self[i] for i in range(len(self)))
 
     def __array__(self, dtype: Any = None, copy: bool | None = None) -> Any:
         """All pixels for ``numpy.asarray``, which each call reads again."""

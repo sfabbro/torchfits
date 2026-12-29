@@ -595,7 +595,7 @@ and `get_num_threads()`, and `transforms.ivar_from()` and `sigma_from()`.
 - An edit made in place (`update_header`, `write_checksums`, row and
   column edits) of an HDU whose data unit is cut short raises
   `TruncatedFITSError` and leaves the file unchanged; an edit of an HDU
-  before it is made. 1.4.0 made the edit, or raised, and in either case
+  before it is made, and the file ends as early as before. 1.4.0 made the edit, or raised, and in either case
   could write zeros for the missing bytes, out of place, when it closed the
   file: a cut table then read without an error, with zeros for the rows it
   had lost.

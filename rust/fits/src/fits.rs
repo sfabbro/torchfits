@@ -165,7 +165,7 @@ struct Facts {
     /// How many there are, once somebody has looked for the last one.
     count: Option<usize>,
     /// The HDUs that somebody has looked for, by name and version.
-    numbers: HashMap<(Vec<u8>, i64), usize>,
+    numbers: HashMap<(Vec<u8>, Option<i64>), usize>,
     /// How often somebody has added something that was in the file, and how much of that is from before somebody has
     /// seen that nobody had written to the file.
     added: usize,
@@ -607,6 +607,11 @@ impl Fits {
         self.known.facts.lock().unpacked.is_some()
     }
 
+    /// Whether the end of the packed file is missing, so that nobody knows if this is all.
+    pub fn is_cut(&self) -> bool {
+        self.known.facts.lock().is_cut
+    }
+
     /// The HDU that the name of the file asked for, counted from 0.
     pub fn first(&self) -> usize {
         self.first
@@ -967,11 +972,15 @@ impl Fits {
     /// The number of the first HDU with this EXTNAME or HDUNAME, counted from [`Fits::first`]. As in the header, blanks
     /// at its end do not matter, but those at its beginning do. The first HDU is also PRIMARY, if no other one is.
     pub fn find(&self, name: &str) -> Result<i64> {
-        self.find_version(name, 0)
+        self.find_with(name, None)
     }
 
-    /// The same with this EXTVER, or with any for 0.
+    /// The same with this EXTVER.
     pub fn find_version(&self, name: &str, version: i64) -> Result<i64> {
+        self.find_with(name, Some(version))
+    }
+
+    fn find_with(&self, name: &str, version: Option<i64>) -> Result<i64> {
         let name = name.trim_end_matches(' ');
         if name.is_empty() {
             return Err(Error::File("HDU name cannot be empty".into()));
@@ -984,7 +993,7 @@ impl Fits {
                 errors::clear();
                 let index = match self.search(None, name.as_bytes(), version) {
                     Ok(index) => index,
-                    Err(Fail(status::BAD_HDU_NUM)) if key.0 == b"PRIMARY" && version <= 1 => 0,
+                    Err(Fail(status::BAD_HDU_NUM)) if key.0 == b"PRIMARY" && version.is_none_or(|one| one == 1) => 0,
                     Err(fail) => return Err(self.why_no_name(name, version, fail)),
                 };
                 self.known.facts.lock().numbers.insert(key, index);
@@ -995,10 +1004,10 @@ impl Fits {
     }
 
     /// What to say about a name that nobody found, and which ones there are.
-    fn why_no_name(&self, name: &str, version: i64, fail: Fail) -> Error {
+    fn why_no_name(&self, name: &str, version: Option<i64>, fail: Fail) -> Error {
         let which = match version {
-            0 => Which::Name(name.into()),
-            _ => Which::Version(name.into(), version),
+            None => Which::Name(name.into()),
+            Some(version) => Which::Version(name.into(), version),
         };
         let cannot = format!("Could not resolve HDU name {which}");
         let Fail(status::BAD_HDU_NUM) = fail else {
@@ -1041,8 +1050,8 @@ impl Fits {
     pub fn number_of_table(&self, hdu: &Which) -> Result<i64> {
         let (name, version) = match hdu {
             Which::Number(number) => return Ok(*number),
-            Which::Name(name) => (name, 0),
-            Which::Version(name, version) => (name, *version),
+            Which::Name(name) => (name, None),
+            Which::Version(name, version) => (name, Some(*version)),
         };
         let name = name.trim_end_matches(' ');
         errors::clear();
@@ -1055,7 +1064,7 @@ impl Fits {
                 return Ok(index as i64 - self.first as i64);
             }
         }
-        self.find_version(name, version)
+        self.find_with(name, version)
     }
 
     /// The number of the first table, if there is one.
@@ -1082,7 +1091,8 @@ impl Fits {
             }
             compat_names::Extension::Name { kind, name, version } => {
                 let kind = usize::try_from(*kind).ok();
-                self.search(kind, name, i64::from(*version))
+                // In the name of a file, 0 is any version.
+                self.search(kind, name, (*version != 0).then_some((*version).into()))
             }
         };
         found.inspect_err(|_| {
@@ -1105,7 +1115,7 @@ impl Fits {
     }
 
     /// The first HDU with this name, and with this type and version if they matter.
-    fn search(&self, kind: Option<usize>, name: &[u8], version: i64) -> Done<usize> {
+    fn search(&self, kind: Option<usize>, name: &[u8], version: Option<i64>) -> Done<usize> {
         const KINDS: [&[Kind]; 3] = [
             &[Kind::Image, Kind::CompressedImage],
             &[Kind::AsciiTable],
@@ -1390,13 +1400,13 @@ impl Hdu {
         self.integer(b"EXTVER").unwrap_or(1)
     }
 
-    /// Whether it has this name, and this version if that is not 0.
-    fn is(&self, name: &[u8], version: i64) -> bool {
+    /// Whether it has this name, and this version if that matters.
+    fn is(&self, name: &[u8], version: Option<i64>) -> bool {
         let has = |root: &[u8]| {
             self.string(root)
                 .is_some_and(|value| torchfits_compat::header::matches(name, &value, false).1)
         };
-        (has(b"EXTNAME") || has(b"HDUNAME")) && (version == 0 || self.version() == version)
+        (has(b"EXTNAME") || has(b"HDUNAME")) && version.is_none_or(|version| self.version() == version)
     }
 }
 

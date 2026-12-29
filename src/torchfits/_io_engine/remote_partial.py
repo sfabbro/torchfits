@@ -678,8 +678,11 @@ class Localized:
         is_growing(path)
         return path
 
-    def resolve(self, hdu: Any, *, want_data: bool = False) -> int:
-        """Index of *hdu* (int or EXTNAME) with torchfits' own lookup rules."""
+    def resolve(
+        self, hdu: Any, *, want_data: bool = False, of_table: bool = False
+    ) -> int:
+        """Index of *hdu* (int or EXTNAME) with torchfits' own lookup rules, which are
+        others for a table: an image can have the same name."""
         from .._errors import HDUNotFoundError
 
         if isinstance(hdu, bool):
@@ -696,8 +699,9 @@ class Localized:
             from torchfits import _native
 
             self.hdus  # a name may be on any HDU: every header must be cached
+            find: Any = _native.find_table if of_table else _native.find_hdu
             try:
-                return int(_native.find_hdu(self.path, hdu))
+                return int(find(self.path, hdu))
             except Exception as exc:  # noqa: BLE001 - re-raised typed
                 raise HDUNotFoundError.for_request(
                     self.shown, hdu, len(self.hdus)
@@ -912,7 +916,7 @@ def localize_table(
     """Headers plus a table read's bytes (``table.read`` / ``scan`` / ``read``)."""
 
     def plan(local: Localized) -> tuple[Localized, int]:
-        index = local.resolve(hdu)
+        index = local.resolve(hdu, of_table=True)
         ensure_table_rows(
             local, index, columns=columns, row_ranges=row_ranges, where=where
         )
@@ -948,7 +952,9 @@ def row_ranges_for(
     return [(first, first + int(num_rows))]
 
 
-def localize_metadata(path: Any, hdu: Any = None) -> tuple[Any, Any]:
+def localize_metadata(
+    path: Any, hdu: Any = None, of_table: bool = False
+) -> tuple[Any, Any]:
     """``(path, hdu)`` for a header-only read of a possibly remote *path*.
 
     An ``http(s)://`` URL becomes its sparse local copy with every header
@@ -969,7 +975,7 @@ def localize_metadata(path: Any, hdu: Any = None) -> tuple[Any, Any]:
         if hdu >= 0:
             local.resolve(hdu)  # walks HDUs 0..hdu only
     elif isinstance(hdu, str) and hdu.strip().lower() != "auto":
-        hdu = local.resolve(hdu)
+        hdu = local.resolve(hdu, of_table=of_table)
     else:
         # The HDU count, or autodetection: every header.
         local.hdus
@@ -1169,7 +1175,7 @@ def remote_scan(
     start_row, num_rows = _normalize_row_slice(row_slice)
 
     def plan(local: Localized) -> RemoteScan:
-        index = local.resolve(hdu)
+        index = local.resolve(hdu, of_table=True)
         h = local.get(index)
         if h.is_compressed_table:
             # The tiles of the scanned rows; the scan decodes them locally.

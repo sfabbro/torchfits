@@ -353,8 +353,24 @@ def _paired(
         return
     from difflib import SequenceMatcher
 
-    match = SequenceMatcher(None, names_a, names_b)
-    for what, start_a, stop_a, start_b, stop_b in match.get_opcodes():
+    # What is the same at both ends needs no search, and is nearly all of most headers.
+    least = min(len(names_a), len(names_b))
+    first = next((i for i in range(least) if names_a[i] != names_b[i]), least)
+    rest = least - first
+    last = next((i for i in range(rest) if names_a[-1 - i] != names_b[-1 - i]), rest)
+    end_a, end_b = len(names_a) - last, len(names_b) - last
+    between_a, between_b = names_a[first:end_a], names_b[first:end_b]
+    # The time grows with the square of what is left if many lines are the same. Only
+    # for a very long rest, lines that are there often count for nothing.
+    is_long = max(len(between_a), len(between_b)) > 2000
+    match = SequenceMatcher(None, between_a, between_b, autojunk=is_long)
+    parts = [("equal", 0, first, 0, first)]
+    parts += [
+        (what, a + first, b + first, c + first, d + first)
+        for what, a, b, c, d in match.get_opcodes()
+    ]
+    parts.append(("equal", end_a, len(names_a), end_b, len(names_b)))
+    for what, start_a, stop_a, start_b, stop_b in parts:
         if what == "equal":
             for a, b in zip(range(start_a, stop_a), range(start_b, stop_b)):
                 place = f"{a + 1}" if a == b else f"{a + 1}/{b + 1}"

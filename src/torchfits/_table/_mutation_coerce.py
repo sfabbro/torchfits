@@ -1651,8 +1651,9 @@ def _characters_of_rows(
 
 
 def _is_character_codes(cell: Any) -> bool:
+    """Whether a cell has the bytes of a text. One without any has any type."""
     if isinstance(cell, (np.ndarray, torch.Tensor)):
-        return cell.ndim == 1 and str(cell.dtype).endswith("uint8")
+        return cell.ndim == 1 and (len(cell) == 0 or str(cell.dtype).endswith("uint8"))
     return False
 
 

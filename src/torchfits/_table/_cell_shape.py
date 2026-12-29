@@ -17,11 +17,13 @@ that ``TDIM``. Without ``shape_cells`` it stays one string per row.
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from .. import fits_schema
+from .._native_arrays import is_tensor
 from .._numpy import arrow_array, arrow_dtype, in_one_piece, np
 
 _TDIM_RE = re.compile(r"^\s*\(\s*(\d+(?:\s*,\s*\d+)*)\s*\)\s*$")
@@ -220,15 +222,234 @@ def flatten_string_cells(
     return joined, tdim
 
 
-def flatten_cells(name: str, value: Any, dim: Any = None) -> tuple[Any, Optional[str]]:
+def with_joined_texts(rows: Any, header: Mapping[str, Any]) -> Any:
+    """*rows* for a table with this *header*, in which the texts of one cell, such as
+    ``["r", "i"]``, are one text, where each is as long as ``TDIMn`` says. ``ValueError``
+    if a cell has more or fewer of them than the column."""
+    from ._mutation_coerce import _clip_strings_to_width
+
+    if not isinstance(rows, Mapping):
+        return rows
+    names = {str(name) for name, value in rows.items() if _can_be_texts(value)}
+    layout = layout_of_texts(header, names) if names else {}
+    joined = {}
+    for name, (repeat, shape) in layout.items():
+        value = rows.get(name)
+        if value is None:
+            continue
+        if not _is_byte_matrix(value):
+            texts = joined_texts(name, value, shape, _clip_strings_to_width)
+            if texts is not None:
+                joined[name] = texts
+        elif shape is not None:
+            joined[name] = _blank_padded(value, repeat)
+    return {**rows, **joined} if joined else rows
+
+
+def _can_be_texts(value: Any) -> bool:
+    """False for arrays and tensors of numbers, which most columns are."""
+    dtype = getattr(value, "dtype", None)
+    kind = getattr(dtype, "kind", None)
+    if isinstance(kind, str):
+        return kind in "USO" or _is_byte_matrix(value)
+    return not is_tensor(value) or _is_byte_matrix(value)
+
+
+def layout_of_texts(
+    header: Mapping[str, Any], names: set[str]
+) -> dict[str, tuple[int, tuple[int, ...] | None]]:
+    """The columns of text among the *names*: how many characters their cells have, and
+    the shape of these characters if a cell has several texts."""
+    return {
+        column.name: (
+            column.tform_info.repeat,
+            cell_shape_from_tdim(column.tdim, column.tform_info.repeat),
+        )
+        for column in fits_schema.iter_table_columns(header, selected=names)
+        if column.tform_info.code == "A" and not column.tform_info.vla
+    }
+
+
+def joined_texts(
+    name: str,
+    value: Any,
+    shape: tuple[int, ...] | None,
+    fit: Callable[[str, list[str], int], list[str]],
+) -> list[str] | None:
+    """One text for each row of *value*, whose cells have several texts, for a column in
+    which a cell has characters of this *shape*. None if *value* has one text per row.
+    *fit* returns the texts of a column in no more than so many characters."""
+    found = _texts_in_cells(name, value)
+    if found is None:
+        return None
+    texts, cell = found
+    count, wanted = math.prod(cell), math.prod((shape or ())[:-1])
+    if count != wanted:
+        raise ValueError(
+            f"Column '{name}' has {_so_many_texts(wanted)} in each row, and these "
+            f"rows have {count}"
+        )
+    flat = [_plain_text(text) for text in texts]
+    if shape is None:
+        return flat
+    width = shape[-1]
+    flat = fit(name, flat, width)
+    return [
+        "".join(text.ljust(width) for text in flat[start : start + count])
+        for start in range(0, len(flat), count)
+    ]
+
+
+def _so_many_texts(count: int) -> str:
+    return "one text" if count == 1 else f"{count} texts"
+
+
+def _is_byte_matrix(value: Any) -> bool:
+    """Whether these are the bytes of texts, as ``read_torch`` has them."""
+    return _ndim(value) >= 2 and str(value.dtype).endswith("uint8")
+
+
+def _blank_padded(value: Any, width: int) -> Any:
+    """The bytes of several texts per row as those of one, whose end is no zero byte."""
+    rows = value.reshape(len(value), -1)
+    if rows.shape[1] != width:
+        return value
+    if isinstance(rows, np.ndarray):
+        return np.where(rows == 0, np.uint8(32), rows)
+    return rows.where(rows != 0, rows.new_full((), 32))
+
+
+def _rows_of_texts(value: Any) -> Any:
+    """The rows of *value*, as an array of NumPy or a list, if their cells have several
+    texts, and None if not. It looks at the first one that is there."""
+    if not isinstance(value, (np.ndarray, list, tuple)):
+        value = _nested_list(value)
+    if value is None or len(getattr(value, "shape", (1,))) == 0:
+        return None
+    if isinstance(value, np.ndarray) and value.dtype.kind != "O":
+        return value if value.dtype.kind in "US" and value.ndim > 1 else None
+    row = next((cell for cell in value if cell is not None), None)
+    if not _is_nest(row) or not isinstance(_first_part(value), (str, bytes)):
+        return None
+    return value if getattr(value, "ndim", 1) > 1 else list(value)
+
+
+def _first_part(cells: Any) -> Any:
+    """What is not None and no list, in a list of lists. None without such a part."""
+    if not _is_nest(cells):
+        return cells
+    return next((p for p in map(_first_part, cells) if p is not None), None)
+
+
+def _texts_in_cells(name: str, value: Any) -> tuple[list[Any], tuple[int, ...]] | None:
+    """The texts of *value* one after the other, and the shape of its cells, if these
+    are lists of texts. None for one text per row, and for anything that is no text."""
+    rows = _rows_of_texts(value)
+    if rows is None:
+        return None
+    if isinstance(rows, np.ndarray):
+        texts = np.asarray(rows).ravel().tolist()
+        if isinstance(rows, np.ma.MaskedArray):
+            masks = np.ma.getmaskarray(rows).ravel().tolist()
+            texts = [None if mask else text for mask, text in zip(masks, texts)]
+        return texts, tuple(rows.shape[1:])
+    cells = [cell.tolist() if hasattr(cell, "tolist") else cell for cell in rows]
+    shapes = {_shape_of(cell) for cell in cells if cell is not None}
+    shape = shapes.pop()
+    if shapes or shape is None:
+        raise ValueError(
+            f"Column '{name}' takes cells of the same shape, and these rows have "
+            "different numbers of texts"
+        )
+    missing = [None] * math.prod(shape)
+    parts = (missing if cell is None else _parts_of(cell) for cell in cells)
+    return list(itertools.chain.from_iterable(parts)), shape
+
+
+def _parts_of(cell: Any) -> list[Any]:
+    """What is in a nested list, without its brackets."""
+    if not _is_nest(cell):
+        return [cell]
+    return list(itertools.chain.from_iterable(map(_parts_of, cell)))
+
+
+def _nested_list(value: Any) -> list[Any] | None:
+    """The cells of a column of Arrow, pandas or polars that can have several texts."""
+    kind = str(getattr(value, "type", None) or getattr(value, "dtype", None))
+    if hasattr(value, "to_pylist"):
+        return value.to_pylist() if "list" in kind and "string" in kind else None
+    if hasattr(value, "to_list"):
+        is_nested = kind == "object" or "String" in kind and kind != "String"
+        return value.to_list() if is_nested else None
+    return None
+
+
+def _shape_of(cell: Any) -> tuple[int, ...] | None:
+    """The shape of a nested list. None if its parts have different ones."""
+    if not _is_nest(cell):
+        return ()
+    shapes = {_shape_of(part) for part in cell}
+    inner = shapes.pop() if len(shapes) == 1 else None
+    return None if inner is None else (len(cell), *inner)
+
+
+def _is_nest(value: Any) -> bool:
+    return isinstance(value, (list, tuple, np.ndarray))
+
+
+def _plain_text(text: Any) -> str:
+    from .._io_engine._write_helpers import _is_null
+
+    if _is_null(text):
+        return ""
+    return (text.decode("latin-1") if isinstance(text, bytes) else str(text)).rstrip(
+        "\0"
+    )
+
+
+def with_plain_texts(name: str, value: Any) -> Any:
+    """*value*, in which cells of several texts are an array of NumPy without nulls,
+    whatever they have been."""
+    if isinstance(value, np.ndarray) and value.dtype.kind in "US" and value.ndim > 1:
+        if not isinstance(value, np.ma.MaskedArray):
+            return np.asarray(value)
+    found = _texts_in_cells(name, value)
+    if found is None:
+        return value
+    texts, cell = found
+    return np.array([_plain_text(text) for text in texts], str).reshape(-1, *cell)
+
+
+def texts_for_column(
+    name: str, value: Any, header: Mapping[str, Any]
+) -> tuple[Any, str | None, str | None]:
+    """The *value* that replaces a column of text of the table with this *header*, as one
+    text per row, with a new ``TFORM`` and ``TDIM`` if it has other cells than before."""
+    columns = fits_schema.iter_table_columns(header, selected={name})
+    column = next((column for column in columns if column.name == name), None)
+    if column is None or column.tform_info.code != "A" or column.tform_info.vla:
+        return value, None, None
+    if _is_string_array(value) and _ndim(value) > 1:
+        shape = cell_shape_from_tdim(column.tdim, column.tform_info.repeat) or ()
+        if shape[:-1] != value.shape[1:]:
+            flat, dim = flatten_string_cells(name, value)
+            return flat, f"{_string_width(flat)}A", dim
+    return with_joined_texts({name: value}, header)[name], None, None
+
+
+def flatten_cells(
+    name: str, value: Any, dim: Any = None, format: Any = None
+) -> tuple[Any, Optional[str]]:
     """``(nrows, *cell)`` -> ``((nrows, prod(cell)), TDIM)`` for N-D cells.
 
     Values with at most two axes are returned unchanged (TDIM ``None``). A
     ``dim`` given by the caller must describe the same cell, else
     ``ValueError``. String arrays of two or more axes become one string per
-    row (:func:`flatten_string_cells`).
+    row (:func:`flatten_string_cells`), which fills a column of this *format*.
     """
     if _is_string_array(value):
+        if dim is None and _ndim(value) > 1:
+            dim = _string_cells_dim(name, value, {"format": format})
         return flatten_string_cells(name, value, dim)
     if _ndim(value) <= 2:
         return value, None
@@ -255,9 +476,9 @@ def shape_cells_for_write(
     for name, value in data.items():
         meta = (schema or {}).get(name) or {}
         given = meta.get("dim", meta.get("tdim"))
-        if given is None and _is_string_array(value) and _ndim(value) >= 2:
-            given = _string_cells_dim(str(name), value, meta)
-        flat, tdim = flatten_cells(str(name), value, given)
+        value = with_plain_texts(str(name), value)
+        format = meta.get("format", meta.get("tform"))
+        flat, tdim = flatten_cells(str(name), value, given, format)
         if tdim is None:
             continue
         if out is None:
@@ -283,7 +504,8 @@ def _string_cells_dim(name: str, value: Any, meta: Mapping[str, Any]) -> Optiona
     format. Elements longer than that raise ``ValueError``, as numeric cells
     the format's repeat does not hold do: the cells were written with a
     TDIM wider than the format (``(4,2)`` under ``4A``), so every element
-    past the first was lost."""
+    past the first was lost. So does a format whose characters cannot be shared
+    equally, which no TDIM describes."""
     fmt = meta.get("format", meta.get("tform"))
     if fmt is None:
         return None
@@ -293,7 +515,7 @@ def _string_cells_dim(name: str, value: Any, meta: Mapping[str, Any]) -> Optiona
     arr = np.asarray(value)
     shape = tuple(int(d) for d in arr.shape[1:])
     count = math.prod(shape)
-    if count == 0 or info.repeat >= count * _string_width(arr):
+    if count == 0 or info.repeat == count * _string_width(arr):
         return None
     each = info.repeat // count
     if arr.dtype.kind == "O":
@@ -305,6 +527,12 @@ def _string_cells_dim(name: str, value: Any, meta: Mapping[str, Any]) -> Optiona
             f"{max(longest, 1)} characters long, which format {fmt!r} "
             f"({info.repeat} characters) does not hold; pass format "
             f"'{count * max(longest, 1)}A' or wider"
+        )
+    if each * count != info.repeat:
+        raise ValueError(
+            f"Column '{name}' holds {count} strings per row, which cannot share "
+            f"format {fmt!r} ({info.repeat} characters) equally; pass format "
+            f"'{count * each}A' or '{count * (each + 1)}A'"
         )
     return "(" + ",".join(str(d) for d in (each, *reversed(shape))) + ")"
 
@@ -321,6 +549,8 @@ def shape_rows_for_write(
     def needs_shape(value: Any) -> bool:
         if isinstance(value, np.ndarray) and value.dtype.kind in "US":
             return bool(value.ndim >= 2)
+        if _rows_of_texts(value) is not None:
+            return True
         return hasattr(value, "dtype") and _ndim(value) >= 3
 
     cells = {name: value for name, value in data.items() if needs_shape(value)}
@@ -449,6 +679,9 @@ def arrow_metadata_cells(value: Any, field: Any) -> Any:
     if raw is None:
         return value
     if _is_string_array(value) and _ndim(value) == 1:
+        first = next((cell for cell in value.tolist() if cell is not None), None)
+        if not isinstance(first, (str, bytes)):  # cells of numbers, with nulls
+            return value
         return _split_metadata_strings(value, raw.decode("utf-8", "replace"))
     if _ndim(value) != 2 or _is_string_array(value):
         return value

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import operator
 from collections.abc import Callable
 from typing import Any, TypeVar, cast
 
@@ -56,16 +57,25 @@ class NamedHDU(str):
 
 # What an HDU is for the native library, after :func:`as_hdu`.
 PLAIN_HDUS = (int, str, NamedHDU)
+_DIRECT = (int, str, NamedHDU, bool, type(None))
 
 
 def as_hdu(hdu: Any) -> Any:
-    """What the caller gave, with ``("SCI", 2)`` as a :class:`NamedHDU`. Other tuples
-    mean several HDUs, for the functions that read more than one."""
+    """What the caller gave, with ``("SCI", 2)`` as a :class:`NamedHDU`, and with a whole
+    number of another library as an ``int``. Other tuples mean several HDUs, for the
+    functions that read more than one."""
+    if type(hdu) in _DIRECT:
+        return hdu
     if isinstance(hdu, tuple) and len(hdu) == 2:
         name, version = hdu
         is_whole = hasattr(type(version), "__index__") and not isinstance(version, bool)
         if isinstance(name, str) and not isinstance(name, NamedHDU) and is_whole:
             return NamedHDU(name, version)
+    elif hasattr(type(hdu), "__index__"):
+        try:
+            return operator.index(hdu)
+        except TypeError:  # an array of several
+            pass
     return hdu
 
 
@@ -85,7 +95,7 @@ def which_hdu(path: Any, hdu: Any, usual: Any = 0) -> tuple[Any, Any]:
     is right: ``ValueError``.
     """
     hdu = as_hdu(hdu)
-    if type(path) is not str or _native.is_plain(path):
+    if not isinstance(path, str) or _native.is_plain(path):
         return path, hdu
     found = _native.split_name(path)
     if found is None:
@@ -95,10 +105,12 @@ def which_hdu(path: Any, hdu: Any, usual: Any = 0) -> tuple[Any, Any]:
         return file, named
     # Nobody fetches a file only to compare the two.
     if isinstance(hdu, (int, str)) and _native.is_plain(file):
+        # A table and an image can have the same name, and 1 is the default for tables.
+        find: Any = _native.find_table if usual == 1 else _native.find_hdu
         numbers = []
         for one in (named, hdu):
             try:
-                numbers.append(_native.find_hdu(file, one))
+                numbers.append(find(file, one))
             except Exception:
                 return file, one  # who reads it says what is wrong
         if numbers[0] == numbers[1]:
@@ -120,7 +132,7 @@ def with_which_hdu(function: _Function) -> _Function:
     def call(path: Any, *args: Any, **kwargs: Any) -> Any:
         is_in_args = "hdu" not in kwargs and len(args) >= place
         hdu = args[place - 1] if is_in_args else kwargs.get("hdu", usual)
-        if type(hdu) is not tuple and _native.is_plain(path):
+        if type(hdu) in _DIRECT and _native.is_plain(path):
             return function(path, *args, **kwargs)
         path, found = which_hdu(coerce_fits_path(path), hdu, usual)
         if found is not hdu and is_in_args:
@@ -137,7 +149,7 @@ def whole_file(path: Any, function: str) -> Any:
 
     ``ValueError`` if there is one, but ``[0]`` was always the file.
     """
-    if type(path) is not str or _native.is_plain(path):
+    if not isinstance(path, str) or _native.is_plain(path):
         return path
     found = _native.split_name(path)
     if found is None or found[1] == 0:

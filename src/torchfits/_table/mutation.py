@@ -7,7 +7,12 @@ from typing import Any, Callable, Optional
 
 from .._compression import sniff
 from .._errors import ColumnExistsError, UnknownColumnError
-from ._cell_shape import flatten_cells
+from ._cell_shape import (
+    flatten_cells,
+    texts_for_column,
+    with_joined_texts,
+    with_plain_texts,
+)
 from .._io_engine._file_ops import (
     in_a_copy,
     one_change_at_a_time,
@@ -178,6 +183,7 @@ def insert_column(
     ascii_table = table_type == "ascii"
     if unit is None:
         unit = unit_of(values)
+    values = with_plain_texts(name, values)
     values, format, tzero = _empty_list_layout(values, format, tscal, tzero)
     joined, values, num_rows = _two_cells(values, num_rows, ascii_table=ascii_table)
     # Nulls only, which have no type of their own, are the nulls of format=,
@@ -204,7 +210,7 @@ def insert_column(
         # Python-list cells together ([[1, 2**64 - 1], [3]] went to float64).
         values = typed_list_column(name, values)
     # (nrows, *cell) values are stored flat with TDIM.
-    values, cell_tdim = flatten_cells(name, values, dim)
+    values, cell_tdim = flatten_cells(name, values, dim, format)
     if dim is None:
         dim = cell_tdim
 
@@ -337,6 +343,9 @@ def replace_column(
     existing_meta = dict(existing_schema.get(name, {}))
     if unit is None:
         unit = unit_of(values)
+    values = with_plain_texts(name, values)
+    if format is None and dim is None:
+        values, format, dim = texts_for_column(name, values, header_map)
     values, format, tzero = _empty_list_layout(values, format, tscal, tzero)
     fmt = (
         str(format).strip().upper()
@@ -359,7 +368,7 @@ def replace_column(
     values, nulls = _vla_column_nulls(name, values, fmt) or _split_null_cells(
         name, values, _is_logical_tform(fmt), booleans=not fmt
     )
-    values, cell_tdim = flatten_cells(name, values, dim)
+    values, cell_tdim = flatten_cells(name, values, dim, fmt)
     if dim is None:
         dim = cell_tdim
     reset_scaling = False
@@ -550,6 +559,7 @@ def append_rows(
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
     _reject_unknown_columns(rows, columns, path, target_hdu, "append_rows")
     check_units(units, header_map, "append_rows")
+    rows = with_joined_texts(rows, header_map)
     tnull_map, unsigned, scaling = _column_maps(header_map)
     normalized, expected_rows, stored = _normalize_mutation_rows(
         rows,
@@ -609,6 +619,7 @@ def insert_rows(
 
     _reject_unknown_columns(rows, columns, path, target_hdu, "insert_rows")
     check_units(units, header_map, "insert_rows")
+    rows = with_joined_texts(rows, header_map)
     tnull_map, unsigned, scaling = _column_maps(header_map)
     normalized, expected_rows, stored = _normalize_mutation_rows(
         rows,
@@ -713,6 +724,7 @@ def update_rows(
     target_hdu, header_map, columns, tform_map = _resolve_mutable_table(path, hdu)
     _reject_unknown_columns(rows, columns, path, target_hdu, "update_rows")
     check_units(units, header_map, "update_rows")
+    rows = with_joined_texts(rows, header_map)
     tnull_map, unsigned_names, scaling = _column_maps(header_map)
 
     codes = _update_column_codes(tform_map)

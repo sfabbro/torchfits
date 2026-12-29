@@ -10,7 +10,7 @@ from typing import List, Tuple, Union
 
 from torchfits import _native
 
-from .._errors import HDUNotFoundError
+from .._errors import HDUNotFoundError, TruncatedFITSError
 from ..hdu import Header
 from ._file_ops import (
     _resolve_compression_algorithm,
@@ -42,7 +42,9 @@ def _file_header(path: str, index: int) -> Header:
 
 def _file_hdus(path: str) -> List[Tuple[int, int, int, bytes]]:
     try:
-        return scan_hdus(path)
+        return scan_hdus(path, to_change=True)
+    except TruncatedFITSError:
+        raise
     except RuntimeError:
         open_hdulist(path).close()  # which says what is wrong, if it finds it
         raise

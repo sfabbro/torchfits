@@ -15,7 +15,7 @@ use torchfits_compat::{formats, structure};
 
 use super::packed::Packed;
 use crate::about;
-use crate::fits::{Hdu, Kind};
+use crate::fits::{CUT_OFF, Hdu, Kind};
 
 /// The table in an HDU.
 pub struct Table {
@@ -52,6 +52,9 @@ pub struct Column {
     pub form: Form,
     /// What the numbers mean.
     pub meaning: Meaning,
+    /// Whether a cell has several texts of the same width, as TDIM or a format such as `15A5` says. Each of them has its
+    /// own end.
+    pub is_split: bool,
     /// What marks a missing value.
     pub null: Null,
     /// Why nobody can say what its numbers mean.
@@ -306,7 +309,7 @@ impl Table {
         let end = end.ok_or_else(|| wrong(": HDU data extent"))?;
         if end > size {
             return Err(wrong(format_args!(
-                ": declared HDU data extent {end} exceeds physical file size {size}"
+                ": {CUT_OFF} data through offset {end} but the file holds only {size} bytes"
             )));
         }
         let heap = u64::try_from(hdu.heap).ok().and_then(|heap| heap.checked_add(start));
@@ -435,6 +438,7 @@ fn binary_column(name: &str, stored: &structure::Column, start: usize) -> Result
         element,
         form,
         meaning: Meaning::Themselves,
+        is_split: element == Element::Character && !is_array && (1..stored.trepeat).contains(&stored.twidth),
         null: Null::None,
         trouble: None,
     })
@@ -460,6 +464,7 @@ fn text_column(name: &str, stored: &structure::Column) -> Result<Column> {
             decimals: format.decimals,
         },
         meaning: Meaning::Themselves,
+        is_split: false,
         null: Null::None,
         trouble: None,
     })

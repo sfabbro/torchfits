@@ -383,7 +383,7 @@ def _resolve_paths(paths: Paths) -> list[str]:
 
 
 def _as_hdu_list(hdu: HduSpec) -> list[HduRef]:
-    hdu = as_hdu(hdu)
+    hdu = "auto" if hdu is None else as_hdu(hdu)
     if isinstance(hdu, (int, str)):
         return [hdu]
     out = [as_hdu(one) for one in hdu]

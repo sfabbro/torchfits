@@ -79,6 +79,7 @@ from ._write_helpers import (
     _filter_header_cards,
     _is_indexed_header_key,
     _hdu_with_header,
+    _NAXIS_NAME,
     _header_only_hdu_dict,
     _image_hdu_dict_for_fits_write,
     _is_header_only_image_hdu,
@@ -100,6 +101,21 @@ from ._write_helpers import (
 from .._numpy import np
 
 _SCALE_NAMES = frozenset({"BZERO", "BSCALE"})
+
+
+def cards_for_compressed_write(
+    header: Header,
+) -> tuple[Dict[str, Any], list[Any], list[Any]]:
+    """What a new compressed image gets of *header*: the keywords with their values, the
+    cards that the writer takes in their order, text and blank ones included, and those
+    that have to be written when the image is there."""
+    values = _sanitize_header_for_compressed_write(header) or {}
+    now: list[Any] = []
+    later: list[Any] = []
+    for card in _replay_cards(header) or ():
+        goes = card[0] in values or card[0] in ("COMMENT", "HISTORY", "")
+        (now if goes else later).append(card)
+    return values, now, later
 
 
 def _sanitize_header_for_compressed_write(
@@ -270,7 +286,11 @@ def _image_write_payload(
 ) -> Dict[str, Any]:
     """Carry file-backed pixels and their scaling cards together into a write."""
     data = hdu._data
+    has_axes = written_values(hdu.header or {}, _NAXIS_NAME).get("NAXIS", 1) != 0
     header = hdu.header if header is None else header
+    if data is None and native and not has_axes:
+        # As the file has it, and not an image with one axis of length 0.
+        return _header_only_hdu_dict(header, native=True)
     if data is None:
         with numpy_export():
             data = hdu._read_native(raw_scale=True)
@@ -564,12 +584,7 @@ def _write_hdus_with_optional_compression(
         )
         replay_header = _payload_replay_header(hdu_dict)
         if replay_header is not None:
-            header = _sanitize_header_for_compressed_write(replay_header) or {}
-            now: list[Any] = []
-            later: list[Any] = []
-            for card in _replay_cards(replay_header) or ():
-                goes = card[0] in header or card[0] in ("COMMENT", "HISTORY", "")
-                (now if goes else later).append(card)
+            header, now, later = cards_for_compressed_write(replay_header)
             hdu_dict.update(header=header, _cards=now, _later=later)
         if algorithm and algorithm.upper() in {"P", "PLIO", "PLIO_1"}:
             d: Any = hdu_dict.get("data")

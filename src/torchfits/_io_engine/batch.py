@@ -8,12 +8,19 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from torchfits import _native
 
-from .._errors import HDUNotFoundError
+from .._errors import HDUNotFoundError, TruncatedFITSError
 from .device import batch_to_device, validate_device
 from .paths import coerce_fits_path
 
 if TYPE_CHECKING:
     from torch import Tensor
+
+_KNOWN_BY_TYPE = (
+    HDUNotFoundError,
+    FileNotFoundError,
+    PermissionError,
+    TruncatedFITSError,
+)
 
 
 def read_batch(
@@ -30,7 +37,8 @@ def read_batch(
 
     Every path is attempted and the returned list is always one tensor per
     input path, in input order. A path that cannot be read raises: a missing
-    file (``FileNotFoundError``) or HDU (``HDUNotFoundError``) keeps its type;
+    file (``FileNotFoundError``) or HDU (``HDUNotFoundError``) and a file that ends
+    too early (``TruncatedFITSError``) keep their type;
     with ``strict=False`` (the default) any other failure is re-raised as a
     ``RuntimeError`` naming the path and how many files read before it; with
     ``strict=True`` the original exception propagates unchanged.
@@ -85,9 +93,9 @@ def read_batch(
             if strict:
                 raise
             log.debug("read_batch: %r failed: %s", path, exc, exc_info=True)
-            if isinstance(exc, (HDUNotFoundError, FileNotFoundError, PermissionError)):
-                # Lookup failures keep their type (the message already names
-                # the path); only the batch position is added.
+            if isinstance(exc, _KNOWN_BY_TYPE):
+                # They keep their type (the message already names the path);
+                # only the batch position is added.
                 exc.add_note(
                     f"read_batch: {len(results)} of {len(file_paths)} files "
                     "read before the failure"

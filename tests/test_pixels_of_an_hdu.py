@@ -33,7 +33,7 @@ def test_numpy_and_torch_read_all_pixels(tmp_path, kind):
     with torchfits.open(tmp_path / "a.fits") as hdus:
         hdu = hdus["SCI"]
         view = hdu.data
-        assert (view.shape, view.ndim, len(view)) == (data.shape, data.ndim, len(data))
+        assert (view.shape, view.ndim) == (data.shape, data.ndim)
         array = np.asarray(view)
         assert (array.shape, array.dtype) == (tuple(data.shape), data.numpy().dtype)
         np.testing.assert_array_equal(array, data.numpy())
@@ -48,6 +48,32 @@ def test_numpy_and_torch_read_all_pixels(tmp_path, kind):
         # What the HDU says without reading.
         assert (hdu.name, hdu.shape, hdu.dtype) == ("SCI", data.shape, data.dtype)
     assert (hdu.name, hdu.shape) == ("SCI", data.shape)
+
+
+@pytest.mark.parametrize("kind", ["image", "cube", "spectrum"])
+def test_parts_and_length_agree(tmp_path, kind):
+    """``hdu.data[y, x]`` cuts all planes of a cube, so that it is no list of them."""
+    data = {
+        "image": torch.arange(12.0).reshape(3, 4),
+        "cube": torch.arange(24.0).reshape(2, 3, 4),
+        "spectrum": torch.arange(5.0),
+    }[kind]
+    path = tmp_path / "a.fits"
+    torchfits.write(path, data)
+    with torchfits.open(path) as hdul:
+        view = hdul[0].data
+        assert torch.equal(view[...], data)
+        assert bool(view)
+        if kind == "cube":
+            for ask in (len, list, iter):
+                with pytest.raises(TypeError, match="3 axes.*hdu.data.shape is"):
+                    ask(view)
+            assert torch.equal(view[1:3, 0:2], data[:, 1:3, 0:2])
+            assert torch.equal(view[1], data[:, 1:2])
+        else:
+            assert len(view) == len(data) == len(list(view))
+            assert torch.equal(torch.cat(list(view)), data)
+            assert torch.equal(view[1], data[1:2])
 
 
 @pytest.mark.parametrize(

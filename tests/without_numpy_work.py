@@ -125,6 +125,24 @@ def tables(p) -> None:
         out.write(arrow())
         out.write(arrow())
 
+    several = {"S": [["ab", "c"], ["", None]], "N": [1, 2]}
+    for write, name in ((table.write, "several.fits"), (torchfits.write, "dict2.fits")):
+        write(p(name), several)
+        table.append_rows(p(name), several)
+        table.update_rows(p(name), {"S": [["d", "ef"]]}, slice(1, 2))
+        table.replace_column(p(name), "S", several["S"] * 2)
+    with table.writer(p("stream3.fits")) as out:
+        for texts in (["ab", "cde"], ["f", "g"]):
+            out.write({"S": [texts], "N": [1]})
+    vectors = pa.table(
+        {
+            "I": pa.array([[1, 2], [3, None]], pa.list_(pa.int32(), 2)),
+            "F": pa.array([[1, 2], None], pa.list_(pa.float32(), 2)),
+        }
+    )
+    table.write(p("vectors.fits"), vectors)
+    torchfits.write(p("vectors2.fits"), vectors)
+
     path = p("changed.fits")
     table.write(
         path,

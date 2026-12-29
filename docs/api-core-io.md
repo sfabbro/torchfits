@@ -71,6 +71,7 @@ Every function that takes a path and an `hdu` understands it in the same way:
 | `2` | The one with this number, counted from 0 |
 | `"SCI"` | The first one with this `EXTNAME`, or with this `HDUNAME` and another or no `EXTNAME`. The case and blanks at the end do not count |
 | `("SCI", 2)` | The one with this name and `EXTVER = 2`. An HDU without `EXTVER` has version 1 |
+| `"PRIMARY"` | The first HDU, unless another one has this name |
 | `None`, `"auto"` | For images and headers, the first HDU with data. For tables, the first table |
 
 The path can name the HDU, too, as in CFITSIO and fitsio: `cat.fits[1]`,
@@ -601,9 +602,9 @@ torchfits.read_batch(file_paths, hdu=0, device="cpu", *, strict=False)
 
 **Returns:** `list[torch.Tensor]` — one tensor per input file (not a stacked
 batch), in input order. A path that cannot be read always raises, so the result
-list is never silently short. A missing file (`FileNotFoundError`) or HDU
-(`HDUNotFoundError`) keeps its type, with a note giving how many files read
-before it. With the default ``strict=False`` any other failure surfaces as a
+list is never silently short. A missing file (`FileNotFoundError`), a missing HDU
+(`HDUNotFoundError`), or a file that ends too early (`TruncatedFITSError`) keeps its
+type, with a note giving how many files read before it. With the default ``strict=False`` any other failure surfaces as a
 `RuntimeError` naming the path and how many files read before it;
 ``strict=True`` lets the original exception propagate unchanged.
 

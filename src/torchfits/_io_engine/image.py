@@ -47,13 +47,6 @@ def validate_read_image_args(
         raise ValueError("hdu must be an integer or string")
     if isinstance(hdu, int) and hdu < 0:
         raise_hdu_index_error(path, hdu)
-    if is_auto(hdu):
-        # "auto" is the autodetect sentinel accepted by read()/read_header();
-        # read_image()/read_tensor() require an explicit HDU index or name.
-        raise ValueError(
-            "read_tensor requires an explicit non-negative integer HDU index "
-            "or a named EXTNAME (got hdu='auto'); use read() for autodetection"
-        )
     if not isinstance(mmap, bool):
         raise ValueError("read_image requires explicit mmap=True/False")
     validate_device(device)
@@ -84,6 +77,11 @@ def read_image(
 ) -> Union[Tensor, Tuple[Tensor, Header]]:
     """Read image data through a direct low-level path."""
     path, hdu = which_hdu(coerce_fits_path(path), hdu)
+    if is_auto(hdu) and isinstance(path, str):
+        from .hdu_api import chosen_hdu
+
+        guard_fits_path(path)
+        hdu = chosen_hdu(path, hdu)
     validate_read_image_args(path, hdu, mmap, device)
     guard_fits_path(path)
     if is_remote_read_url(path):

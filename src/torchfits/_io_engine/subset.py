@@ -26,7 +26,7 @@ from ._hdu_lookup import (
 )
 from .one_version import Watch, until_same
 from .paths import fetch_whole, is_remote_read_url
-from .which_hdu import which_hdu
+from .which_hdu import is_auto, which_hdu
 from .._numpy import array_tensor, np
 
 
@@ -279,6 +279,10 @@ def _checked(path: Any, hdu: Any) -> tuple[str, int | str]:
     if not isinstance(path, str):
         raise ValueError("path must be a string")
     guard_fits_path(path)
+    if is_auto(hdu):
+        from .hdu_api import chosen_hdu
+
+        hdu = chosen_hdu(path, hdu)
     if not isinstance(hdu, (int, str)):
         raise ValueError("hdu must be an integer or string")
     if isinstance(hdu, int) and hdu < 0:

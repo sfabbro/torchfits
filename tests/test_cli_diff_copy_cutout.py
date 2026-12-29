@@ -248,3 +248,39 @@ def test_cutout_of_a_scaled_float_image_keeps_the_physical_values(tmp_path):
         result = _run_cli("cutout", source, "-o", str(out), *extra)
         assert result.returncode == 0, result.stderr
         assert torchfits.read(str(out)).tolist() == want
+
+
+def test_diff_of_many_cards_names_only_those_that_differ(tmp_path, capsys):
+    """From 200 cards on, a comment that comes often was taken for a difference."""
+    from torchfits.cli.main import main
+
+    one, other = str(tmp_path / "1.fits"), str(tmp_path / "2.fits")
+    changed = (100, 101)
+    for path, prefix in ((one, "K"), (other, "NK")):
+        cards = []
+        for i in range(220):
+            cards.append((f"{prefix if i in changed else 'K'}{i}", i, ""))
+            cards.append(("COMMENT", "-----", ""))
+        torchfits.write(path, torch.zeros(2, 2), header=torchfits.Header(cards))
+    assert main(["diff", one, one]) == 0
+    capsys.readouterr()
+    assert main(["diff", one, other]) == 1
+    said = [line for line in capsys.readouterr().err.splitlines() if "card" in line]
+    assert "COMMENT" not in "".join(said)
+    names = [name for i in changed for name in (f"'K{i}'", f"'NK{i}'")]
+    assert all(any(name in line for line in said) for name in names)
+    assert len(said) <= 4
+
+
+def test_diff_of_headers_with_very_many_cards_ends(tmp_path, capsys):
+    """Only the part between the first and the last difference is compared at length."""
+    from torchfits.cli.main import main
+
+    one, other = str(tmp_path / "1.fits"), str(tmp_path / "2.fits")
+    for path, step in ((one, 7), (other, 5)):
+        history = [
+            ("HISTORY", f"line {i}" if i % step else "---", "") for i in range(3000)
+        ]
+        torchfits.write(path, torch.zeros(2, 2), header=torchfits.Header(history))
+    assert main(["diff", one, other]) == 1
+    assert "HISTORY" in capsys.readouterr().err

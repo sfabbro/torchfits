@@ -14,7 +14,7 @@ use std::sync::Arc;
 use bolide_base::{Array, DType, Element as Number, Error, Result, pool};
 use bolide_pack::wide::{Work, with_wide_vectors};
 
-use super::arrow::Encoding;
+use super::arrow::{Encoding, blank};
 use super::layout::{Column, Element, Missing, Table, range};
 use super::read::{Choice, Job, Near, Reader, Values};
 use super::text;
@@ -118,6 +118,8 @@ pub(super) struct Tested {
     /// The type that the numbers had before somebody made them wider, because there are no loops for it.
     stored: DType,
     is_text: bool,
+    /// Whether a cell has several texts.
+    is_split: bool,
     /// The number that stands for a missing value.
     missing: Option<i128>,
 }
@@ -300,6 +302,7 @@ impl Plan {
                 dtype: column.dtype(),
                 stored: column.dtype(),
                 is_text: column.element == Element::Character,
+                is_split: column.is_split,
                 missing,
             })
         };
@@ -628,6 +631,7 @@ pub fn matches(columns: &[InMemory<'_>], rows: usize, test: &Test, terms: Terms,
             dtype: if is_half { DType::Float32 } else { column.dtype },
             stored: column.dtype,
             is_text: column.text.is_some(),
+            is_split: false,
             missing: column.missing.filter(|_| terms.sees_missing),
         })
     };
@@ -726,7 +730,10 @@ impl Plan {
         let room = |column: &Tested| Array::new(column.dtype, &[rows * column.width]);
         let mut values = self.columns.iter().map(room).collect::<Result<Vec<_>>>()?;
         gather(values.iter_mut().map(Array::bytes_mut).collect())?;
-        for (column, values) in self.columns.iter().zip(&values) {
+        for (column, values) in self.columns.iter().zip(&mut values) {
+            if column.is_split {
+                blank(values)?;
+            }
             column.check_text(values, self.terms.encoding)?;
         }
         with_wide_vectors(Answer {

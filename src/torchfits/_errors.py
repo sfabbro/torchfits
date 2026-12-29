@@ -66,7 +66,7 @@ class HDUNotFoundError(KeyError, IndexError, ValueError, RuntimeError, TorchFits
         # Keep the keyword attributes across pickling (DataLoader workers).
         return (
             _rebuild_hdu_not_found,
-            (str(self), self.hdu, self.path, self.n_hdus),
+            (str(self), self.hdu, self.path, self.n_hdus, type(self)),
         )
 
     @classmethod
@@ -92,6 +92,11 @@ class HDUNotFoundError(KeyError, IndexError, ValueError, RuntimeError, TorchFits
             if isinstance(hdu, int) and hdu < 0 and not negative_ok:
                 message += ": an HDU index must be non-negative"
         return cls(message, hdu=hdu, path=where, n_hdus=n_hdus)
+
+
+class _ImageNotFoundError(HDUNotFoundError, OSError):
+    """The same from ``open_image``, where everything wrong with a file is an
+    ``OSError``."""
 
 
 class FITSFileNotFoundError(FileNotFoundError, RuntimeError, TorchFitsError):
@@ -472,9 +477,13 @@ def _close_match(missing: tuple[str, ...], known: Iterable[Any]) -> str | None:
 
 
 def _rebuild_hdu_not_found(
-    message: str, hdu: Any, path: str | None, n_hdus: int | None
+    message: str,
+    hdu: Any,
+    path: str | None,
+    n_hdus: int | None,
+    kind: type[HDUNotFoundError] = HDUNotFoundError,
 ) -> HDUNotFoundError:
-    return HDUNotFoundError(message, hdu=hdu, path=path, n_hdus=n_hdus)
+    return kind(message, hdu=hdu, path=path, n_hdus=n_hdus)
 
 
 __all__ = [

@@ -116,6 +116,8 @@ def test_an_image_has_a_name_and_a_codec(run, path):
     options.version = 2;
     CHECK(bl_open(path, &options, &image), BL_FILE, "there is no image \\"packed\\" of version 2. The HDUs are 0: ");
     CHECK(image == NULL, 1, "");
+    options.version = BL_VERSION_0;
+    CHECK(bl_open(path, &options, &image), BL_FILE, "there is no image \\"packed\\" of version 0. The HDUs are 0: ");
     options.hdu = 1;
     CHECK(bl_open(path, &options, &image), BL_ARGUMENT, "give neither its number nor its header");
     options.name = NULL;

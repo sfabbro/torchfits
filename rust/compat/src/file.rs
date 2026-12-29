@@ -57,6 +57,9 @@ pub struct File {
     /// Whether the file ends with the header of the current HDU for now, and its data come later. Then closing the HDU
     /// leaves out everything that belongs to the data.
     pub is_alone: bool,
+    /// Whether a last record that is cut stays so when it moves, and nobody takes the file for a whole one then. CFITSIO
+    /// fills it up.
+    pub keeps_cut: bool,
     /// As the caller wrote it, but without `!`.
     pub name: Vec<u8>,
     /// How the next images are compressed.
@@ -103,6 +106,7 @@ impl File {
             is_last: false,
             is_cut_off: false,
             is_alone: false,
+            keeps_cut: false,
             name: name.to_vec(),
             request: Request::default(),
             encoding: None,
@@ -680,6 +684,11 @@ impl File {
             self.move_bytes(at, end - at, bytes)?;
         }
         self.put_fill(at, bytes, fill)?;
+        if self.keeps_cut && end > at && end % RECORD != 0 {
+            // To write the last record has made it whole.
+            let done = self.storage.truncate((end + bytes) as u64);
+            done.map_err(|error| self.unwritable(error))?;
+        }
         if place == Insert::Header {
             self.layout.datastart += bytes;
         }
@@ -731,14 +740,17 @@ impl File {
     }
 
     /// Where the last record ends that can be moved, when everything from `at` on is. A record that is cut is made
-    /// whole first. A cut that hides data is an error before anything has changed, and so is a place before the file,
-    /// which comes from a header that claims less than no data.
+    /// whole first, unless it should stay as it is. A cut that hides data is an error before anything has changed, and
+    /// so is a place before the file, which comes from a header that claims less than no data.
     fn whole_end(&mut self, at: i64) -> Done<i64> {
         if at < 0 {
             return Err(Fail(status::NEG_FILE_POS));
         }
         let size = self.size();
         let last = size - size % RECORD;
+        if self.keeps_cut && size - last > 1 {
+            return Ok(size);
+        }
         if last < size && at < size {
             match self.read_at(last as u64, &mut [0; RECORD as usize]) {
                 Err(Fail(status::END_OF_FILE)) => return Ok(last), // a mark behind the last record, which nobody needs

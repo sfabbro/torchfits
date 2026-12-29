@@ -25,6 +25,7 @@ use torchfits_tiles::encode::Codec;
 use super::progress::Progress;
 use super::{away, detached, from_file, from_files, raised};
 use crate::checksums::{self, Answer};
+use crate::cut::END_IS_MISSING;
 use crate::writing::boxes;
 use crate::writing::cards::{self, Entry, Header, Value};
 use crate::writing::columns::{Lists, Payload, Row};
@@ -819,11 +820,19 @@ fn write_table(
 type PyPlace<'py> = (u64, u64, u64, Bound<'py, PyBytes>);
 
 /// Where each HDU of a file begins, where its data begin, where the next HDU does, and its header as the file has it.
-/// If the file is packed as a whole, all of that is about the file inside.
+/// If the file is packed as a whole, all of that is about the file inside. Somebody who writes it anew says `to_change`,
+/// and gets an error if its end is missing, which nobody would see any more after that.
 #[pyfunction]
-fn read_places<'py>(py: Python<'py>, path: &str) -> PyResult<Vec<PyPlace<'py>>> {
+#[pyo3(signature = (path, *, to_change=false))]
+fn read_places<'py>(py: Python<'py>, path: &str, to_change: bool) -> PyResult<Vec<PyPlace<'py>>> {
     let places = || match Fits::open_path(path) {
-        Ok(fits) => fits.make(splice::places),
+        Ok(fits) => {
+            let places = fits.make(splice::places)?;
+            if to_change && fits.is_cut() {
+                return Err(Error::File(format!("{path}: {END_IS_MISSING}")));
+            }
+            Ok(places)
+        }
         // Whoever meant a part of a file hears that nothing but a reader takes one.
         Err(missing @ Error::Missing(_)) => Err(match Fits::open(path) {
             Err(error @ Error::Argument(_)) => error,
@@ -1315,9 +1324,9 @@ struct ImageStream {
 
 #[pymethods]
 impl ImageStream {
-    /// `reserve` makes room for so many more cards.
+    /// `reserve` makes room for so many more cards. `write_file` says what `cards` are.
     #[new]
-    #[pyo3(signature = (path, shape, dtype, algorithm, options=None, header=None, reserve=0))]
+    #[pyo3(signature = (path, shape, dtype, algorithm, options=None, header=None, reserve=0, *, cards=None))]
     #[expect(clippy::too_many_arguments, reason = "an image has all of them")]
     fn new(
         py: Python<'_>,
@@ -1328,6 +1337,7 @@ impl ImageStream {
         options: Option<&Bound<'_, PyDict>>,
         header: Option<&Bound<'_, PyDict>>,
         reserve: usize,
+        cards: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<ImageStream> {
         let codec = images::codec(algorithm).map_err(raised)?;
         let codec = codec.ok_or_else(|| PyValueError::new_err("a compressed image stream needs an algorithm"))?;
@@ -1336,10 +1346,10 @@ impl ImageStream {
                 "Unsupported storage dtype for a compressed image stream: {dtype}"
             ))
         })?;
-        let (how, keys) = (compression(codec, options)?, keys(header)?);
+        let (how, keys, cards) = (compression(codec, options)?, keys(header)?, self::cards(cards)?);
         let header = Header {
             keys: &keys,
-            cards: &[],
+            cards: &cards,
             was_compressed: true,
             is_unnamed: false,
         };

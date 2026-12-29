@@ -34,6 +34,8 @@ const OK: i32 = 0;
 const ARGUMENT: i32 = 1;
 const FILE: i32 = 2;
 const INTERNAL: i32 = 3;
+/// `BL_VERSION_0`, the version 0 itself, where 0 is any.
+const VERSION_0: i64 = i64::MIN;
 
 thread_local! {
     static ERROR: RefCell<CString> = RefCell::default();
@@ -193,7 +195,12 @@ unsafe fn open(
         let name = (!options.name.is_null()).then(|| {
             // SAFETY: the caller says so.
             let name = unsafe { CStr::from_ptr(options.name) }.to_string_lossy();
-            Name::new(&name, Some(options.version).filter(|&version| version != 0))
+            let version = match options.version {
+                0 => None,
+                VERSION_0 => Some(0),
+                version => Some(version),
+            };
+            Name::new(&name, version)
         });
         let options = Options {
             hdu: or_none("hdu", options.hdu, -1)?,

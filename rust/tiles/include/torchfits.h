@@ -56,7 +56,8 @@ const char *bl_error(void);
  *           from shared storage (-1)
  * name      the EXTNAME or HDUNAME of the image, in letters of any size, instead of `hdu` and `header`. The first image
  *           with this name counts, and tables that have it do not. NULL for none (NULL)
- * version   EXTVER of the image with this name, or 0 for any. A header without EXTVER has 1 (0)
+ * version   EXTVER of the image with this name, or 0 for any. A header without EXTVER has 1. For the one with
+ *           EXTVER = 0 this is BL_VERSION_0 (0)
  */
 typedef struct {
     int64_t hdu;
@@ -69,6 +70,8 @@ typedef struct {
     const char *name;
     int64_t version;
 } bl_options;
+
+#define BL_VERSION_0 INT64_MIN
 
 #define BL_OPTIONS_DEFAULT {-1, -1, NULL, 0, 1, 0, -1, NULL, 0}
 

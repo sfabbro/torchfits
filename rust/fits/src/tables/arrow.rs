@@ -55,7 +55,10 @@ pub struct Wishes {
 pub fn column(column: &Column, values: Values, rows: usize, wishes: Wishes, threads: usize) -> Result<arrow::Column> {
     let missing = column.missing().filter(|_| wishes.sees_missing);
     let made = match values {
-        Values::Same(array) if column.element == Element::Character => {
+        Values::Same(mut array) if column.element == Element::Character => {
+            if column.is_split && wishes.text.is_some() {
+                blank(&mut array)?;
+            }
             return text(&column.name, array, wishes, threads);
         }
         Values::Same(array) => {
@@ -89,6 +92,19 @@ pub fn column(column: &Column, values: Values, rows: usize, wishes: Wishes, thre
         }
     };
     Ok(made)
+}
+
+/// With blanks for zero bytes, several texts in one cell are one text with all of them.
+pub(super) fn blank(cells: &mut Array) -> Result<()> {
+    if cells.bytes().contains(&0) {
+        if !cells.is_unshared() {
+            *cells = cells.copied()?;
+        }
+        for byte in cells.bytes_mut().iter_mut().filter(|byte| **byte == 0) {
+            *byte = b' ';
+        }
+    }
+    Ok(())
 }
 
 fn short(offsets: &Array, threads: usize) -> Result<Array> {

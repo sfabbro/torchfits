@@ -12,6 +12,7 @@ from astropy.io import fits
 
 import torchfits
 from torchfits import _native
+from torchfits._io_engine.which_hdu import as_hdu
 
 open_image = functools.partial(torchfits.open_image, framework="numpy")
 TABLE = np.zeros(3, dtype=[("a", "i4"), ("b", "f8")])
@@ -34,7 +35,6 @@ def test_an_hdu_has_a_name_and_a_version(path):
     for hdu, number in {
         "SCI": 0,
         "sci ": 0,
-        ("SCI", 0): 0,  # any version, as in CFITSIO
         ("Sci", np.int64(2)): 3,
         "MASK": 2,  # the table with this name is no image
         ("mask", 1): 2,  # which is the version of an HDU that does not say
@@ -97,14 +97,23 @@ def test_everybody_finds_the_same_hdu_by_its_name(tmp_path):
             (names[0] if names else None, version) for _, names, version in hdus
         ]
         with fitsio.FITS(path) as file:
-            for wanted, version in ("sci", 0), ("SCI  ", 2), (" Sci", 0), ("O'BRIEN", 1), ("o''b", 0), ("ERR", 10):
+            asked = [
+                ("sci", None),
+                ("SCI  ", 2),
+                (" Sci", None),
+                ("O'BRIEN", 1),
+                ("o''b", None),
+                ("ERR", 10),
+                ("sci", 0),
+            ]
+            for wanted, version in asked:
                 named = [wanted.rstrip().upper() in map(str.upper, names) for _, names, _ in hdus]
-                found = [i for i, (_, _, own) in enumerate(hdus) if named[i] and version in (0, own)]
-                opened = answer(open_image, path, hdu=(wanted, version))
-                assert opened == next((i for i in found if not hdus[i][0]), None)
-                assert version or answer(_native.find_hdu, str(path), wanted) == next(iter(found), None)
-                if not is_twice:
-                    of_cfitsio = answer(file._FITS.movnam_hdu, -1, wanted, version)
+                found = [i for i, (_, _, own) in enumerate(hdus) if named[i] and version in (None, own)]
+                hdu = as_hdu(wanted if version is None else (wanted, version))
+                assert answer(open_image, path, hdu=hdu) == next((i for i in found if not hdus[i][0]), None)
+                assert answer(_native.find_hdu, str(path), hdu) == next(iter(found), None)
+                if not is_twice and version != 0:  # which is any version for CFITSIO
+                    of_cfitsio = answer(file._FITS.movnam_hdu, -1, wanted, version or 0)
                     assert of_cfitsio == next((i + 1 for i in found), None)
 
 

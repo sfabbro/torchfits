@@ -83,7 +83,9 @@ def test_hdulist_name_lookup_matches_read(tmp_path):
     )
     with torchfits.open(path) as hdul:
         assert hdul["SCI"] is hdul[1]
-        assert hdul[" sci "] is hdul[1]
+        assert hdul["sci "] is hdul[1]
+        with pytest.raises(KeyError):  # (blanks in front are part of a name)
+            hdul[" sci"]
         assert hdul["mask"] is hdul[3]
         assert "SCI" in hdul
         assert "Mask" in hdul
@@ -92,7 +94,10 @@ def test_hdulist_name_lookup_matches_read(tmp_path):
         with pytest.raises(KeyError):
             hdul["NOPE"]
     assert torchfits.read(path, hdu="SCI")[0, 0].item() == 1.0
+    assert torchfits.read(path, hdu="sci ")[0, 0].item() == 1.0
     assert torchfits.read(path, hdu="mask").shape == (3, 3)
+    with pytest.raises(KeyError):
+        torchfits.read(path, hdu=" sci")
 
 
 def test_table_hdu_ref_without_header_reads_its_own(tmp_path):

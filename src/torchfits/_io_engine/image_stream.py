@@ -284,7 +284,8 @@ class ImageWriter:
         self._checksum = bool(checksum)
         self._algorithm = None if algorithm is None else canonical_algorithm(algorithm)
         self._next_row = 0
-        self._replay: Any = None
+        # The cards that only an image that is there can get.
+        self._later: list[Any] = []
         self._plio_check = False
         # int_to_float on an integer image: each band is converted to float32
         # physical values (fpack -i2f), exactly as write(int_to_float=True).
@@ -364,6 +365,8 @@ class ImageWriter:
 
     def close(self) -> None:
         """Finish the image (header cards, checksums) and publish it at ``path``."""
+        from torchfits import _native
+
         from ._file_ops import _invalidate_written_target
         from .caches import invalidate_path_caches
 
@@ -380,12 +383,8 @@ class ImageWriter:
                         )
                     self._native.close()
                     self._native = None
-                    if self._replay is not None:
-                        from ._write_helpers import _write_header_cards_if_supported
-
-                        _write_header_cards_if_supported(
-                            self._temp, 1, self._replay, invalidate=False
-                        )
+                    if self._later:
+                        _native.write_cards(self._temp, 1, self._later)
                 else:
                     self._close_fd()
                 if self._checksum:
@@ -490,7 +489,7 @@ class ImageWriter:
             _reject_64bit_integer_tile_compression,
             _reject_plio_float,
             _reject_small_default_hcompress_tile,
-            _sanitize_header_for_compressed_write,
+            cards_for_compressed_write,
         )
         from ..hdu import Header
         from ._tile_compression import integer_image_as_float, require_quantizable_image
@@ -542,15 +541,15 @@ class ImageWriter:
             integer_image_as_float(hdu_dict)
             proto = torch.empty((), dtype=torch.float32).expand(self._shape)
         replay = hdu_dict.get("_replay")
-        replay = replay if replay is not None and replay.cards else None
-        mapping = _sanitize_header_for_compressed_write(replay) if replay else None
-        self._replay = replay
+        mapping, cards, later = cards_for_compressed_write(
+            Header() if replay is None else replay
+        )
+        self._later = later
         compression = (
             options.image_options(proto, 1, converted=self._int_to_float)
             if options is not None
             else None
         )
-        reserve = (len(replay.cards) if replay else 0) + 4
         self._native = _native.ImageStream(
             self._temp,
             list(self._shape),
@@ -558,7 +557,8 @@ class ImageWriter:
             algorithm,
             compression,
             mapping,
-            reserve,
+            len(later) + 4,
+            cards=cards,
         )
 
     def _band_as_float(self, arr: Any) -> Any:

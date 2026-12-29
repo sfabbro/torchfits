@@ -17,7 +17,9 @@ from .._numpy import np
 # view tracks the most recent line (see .cards / get_comment / get_history for
 # the lossless list).
 _COMMENTARY_KEYS = frozenset({"HISTORY", "COMMENT"})
-_NEVER_JOINED = _COMMENTARY_KEYS | {"", "CONTINUE"}
+# To set one of these adds a card.
+_ADDED_KEYS = _COMMENTARY_KEYS | {""}
+_NEVER_JOINED = _ADDED_KEYS | {"CONTINUE"}
 
 
 def _normalize_header_value(value: Any) -> Any:
@@ -156,6 +158,8 @@ class Header(dict[str, Any]):
     # A header from a file shares its tuple with all others of that file, until it
     # is changed (see _own_cards).
     _cards: list[Card] | tuple[Card, ...]
+    # See _oddly_written.
+    _odd: dict[str, str] | None = None
 
     def __init__(self, cards: Any = None) -> None:
         super().__init__()
@@ -307,7 +311,29 @@ class Header(dict[str, Any]):
         these letters (a file can have one in small letters), and otherwise as a
         writer writes it."""
         name = str(key)
-        return name if super().__contains__(name) else written_key_name(name)
+        if super().__contains__(name):
+            return name
+        name = written_key_name(name)
+        if super().__contains__(name):
+            return name
+        odd = self._oddly_written().get(name)
+        return odd if odd is not None and super().__contains__(odd) else name
+
+    def _oddly_written(self) -> dict[str, str]:
+        """The keywords that the file has in another way than a writer writes them, such
+        as in small letters. No change of a header makes such a keyword."""
+        if self._odd is None:
+            names = "".join(self)
+            self._odd = (
+                {}
+                if names == names.upper()
+                else {
+                    written_key_name(name): name
+                    for name in reversed(self)
+                    if name != written_key_name(name)
+                }
+            )
+        return self._odd
 
     def __contains__(self, key: object) -> bool:
         return self.get(key, _ABSENT) is not _ABSENT
@@ -315,14 +341,14 @@ class Header(dict[str, Any]):
     def get(self, key: Any, default: Any = None) -> Any:
         value = dict.get(self, key, _ABSENT)
         if value is _ABSENT and isinstance(key, str):
-            value = dict.get(self, written_key_name(key), _ABSENT)
+            value = dict.get(self, self._name_of(key), _ABSENT)
         return default if value is _ABSENT else value
 
     def __missing__(self, key: str) -> Any:
         # dict.__getitem__ calls this only for an absent key: the hit path
         # pays nothing.
         if isinstance(key, str):
-            name = written_key_name(key)
+            name = self._name_of(key)
             if super().__contains__(name):
                 return super().__getitem__(name)
         # A KeyError subclass with a sentence and a close match.
@@ -382,7 +408,7 @@ class Header(dict[str, Any]):
         seen: set[str] = set()
         for card in cards:
             key = written_key_name(card.key)
-            if key not in _COMMENTARY_KEYS:
+            if key not in _ADDED_KEYS:
                 if key in seen:
                     continue
                 seen.add(key)
@@ -551,7 +577,7 @@ class Header(dict[str, Any]):
     ) -> None:
         """Set a keyword. Without a *comment*, a card that is there keeps its own."""
         key = self._name_of(key)
-        if key in _COMMENTARY_KEYS:
+        if key in _ADDED_KEYS:
             for line in _commentary_lines(value, key):
                 self._append_card(
                     Card(key, line, comment or ""), update_mapping=True, bump=bump

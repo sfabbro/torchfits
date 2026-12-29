@@ -52,8 +52,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every `header=` takes a header of Astropy or fitsio with its comments and `HISTORY`.
 - Tables can be NumPy arrays with named fields, such as those of fitsio, and a `FITS_rec`
   of Astropy, for all writers and for `append_rows()` and its relatives.
-- `numpy.asarray()`, `torch.from_dlpack()`, `len()` and `ndim` work with `hdul[0].data`,
-  and an image HDU has `shape`, `dtype` and `name`.
+- `numpy.asarray()`, `torch.from_dlpack()` and `ndim` work with `hdul[0].data`, and so do
+  `len()` and a loop over the rows of an image. An image HDU has `shape`, `dtype` and
+  `name`.
+- `"PRIMARY"` is the first HDU in every function, unless another one has this name. `None`
+  and `"auto"` work in all functions that read images.
+- `append_rows()`, `insert_rows()`, `update_rows()` and `table.writer()` take cells with
+  several texts as arrays, as lists of lists, and as Arrow or Astropy have them.
+- `torchfits.write()` keeps vectors of Arrow with nulls as they are, with a `TNULLn` for
+  integers. They became cells of any length with the type `float64`.
 - A table without `EXTNAME` stays without one when its file is changed or copied. It got
   the name `Table`, which only tables in new files have now.
 - Text columns whose cells have as many characters as they need (`PA`, `QA`) are strings in
@@ -222,6 +229,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- A file that was cut off stays one when an HDU before the cut is changed. The missing
+  bytes became zeros, and the file looked complete. A cut-off `.fits.gz` file is not
+  written anew by `insert_hdu()`, `replace_hdu()` and `delete_hdu()`
+- `table.read()` gives all texts of a cell that has several of them (`TDIMn`), also where
+  NUL bytes end each one, as Astropy and fitsio write them. It gave only the first one
+- `table.writer()` puts the texts of every batch into the places of the first one. Shorter
+  ones moved to the left
+- `replace_column()` with another number of texts in each cell writes the `TDIMn` for them
+- Masked texts are blank in a new table. They were written as they were
+- `Header.update()` keeps all blank cards of the other header
+- An HDU without data (`NAXIS = 0`) stays one when an `HDUList` is written
+- Keywords of an Astropy table such as `TEMP1` and `TIME3` are written. They were taken for
+  descriptions of a column
+- `append_rows()` can leave out a text column whose cells have any length
 - Tables keep their units, nulls and keywords when they are written, as far as they have
   them: astropy tables, and Arrow tables that were read with metadata. Rows whose values
   are in another unit than their column are an error, and were appended as they were

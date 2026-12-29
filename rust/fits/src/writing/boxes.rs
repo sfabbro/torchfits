@@ -14,7 +14,7 @@ use super::edit::{PATIENCE, incomplete};
 use super::sums::stated;
 use super::{Edit, set_datasum};
 use crate::checksums::{Sum, difference};
-use crate::fits::Which;
+use crate::fits::{CUT_OFF, Which};
 use crate::{Fits, Hdu, Kind, about};
 
 /// Bytes that are written at once, when so many follow each other.
@@ -89,7 +89,7 @@ pub fn write(path: &str, hdu: &Which, start: &[i64], pixels: &dyn Numbers, threa
         return wrong(format!("the pixels of HDU {} do not end where its data do", hdu.index));
     } else if end > old.size {
         return Err(Error::File(format!(
-            "{path} is truncated: the pixels end at byte {end}, and the file has {} bytes. Nothing was written",
+            "{path}: {CUT_OFF} pixels up to byte {end}, and the file has {} bytes. Nothing was written",
             old.size
         )));
     }

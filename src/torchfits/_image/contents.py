@@ -8,6 +8,8 @@ import os
 from typing import NamedTuple
 
 from . import core
+from .._io_engine.paths import coerce_fits_path
+from .._io_engine.which_hdu import whole_file
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -76,6 +78,8 @@ def info(path: str | os.PathLike[str] | IO[bytes] | Any) -> list[Hdu]:
     """
     from torchfits import _native
 
+    if isinstance(path, (str, os.PathLike)):
+        path = whole_file(coerce_fits_path(path), "torchfits.image.info")
     path = path.getvalue() if isinstance(path, io.BytesIO) else path
     opened = core.source_of(path)
     source: str | bytes

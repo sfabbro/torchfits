@@ -1293,6 +1293,10 @@ def _arrow_column_values(
                 )
                 return arrow_metadata_cells(encoded, field)
         cells = arrow_cell_values(pa, column, field)
+        if cells is None and None not in levels:
+            cells = _arrow_cells_with_nulls(pa, column, levels, inner)
+            if cells is not None:
+                cells = arrow_metadata_cells(cells, field)
         if cells is not None:
             return cells
         column = arrow_unnest(pa, column)
@@ -1305,6 +1309,24 @@ def _arrow_column_values(
     except ImportError:
         pass
     return arrow_metadata_cells(_arrow_flat_column_values(column), field)
+
+
+def _arrow_cells_with_nulls(pa: Any, column: Any, shape: list[Any], of: Any) -> Any:
+    """A column whose cells have this *shape* and numbers of the type *of*, some of
+    them null, as an array: masked integers, and floating point numbers with NaN. None
+    for a column without nulls, and for other types."""
+    from .._table._cell_shape import _has_nulls, flat_slots
+
+    is_float = pa.types.is_floating(of)
+    if not shape or not (is_float or pa.types.is_integer(of)):
+        return None
+    if not _has_nulls(pa, column):
+        return None
+    numbers, missing = flat_slots(pa, in_one_piece(column))
+    values = np.array(arrow_array(numbers.fill_null(0))).reshape(len(column), *shape)
+    missing = np.asarray(missing, dtype=bool).reshape(values.shape)
+    values[missing] = np.nan if is_float else 0
+    return values if is_float else np.ma.MaskedArray(values, mask=missing)
 
 
 def _masked_arrow_integers(pa: Any, column: Any) -> Any:
@@ -1549,15 +1571,19 @@ def _normalize_table_input(data: Any, *, ragged: bool = False) -> Any:
                 "a table is an array of rows, and this one with the fields "
                 f"{', '.join(map(str, fields))} has the shape {tuple(data.shape)}"
             )
-        from .._table.described import nulls_of
+        from .._table.described import nulls_in_rec
 
-        nulls = nulls_of(data)
-        return {
-            str(name): np.ma.masked_equal(data[name], nulls[name])
-            if name in nulls and (data[name] == nulls[name]).any()
-            else data[name]
-            for name in fields
-        }
+        columns = {str(name): data[name] for name in fields}
+        for name, null in nulls_in_rec(data).items():
+            values = columns[name]
+            is_null = values == null
+            if not is_null.any():
+                continue
+            if isinstance(null, int):
+                columns[name] = np.ma.masked_array(values, is_null)
+            else:
+                columns[name] = np.where(is_null, values.dtype.type("nan"), values)
+        return columns
     # PyArrow Table / RecordBatch
     if hasattr(data, "column_names") and hasattr(data, "column"):
         _refuse_duplicate_names(list(data.column_names))

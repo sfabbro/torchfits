@@ -23,6 +23,7 @@ use pyo3::exceptions::{
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 
+use crate::cut::END_IS_MISSING;
 use crate::fits::CUT_OFF;
 use crate::images::DAMAGED as DAMAGED_TILES;
 use crate::tables::packed::DAMAGED as DAMAGED_TABLE;
@@ -71,7 +72,9 @@ impl<'py> FromPyObject<'_, 'py> for Which {
 pub fn raised(error: Error) -> PyErr {
     match error {
         Error::Forbidden(text) => of_torchfits("FITSPermissionError", text),
-        Error::File(text) if text.contains(CUT_OFF) => of_torchfits("TruncatedFITSError", text),
+        Error::File(text) if text.contains(CUT_OFF) || text.contains(END_IS_MISSING) => {
+            of_torchfits("TruncatedFITSError", text)
+        }
         Error::File(text) if text.contains(DAMAGED_TILES) => of_torchfits("FITSFormatError", text),
         Error::File(text) if text.contains(DAMAGED_TABLE) => of_torchfits("_DamagedTableError", text),
         Error::File(text) if text.contains(UNDER_WAY) => of_torchfits("FileChangedError", text),
@@ -134,6 +137,11 @@ fn from_headers<T: Hash + Send>(
 
 fn hdu_of(py: Python<'_>, path: &str, hdu: &Which, reader: &str) -> PyResult<Arc<Hdu>> {
     from_headers(py, path, |fits| fits.hdu(fits.number(hdu)?, reader))
+}
+
+/// The same for a function about tables. An image can have the same name as a table, and then it does not count.
+fn table_of(py: Python<'_>, path: &str, hdu: &Which, reader: &str) -> PyResult<Arc<Hdu>> {
+    from_headers(py, path, |fits| fits.hdu(fits.number_of_table(hdu)?, reader))
 }
 
 /// (st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns), as `os.stat` gives them.

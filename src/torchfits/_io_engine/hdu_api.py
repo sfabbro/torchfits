@@ -14,6 +14,7 @@ from .._errors import (
     FITSFileNotFoundError,
     FITSFormatError,
     HDUNotFoundError,
+    HDUTypeError,
     KeywordNotFoundError,
     path_text,
 )
@@ -45,7 +46,9 @@ def _is_exact(hdu: Any) -> TypeGuard[int | str]:
     return type(hdu) is int or type(hdu) is str and hdu.strip().lower() != "auto"
 
 
-def localize_metadata(path: Any, hdu: Any = None) -> tuple[Any, Any]:
+def localize_metadata(
+    path: Any, hdu: Any = None, of_table: bool = False
+) -> tuple[Any, Any]:
     """Serve a header-only read of a remote URL from ranged header fetches.
 
     See :func:`remote_partial.localize_metadata`; local paths return at once
@@ -57,7 +60,7 @@ def localize_metadata(path: Any, hdu: Any = None) -> tuple[Any, Any]:
         return path, hdu
     from .remote_partial import localize_metadata as _localize
 
-    return _localize(path, hdu)
+    return _localize(path, hdu, of_table)
 
 
 def autodetect_hdu(path: str) -> int:
@@ -93,6 +96,7 @@ def _resolve_hdu_index(
     hdu: int | str | tuple[str, int] | None,
     *,
     autodetect_hdu: Callable[[str], int],
+    of_table: bool = False,
 ) -> int:
     """Resolve ``hdu`` to a 0-based index (supports ``None`` / ``\"auto\"`` / EXTNAME)."""
     path = coerce_fits_path(path)
@@ -108,8 +112,9 @@ def _resolve_hdu_index(
     if not isinstance(hdu, str):
         raise TypeError(f"hdu must be int, str, None, or 'auto', got {type(hdu)!r}")
 
+    find: Any = _native.find_table if of_table else _native.find_hdu
     try:
-        return _core_api.find_hdu(path, hdu)
+        return int(find(path, hdu))
     except Exception:
         # A missing or unreadable file must not be reported as a missing HDU.
         require_existing_file(path)
@@ -117,14 +122,33 @@ def _resolve_hdu_index(
     raise HDUNotFoundError.for_request(path, hdu, n_hdus)
 
 
+def _first_table(path: str) -> int:
+    number = _native.find_table(path)
+    if number is None:
+        raise HDUTypeError.without_tables(path)
+    return number
+
+
+def chosen_hdu(path: Any, hdu: Any) -> Any:
+    """*hdu*, or the number of the first HDU with data for None and ``"auto"``."""
+    if not is_auto(hdu):
+        return hdu
+    local, _ = localize_metadata(path)
+    return _resolve_hdu_index(local, None, autodetect_hdu=autodetect_hdu)
+
+
 def _ask(path: Any, hdu: Any, ask: Callable[[str, int], _T], usual: int = 0) -> _T:
     """``ask(path, index)`` for the HDU with this name or number, in the version of the
-    file in which it has this index. *usual* is the default of the caller's ``hdu=``."""
+    file in which it has this index. *usual* is the default of the caller's ``hdu=``,
+    and 1 says that the question is about a table."""
+    is_table = usual == 1
     path, hdu = which_hdu(coerce_fits_path(path), hdu, usual)
-    path, hdu = localize_metadata(path, hdu)
+    path, hdu = localize_metadata(path, hdu, is_table)
+    first = _first_table if is_table else autodetect_hdu
 
     def find_and_ask() -> _T:
-        return ask(path, _resolve_hdu_index(path, hdu, autodetect_hdu=autodetect_hdu))
+        index = _resolve_hdu_index(path, hdu, autodetect_hdu=first, of_table=is_table)
+        return ask(path, index)
 
     return of_one_version(path, find_and_ask)
 

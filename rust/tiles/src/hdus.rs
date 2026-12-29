@@ -68,13 +68,17 @@ impl Name {
         (is_same("EXTNAME") || is_same("HDUNAME")) && self.version.is_none_or(|wanted| wanted == version())
     }
 
-    /// The first image that has this name. A table can have the same one, and does not count.
+    /// The first image that has this name. A table can have the same one, and does not count. The first HDU is also
+    /// PRIMARY, if no other one is.
     pub fn find(&self, disk: &Disk) -> Result<Hdu> {
         for hdu in hdus(disk, 0, 0) {
             let hdu = hdu?;
             if hdu.header.is_image() && self.is_of(&hdu.header) {
                 return Ok(hdu);
             }
+        }
+        if self.text.eq_ignore_ascii_case("PRIMARY") && self.version.is_none_or(|version| version == 1) {
+            return Hdu::read(disk, 0, 0);
         }
         Err(file_error!("there is no image {self}{}", listed(disk)))
     }
