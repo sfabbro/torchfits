@@ -242,7 +242,8 @@ def to_arrow(
         time_columns: ``True`` or column names: convert FITS time columns to
             Arrow timestamps from the time keywords of ``header`` (the table
             HDU's header, required with it); see ``torchfits.table.read``.
-        header: The table HDU's header, for ``time_columns=``.
+        header: The table HDU's header, for ``time_columns=`` and for the places of
+            the texts in cells that have several.
 
     Returns:
         pa.Table: A PyArrow Table containing the data.
@@ -263,6 +264,9 @@ def to_arrow(
     if rows is not None and len(numbers) == len(data):
         table = pa.table(rows)
     else:
+        from ._table._cell_shape import widths_of_texts
+
+        widths = {} if header is None else widths_of_texts(header)
         columns = {}
         if rows is not None:
             columns = dict(zip(numbers, pa.record_batch(rows).columns))
@@ -281,8 +285,10 @@ def to_arrow(
             elif isinstance(value, torch.Tensor):
                 if _is_text(value, decode_bytes):
                     # Decode fixed-width byte column to strings (pure Python).
+                    # Without the header, a zero may end one text of several.
+                    each = 1 if header is None else widths.get(key)
                     value = _decode_byte_tensor(
-                        value, encoding=encoding, strip=strip, column=key
+                        value, encoding=encoding, strip=strip, column=key, each=each
                     )
                     arrays.append(pa.array(value))
                 else:

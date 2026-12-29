@@ -236,7 +236,12 @@ def insert_column(
         values = _with_null_placeholders(values, nulls, 0.0)
     normalized_values = _normalize_column_values_for_format(name, values, fmt, num_rows)
     _check_column_codes(
-        name, normalized_values, fmt, ascii_table=ascii_table, scaled=scaled
+        name,
+        normalized_values,
+        fmt,
+        ascii_table=ascii_table,
+        scaled=scaled,
+        nulls=nulls,
     )
     if nulls is not None:
         normalized_values = _apply_column_nulls(
@@ -448,6 +453,7 @@ def replace_column(
         fmt,
         ascii_table=ascii_table,
         scaled=_scales(tscal, tzero),
+        nulls=nulls,
     )
     if nulls is not None:
         # The column's TNULL, in the domain of the values the rewrite gets

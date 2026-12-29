@@ -84,7 +84,7 @@ def test_errors_name_the_url(server):
     url = server[0] + "/data.fits.gz"
     with pytest.raises(torchfits.HDUNotFoundError, match=f"NOPE' not found in {url}"):
         torchfits.read_header(url, hdu="NOPE")
-    with pytest.raises(RuntimeError, match=f"Failed to read FITS file '{url}'"):
+    with pytest.raises(torchfits.HDUNotFoundError, match=f"7 out of range for {url}"):
         torchfits.read(url, hdu=7)
     with torchfits.open(url) as hdul:
         assert f"Filename: {url}" in repr(hdul)

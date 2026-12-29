@@ -113,6 +113,28 @@ def in_arrays(columns, cells, chance):
     return whole
 
 
+def in_other_types(columns, cells, chance):
+    """Arrays of types that are not the one of the column, but hold the numbers."""
+    whole = {}
+    for name, column in columns.items():
+        if column.kind in ("text", "?"):
+            whole[name] = list(cells[name])
+            continue
+        arrays = []
+        kind = None
+        for cell in cells[name]:
+            numbers = [one for one in cell or () if one is not None]
+            if kind is None or not fuzz.holds(kind, numbers) or chance.random() < 0.2:
+                kinds = [kind for kind in fuzz.NUMBERS if fuzz.holds(kind, numbers)]
+                kind = chance.choice(kinds)
+            if None in (cell or ()) and kind[0] != "f":
+                kind = column.kind
+            fill = [math.nan if one is None else one for one in cell or ()]
+            arrays.append(None if cell is None else np.array(fill, kind))
+        whole[name] = arrays
+    return whole
+
+
 def in_arrow(columns, cells, chance):
     before = chance.choice((0, 0, 2))
     whole = {}
@@ -152,6 +174,8 @@ FORMS = {
     form.__name__[3:]: form
     for form in (in_lists, in_arrays, in_arrow, in_pandas, in_polars)
 }
+# These do for rows of a table that has its types.
+OF_ROWS = {**FORMS, "other types": in_other_types}
 # What the types of a new table can be taken from.
 TYPED = ["arrow", "polars"]
 
@@ -177,7 +201,7 @@ def check(path, columns, model, story):
 def rows_of(columns, cells, chance, forms, story):
     form = chance.choice(forms)
     story[-1] += f" {form}"
-    return form, FORMS[form](columns, cells, chance)
+    return form, OF_ROWS[form](columns, cells, chance)
 
 
 def refused(path, change, story, form):
@@ -260,7 +284,7 @@ def a_story(path, seed):
             continue
         at = chance.randint(0, count - size if what == "update" else count)
         story.append(f"{what} {size} at {at}")
-        form, rows = rows_of(columns, more, chance, list(FORMS), story)
+        form, rows = rows_of(columns, more, chance, list(OF_ROWS), story)
         change = {
             "append": lambda: table.append_rows(path, rows),
             "insert": lambda: table.insert_rows(path, rows, row=at),

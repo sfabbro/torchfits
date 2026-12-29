@@ -204,8 +204,14 @@ def test_a_full_disk_is_an_error_with_the_name_of_the_file(write, rows):
 
 def test_rows_of_bytes_as_a_list_of_texts():
     cells = torch.tensor([list(b"ab \0 "), list(b" a\0b "), [0] * 5, list(b"abcde")], dtype=torch.uint8)
-    assert _native.list_texts(cells) == ["ab", " a\0b", "", "abcde"]
-    assert _native.list_texts(cells[1:3], strip=False) == [" a\0b ", "\0" * 5]
+    assert _native.list_texts(cells) == ["ab", " a", "", "abcde"]
+    assert _native.list_texts(cells[1:3], strip=False) == [" a", ""]
+    # Two of the texts in these cells have two characters each, and the last one has one.
+    assert _native.list_texts(cells, each=2) == ["ab", " a", "", "abcde"]
+    several = torch.tensor([list(b"a\0b c"), list(b"\0xcd\0")], dtype=torch.uint8)
+    assert _native.list_texts(several, each=2) == ["a b c", "  cd"]
+    assert _native.list_texts(several, strip=False, each=2) == ["a b c", "  cd "]
+    assert _native.list_texts(several, strip=False, each=5) == ["a", ""]
     assert _native.list_texts(cells[:0]) == []
     # The other bytes depend on the encoding, and texts without any have no rows here.
     cells[3, 4] = 200

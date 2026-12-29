@@ -278,6 +278,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unsigned integers and `int8` under a floating-point `format` are written as the numbers
   that they are. They were stored less the offset of their type, so that small `uint64`
   and `uint32` numbers beside it lost all of their digits: 3 was read as 0
+- Floating-point numbers beside a NaN go into columns of unsigned integers as they are.
+- A fraction that `table.write` drops for an integer `format` is warned about beside a NaN,
+  too.
+  `append_rows()`, `insert_rows()` and `update_rows()` stored 9.0 as 0 or 16
+- An integer that is too large for `float64` is a `ValueError` in a variable-length column
+  with a null, also if the null is in another cell. It was rounded. Cells of one length
+  keep it with a `TNULLn`
+- `table.writer()` writes masked values as missing in a variable-length column, and not
+  what is under the mask
+- A column of polars or pandas in which all lists are missing goes into a column with
+  cells of a fixed length. That was a `RuntimeError`
 - `table.writer()` keeps every digit of the integers that follow a first batch in which
   all cells of a variable-length column are empty, and refuses 64-bit integers that a
   `float64` column does not hold. They were rounded
@@ -296,7 +307,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them, and with `dim=` a format that has room for it. A `dim=` that does not fit the
   `format=` of a new column is an error, and was written
 - A copy of a table with such texts from Astropy or fitsio has texts, and not their bytes
-  as numbers, and other columns of the table can be added and replaced
+  as numbers, and other columns of the table can be added and replaced. That holds for
+  formats such as `12A4` without a `TDIMn`, too, and for `TableHDU.to_fits()`, which lost
+  all but the first one
+- `filter()` and `get_string_column()` of an opened table see the texts that `table.read()`
+  gives: a NUL byte ends each one, and what is behind it means nothing. `to_arrow()` and
+  `to_pandas()` do so with `header=`, and have a blank for a NUL without it
+- The empty first HDU of an opened file stays without axes when `torchfits.write()` gets
+  the file with a `header=`. It got `NAXIS = 1` and `NAXIS1 = 0`
 - `append_rows()` and its relatives take the cells of an Arrow table with several axes,
   such as those of `table.read(shape_cells=True)`
 - Integers above 2^53 beside a null in the lists of an Arrow or polars column keep all of

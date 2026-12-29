@@ -80,9 +80,9 @@ from ._write_helpers import (
     _filter_header_cards,
     _is_indexed_header_key,
     _hdu_with_header,
-    _NAXIS_NAME,
     _header_only_hdu_dict,
     _image_hdu_dict_for_fits_write,
+    _has_no_axes,
     _is_header_only_image_hdu,
     _is_skippable_empty_primary,
     _native_byte_order,
@@ -280,12 +280,6 @@ def _last_scale_cards(header: Header) -> Header:
     if not last:
         return header
     return Header([card for card in header.cards if last.get(card.key, card) is card])
-
-
-def _has_no_axes(hdu: TensorHDU) -> bool:
-    """Whether this is an HDU of a file that has ``NAXIS = 0``."""
-    axes = written_values(hdu.header or {}, _NAXIS_NAME).get("NAXIS", 1)
-    return hdu._data is None and axes == 0
 
 
 def _image_write_payload(

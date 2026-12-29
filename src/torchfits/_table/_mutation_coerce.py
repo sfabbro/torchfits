@@ -360,12 +360,13 @@ def column_write_cells(name: str, value: Any) -> Any:
         or pa.types.is_large_binary(value.type)
     ):
         return value.to_pylist()  # a null string: None, blank later
-    if value.null_count and (
-        pa.types.is_list(value.type) or pa.types.is_large_list(value.type)
+    if (pa.types.is_list(value.type) or pa.types.is_large_list(value.type)) and (
+        value.null_count or value.flatten().null_count
     ):
         from .._io_engine._write_helpers import _arrow_column_values
 
-        return _arrow_column_values(pa.chunked_array([value]))  # a null: no values
+        # A null row has no values, and a list with a null in it the same as elsewhere.
+        return _arrow_column_values(pa.chunked_array([value]))
     if value.null_count:
         cells = _masked_arrow_cells(pa, value)
         if cells is None:
@@ -513,12 +514,13 @@ def _stored_integer_codes(
         return _round_half_away(stored).astype(np.int64)
     if unsigned_dtype is not None:
         offset = CONVENTION_OFFSET[code]
-        if arr.dtype.kind == "f":
-            if code == "K":
-                return (np.trunc(arr) - float(offset)).astype(np.int64)
-            return _round_half_away(arr - float(offset)).astype(np.int64)
         if code == "K":
-            return (arr.astype(np.uint64) ^ np.uint64(1 << 63)).view(np.int64)
+            # In integers, since float64 does not hold 9 - 2**63.
+            whole = np.trunc(arr) if arr.dtype.kind == "f" else arr
+            return (whole.astype(np.uint64) ^ np.uint64(1 << 63)).view(np.int64)
+        if arr.dtype.kind == "f":
+            shifted = arr.astype(np.float64) - float(offset)
+            return _round_half_away(shifted).astype(np.int64)
         return arr.astype(np.int64) - offset
     if arr.dtype.kind == "f":
         return np.trunc(arr).astype(np.int64)
@@ -685,7 +687,13 @@ def _widened_for_nulls(values: Any, nulls: Any) -> tuple[Any, Any]:
 
 
 def _check_column_codes(
-    name: str, values: Any, fmt: str, *, ascii_table: bool, scaled: bool = False
+    name: str,
+    values: Any,
+    fmt: str,
+    *,
+    ascii_table: bool,
+    scaled: bool = False,
+    nulls: Any = None,
 ) -> None:
     """Check the payload ``insert_column`` / ``replace_column`` writes into
     an integer column -- its stored values, after any ``TSCAL`` / ``TZERO``
@@ -697,7 +705,7 @@ def _check_column_codes(
     column drops warns. A payload of the offset-convention dtype of its
     code (``uint16`` for ``I``) is judged as values of that dtype, unless
     the column is scaled (*scaled*, :func:`_scales`): its values are then
-    stored integers."""
+    stored integers. The cells of *nulls* hold no values."""
     arr = tensor_array(values) if isinstance(values, torch.Tensor) else values
     if not isinstance(arr, np.ndarray) or arr.dtype.kind not in "iuf" or not arr.size:
         return
@@ -707,6 +715,8 @@ def _check_column_codes(
         convention = OFFSET_CONVENTION.get(arr.dtype.name)
         if convention is not None and not info.vla and convention[0] == info.code:
             unsigned = arr.dtype.name
+    if nulls is not None:
+        arr = arr[~np.asarray(nulls, dtype=bool).reshape(arr.shape)]
     _check_numeric_coercion(name, arr, fmt, unsigned, None, ascii_table=ascii_table)
 
 
@@ -789,10 +799,11 @@ def _apply_column_nulls(
                 f"'{fmt}' has no TNULL to store them as; pass tnull= (a value "
                 "the column does not hold); nothing was written"
             )
-        out = np.array(arr, copy=True)
-        if out.dtype.kind == "f":
+        if arr.dtype.kind == "f":
+            out = np.trunc(arr)  # _check_column_codes has warned about fractions
             out[nulls] = np.nan
             return out
+        out = np.array(arr, copy=True)
         # The column's range, of values when the payload holds an unsigned
         # convention's (int8 for B), else of stored codes.
         lo, hi = CODE_RANGE[integer]
@@ -1342,15 +1353,29 @@ def _coerce_rows_from_arrow(rows: Any) -> Any:
     an astropy Table as ``table.write`` takes it (``_normalize_table_input``;
     nulls per column, see :func:`_split_null_cells`). Any other value comes
     back as given."""
-    if not isinstance(rows, dict) and (
-        type(rows).__module__.startswith(("pandas", "polars", "astropy"))
-        or getattr(getattr(rows, "dtype", None), "names", None)
+    from ._cell_shape import is_series_of_nulls
+
+    if isinstance(rows, dict):
+        # The column of the table, and not this one, says what a missing cell is.
+        nulls = {
+            name: [None] * len(value)
+            for name, value in rows.items()
+            if is_series_of_nulls(value)
+        }
+        return {**rows, **nulls} if nulls else rows
+    if type(rows).__module__.startswith(("pandas", "polars", "astropy")) or getattr(
+        getattr(rows, "dtype", None), "names", None
     ):
         from .._io_engine._write_helpers import _normalize_table_input
 
         columns = _normalize_table_input(rows)
         if isinstance(columns, dict):
-            return {str(name): value for name, value in columns.items()}
+            return {
+                str(name): [None] * len(value)
+                if is_series_of_nulls(rows[name])
+                else value
+                for name, value in columns.items()
+            }
     try:
         import pyarrow as pa
     except ImportError:

@@ -275,12 +275,14 @@ class TableHDU:
 
         # Numpy-free decode via shared helper.
         from .._string_decode import DecodeSpec, decode_byte_tensor
+        from .._table._cell_shape import widths_of_texts
 
         return decode_byte_tensor(
             value,
             encoding=DecodeSpec(encoding, decode_errors),
             strip=strip,
             column=name,
+            each=widths_of_texts(self.header).get(name),
         )
 
     # ⚡ Bolt: Cache row count extraction to prevent scanning all column tensors
@@ -777,6 +779,7 @@ class TableHDU:
             raise
 
     def to_fits(self, file_path: str, overwrite: bool = False) -> None:
+        from .._table._cell_shape import widths_of_texts
         from .._table.write import write as write_table
 
         payload = (
@@ -784,7 +787,9 @@ class TableHDU:
             if hasattr(self, "_raw_data")
             else self.to_tensor_dict()
         )
-        for name in self.string_columns:
+        # The writer takes the bytes of cells with several texts, which the header lays
+        # out.
+        for name in set(self.string_columns) - set(widths_of_texts(self.header)):
             value = payload.get(name)
             if (
                 isinstance(value, torch.Tensor)

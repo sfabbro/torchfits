@@ -64,6 +64,21 @@ HANG_S = _env_float("TORCHFITS_FUZZ_HANG_S", 60.0) or 60.0
 _started: dict[str, float] = {}
 
 
+NUMBERS = ["u1", "i1", "i2", "i4", "i8", "u2", "u4", "u8", "f4", "f8"]
+
+
+def holds(dtype, values):
+    """Whether these numbers are the same in this type."""
+    if dtype[0] in "iu":
+        limits = np.iinfo(dtype)
+        return all(
+            value == int(value) and limits.min <= value <= limits.max
+            for value in values
+        )
+    with np.errstate(over="ignore"):
+        return all(np.array(value, dtype).item() == value for value in values)
+
+
 def seeds(default_count: int) -> list[int]:
     """The seeds a test runs: ``default_count`` scaled by TORCHFITS_FUZZ_SCALE."""
     return [SEED + i for i in range(max(1, math.ceil(default_count * SCALE)))]

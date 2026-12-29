@@ -902,8 +902,8 @@ def _preserved_table_tform_cards(
                     # relabels a layout, so the caller lays them down as
                     # fixed-width strings (_char_matrices_as_strings).
                     keep = True
-                    if not s_rest and s_repeat > 0:
-                        formats[str(name)] = str(tform).strip()
+                    if _character_width(tform):
+                        formats[str(name)] = f"{s_repeat}A"
                 elif (
                     ascii_source
                     and s_code == "A"
@@ -916,9 +916,9 @@ def _preserved_table_tform_cards(
                     keep = True
                     formats[str(name)] = str(tform).strip()
             elif kind == "str":
-                if s_code == "A" and s_repeat >= d_repeat and not s_rest:
+                if s_code == "A" and s_repeat >= d_repeat and _character_width(tform):
                     keep = True
-                    formats[str(name)] = str(tform).strip()
+                    formats[str(name)] = f"{s_repeat}A"
             elif kind == "vla":
                 rest = s_rest.strip().upper()
                 if s_code in ("P", "Q") and s_repeat in (0, 1) and rest[:1] == d_code:
@@ -1003,10 +1003,10 @@ _CHARACTER_TFORM_RE = re.compile(r"\s*(\d*)\s*[Aa](\d*)\s*")
 
 
 def _character_width(tform: Any) -> Optional[int]:
-    """The width of a fixed character format, a binary ``wA`` or an ASCII
-    ``Aw``; None for any other format."""
+    """The width of a fixed character format, a binary ``wA``, also as ``12A4`` for
+    texts of 4 characters, or an ASCII ``Aw``; None for any other format."""
     match = None if tform is None else _CHARACTER_TFORM_RE.fullmatch(str(tform))
-    if match is None or (match.group(1) and match.group(2)):
+    if match is None:
         return None
     return int(match.group(1) or match.group(2) or 1)
 
@@ -2082,6 +2082,12 @@ _NAXIS_NAME = frozenset({"NAXIS"})
 _PRIMARY_NAMES = frozenset({"NAXIS", "XTENSION"})
 
 
+def _has_no_axes(hdu: Any) -> bool:
+    """Whether this is an HDU of a file that has ``NAXIS = 0``."""
+    axes = written_values(hdu.header or {}, _NAXIS_NAME).get("NAXIS", 1)
+    return hdu._data is None and axes == 0
+
+
 def _is_header_only_image_hdu(hdu: Any, header: Any = None) -> bool:
     """True for a ``TensorHDU(header=...)`` built without data or a file.
 
@@ -2640,6 +2646,15 @@ def _null_element_cell(name: str, cell: Any) -> Any:
     return _nan_cell(name, data, mask)
 
 
+def _rounded_cells_error(name: Any, wide: int) -> ValueError:
+    return ValueError(
+        f"column {name!r}: an integer variable-length cell with a null "
+        f"is written as float64, the null as NaN, and float64 does not "
+        f"hold {wide}; write the cell without its null, or cells of one "
+        "length as a NumPy masked array"
+    )
+
+
 def _nan_cell(name: str, data: Any, mask: Any) -> Any:
     """1-D numeric *data* with NaN where *mask* is set: in its own dtype when
     floating-point or complex (the complex null is NaN in both parts), else
@@ -2649,11 +2664,7 @@ def _nan_cell(name: str, data: Any, mask: Any) -> Any:
         values = data[~mask]
         if values.size and (int(values.max()) > 2**53 or int(values.min()) < -(2**53)):
             wide = next(int(v) for v in values if abs(int(v)) > 2**53)
-            raise ValueError(
-                f"column {name!r}: an integer variable-length cell with a null "
-                f"is written as float64, the null as NaN, and float64 does not "
-                f"hold {wide}; write the cell without its null"
-            )
+            raise _rounded_cells_error(name, wide)
         out = data.astype(np.float64)
     else:
         out = data.astype(data.dtype, copy=True)
@@ -3034,7 +3045,7 @@ def _typed_cells(name: str, value: Any) -> Any:
     if (dtype := _uniform_numpy_cells(items)) is not None:
         # the common case, kept to one cheap pass
         return _typed_by_first_cell(value, items, dtype)
-    filled = null_element_cells(name, items)
+    given, filled = items, null_element_cells(name, items)
     if filled is not items:
         value = items = filled
     numbers: List[Any] = []
@@ -3097,6 +3108,13 @@ def _typed_cells(name: str, value: Any) -> Any:
         if arr.ndim > 1:
             raise cell_shape_error(name, index, arr.shape)
         cells.append(arr.reshape(-1))
+    if filled is not given and common == np.float64:
+        # The nulls of other cells make float64 of the integers of this one.
+        for cell in cells:
+            if cell is not None and cell.dtype.kind in "iu" and cell.size:
+                for wide in (int(cell.max()), int(cell.min())):
+                    if abs(wide) > 2**53:
+                        raise _rounded_cells_error(name, wide)
     if common.kind in "fc" and all(dtype.kind in "biu" for dtype in dtypes):
         common = _exact_cells_dtype(name, [c for c in cells if c is not None])
     if common.kind == "c":
@@ -4485,6 +4503,13 @@ def _integer_format_nulls(
                 f"column {col_name!r}: values fall outside [{lo}, {hi}], the "
                 f"range of its integer FITS format {tform!r}"
             )
+        fractions = int(np.count_nonzero(valid != data[~nulls]))
+        if fractions:
+            warn_caller(
+                f"Column '{col_name}' has integer FITS format '{tform}': "
+                f"{fractions} non-integral value(s) will be truncated toward "
+                "zero. Cast explicitly to silence this warning."
+            )
         dtype = np.dtype(CODE_DTYPE[code])
         ints = np.zeros(data.shape, dtype=dtype)
         ints[~nulls] = valid.astype(dtype)
@@ -5682,6 +5707,8 @@ def _hdu_with_header(hdu: Any, header: Any) -> Any:
             # No pixels and no file (the usual empty primary): to_tensor
             # raised "No file handle available". Written as NAXIS = 0, as
             # without header=, unless the new header declares axes.
+            return TensorHDU(header=header)
+        if _has_no_axes(hdu):
             return TensorHDU(header=header)
         return TensorHDU(data=hdu.to_tensor("cpu"), header=header)
     if isinstance(hdu, TableHDU):

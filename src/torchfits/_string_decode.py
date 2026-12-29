@@ -87,20 +87,24 @@ def decode_byte_tensor(
     errors: str | None = None,
     *,
     column: Any = None,
+    each: int | None = None,
 ) -> list[str]:
-    """Decode a 2-D uint8 tensor ``(N, width)`` into a list of strings.
+    """Decode a 2-D uint8 tensor ``(N, width)`` into a list of strings, which end at a
+    zero byte.
 
     Handles CPU transfer, contiguity, and storage offset correctly.
 
     Args:
         tensor: 2-D ``torch.uint8`` tensor of shape ``(N, width)``.
         encoding: Character encoding for ``bytes.decode``.
-        strip: When True, trailing spaces and NULs are stripped.
+        strip: When True, trailing spaces are stripped.
         errors: ``"strict"`` (raise ``UnicodeDecodeError`` naming *column*
             and the row), ``"replace"`` or ``"ignore"``; ``None`` takes the
             policy *encoding* carries (see :class:`DecodeSpec`), else strict.
             Bytes used to be dropped silently (``errors="ignore"``).
         column: Column name for the error message.
+        each: How long each text is, if a cell has several. They keep their places,
+            with blanks behind each.
 
     Returns:
         List of ``N`` decoded strings.
@@ -117,7 +121,7 @@ def decode_byte_tensor(
         return [""] * n_rows
 
     if codecs.lookup(encoding).name in _LIKE_ASCII:
-        texts = _native.list_texts(tensor, strip=strip)
+        texts = _native.list_texts(tensor, strip=strip, each=each)
         if texts is not None:
             return texts
 
@@ -129,14 +133,21 @@ def decode_byte_tensor(
 
     if errors is None:
         errors = decode_errors_of(encoding)
+    from ._table._cell_shape import blank_ends
+
     encoding = str(encoding)
     result: list[str] = []
     for i in range(n_rows):
+        cell = raw[i * width : (i + 1) * width]
+        if each is not None and 0 < each < width:
+            cell = blank_ends(cell, each)
+        else:
+            cell = cell.split(b"\0", 1)[0]
         try:
-            s = raw[i * width : (i + 1) * width].decode(encoding, errors=errors)
+            s = cell.decode(encoding, errors=errors)
         except UnicodeDecodeError as exc:
             raise _named_decode_error(exc, column, i) from exc
         if strip:
-            s = s.rstrip(" \x00")
+            s = s.rstrip(" ")
         result.append(s)
     return result

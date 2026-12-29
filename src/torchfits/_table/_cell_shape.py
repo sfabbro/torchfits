@@ -137,7 +137,7 @@ def blank_ends(cell: Any, width: int) -> Any:
     if zero not in cell:
         return cell
     texts = (cell[start : start + width] for start in range(0, len(cell), width))
-    return cell[:0].join(text.split(zero, 1)[0].ljust(width) for text in texts)
+    return cell[:0].join(text.split(zero, 1)[0].ljust(len(text)) for text in texts)
 
 
 def blank_byte_ends(value: Any, width: int) -> Any:
@@ -447,6 +447,8 @@ def cells_for_format(name: str, value: Any, format: Any) -> Any:
     nested, for which only a fixed one can be meant."""
     info = None if format is None else fits_schema.parse_tform(str(format))
     is_vla = info is not None and info.vla
+    if not is_vla and info is not None and is_series_of_nulls(value):
+        value = [None] * len(value)
     if not is_vla:
         value = _cells_of_arrow(name, value)
     is_text = is_format_of_texts(format)
@@ -476,6 +478,19 @@ def cells_for_format(name: str, value: Any, format: Any) -> Any:
         return value
     # Such a column has no integers, and NaN for what is missing.
     return np.asarray(np.ma.filled(value.astype("f8"), np.nan))
+
+
+def is_series_of_nulls(value: Any) -> bool:
+    """Whether this is a column of pandas or polars for lists that has none. The writers
+    make empty cells of it, for which only a column of variable length has a place."""
+    if not type(value).__module__.startswith(("pandas", "polars")):
+        return False
+    from .._io_engine._write_helpers import _LISTS_OF_FRAMES
+
+    if not str(getattr(value, "dtype", "")).startswith(_LISTS_OF_FRAMES):
+        return False
+    is_null = value.is_null() if hasattr(value, "is_null") else value.isna()
+    return bool(len(value)) and bool(is_null.all())
 
 
 def _cells_of_arrow(name: str, value: Any) -> Any:

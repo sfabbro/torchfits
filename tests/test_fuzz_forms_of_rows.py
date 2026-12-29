@@ -30,6 +30,7 @@ pytestmark = pytest.mark.fuzz
 
 SOME = {
     "u1": [0, 1, 200, 254],
+    "i1": [0, -1, 127, 12],
     "i2": [0, -1, 32767, 12],
     "i4": [0, -7, 2**31 - 1, 5],
     "i8": [0, 2**60 + 1, -(2**60) - 1, 3],
@@ -42,7 +43,16 @@ SOME = {
     "text": ["", "ab", "a b", "xyzw", " q", "'"],
 }
 CODES = {"?": "L", "u1": "B", "i2": "I", "i4": "J", "i8": "K", "f4": "E", "f8": "D"}
-NULLS = {"u1": 255, "i2": -99, "i4": -99, "i8": -99, "u2": 65535, "u4": 77, "u8": 77}
+NULLS = {
+    "u1": 255,
+    "i1": 77,
+    "i2": -99,
+    "i4": -99,
+    "i8": -99,
+    "u2": 65535,
+    "u4": 77,
+    "u8": 77,
+}
 SHAPES = [(), (), (2,), (3,), (2, 2), (3, 1), (2, 1, 3)]
 
 
@@ -275,6 +285,33 @@ def in_astropy(columns, cells, chance):
     return astropy_table.Table(whole)
 
 
+def in_other_types(columns, cells, chance):
+    """Arrays and tensors of a type that is not the one of the column, but holds the
+    numbers. NaN takes the place of the missing ones."""
+    whole = {}
+    for name, column in columns.items():
+        numbers = itertools.chain.from_iterable(cells[name])
+        numbers = [value for value in numbers if value is not None]
+        if column.kind in ("text", "?") or any(v != v for v in numbers):
+            whole[name] = in_numpy({name: column}, cells, chance)[name]
+            continue
+        dtype = chance.choice(
+            [kind for kind in fuzz.NUMBERS if fuzz.holds(kind, numbers)]
+        )
+        values, missing = array_of(column, cells[name])
+        values = values.astype(object)
+        values[missing] = numbers[0] if numbers else 0
+        values = values.astype(dtype)
+        if missing.any() and dtype.startswith("f"):
+            values[missing] = np.nan
+        elif missing.any():
+            values = np.ma.MaskedArray(values, mask=missing)
+        elif chance.random() < 0.3:
+            values = torch.from_numpy(values)
+        whole[name] = values
+    return whole
+
+
 FORMS = {
     form.__name__[3:]: form
     for form in (
@@ -291,6 +328,8 @@ FORMS = {
         in_astropy,
     )
 }
+# These do for rows of a table that has its types.
+OF_ROWS = {**FORMS, "other types": in_other_types}
 # What the types of a new table can be taken from.
 TYPED = ["numpy", "tensors", "records", "arrow", "polars", "astropy"]
 
@@ -321,7 +360,7 @@ def rows_of(columns, cells, chance, forms, story):
     """The rows in one of these forms, which can have them."""
     while True:
         form = chance.choice(forms)
-        made = FORMS[form](columns, cells, chance)
+        made = OF_ROWS[form](columns, cells, chance)
         if made is not None:
             story[-1] += f" {form}"
             return form, made
@@ -420,7 +459,7 @@ def a_story(path, seed, kind="binary"):
             continue
         at = chance.randint(0, count - size if what == "update" else count)
         story.append(f"{what} {size} at {at}")
-        form, rows = rows_of(columns, more, chance, list(FORMS), story)
+        form, rows = rows_of(columns, more, chance, list(OF_ROWS), story)
         change = {
             "append": lambda: table.append_rows(path, rows),
             "insert": lambda: table.insert_rows(path, rows, row=at),

@@ -197,14 +197,15 @@ def test_a_full_disk_gets_room_from_what_nobody_uses(web, monkeypatch):
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
 @pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
 def test_workers_do_not_wait_for_transfers_of_the_parent(web):
-    """Somebody looks at one item, and transfers of the next ones run when the workers
+    """Somebody looks at two items, and transfers of the next ones run when the workers
     begin. These have none of the threads that do them, and once waited for ever."""
     for number in range(12):
         web.files[f"{number}.fits"] = image(number)
-    web.wait = lambda path: 0.0 if path == "0.fits" else 0.7
+    web.wait = lambda path: 0.0 if path in ("0.fits", "1.fits") else 0.7
     urls = [web.url(f"{number}.fits") for number in range(12)]
     images = FitsImageDataset(urls, return_label=False)
     images[0]
+    images[1]
     assert remote._prefetch_threads
     loader = make_loader(
         images,

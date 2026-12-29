@@ -18,7 +18,7 @@ from .._io_engine.one_version import Changed, ScanWatch, Watch, until_same
 from .._io_engine.which_hdu import is_auto, which_hdu
 from .._string_decode import column_decode_context, decode_errors_of
 from .._where import parse_where_expression, where_columns_from_ast
-from ._cell_shape import blank_ends, widths_of_texts
+from ._cell_shape import blank_byte_ends, blank_ends, widths_of_texts
 from .utils import _normalize_row_slice
 
 if TYPE_CHECKING:
@@ -381,6 +381,9 @@ def matching_rows(
     described = iter_table_columns(header, selected=set(names))
     vectors = {col.name for col in described if not col.tform_info.is_string}
     columns = {name: _comparable(data[name], name, name in vectors) for name in names}
+    for name, width in widths_of_texts(header).items():
+        if name in columns and columns[name].dim() == 2:
+            columns[name] = blank_byte_ends(columns[name], width)
     missing_values = {
         name: null
         for name, null in column_null_sentinel_map(header).items()

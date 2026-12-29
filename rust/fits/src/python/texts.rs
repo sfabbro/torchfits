@@ -1,5 +1,7 @@
 //! Columns whose texts all have the same length, for Python's texts of any length.
 
+use std::borrow::Cow;
+use std::iter;
 use std::ops::Range;
 
 use bolide_base::python::{Library, View};
@@ -14,12 +16,16 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(pad_arrow_texts, module)?)
 }
 
-/// The rows of a column of bytes as a list of `str`. With `strip`, they end before the spaces and zeros behind them. A
-/// zero among other bytes stays in the text, although it ends the text for Arrow and in conditions. It is None if not
-/// all bytes are ASCII, because the other ones depend on the encoding.
+/// The rows of a column of bytes as a list of `str`. A zero ends a text. If each of several texts in a cell has so many
+/// characters (`each`), blanks take the place of the zeros and of what is behind them. With `strip`, a row ends before
+/// the spaces behind it. It is None if not all bytes are ASCII, because the other ones depend on the encoding.
 #[pyfunction]
-#[pyo3(signature = (cells, *, strip = true))]
-fn list_texts<'py>(cells: &Bound<'py, PyAny>, strip: bool) -> PyResult<Option<Bound<'py, PyList>>> {
+#[pyo3(signature = (cells, *, strip = true, each = None))]
+fn list_texts<'py>(
+    cells: &Bound<'py, PyAny>,
+    strip: bool,
+    each: Option<usize>,
+) -> PyResult<Option<Bound<'py, PyList>>> {
     let view = View::of(cells)?;
     let width = match (view.dtype(), view.shape()) {
         (DType::UInt8, &[_, width]) if width > 0 => width,
@@ -31,15 +37,33 @@ fn list_texts<'py>(cells: &Bound<'py, PyAny>, strip: bool) -> PyResult<Option<Bo
     if !text.is_ascii() {
         return Ok(None);
     }
+    let has_zeros = text.as_bytes().contains(&0);
+    let each = each.filter(|each| (1..width).contains(each));
     let texts = (0..text.len() / width).map(|row| {
-        let text = &text[row * width..][..width];
-        if strip {
-            text.trim_end_matches([' ', '\0'])
-        } else {
-            text
-        }
+        let cell = &text[row * width..][..width];
+        let cell = match each {
+            _ if !has_zeros => Cow::from(cell),
+            None => Cow::from(before_a_zero(cell)),
+            Some(each) => Cow::from(with_blanks(cell, each)),
+        };
+        PyString::new(cells.py(), if strip { cell.trim_end_matches(' ') } else { &cell })
     });
     PyList::new(cells.py(), texts).map(Some)
+}
+
+fn before_a_zero(text: &str) -> &str {
+    text.split('\0').next().unwrap_or("")
+}
+
+/// The texts in a cell, which have so many characters each, with blanks behind their ends.
+fn with_blanks(cell: &str, each: usize) -> String {
+    let mut whole = String::with_capacity(cell.len());
+    for start in (0..cell.len()).step_by(each) {
+        let part = &cell[start..cell.len().min(start + each)];
+        whole.push_str(before_a_zero(part));
+        whole.extend(iter::repeat_n(' ', start + part.len() - whole.len()));
+    }
+    whole
 }
 
 /// The texts of a list or tuple as an array of bytes, with one row for each and zeros behind the shorter ones. It is
