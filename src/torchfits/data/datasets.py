@@ -10,7 +10,6 @@ import operator
 import os
 import random
 import shutil
-import tempfile
 import threading
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -23,6 +22,7 @@ from torch.utils.data import Dataset, IterableDataset
 
 from .._errors import TruncatedFITSError
 from .._fits_structure import BINARY_TABLE_XTENSIONS
+from .._cache_store import in_new_folder
 from .._io_engine.one_version import (
     Watch,
     is_same,
@@ -2841,8 +2841,8 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
         x1 = rng.randint(0, max_x) if max_x > 0 else 0
         return x1, y1
 
-    def _stage_root(self) -> tuple[Path, Path]:
-        """``(root, stage_root)`` for this iterator's staged downloads.
+    def _stage_root(self) -> tuple[Path, Path, Callable[[], None]]:
+        """``(root, stage_root, let_go)`` for this iterator's staged downloads.
 
         With ``cleanup=True`` every iterator stages into a private directory
         that is removed at close: cleanup unlinks files, and a concurrent
@@ -2850,15 +2850,17 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
         would crash in its open window when the copy is unlinked. With
         ``cleanup=False`` the shared staging root is kept so copies are
         reused across iterators and epochs and nothing is ever deleted.
+        ``let_go()`` says that this iterator needs its directory no longer: as long as
+        it does not, the next iterator leaves it, and removes that of a killed one.
         """
         root = self.staging_dir or ephemeral_scratch_dir()
         if not self.cleanup:
-            return root, root
+            return root, root, lambda: None
         root.mkdir(parents=True, exist_ok=True)
-        return root, Path(tempfile.mkdtemp(prefix="it-", dir=root))
+        return root, *in_new_folder(root, "it-")
 
     def _generate(self) -> Iterator[Any]:
-        root, stage_root = self._stage_root()
+        root, stage_root, let_go = self._stage_root()
         scope, process = PrefetchScope(), os.getpid()
         try:
             yield from self._cutout_stream(stage_root, scope)
@@ -2871,6 +2873,7 @@ class FitsStagedCutoutIterableDataset(_EpochStream, IterableDataset[Any]):
             is_own = os.getpid() == process
             if self.cleanup and stage_root != root and is_own:
                 shutil.rmtree(stage_root, ignore_errors=True)
+                let_go()
                 if still_running:
                     # A transfer blocked in a network read stops at its next
                     # check; sweep again once it has, in case it created a

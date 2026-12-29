@@ -247,6 +247,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- Two computers that stage the same file into a shared folder write a file each, also with
+  `stage(to=)` and `cache_dir=`. On a file system whose locks do not go from one computer
+  to the other, both wrote into one, and wrong pixels could stay in the cache when one
+  of them was killed. A file that is longer or shorter than the server has said is
+  fetched again.
+- The partial files of killed jobs do not take the budget of the cache away from good
+  files, which were then fetched again and again. They are the first to go.
+- A dataset can be larger than the disk of the cache. The files that it fetched ahead took
+  the room that was made for the next one, and `CacheFullError` ended the training at a
+  random place.
+- A shared cache works for all of its users. Who could not write into it could not even
+  copy its files to a disk of the node, a lock belonged to the first user for ever, and
+  `read_subset(url)` was a `PermissionError` for everybody but the first one.
+- `FitsStagedCutoutIterableDataset` removes the mosaics that killed processes have left.
 - `DataLoader` workers that start with `spawn` or `forkserver`, as on macOS and with
   Python 3.14, know the rank of the process group. Without variables such as `RANK` in the
   environment, every rank read all samples of an iterable dataset.

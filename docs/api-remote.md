@@ -127,7 +127,10 @@ with torchfits.stage(urls, to="/tmp/job", cleanup=True, progress=report) as stag
 
 In a multi-rank job every rank may call `stage()` on the same list: ranks on
 one node start at different offsets (`LOCAL_RANK`, `SLURM_LOCALID`), each
-file is fetched once per node, and the others wait for it and reuse it.
+file is fetched once per node, and the others wait for it and reuse it. With
+`cleanup=True`, the rank that has fetched a file removes it when its `with` block ends.
+Let all ranks come to that end together, so that none still reads the file: make
+`torch.distributed.barrier()` the last line of the block.
 
 `make_loader(ds, stage=True)` stages `ds.files` (pinned) before the first
 epoch and points the dataset at the local copies: remote URLs go to the cache
@@ -320,10 +323,15 @@ local tier).
   short in place (`TruncatedFITSError`), it resolves the entry again, which
   fetches it again, and retries the read once. So does a scan or a reader of a
   remote table or image whose byte ranges another program has removed.
-- **Full disk.** `ENOSPC`/`EDQUOT` during a fetch removes the partial file,
-  evicts least recently used entries and retries once; then it raises
-  `torchfits.CacheFullError`. Partial reads evict byte ranges that no read in this
+- **Full disk.** `ENOSPC`/`EDQUOT` during a fetch removes the partial file, those that
+  killed programs have left, and then least recently used entries, and retries as long as
+  that makes room. After that it raises `torchfits.CacheFullError`. So a dataset can be
+  larger than the disk, if it has room for a few of its files at a time. What a dataset
+  fetches ahead evicts nothing. Partial reads evict byte ranges that no read in this
   process uses.
+- **Killed jobs.** The partial files that a killed program leaves are the first to go when
+  the budget or the disk is full. Those of another computer count as left after a minute
+  without a new byte. `torchfits cache prune` removes all that are older than a day.
 - **Offline.** With `TORCHFITS_OFFLINE=1`, cached entries are served (a
   shared-tier hit is still copied to an empty local tier), and any fetch --
   dataset, `stage()`, `torchfits.read()` of a URL, `torchfits probe` -- raises
@@ -378,7 +386,7 @@ logging.getLogger("torchfits.cache").setLevel(logging.DEBUG)
 
 ## Integrity and failures
 
-A transfer writes `<entry>.partial` (host-qualified on the shared tier) under
+A transfer writes `<entry>.<host>.partial` (without the host in the local tier) under
 an exclusive `flock` on the entry, then promotes it with an atomic rename only
 once it is proven complete: the transfer length matched (Content-Length,
 Content-Range, object size, file size), every HDU its headers declare is
@@ -435,7 +443,7 @@ the `TimeoutError` of a lock. Those with a name of torchfits can be imported fro
 | Exception | Raised when | Also a |
 |---|---|---|
 | `torchfits.OfflineError` | `TORCHFITS_OFFLINE=1` and the source is not in the cache | `OSError`, `TorchFitsError` |
-| `torchfits.CacheFullError` | the cache disk is full (`ENOSPC`/`EDQUOT`), for a whole file or for the byte ranges of a partial read, and evicting least recently used unpinned entries, then one retry, did not make room (or nothing was evictable) | `OSError`, `TorchFitsError` |
+| `torchfits.CacheFullError` | the cache disk is full (`ENOSPC`/`EDQUOT`), for a whole file or for the byte ranges of a partial read, and nothing is left that can be evicted: all entries are pinned or in use | `OSError`, `TorchFitsError` |
 | `torchfits.IntegrityError` | a fetched file's `DATASUM` or size does not match (`TORCHFITS_CACHE_VERIFY=0` skips the checksum) | `OSError`, `TorchFitsError` |
 | `FileNotFoundError` | the server has no such file (`404`, `410`) | `OSError` |
 | `torchfits.TransientFetchError` | a refused or dropped connection, a name server that does not answer, a stalled or truncated body, or a retryable status (see [Integrity and failures](#integrity-and-failures)) that is still failing after `TORCHFITS_FETCH_RETRIES` retries | `OSError`, `TorchFitsError` |

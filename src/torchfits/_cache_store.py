@@ -25,7 +25,7 @@ only. ``TORCHFITS_LOCAL_CACHE=off`` disables it.
 
 Safety. A transfer writes a partial file under an exclusive ``flock`` on the
 entry, so one process per node fetches and every other waits and then reuses
-the result; on the shared tier partial names carry the host name, so nodes
+the result; except in the local tier, partial names carry the host name, so nodes
 whose filesystem does not propagate ``flock`` never write one partial. A
 payload is promoted with an atomic rename only after it is proven complete
 (framing, FITS structure walk, ``DATASUM`` when present); a kill at any point
@@ -33,9 +33,10 @@ leaves the previous state or a resumable partial, never a corrupt entry.
 
 Budget. ``TORCHFITS_CACHE_MAX_BYTES`` (``500G``, ``2T``, plain bytes) caps each
 managed tier; after every promotion the least recently used unpinned entries
-are evicted. A full disk (``ENOSPC``/``EDQUOT``) evicts and retries once, then
-raises :class:`CacheFullError`. ``TORCHFITS_OFFLINE=1`` serves cached entries
-and never fetches.
+are evicted, after what killed programs have left. A full disk
+(``ENOSPC``/``EDQUOT``) evicts and retries as long as that helps, then raises
+:class:`CacheFullError`. ``TORCHFITS_OFFLINE=1`` serves cached entries and never
+fetches.
 """
 
 from __future__ import annotations
@@ -48,7 +49,9 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import stat as stat_module
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -450,14 +453,14 @@ def partial_path(entry: Path) -> Path:
     """In-flight download file for *entry*.
 
     Shared canonical name under the cross-process lock so later processes
-    can resume an interrupted transfer (host-qualified on the shared tier,
-    whose filesystem may not carry ``flock`` between nodes); unique
-    per-attempt names where no lock primitive exists (no ``fcntl``, or a
-    filesystem that refuses ``flock``).
+    can resume an interrupted transfer. It has the name of the host, as the
+    filesystem may not carry ``flock`` between nodes, except in the node-local
+    tier. Unique per-attempt names where no lock primitive exists (no
+    ``fcntl``, or a filesystem that refuses ``flock``).
     """
     if _fcntl is not None and str(entry.parent) not in _lockless_dirs:
         tier = tier_of(entry)
-        if tier is not None and tier.kind == "shared" and _HOST_TOKEN:
+        if _HOST_TOKEN and (tier is None or tier.kind != "local"):
             return entry.with_suffix(entry.suffix + f".{_HOST_TOKEN}.partial")
         return entry.with_suffix(entry.suffix + ".partial")
     token = f"{os.getpid()}.{threading.get_ident():x}"
@@ -468,6 +471,13 @@ def begins_like_an_entry(name: str) -> bool:
     """As the names of entries, of their parts and of what stands beside them do."""
     digits, dot = name[:32], name[32:33]
     return dot == "." and len(name) > 33 and not set(digits) - set("0123456789abcdef")
+
+
+def entry_of_partial(name: str) -> str:
+    """The entry of ``<digest>.<suffix>[.<host>].partial``. The suffix of a decoded one
+    has two parts (``.decoded.fits``, ``.phys.tfblocks``)."""
+    parts = name.split(".")
+    return ".".join(parts[: 3 if parts[1] in ("decoded", "phys", "stored") else 2])
 
 
 def is_entry_name(name: str) -> bool:
@@ -544,6 +554,21 @@ def _is_removed(fd: int, path: Path) -> bool:
         raise
 
 
+def _open_lock(entry: Path) -> int:
+    """The file of the lock of *entry*. Others can use it as far as the umask allows it,
+    and a user who may only read it can still take the lock on most file systems."""
+    path = lock_path(entry)
+    try:
+        return _base.open_lock_file(path, _LOCK_FLAGS, 0o666)
+    except PermissionError:
+        flags = os.O_RDONLY | _base.O_NOFOLLOW | _base.O_CLOEXEC
+        try:
+            return _base.open_lock_file(path, flags, 0)
+        except OSError:
+            pass
+        raise
+
+
 def acquire_entry_lock(entry: Path, make_dir: MakeDir | None = None) -> HeldLock:
     """Take :func:`entry_lock` without a ``with`` block (see :class:`HeldLock`)."""
     with _thread_locks_guard:
@@ -554,7 +579,7 @@ def acquire_entry_lock(entry: Path, make_dir: MakeDir | None = None) -> HeldLock
         while not _lockless(entry):
             _ensure_dir(entry.parent, make_dir)
             path = lock_path(entry)
-            fd = _base.open_lock_file(path, _LOCK_FLAGS, 0o644)
+            fd = _open_lock(entry)
             try:
                 locked = _base.flock_exclusive(_fcntl, fd, path)
                 # The file can go away while this process waits for the lock. The next
@@ -641,7 +666,7 @@ def _try_entry_lock(entry: Path) -> int | None:
     if _lockless(entry):
         return -1
     try:
-        fd = _base.open_lock_file(lock_path(entry), _LOCK_FLAGS, 0o644)
+        fd = _open_lock(entry)
     except OSError:
         return None
     try:
@@ -1211,6 +1236,111 @@ def tier_usage(tier: Tier) -> int:
     return total
 
 
+#: After so many seconds without a new byte, a transfer of another computer counts as
+#: over. If it goes on after all, it notices that its file is gone, and begins again.
+_SILENCE = 60.0
+
+
+def _partials(tier: Tier) -> Iterator[tuple[Path, os.stat_result]]:
+    """The files and folders of unfinished transfers."""
+    try:
+        scan = list(os.scandir(tier.root))
+    except OSError:
+        return
+    for item in scan:
+        work = item.name.startswith(".") and item.name.endswith(_base.WORK_SUFFIX)
+        name = item.name.removeprefix(".") if work else item.name
+        if begins_like_an_entry(name) and (work or name.endswith(".partial")):
+            try:
+                yield Path(item.path), item.stat(follow_symlinks=False)
+            except OSError:
+                pass
+
+
+def in_new_folder(root: Path, prefix: str) -> tuple[Path, Callable[[], None]]:
+    """A new folder in *root* for the files of this process alone, and what says that it
+    needs them no longer. Those of killed processes of this computer go away."""
+    prefix = f"{prefix}{_HOST_TOKEN}-"
+    try:
+        left = [item for item in os.scandir(root) if item.name.startswith(prefix)]
+    except OSError:
+        left = []
+    for item in left:
+        try:
+            is_new = time.time() - item.stat().st_mtime < _SILENCE
+        except OSError:
+            continue
+        # Without a lock in it, nobody knows whether somebody still uses it.
+        fd = None if is_new else _try_lock(Path(item.path, ".lock"))
+        if fd is not None:
+            shutil.rmtree(item.path, ignore_errors=True)
+            _base.close_lock_file(_fcntl, fd)
+    folder = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+    fd = _try_lock(folder / ".lock", os.O_CREAT)
+
+    def let_go() -> None:
+        nonlocal fd
+        if fd is not None:
+            _base.close_lock_file(_fcntl, fd)
+            fd = None
+
+    return folder, let_go
+
+
+def _try_lock(path: Path, more_flags: int = 0) -> int | None:
+    """The file of a lock that nobody else has, now with the lock of this process."""
+    if _fcntl is None:
+        return None
+    flags = os.O_RDWR | more_flags | _base.O_NOFOLLOW | _base.O_CLOEXEC
+    try:
+        fd = _base.open_lock_file(path, flags, 0o600)
+    except OSError:
+        return None
+    try:
+        _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+        return fd
+    except OSError:
+        _base.close_lock_file(_fcntl, fd)
+        return None
+
+
+def remove_abandoned(tier: Tier) -> tuple[list[Path], int]:
+    """Remove what is left of transfers that have been cut short, and say which files
+    that were, and how many bytes.
+
+    Nobody has the lock of such a transfer. A file system may keep locks to one computer,
+    so a transfer of another one also counts as alive as long as it writes.
+    """
+    removed: list[Path] = []
+    freed = 0
+    for path, st in _partials(tier):
+        name = path.name.removeprefix(".")
+        entry = path.with_name(entry_of_partial(name))
+        rest = name[len(entry.name) :]
+        is_ours = rest.startswith((".partial", f".{_HOST_TOKEN}.partial"))
+        if not (is_ours and not _lockless(entry)):
+            if time.time() - st.st_mtime < _SILENCE:
+                continue
+        fd = _try_entry_lock(entry)
+        if fd is None:
+            continue
+        try:
+            if stat_module.S_ISDIR(st.st_mode):
+                size = _base.tree_bytes(path)
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                size = st.st_size
+                path.unlink(missing_ok=True)
+                Path(f"{path}.meta").unlink(missing_ok=True)
+            removed.append(path)
+            freed += size
+        except OSError:
+            continue
+        finally:
+            _release(fd)
+    return removed, freed
+
+
 def remove_entry(entry: Path, *, unless_pinned: bool = False) -> bool:
     """Unlink *entry* and its sidecar if nobody holds its lock."""
     fd = _try_entry_lock(entry)
@@ -1238,16 +1368,16 @@ def evict(
     free_bytes: int = 0,
     keep: Path | None = None,
 ) -> list[Path]:
-    """Evict least recently used unpinned entries of *tier*.
+    """Evict what is left of unfinished transfers, and then the least recently used
+    unpinned entries of *tier*. Returns the files that are gone.
 
     Stops once usage is at most *target_bytes* (when given) and at least
     *free_bytes* were released. Pinned entries, *keep*, and entries whose lock
     is held (being fetched) are never removed.
     """
+    removed, freed = remove_abandoned(tier)
     entries = sorted(list_entries(tier), key=lambda e: e.age_key)
     usage = tier_usage(tier)
-    freed = 0
-    removed: list[Path] = []
     for info in entries:
         over_budget = target_bytes is not None and usage > target_bytes
         if not over_budget and freed >= free_bytes:
@@ -1373,6 +1503,16 @@ def _validate_payload(
         what = f"{shown}: the file was removed while it arrived"
         raise EntryRemoved(errno.ENOENT, what, str(tmp)) from None
     with handle:
+        there = (
+            len(payload) if payload is not None else os.fstat(handle.fileno()).st_size
+        )
+        announced = result.version.size if result.version is not None else None
+        if result.framed and announced is not None and there != announced:
+            # Somebody else has written to it, too.
+            _cleanup_partial(tmp)
+            raise _base.TransientFetchError(
+                errno.EIO, f"{shown}: {there} bytes arrived instead of {announced}"
+            )
         head = handle.read(9)
         magic = head.startswith(FITS_PAYLOAD_MAGIC)
         plain = head.startswith(b"SIMPLE  =")
@@ -1385,9 +1525,7 @@ def _validate_payload(
                 "response is not a FITS file (no 'SIMPLE  =' header or gzip/bzip2 "
                 "signature); not cached",
             )
-        size = (
-            len(payload) if payload is not None else os.fstat(handle.fileno()).st_size
-        )
+        size = there
         try:
             if plain:
                 # One handle for the completeness walk and the DATASUMs.
@@ -1446,6 +1584,8 @@ def fetch_once(
         # Elsewhere the caller's entry lock already made the directory.
         _ensure_dir(dest.parent, make_dir)
     tmp = partial_path(dest)
+    if tmp.exists() and not os.access(tmp, os.W_OK):
+        _cleanup_partial(tmp)  # of another user, who may be able to go on with it
     try:
         if prefetched is not None and prefetched.payload is not None:
             _write_file(tmp, prefetched.payload)
@@ -1673,8 +1813,9 @@ def fetch_with_retries(
     Dropped connections, timeouts, throttling (429, honouring
     ``Retry-After``) and 5xx are retried ``TORCHFITS_FETCH_RETRIES`` times
     (default 3), resuming from the kept partial where the source allows. A
-    full disk evicts least recently used entries of the tier and retries
-    once, then raises :class:`CacheFullError`.
+    full disk evicts least recently used entries of the tier and retries as
+    long as that helps, then raises :class:`CacheFullError`
+    (:func:`make_room`).
     """
     require_online(source.display)
     budget = _base.fetch_retries() if retries is None else retries
@@ -1723,7 +1864,7 @@ def _fetch_attempts(
     first_byte: list[float],
 ) -> Path:
     attempt = 0
-    evicted = False
+    times_full = 0
     while True:
         attempt_started = time.perf_counter()
         first_byte.clear()
@@ -1749,22 +1890,14 @@ def _fetch_attempts(
                 tmp = partial_path(dest)
                 partial_size = tmp.stat().st_size if tmp.exists() else 0
                 _cleanup_partial(tmp)
-                tier = tier_of(dest) or Tier(dest.parent, "dir")
-                if not evicted:
-                    evicted = True
-                    freed = evict(tier, free_bytes=max(partial_size * 2, 1))
-                    if freed:
-                        _log.warning(
-                            "cache disk full at %s: evicted %d entries, retrying",
-                            dest.parent,
-                            len(freed),
-                        )
-                        continue
+                if make_room(dest, partial_size * 2, times_full):
+                    times_full += 1
+                    continue
                 raise CacheFullError(
                     getattr(exc, "errno", None) or errno.ENOSPC,
-                    f"{source.display}: cache disk full at {dest.parent} "
-                    "(no evictable entries left); free space, lower the "
-                    "working set, or set TORCHFITS_CACHE_MAX_BYTES",
+                    f"{source.display}: cache disk full at {dest.parent}, where "
+                    "nothing is left that can be evicted; free space, unpin "
+                    "entries, or set TORCHFITS_CACHE_DIR to a larger disk",
                 ) from None
             if not is_transient(exc) or attempt >= budget:
                 count("remote_errors")
@@ -1782,6 +1915,48 @@ def _fetch_attempts(
             )
             _base.sleep(delay)
             check_lock(dest)
+
+
+#: So often does :func:`make_room` try it for one file.
+MOST_TIMES_FULL = 60
+_ahead = threading.local()
+
+
+@contextmanager
+def fetching_ahead() -> Iterator[None]:
+    """What this thread fetches is not needed yet: it does not evict anything when the
+    disk is full, but leaves the room to the files that somebody waits for."""
+    _ahead.is_on = True
+    try:
+        yield
+    finally:
+        _ahead.is_on = False
+
+
+def make_room(
+    dest: Path, needed: int, times: int = 0, *, keep: Path | None = None
+) -> bool:
+    """Whether it is worth to fill *dest* once more after the disk was full, for the
+    time after so many *times*.
+
+    Other threads and processes take the room that an eviction has made, and there is
+    nothing to evict while all of the room belongs to transfers that are not complete.
+    """
+    if times >= MOST_TIMES_FULL or getattr(_ahead, "is_on", False):
+        return False
+    tier = tier_of(dest) or Tier(dest.parent, "dir")
+    removed = evict(tier, free_bytes=max(needed, 1), keep=keep)
+    if removed:
+        _log.warning(
+            "cache disk full at %s: evicted %d entries, retrying",
+            dest.parent,
+            len(removed),
+        )
+        return True
+    if all(time.time() - st.st_mtime > _SILENCE for _, st in _partials(tier)):
+        return False
+    _base.sleep(min(0.05 * 2**times, 2.0))
+    return True
 
 
 def copy_between_tiers(
@@ -1850,6 +2025,10 @@ def upstream_for(key: str, dest: Path) -> Path | None:
     return entry_path(key, managed[1].root)
 
 
+#: Folders of the shared tier in which this user cannot write.
+_unwritable: set[str] = set()
+
+
 def fill(
     source: Source,
     dest: Path,
@@ -1869,6 +2048,23 @@ def fill(
     *refresh*, what it holds has to be the source's current version.
     """
     upstream = upstream_for(source.cache_key, dest)
+    if upstream is not None:
+        # This user may be able to read what is there and no more, so not even to lock it.
+        is_there = upstream.is_file() and entry_is_complete_for(source, upstream)
+        if is_there and not refresh:
+            touch(upstream)
+        else:
+            try:
+                _fill_shared(source, upstream, check, progress, attempt_fn, refresh)
+            except OSError as exc:
+                of_folder = exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS)
+                if not of_folder or isinstance(exc, TorchFitsError):
+                    raise
+                is_new = str(upstream.parent) not in _unwritable
+                _unwritable.add(str(upstream.parent))
+                level = logging.WARNING if is_new else logging.DEBUG
+                _log.log(level, "%s: fetching into %s only", exc, dest.parent)
+                upstream = None
     if upstream is None:
         return fetch_with_retries(
             source,
@@ -1878,6 +2074,18 @@ def fill(
             progress=progress,
             attempt_fn=attempt_fn,
         )
+    return copy_between_tiers(upstream, dest, check=check, make_dir=make_dir)
+
+
+def _fill_shared(
+    source: Source,
+    upstream: Path,
+    check: CancelCheck | None,
+    progress: Progress | None,
+    attempt_fn: Callable[[Path], Path] | None,
+    refresh: bool,
+) -> None:
+    """Make the entry *upstream* of the shared tier hold *source*."""
     with entry_lock(upstream):
         usable = upstream.is_file()
         if usable and not entry_is_complete_for(source, upstream):
@@ -1893,7 +2101,6 @@ def fill(
             )
         else:
             touch(upstream)
-    return copy_between_tiers(upstream, dest, check=check, make_dir=make_dir)
 
 
 def entry_is_complete_for(source: Source, entry: Path) -> bool:

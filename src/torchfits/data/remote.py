@@ -36,6 +36,7 @@ from torchfits._cache_store import (  # noqa: F401
     verify_fits_payload as _verify_fits_payload,
 )
 from torchfits._sources import (
+    CacheFullError,
     HttpSource,
     Source,
     VosSource,
@@ -564,7 +565,7 @@ def prefetch_urls(
             ) -> None:
                 me = holder[0]
                 try:
-                    with _prefetch_slots:
+                    with _prefetch_slots, _store.fetching_ahead():
                         if scope is None:
                             _prefetch_one(ck, u, d)
                         else:
@@ -580,6 +581,10 @@ def prefetch_urls(
                         _log.debug(
                             "retired prefetch for %s ended: %s", redact_uri(u), exc
                         )
+                        return
+                    if isinstance(exc, CacheFullError):
+                        # Whoever needs the file makes room for it and fetches it.
+                        _log.info("no room to fetch %s ahead: %s", redact_uri(u), exc)
                         return
                     # NOTE: best-effort prefetch; resolve_local_path re-raises
                     # the stored error instead of retrying opaquely.
@@ -738,7 +743,8 @@ def _committer(jobs: "queue.SimpleQueue[Any]") -> None:
     while True:
         source, dest, pending, done, box = jobs.get()
         try:
-            _store.promote_small(source, dest, pending)
+            with _store.fetching_ahead():
+                _store.promote_small(source, dest, pending)
         except BaseException as exc:  # handed back to the waiting prefetch
             box.append(exc)
         finally:

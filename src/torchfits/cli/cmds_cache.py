@@ -461,11 +461,7 @@ def _clean_leftovers(root: Path, dry_run: bool) -> int:
         # A sidecar write cut short (full disk, kill) leaves its temp file.
         sidecar_tmp = hidden and ".json." in name and name.endswith(".tmp")
         if partial:
-            parts = name[hidden:].split(".")
-            # <digest>.<suffix>[.<host>].partial; decoded entries carry a
-            # two-part suffix (.decoded.fits, .phys.tfblocks).
-            keep = 3 if parts[1] in ("decoded", "phys", "stored") else 2
-            entry = root / ".".join(parts[:keep])
+            entry = root / store.entry_of_partial(name[hidden:])
         elif sidecar_tmp:
             entry = root / name[1 : name.index(".json.")]
         elif lock or sidecar:

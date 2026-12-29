@@ -113,7 +113,7 @@ def test_416_on_resume_restarts_instead_of_wedging(tmp_path):
     cache.mkdir()
     url = "https://example.test/wedged.fits"
     dest = remote.cache_path_for_url(url, cache_dir=cache)
-    partial = dest.with_suffix(dest.suffix + ".partial")
+    partial = remote._partial_path_for(dest)
     partial.write_bytes(body)  # interrupted after the last byte, before promote
     Path(str(partial) + ".meta").write_text(json.dumps({"etag": '"v1"'}))
 
@@ -456,7 +456,7 @@ def test_failed_download_keeps_resume_state_with_fcntl(tmp_path, monkeypatch):
     with mock.patch("torchfits._sources.http.http_open", return_value=resp):
         with pytest.raises(OSError, match="connection reset"):
             remote._download_http(url, dest)
-    partial = dest.with_suffix(dest.suffix + ".partial")
+    partial = remote._partial_path_for(dest)
     assert partial.exists()
     assert Path(str(partial) + ".meta").read_text() == json.dumps(
         {"etag": '"v1"', "last_modified": None, "size": 4096}

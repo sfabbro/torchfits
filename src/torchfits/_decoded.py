@@ -360,7 +360,7 @@ def _derive_locked(
 
 def _derive_with_eviction(origin: Origin, dest: Path, layout: str, values: str) -> None:
     assert origin.local is not None
-    evicted = False
+    times_full = 0
     started = time.perf_counter()
     while True:
         tmp = store.partial_path(dest)
@@ -384,12 +384,12 @@ def _derive_with_eviction(origin: Origin, dest: Path, layout: str, values: str) 
             return
         except BaseException as exc:
             tmp.unlink(missing_ok=True)
-            if isinstance(exc, Exception) and is_disk_full(exc) and not evicted:
-                evicted = True
-                tier = store.tier_of(dest) or store.Tier(dest.parent, "dir")
-                if store.evict(tier, free_bytes=origin.local.stat().st_size * 2):
-                    continue
             if isinstance(exc, Exception) and is_disk_full(exc):
+                needed = origin.local.stat().st_size * 2
+                keep = Path(origin.local)
+                if store.make_room(dest, needed, times_full, keep=keep):
+                    times_full += 1
+                    continue
                 raise CacheFullError(
                     getattr(exc, "errno", None) or errno.ENOSPC,
                     f"cache disk full at {dest.parent} while deriving the "

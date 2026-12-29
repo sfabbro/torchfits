@@ -156,10 +156,34 @@ def range_cache_root() -> Path:
     """Directory of the byte-range cache (``TORCHFITS_RANGE_CACHE``)."""
     override = os.environ.get("TORCHFITS_RANGE_CACHE", "").strip()
     if override:
-        return Path(override).expanduser()
-    from torchfits.cache import cache_root
+        folder = Path(override).expanduser()
+    else:
+        from torchfits.cache import cache_root
 
-    return cache_root() / "ranges"
+        folder = cache_root() / "ranges"
+    try:
+        is_of_other = _posix.owned_by_other_user(os.stat(folder))
+    except OSError:
+        is_of_other = False
+    if not is_of_other and _can_write(folder):
+        return folder
+    # A shared cache of someone else. The files here change all the time, so they are for
+    # the one who has made them.
+    from torchfits._cache_store import local_tier_root
+
+    user = str(os.getuid()) if hasattr(os, "getuid") else ""
+    others = [folder / user, folder.with_name(f"{folder.name}-{user}")]
+    local, _ = local_tier_root()
+    if local is not None:
+        others.append(local / "ranges")
+    return next(filter(_can_write, others), folder)
+
+
+def _can_write(folder: Path) -> bool:
+    """Whether this user can make files in *folder*, and *folder* if it is not there."""
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    return os.access(folder, os.W_OK)
 
 
 # Consecutive "replaced" refusals that a remote scan retries
