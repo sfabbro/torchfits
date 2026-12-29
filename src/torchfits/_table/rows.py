@@ -313,11 +313,22 @@ class Scan:
             self._path = path
             until_same(path, self._begin)
 
+    def header(self) -> Header:
+        """The header of the table that is open now."""
+        return self._table.header()
+
     def parts(
         self, window: Callable[[int], tuple[int, int]], size: int
     ) -> Iterator[Any]:
         """The rows in parts of ``size``. ``window`` gives the first row and the one
         behind the last, for the number of rows that the table has."""
+        for part, _ in self.numbered(window, size):
+            yield part
+
+    def numbered(
+        self, window: Callable[[int], tuple[int, int]], size: int
+    ) -> Iterator[tuple[Any, int]]:
+        """The :meth:`parts`, each with the number of the row behind it."""
 
         def first() -> tuple[Any, int, int]:
             if not self._is_fresh:
@@ -341,7 +352,7 @@ class Scan:
 
         part, row, last = until_same(self._path, first)
         while part is not None:
-            yield part
+            yield part, min(row, last)
             part = None
             while part is None and row < last:
                 try:

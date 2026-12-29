@@ -502,6 +502,48 @@ tiles and columns the read needs. A column that was variable-length before
 compression stores its arrays inside its blocks, so a read of one fetches
 the whole table.
 
+### Archives without a download
+
+Most archives serve byte ranges, so what a read costs depends on what it asks for and
+hardly on the size of the file:
+
+```python
+import torchfits
+from torchfits import table
+
+MER = "https://nasa-irsa-euclid-q1.s3.amazonaws.com/q1/MER/102018211/VIS/"
+mosaic = MER + (
+    "EUC_MER_BGSUB-MOSAIC-VIS_"
+    "TILE102018211-ACBD03_20241018T142710.276838Z_00.00.fits"
+)
+stamps = torchfits.read_cutouts(mosaic, 0, [(9000, 9000), (12000, 8000)], 64)
+
+redshifts = (
+    "https://data.desi.lbl.gov/public/dr1/spectro/redux/iron/zcatalog/v1/"
+    "zall-pix-iron.fits"
+)
+rows = table.read_torch(redshifts, columns=["TARGETID", "Z"], row_slice=slice(0, 1000))
+```
+
+- Give all cutouts of an image in one call. Their bytes are fetched together, up to
+  eight requests at a time, where one call after the other waits for the server each time.
+- The rows of a FITS image lie one behind the other, so a narrow cutout from a wide image
+  brings the bytes between its rows too, when that is quicker than one request for each
+  row. Tile-compressed images need only the tiles that a cutout touches.
+- A table lies in its file row by row. `row_slice=` brings those rows, with all of their
+  columns unless they are wider than 64 KiB. `where=` has to look at every row, so it
+  reads the whole table, or all rows of a `row_slice=`.
+- A table can be larger than the disk. If its rows take more than the budget of partial
+  reads (`TORCHFITS_RANGE_CACHE_BYTES`, 256 MiB) and more than a tenth of what is free on
+  the disk, they come in parts, and each part goes when the next ones need its room.
+  `table.scan(url, where=...)` needs little memory for it as well. The rows are gone
+  afterwards, so `stage()` the file if you read it again and again.
+- Ask for a small part first, such as `read_header(url, hdu)` or `torchfits probe URL`:
+  neither brings the data.
+
+[`example_archive_in_parts.py`](published-examples/example_archive_in_parts.py) finds the
+galaxies of a field in the catalog of Euclid and reads their cutouts.
+
 ## Object stores
 
 Install the extra and configure the store the way its own tools are

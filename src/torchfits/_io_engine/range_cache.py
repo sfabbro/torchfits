@@ -36,7 +36,9 @@ which ranges are present and which version of the object they belong to::
   (never the entry in use, nor one used in the last :data:`EVICT_GRACE_S`).
   Every process counts what it adds itself, and sees what others have added
   within :data:`LOOK_AGAIN_S`.
-  A single read larger than the budget still completes and is evicted later.
+  A single read larger than the budget still completes and is evicted later. If it
+  would also take much of the disk, the rows of a table come in parts, each of which
+  goes before the next one comes (:meth:`RangeCache.room_for`).
 
 The transport is any :class:`range_fetch.RangeSource`.
 """
@@ -56,6 +58,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 from contextlib import contextmanager
@@ -120,6 +123,8 @@ MOST_OPEN = 64
 MOST_ENTRIES = 1024
 # A range can take a block of the disk more at both ends.
 BLOCKS = 8192
+# A read of more than the budget may leave this part of what is free on the disk there.
+PART_OF_DISK = 10
 # The errors of a disk without room, and of a user who may not have more of it.
 _NO_ROOM = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 _INDEX_VERSION = 1  # bump when the index layout changes
@@ -500,10 +505,11 @@ def _version_tag(stat: SourceStat) -> str:
 class RangeEntry:
     """One remote object in the cache: a sparse file plus its range index."""
 
-    def __init__(self, cache: RangeCache, source: RangeSource) -> None:
+    def __init__(self, cache: RangeCache, source: RangeSource, name: str = "") -> None:
         self._cache = cache
         self.source = source
-        self.key_sha256 = hashlib.sha256(source.key.encode("utf-8")).hexdigest()
+        key = source.key + name
+        self.key_sha256 = hashlib.sha256(key.encode("utf-8")).hexdigest()
         self.digest = self.key_sha256[:32]
         self.index_path = cache.root / f"{self.digest}.json"
         self.lock_path = cache.root / f"{self.digest}.lock"
@@ -528,6 +534,10 @@ class RangeEntry:
         self._checked_at = float("-inf")
         # When the index last got a new time (monotonic seconds).
         self._touched_at = float("-inf")
+        # The entry from which one reader has made this one for itself (own_copy()).
+        self._origin: RangeEntry | None = None
+        # Nobody needs the files of this entry any more (see end()).
+        self._is_over = False
         #: Bumped whenever new bytes land in the data file (readers holding
         #: buffered handles on it reopen when it changes).
         self.generation = 0
@@ -703,6 +713,8 @@ class RangeEntry:
         """Follow the index after the data file was evicted or replaced by
         another process: adopt the file it names now (its ranges, not ours),
         or start a fresh one for the same version."""
+        if self._is_over:
+            raise self._ended()
         assert self.stat is not None
         stat = self.stat
         self._close_fd()
@@ -938,6 +950,11 @@ class RangeEntry:
 
     def invalidate(self) -> None:
         """Forget every cached byte of this object (it changed remotely)."""
+        origin, stat = self._origin, self.stat
+        if origin is not None and stat is not None:
+            there = origin.stat
+            if there is not None and there.same_version(stat):
+                origin.invalidate()  # or the next read would trust it for a while
         with self._lock, _flock(self.lock_path):
             self.close_stream()
             self._staged = []
@@ -953,6 +970,60 @@ class RangeEntry:
             self._checked_at = float("-inf")
             self.generation += 1
 
+    def begin_with(self, parts: Iterable[Range], of: RangeEntry) -> None:
+        """Go on with a new file that only has these parts of what ``of`` has.
+
+        ``of`` is this entry itself, or another one of the same object. This is for an
+        entry of one reader alone (:meth:`own_copy`), who has read the others.
+        """
+        wanted = coalesce(parts)
+        self._with_files(lambda: self._begin_with(wanted, of))
+
+    def _begin_with(self, wanted: list[Range], of: RangeEntry) -> None:
+        with of._lock, self._lock:
+            stat = of._version()
+            kept: list[tuple[int, bytes]] = []
+            with contextlib.suppress(_DataFileReplaced):  # then they are fetched again
+                fd = of._open_fd()
+                for start, end in subtract(wanted, subtract(wanted, of.ranges)):
+                    kept.append((start, _posix.pread_all(fd, end - start, start)))
+            old, staged = self.data_path, self._staged
+            with _flock(self.lock_path):
+                self._reset_to(stat)
+            # For the same version, and only in memory.
+            self._staged = staged
+            hook = self._cache.on_new_bytes
+            if old is not None and hook is not None:
+                hook(str(old))  # an open file keeps its room on the disk
+            with contextlib.suppress(_DataFileReplaced):
+                fd = self._open_fd()
+                for start, data in kept:
+                    _posix.pwrite_all(fd, data, start)
+                self._record([(start, start + len(data)) for start, data in kept])
+
+    def own_copy(self, parts: Iterable[Range]) -> RangeEntry:
+        """Another entry of the same object for one reader alone, with these parts of
+        what is here. The reader has to :meth:`end` it."""
+        own = RangeEntry(self._cache, self.source, secrets.token_hex(16))
+        own._origin = self
+        own.begin_with(parts, of=self)
+        return own
+
+    def room_for(self, nbytes: int) -> int | None:
+        return self._cache.room_for(nbytes)
+
+    def end(self) -> None:
+        """Remove the files of an entry that one reader has had alone."""
+        self._is_over = True
+        path = self.data_path
+        self._cache._evict(self.digest)
+        hook = self._cache.on_new_bytes
+        if path is not None and hook is not None:
+            hook(str(path))
+
+    def _ended(self) -> PartialUnsupported:
+        return PartialUnsupported(f"{_shown(self.source)}: this read has ended")
+
     def _replaced(self) -> _DataFileReplaced:
         return _DataFileReplaced(
             f"{_shown(self.source)}: cache file replaced during the read"
@@ -960,6 +1031,8 @@ class RangeEntry:
 
     def _version(self) -> SourceStat:
         """The version that the bytes here belong to."""
+        if self._is_over:
+            raise self._ended()
         if self.stat is None or self.data_path is None:
             # Another reader of the same URL has seen the change.
             raise RangeSourceChanged(
@@ -1364,6 +1437,21 @@ class RangeCache:
                 # Whoever still has it goes on with it. It is made again from its index.
                 del self._entries[next(iter(self._entries))]
             return found
+
+    def room_for(self, nbytes: int) -> int | None:
+        """How many of so many bytes may be here at the same time, for a reader who does
+        not need all of them together. None: all of them may stay.
+
+        They may if they fit in the budget, or do not take much of what is free on the
+        disk, so that whoever reads them again need not fetch them again.
+        """
+        budget = self.budget
+        if nbytes <= budget:
+            return None
+        free = shutil.disk_usage(self.root).free
+        if nbytes <= free // PART_OF_DISK:
+            return None
+        return min(budget, free // PART_OF_DISK) // 2
 
     def opened(self, entry: RangeEntry) -> None:
         """Remember that ``entry`` has opened its file. A process may only have so many

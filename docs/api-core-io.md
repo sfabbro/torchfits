@@ -314,8 +314,10 @@ fetch only the bytes the call needs, with Range requests:
   concurrently, when rows are wider); for a tile-compressed image only the
   tiles the window intersects. The first request for a cutout fetches 256 KiB,
   which mostly bring the places of the tiles along with the headers;
-- for a table, only the requested rows of the requested columns (plus the
-  `where=` columns and the heap cells of variable-length columns).
+- for a table, only the requested rows, and in rows that have more than 64 KiB in other
+  columns only the requested ones (plus the `where=` columns), with the heap cells of
+  variable-length columns. A table that is too large for the disk
+  [comes in parts](api-remote.md#archives-without-a-download).
 
 The result is identical to reading the downloaded file: the fetched bytes
 land in a sparse local copy (the byte-range cache in `TORCHFITS_RANGE_CACHE`,

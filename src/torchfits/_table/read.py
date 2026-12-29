@@ -11,6 +11,7 @@ from .._errors import FileChangedError
 from .._io_engine.one_version import Watch, until_same
 from .._io_engine.paths import coerce_fits_path, guard_fits_path, is_remote_read_url
 from .._io_engine.which_hdu import which_hdu
+from .._numpy import np
 
 if TYPE_CHECKING:
     from .time_columns import TimeColumnsSpec
@@ -40,7 +41,7 @@ def _localize_remote_table(
 
     That is its sparse local copy, which has the headers and the requested rows of
     the columns that are read (also those in ``where=``) with their cells in the heap,
-    and the number of the HDU.
+    and the number of the HDU. It raises ``TooLarge`` if they should come in parts.
     """
     path, hdu = which_hdu(path, hdu, usual=1)
     from .._io_engine.remote_partial import (
@@ -66,21 +67,42 @@ def _localize_remote_table(
         elif ranges is not None:
             ranges = [*ranges, *picked]
     found = localize_table(
-        path, hdu, columns=columns or None, row_ranges=ranges, where=where
+        path,
+        hdu,
+        columns=columns or None,
+        row_ranges=ranges,
+        where=where,
+        can_be_in_parts=rows is None,
     )
     return (whole_file(path), hdu) if found is None else found
 
 
 def _of_local_table(
-    read: Callable[[Any, Any], _T], path: Any, hdu: Any, **wanted: Any
+    read: Callable[[Any, Any], _T],
+    in_parts: Callable[[int], _T],
+    path: Any,
+    hdu: Any,
+    **wanted: Any,
 ) -> _T:
     """``read(path, hdu)``, for a table on a server with the local copy and the number
-    from :func:`_localize_remote_table`."""
+    from :func:`_localize_remote_table`.
+
+    If that would take much of the disk, it is ``in_parts(rows)`` instead, which reads
+    about so many rows at a time.
+    """
     if not is_remote_read_url(path):
         return read(*which_hdu(path, hdu, usual=1))
-    from .._io_engine.remote_partial import read_fetched
+    from .._io_engine.range_fetch import RangeSourceChanged
+    from .._io_engine.remote_partial import TooLarge, read_fetched
 
-    return read_fetched(lambda: _localize_remote_table(path, hdu, **wanted), read)
+    try:
+        return read_fetched(lambda: _localize_remote_table(path, hdu, **wanted), read)
+    except TooLarge as large:
+        rows = large.rows
+    try:
+        return in_parts(rows)
+    except RangeSourceChanged:
+        return in_parts(rows)
 
 
 def _begin_scan(
@@ -114,17 +136,12 @@ def _localize_remote_scan(
 ) -> tuple[str, Any, RemoteScan | None]:
     """``(path, hdu, windows)`` for a scan of a table on a server.
 
-    Without ``where=``, it fetches its rows one window at a time, the next window
-    in the background, instead of all of them before the first batch: ``windows``
-    is then a :class:`remote_partial.RemoteScan` whose ``iterate`` drives the scan.
-    Otherwise this is :func:`_localize_remote_table` and ``windows`` is None.
+    It fetches its rows one window at a time, the next window in the background,
+    instead of all of them before the first batch: ``windows`` is a
+    :class:`remote_partial.RemoteScan` whose ``iterate`` drives the scan. It is None if
+    the whole file had to be fetched.
     """
     path, hdu = which_hdu(path, hdu, usual=1)
-    if where is not None:
-        local_path, index = _localize_remote_table(
-            path, hdu, columns=columns, row_slice=row_slice, where=where
-        )
-        return local_path, index, None
     from .._io_engine.remote_partial import remote_scan
 
     found = remote_scan(
@@ -133,6 +150,7 @@ def _localize_remote_scan(
         columns=columns or None,
         row_slice=row_slice,
         batch_size=batch_size,
+        where=where,
     )
     if found is None:
         from .._io_engine.remote_partial import whole_file
@@ -302,18 +320,31 @@ def _scan(
         batch_size=batch_size,
     )
 
-    def run(rows: Any) -> Iterator[Any]:
-        # Without a row that passes the test, there is a batch without rows.
-        found = False
-        for batch in scan.parts(window_in(rows), batch_size):
-            found = True
-            yield batch
-        if not found and where is not None:
-            yield empty
+    batches = _parts_of(scan, remote, row_slice, batch_size)
+    return empty, batches if where is None else _or_empty(batches, empty)
 
+
+def _parts_of(
+    scan: Scan, remote: RemoteScan | None, row_slice: Any, batch_size: int
+) -> Iterator[Any]:
+    """The parts of a scan, which :func:`_begin_scan` has begun."""
     if remote is None:
-        return empty, run(row_slice)
-    return empty, remote.iterate(run, row_slice, scan.follow)
+        return scan.parts(window_in(row_slice), batch_size)
+
+    def run(rows: Any) -> Iterator[tuple[Any, int]]:
+        return scan.numbered(window_in(rows), batch_size)
+
+    return remote.iterate(run, row_slice, scan.follow)
+
+
+def _or_empty(batches: Iterator[Any], empty: Any) -> Iterator[Any]:
+    """These batches, or if there is none, the one without rows."""
+    found = False
+    for batch in batches:
+        found = True
+        yield batch
+    if not found:
+        yield empty
 
 
 def read(
@@ -370,8 +401,28 @@ def read(
             )
             return batches.get(start, stop, rows)
 
-    batch = _of_local_table(
-        lambda path, hdu: until_same(path, partial(read_rows, path, hdu)),
+    def in_parts(rows: int) -> Any:
+        empty, batches = _scan(
+            path,
+            hdu,
+            columns,
+            row_slice,
+            where,
+            rows,
+            text,
+            apply_fits_nulls,
+            backend,
+            has_metadata=include_fits_metadata,
+            shape_cells=shape_cells,
+            time_columns=time_columns,
+        )
+        return _joined_batches(pa, batches, empty)
+
+    return _of_local_table(
+        lambda path, hdu: pa.Table.from_batches(
+            [until_same(path, partial(read_rows, path, hdu))]
+        ),
+        in_parts,
         path,
         hdu,
         columns=columns,
@@ -379,7 +430,19 @@ def read(
         rows=rows,
         where=where,
     )
-    return pa.Table.from_batches([batch])
+
+
+def _joined_batches(pa: Any, batches: Iterator[Any], empty: Any) -> Any:
+    """A ``pyarrow.Table`` with the rows of all batches, each column in one piece."""
+    table = pa.Table.from_batches(list(batches) or [empty])
+    schema, columns = table.schema, table.columns
+    del table
+    for number, column in enumerate(columns):
+        # One after the other, so that only one of them is there twice.
+        one = pa.table([column], names=["column"]).combine_chunks()
+        columns[number] = one.column(0)
+        del column, one
+    return pa.Table.from_arrays(columns, schema=schema)
 
 
 def read_torch(
@@ -458,9 +521,39 @@ def read_torch(
                 return data
             return data, table.header()
 
+    def in_parts(rows: int) -> Any:
+        prepare = tensor_reader(
+            columns, where=where, shape_cells=shape_cells, device=device
+        )
+        wanted = {"columns": columns, "row_slice": window, "where": where}
+        scan, remote = _begin_scan(path, hdu, prepare, batch_size=rows, **wanted)
+        data = _joined_tensors(list(_parts_of(scan, remote, window, rows)))
+        if data is None:
+            data = read_torch(path, hdu, columns, 1, 0, device, shape_cells=shape_cells)
+        return (data, scan.header()) if return_header else data
+
     return _of_local_table(
-        read_data, path, hdu, columns=columns, row_slice=window, where=where
+        read_data, in_parts, path, hdu, columns=columns, row_slice=window, where=where
     )
+
+
+def _joined_tensors(parts: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The rows of all parts together, or None without a part."""
+    if len(parts) < 2:
+        return parts[0] if parts else None
+    joined: dict[str, Any] = {}
+    for name in list(parts[0]):
+        # One column after the other, so that only one of them is there twice.
+        values = [part.pop(name) for part in parts]
+        if isinstance(values[0], list):
+            joined[name] = [cell for cells in values for cell in cells]
+        elif hasattr(values[0], "detach"):
+            import torch
+
+            joined[name] = torch.cat(values)
+        else:
+            joined[name] = np.concatenate(values)
+    return joined
 
 
 def _window_of(start_row: int, num_rows: int) -> tuple[int, Optional[int]]:
@@ -518,12 +611,7 @@ def scan_torch(
         batch_size=batch_size,
     )
 
-    def run(rows: Any) -> Iterator[dict[str, Any]]:
-        return scan.parts(window_in(rows), batch_size)
-
-    if remote is None:
-        return run(row_slice)
-    return remote.iterate(run, row_slice, scan.follow)
+    return _parts_of(scan, remote, row_slice, batch_size)
 
 
 def tensor_reader(

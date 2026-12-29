@@ -204,8 +204,9 @@ fetch the headers, then only the requested row window (`row_slice`, `rows`,
 are narrow, each column's bytes alone when a narrow projection meets wide
 rows. `where=` adds its columns to what is fetched (over the window, or the
 whole table without one) and filters locally, and variable-length columns
-fetch the heap cells of the selected rows only. Results are identical to a
-read of the downloaded file. A `vos:` / `vault:` URL is downloaded whole
+fetch the heap cells of the selected rows only. Rows that would fill the disk
+[come in parts](api-remote.md#archives-without-a-download), so a table can be larger
+than that. Results are identical to a read of the downloaded file. A `vos:` / `vault:` URL is downloaded whole
 into the cache first. See [Remote files](api-core-io.md#remote-files) for
 the byte-range cache, the opt-out and what falls back to a full download,
 and [Partial reads and whole downloads](api-remote.md#partial-reads-and-whole-downloads)

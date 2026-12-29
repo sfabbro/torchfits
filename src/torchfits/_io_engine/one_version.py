@@ -40,6 +40,11 @@ def is_growing(path: str) -> None:
     _growing.add(path)
 
 
+def has_gone(path: str) -> None:
+    """Say that nobody reads this growing file any more."""
+    _growing.discard(path)
+
+
 class Changed(Exception):
     """A file is another version now than at the beginning of a :class:`Watch`."""
 

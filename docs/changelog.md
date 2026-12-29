@@ -261,6 +261,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   may be, took 1.3 s for each new file on a local disk, and takes 6 ms now. So did
   `TORCHFITS_RANGE_CACHE_BYTES` with parts of 5,000 files: half a second for each new part.
   What is evicted does not leave the file of its lock any more.
+- A table on a server can be larger than the disk. A read or scan of it, also one with
+  `where=`, kept all rows in the range cache until its end, whatever the budget was. Rows
+  that would take much of the disk come in parts now: a search through 8 GB takes 160 MB
+  of disk and 280 MB of memory.
+- A forked child that went on with a scan of its parent of a table on a server could wait
+  forever for a lock that a thread of the parent had held.
 - A dataset can be larger than the disk of the cache. The files that it fetched ahead took
   the room that was made for the next one, and `CacheFullError` ended the training at a
   random place.
@@ -645,6 +651,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   image brought all 67 MB in 18 s, and takes 0.8 s now.
 - `read_cutouts()` of an image on a server fetches all cutouts at the same time, and not
   one after the other: 32 of a Euclid mosaic of 1.5 GB take 1.7 s, where 8 took 3 s.
+- Scans of a table on a server fetch more rows at a time, the longer they go on. 200,000
+  rows of the DESI catalog in small batches take 17 s instead of 29 s.
+- `table.scan(url, where=...)` gives its first rows before all of them are here.
 - A server that does not know `Range` and sends the whole file is asked for it once, and
   not twice. Services that make a cutout for each request need seconds for it.
 - Read an image and its header in one step. That takes a sixth of the time for a small
@@ -673,6 +682,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   updated and deleted table rows
 
 ### Docs
+- `example_archive_in_parts.py` reads galaxies of Euclid and redshifts of DESI from files
+  of 1.5 GB and 22 GB that stay in their archives, and
+  [Archives without a download](api-remote.md#archives-without-a-download) says what such
+  reads cost.
 - Say that bolide's lock is held over a fork too
 - io: Say how far bolide keeps threads apart
 - Give the speed of the stamps under heavy load too

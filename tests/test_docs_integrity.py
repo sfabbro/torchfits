@@ -1601,6 +1601,7 @@ _INTERNAL_EXCEPTIONS = {
     "EntryRemoved": "caught: the transfer begins again",
     "Changed": "caught: the read is made again, or raises FileChangedError",
     "PartialUnsupported": "caught: the read falls back to a whole download",
+    "TooLarge": "caught: the rows of the table come in parts",
     "HttpRangeNotSatisfied": "caught by the range fetcher",
     "PrefetchCancelled": "internal to the dataset prefetcher",
     "UInt64WriteError": "no longer raised; kept for compatibility",

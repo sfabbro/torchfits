@@ -174,7 +174,7 @@ def _read(
     if is_remote_read_url(path):
         # Only the headers and the bytes of the HDU (or of the rows) are
         # fetched, and the read below is local.
-        from .remote_partial import localize_read, read_fetched
+        from .remote_partial import TooLarge, localize_read, read_fetched
 
         of_table = _validate(hdu, device, mmap, options)[1] or _selects_rows(options)
 
@@ -189,18 +189,32 @@ def _read(
                 name_address(exc, path, path_text(path) or path)
                 raise
 
-        return read_fetched(
-            lambda: localize_read(
-                path,
-                hdu,
-                columns=options.columns,
-                start_row=options.start_row,
-                num_rows=options.num_rows,
-                mode=options.mode,
-                autodetect_hdu=autodetect_hdu,
-                of_table=of_table,
-            ),
-            read,
+        try:
+            return read_fetched(
+                lambda: localize_read(
+                    path,
+                    hdu,
+                    columns=options.columns,
+                    start_row=options.start_row,
+                    num_rows=options.num_rows,
+                    mode=options.mode,
+                    autodetect_hdu=autodetect_hdu,
+                    of_table=of_table,
+                ),
+                read,
+            )
+        except TooLarge as large:
+            found = large.hdu
+        from .._table.read import read_torch
+
+        return read_torch(
+            path,
+            found,
+            options.columns,
+            options.start_row,
+            options.num_rows,
+            device,
+            return_header=return_header,
         )
     return _read_local(path, hdu, device, mmap, options, return_header, is_no_image)
 

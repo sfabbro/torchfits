@@ -1221,7 +1221,7 @@ def test_remote_scan_never_reads_a_window_its_prefetch_only_staged(
     pending: dict[tuple[int, int], remote_partial.RemoteScan] = {}
     raced: list[tuple[int, int]] = []
 
-    def record_prefetch(self, a: int, b: int) -> None:
+    def record_prefetch(self, local, a: int, b: int) -> None:
         pending[(a, b)] = self
 
     def ensure_after_late_prefetch(local, index, **kwargs):
@@ -1229,7 +1229,7 @@ def test_remote_scan_never_reads_a_window_its_prefetch_only_staged(
         if not kwargs.get("defer") and rows is not None and len(rows) == 1:
             scan = pending.pop(tuple(rows[0]), None)
             if scan is not None:
-                real_prefetch(scan, *rows[0])  # lands after commit_staged()
+                real_prefetch(scan, local, *rows[0])  # lands after commit_staged()
                 raced.append(tuple(rows[0]))
         return real_ensure(local, index, **kwargs)
 
@@ -1277,12 +1277,11 @@ def test_remote_scan_is_exact_with_a_fill_between_every_batch(
 
 @pytest.mark.parametrize("backend", ["auto", "torch"])
 @pytest.mark.parametrize("where", [None, "INT > 300"])
-def test_eager_remote_scans_survive_a_fill_between_batches(
+def test_remote_scans_with_where_survive_a_fill_between_batches(
     server, catalog, backend, where
 ):
-    # where= scans (and backend="torch") localize their rows up front and run
-    # the handle readers over the cache file: a fill by another read of the
-    # URL between two batches must be retried there, not raised.
+    # A fill by another read of the URL between two batches must be retried, not
+    # raised. With where=, a batch does not say how far the scan has come.
     import pyarrow as pa
     import torchfits.table as T
 
@@ -1324,7 +1323,8 @@ def test_remote_scan_resumes_a_window_after_a_fill_race(server, catalog):
                 raise RuntimeError(
                     "FITS file was replaced on disk after this handle was opened"
                 )
-            yield {"rows": list(range(start, min(b, start + 1000)))}
+            end = min(b, start + 1000)
+            yield {"rows": list(range(start, end))}, end
 
     batches = list(scan.iterate(run, (0, 3000), lambda path: None))
     assert [b["rows"][0] for b in batches] == [0, 1000, 2000]

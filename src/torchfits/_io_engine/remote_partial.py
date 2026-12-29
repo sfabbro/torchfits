@@ -36,7 +36,7 @@ import os
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
     Any,
@@ -76,8 +76,9 @@ from .range_cache import (
     coalesce,
     default_range_cache,
     range_cache_ttl,
+    total_bytes,
 )
-from .one_version import is_growing
+from .one_version import has_gone, is_growing
 from .paths import FetchedCopy, local_read_path
 from .range_fetch import RangeSourceChanged, is_range_url, range_source_for
 from .._numpy import np
@@ -1101,6 +1102,64 @@ def ensure_ztable_rows(
         local.ensure(heap_spans(local.entry, h, selected, tiles))
 
 
+class TooLarge(Exception):
+    """The rows of the table in this HDU should not all be on the disk at the same time.
+    ``rows`` of them make a good part."""
+
+    def __init__(self, hdu: int, rows: int) -> None:
+        super().__init__(hdu, rows)
+        self.hdu = hdu
+        self.rows = rows
+
+
+def _bytes_of_row(
+    hdu: Hdu, columns: Optional[Sequence[str]], where: Optional[str]
+) -> int:
+    """How many bytes a read of these columns fetches for each row, on average."""
+    rowbytes = max(1, hdu.int("NAXIS1", 1))
+    if hdu.xtension == "TABLE":
+        return rowbytes
+    every = binary_columns(hdu)
+    extra = where_columns(where)
+    names = [*columns, *extra] if columns and extra is not None else None
+    picked = _select_columns(every, names) or every
+    width = sum(column.width for column in picked)
+    if rowbytes - width <= DEFAULT_GAP_BYTES:
+        width = rowbytes
+    if any(column.vla for column in picked):
+        width += hdu.int("PCOUNT", 0) // max(1, hdu.int("NAXIS2", 1))
+    return max(1, width)
+
+
+def _room_for_rows(local: Localized, hdu: Hdu, first: int, stop: int, each: int) -> Any:
+    """How many bytes of these rows may be on the disk at the same time, None if all of
+    them. ``each`` of them has so many. What is there already may stay."""
+    rowbytes = max(1, hdu.int("NAXIS1", 1))
+    begin, end = (hdu.data_start + row * rowbytes for row in (first, stop))
+    missing = total_bytes(local.entry.missing([(begin, end)]))
+    return local.entry.room_for(missing * each // rowbytes)
+
+
+def refuse_large(
+    local: Localized,
+    index: int,
+    columns: Optional[Sequence[str]],
+    row_ranges: Optional[Sequence[Range]],
+    where: Optional[str] = None,
+) -> None:
+    """Raise :class:`TooLarge` if a read of these rows had better go in parts."""
+    h = local.get(index)
+    if not h.is_table or h.is_compressed_table:
+        return
+    nrows = h.int("NAXIS2", 0)
+    for first, stop in row_ranges or [(0, nrows)]:
+        stop = min(nrows, stop)
+        if stop - first > 1:
+            each = _bytes_of_row(h, columns, where)
+            if _room_for_rows(local, h, first, stop, each) is not None:
+                raise TooLarge(index, max(1, SCAN_WINDOW_BYTES // each))
+
+
 def localize_table(
     url: str,
     hdu: Any,
@@ -1108,12 +1167,15 @@ def localize_table(
     columns: Optional[Sequence[str]] = None,
     row_ranges: Optional[Sequence[Range]] = None,
     where: Optional[str] = None,
+    can_be_in_parts: bool = False,
 ) -> tuple[str, int] | None:
     """A local copy with the headers and what a read of a table needs (``table.read``,
     ``scan``, ``read``), and the number of the HDU."""
 
     def plan(local: Localized) -> tuple[str, int]:
         index = local.resolve(hdu, of_table=True)
+        if can_be_in_parts:
+            refuse_large(local, index, columns, row_ranges, where)
         ensure_table_rows(
             local, index, columns=columns, row_ranges=row_ranges, where=where
         )
@@ -1199,7 +1261,8 @@ def localize_read(
     Fetches the headers plus, per requested HDU, its whole data unit -- or,
     for a table, the requested row window and columns -- and returns the
     sparse local copy, or the whole file when partial reads are off or
-    impossible. Without an HDU, it is the first table if the caller wants one
+    impossible. It raises :class:`TooLarge` for the rows of a table that should come
+    in parts. Without an HDU, it is the first table if the caller wants one
     (*of_table*), and else the one that *autodetect_hdu* finds.
     """
     if not reads_parts(path):
@@ -1230,12 +1293,9 @@ def localize_read(
         if mode != "image":
             # Tables (plain or ZTABLE) fetch their rows; anything else its
             # whole data unit.
-            ensure_table_rows(
-                local,
-                index,
-                columns=columns,
-                row_ranges=row_ranges_for(start_row=start_row, num_rows=num_rows),
-            )
+            row_ranges = row_ranges_for(start_row=start_row, num_rows=num_rows)
+            refuse_large(local, index, columns, row_ranges)
+            ensure_table_rows(local, index, columns=columns, row_ranges=row_ranges)
         else:
             local.ensure([(h.data_start, h.data_end)])
         return local.path, index
@@ -1244,9 +1304,12 @@ def localize_read(
     return (whole_file(path), hdu) if found is None else found
 
 
-# Rows a lazy remote scan fetches per window: whole batches, about this many
-# bytes of rows (a larger window amortizes the request latency).
+# Rows a lazy remote scan fetches in its first window: whole batches, about this many
+# bytes of rows. Each window has twice the rows of the one before, up to the second
+# number, so that somebody who only wants the first rows waits for few, and a long scan
+# does not wait for an answer of the server every moment.
 SCAN_WINDOW_BYTES = 8 * 1024 * 1024
+MOST_WINDOW_BYTES = 64 * 1024 * 1024
 
 
 _FILL_RACE_RETRIES = FILL_RACE_RETRIES
@@ -1260,15 +1323,6 @@ def is_fill_race(exc: BaseException) -> bool:
     return "replaced on disk" in str(exc)
 
 
-def _batch_rows(batch: Any) -> int:
-    rows = getattr(batch, "num_rows", None)
-    if rows is not None:
-        return int(rows)
-    for value in batch.values():
-        return len(value)
-    return 0
-
-
 @dataclass
 class RemoteScan:
     """A remote table scan that fetches its rows window by window."""
@@ -1279,103 +1333,160 @@ class RemoteScan:
     columns: Optional[Sequence[str]]
     first: int  # 0-based first row
     stop: int  # 0-based end row (exclusive)
-    window: int  # rows per window (a multiple of the batch size)
+    window: int  # rows of the first window (a multiple of the batch size)
+    most: int = 0  # rows of the largest one
+    where: Optional[str] = None
+    # The bytes of rows that may be on the disk, None if all of them may stay there.
+    room: int | None = None
+    # Whether the local copy is for this scan alone.
+    _is_own: bool = False
+    _process: int = field(default_factory=os.getpid)
+
+    def _windows(self) -> list[Range]:
+        windows: list[Range] = []
+        first, rows = self.first, self.window
+        while first < self.stop:
+            windows.append((first, min(self.stop, first + rows)))
+            first += rows
+            rows = max(rows, min(2 * rows, self.most))
+        return windows
+
+    def _after_fork(self) -> None:
+        """Go on in a child with a local copy that it has opened itself: a thread of its
+        parent can have held the lock of the other one, and nobody releases it here."""
+        if self._process != os.getpid():
+            self._process = os.getpid()
+            self._is_own = False
+            url = self.local.url
+            self.local = Localized(url, open_entry(url), self.local.version)
 
     def _ensure(self, a: int, b: int) -> str:
         """The local copy that has these rows."""
+        self._after_fork()
 
         def fetch() -> str:
             # Publish what the prefetch fetched while the previous window's
             # native reader was open, then fetch whatever is still missing.
             self.local.entry.commit_staged()
             ensure_table_rows(
-                self.local, self.index, columns=self.columns, row_ranges=[(a, b)]
+                self.local,
+                self.index,
+                columns=self.columns,
+                row_ranges=[(a, b)],
+                where=self.where,
             )
             return self.local.path
 
         return self.local.into_one_file(fetch)
 
+    def _make_room(self) -> None:
+        """Let go of the rows that the scan has read, once they are too many."""
+        if self.room is None:
+            return
+        self._after_fork()
+        entry = self.local.entry
+        if self._is_own and total_bytes(entry.ranges) <= self.room:
+            return
+        hdus = hdu_index(entry, upto=self.index)[: self.index + 1]
+        headers = [(h.extent.header_start, h.data_start) for h in hdus]
+        if self._is_own:
+            has_gone(str(entry.data_path))
+            entry.begin_with(headers, of=entry)
+        else:
+            # Other readers of the same table go on with the one that they share.
+            self.local = Localized(self.local.url, entry.own_copy(headers))
+            self._is_own = True
+
+    def _end(self) -> None:
+        # The copy that a child has from its parent is not its own.
+        if self._is_own and self._process == os.getpid():
+            self._is_own = False
+            has_gone(str(self.local.entry.data_path))
+            self.local.entry.end()
+
     def iterate(
         self,
-        run: Callable[[Any], Iterable[_T]],
+        run: Callable[[Any], Iterable[tuple[_T, int]]],
         row_slice: Any,
         follow: Callable[[str], None],
     ) -> Iterator[_T]:
-        """Yield ``run((a, b))`` over each window, prefetching the next one.
+        """The batches of ``run((a, b))`` for each window, while the next one arrives.
 
-        Another program can evict the local copy at any time. Then the rows arrive
-        in a new one, and ``follow`` has to open it, given its name, before ``run``.
+        ``run`` gives each batch with the number of the row behind it. Another program
+        can evict the local copy at any time. Then the rows arrive in a new one, and
+        ``follow`` has to open it, given its name, before ``run``.
 
         Windows are whole multiples of the batch size starting at the scan's
         first row, so the batches are exactly those of a local scan.
         """
-        windows = [
-            (a, min(self.stop, a + self.window))
-            for a in range(self.first, self.stop, self.window)
-        ]
-        return self._iterate(run, row_slice, windows, follow)
-
-    def _iterate(
-        self,
-        run: Callable[[Any], Iterable[_T]],
-        row_slice: Any,
-        windows: list[Range],
-        follow: Callable[[str], None],
-    ) -> Iterator[_T]:
+        windows = self._windows()
         if not windows:
-            yield from run(row_slice)
+            for batch, _ in run(row_slice):
+                yield batch
             return
-        ahead: threading.Thread | None = None
-        for i, (a, b) in enumerate(windows):
-            if i + 1 < len(windows):
-                nxt = windows[i + 1]
-                ahead = threading.Thread(
+        try:
+            for number, window in enumerate(windows):
+                self._make_room()
+                yield from self._batches(run, follow, *window, windows[number + 1 :])
+        finally:
+            self._end()
+
+    def _batches(
+        self,
+        run: Callable[[Any], Iterable[tuple[_T, int]]],
+        follow: Callable[[str], None],
+        pos: int,
+        end: int,
+        later: list[Range],
+    ) -> Iterator[_T]:
+        """The batches of one window."""
+        races = 0
+        while True:
+            # Fetched by the previous window's prefetch (waits for it while it
+            # runs); an error there is raised here, by the read's own fetch.
+            path = self._ensure(pos, end)
+            if later:
+                # Not before this window is here, which would wait for it.
+                threading.Thread(
                     target=self._prefetch,
-                    args=nxt,
+                    args=(self.local, *later[0]),
                     name="torchfits-scan-prefetch",
                     daemon=True,
-                )
-                ahead.start()
-            pos = a
-            races = 0
-            while True:
-                # Fetched by the previous window's prefetch (waits for it while it
-                # runs); an error there is raised here, by the read's own fetch.
-                path = self._ensure(pos, b)
-                try:
-                    follow(path)
-                    for batch in run((pos, b)):
-                        yield batch
-                        pos += _batch_rows(batch)
-                        races = 0  # progress: the budget is per stall
-                    break
-                except FileNotFoundError:  # evicted in this very moment
-                    if races == MOST_NEW_COPIES:
-                        raise
-                    races += 1
-                except RuntimeError as exc:
-                    # Another reader of this URL (thread or process) filled
-                    # other ranges of the cache file under the scan's open
-                    # handle, which then reports the file as replaced. The
-                    # bytes this scan reads never change: resume where it was
-                    # (batches stay aligned to the batch size). A busy
-                    # neighbour can do that between any two batches, so only
-                    # refusals without progress in between count.
-                    if races == _FILL_RACE_RETRIES or not is_fill_race(exc):
-                        raise
-                    races += 1
-        if ahead is not None:
-            ahead.join()
+                ).start()
+                later = []
+            try:
+                follow(path)
+                for batch, behind in run((pos, end)):
+                    yield batch
+                    pos = behind
+                    races = 0  # progress: the budget is per stall
+                return
+            except FileNotFoundError:  # evicted in this very moment
+                if races == MOST_NEW_COPIES:
+                    raise
+                races += 1
+            except RuntimeError as exc:
+                # Another reader of this URL (thread or process) filled
+                # other ranges of the cache file under the scan's open
+                # handle, which then reports the file as replaced. The
+                # bytes this scan reads never change: resume where it was
+                # (batches stay aligned to the batch size). A busy
+                # neighbour can do that between any two batches, so only
+                # refusals without progress in between count.
+                if races == _FILL_RACE_RETRIES or not is_fill_race(exc):
+                    raise
+                races += 1
 
-    def _prefetch(self, a: int, b: int) -> None:
+    def _prefetch(self, local: Localized, a: int, b: int) -> None:
         try:
             # In memory only: writing the data file now would change its
             # mtime under the native reader of the window being consumed.
             ensure_table_rows(
-                self.local,
+                local,
                 self.index,
                 columns=self.columns,
                 row_ranges=[(a, b)],
+                where=self.where,
                 defer=True,
             )
         except Exception:  # noqa: BLE001 - the consumer's own fetch reports it
@@ -1389,6 +1500,7 @@ def remote_scan(
     columns: Optional[Sequence[str]],
     row_slice: Any,
     batch_size: int,
+    where: Optional[str] = None,
 ) -> RemoteScan | None:
     """A :class:`RemoteScan` of a table HDU of *url*; ``None`` = fall back."""
     if not reads_parts(url):
@@ -1407,6 +1519,7 @@ def remote_scan(
                 index,
                 columns=columns,
                 row_ranges=row_ranges_for(start_row=start_row, num_rows=num_rows),
+                where=where,
             )
             return RemoteScan(local, local.path, index, columns, 0, 0, 1)
         path = local.path
@@ -1416,9 +1529,16 @@ def remote_scan(
         nrows = h.int("NAXIS2", 0)
         first = min(nrows, max(0, start_row - 1))
         stop = nrows if num_rows < 0 else min(nrows, first + num_rows)
-        rowbytes = max(1, h.int("NAXIS1", 1))
-        per_window = max(1, SCAN_WINDOW_BYTES // (rowbytes * max(1, batch_size)))
-        window = per_window * batch_size
-        return RemoteScan(local, path, index, columns, first, stop, window)
+        each = _bytes_of_row(h, columns, where)
+        room = _room_for_rows(local, h, first, stop, each)
+        most = MOST_WINDOW_BYTES if room is None else min(MOST_WINDOW_BYTES, room // 2)
+
+        def rows(nbytes: int) -> int:
+            return max(1, nbytes // (each * batch_size)) * batch_size
+
+        window = rows(SCAN_WINDOW_BYTES)
+        return RemoteScan(
+            local, path, index, columns, first, stop, window, rows(most), where, room
+        )
 
     return _run(url, plan)
