@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import dataclasses
 import errno
-import json
 import os
 import shutil
 import subprocess
@@ -329,14 +328,14 @@ def test_the_shared_copy_goes_before_it_has_been_copied(
     """As when another computer has a budget for fewer files than both of them read at the
     same time. After four times in a row, that was the end of a training."""
     monkeypatch.setenv("TORCHFITS_LOCAL_CACHE", str(tmp_path / "local"))
-    left = dict.fromkeys((f"{n}.fits" for n in range(4)), times)
+    left = dict.fromkeys(range(4), times)
     true_copy = fs.copy_file
 
     def copy_file(source, target):
-        name = json.loads(store.sidecar_path(Path(source)).read_text())["uri"][-6:]
-        left[name] -= 1
+        n = int(torchfits.read(str(source), cache_capacity=0)[0, 0])
+        left[n] -= 1
         # Like the eviction of another process, this leaves alone what is locked.
-        if left[name] >= 0:
+        if left[n] >= 0:
             store.remove_entry(Path(source))
         true_copy(source, target)
 
@@ -365,8 +364,7 @@ def test_the_copy_goes_before_it_has_been_read(web, shared, monkeypatch, reads):
     true_read = datasets._read_image
 
     def read_image(path, *args, **kwargs):
-        name = json.loads(store.sidecar_path(Path(path)).read_text())["uri"][-6:]
-        n = int(name[0])
+        n = int(torchfits.read(path, cache_capacity=0)[0, 0])  # each has its number
         left[n] -= 1
         if left[n] > 0:
             os.unlink(path)
