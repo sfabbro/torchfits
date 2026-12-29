@@ -1429,19 +1429,18 @@ def remove_abandoned(tier: Tier) -> tuple[list[Path], int]:
     return removed, freed
 
 
-def remove_entry(entry: Path, *, unless_pinned: bool = False) -> bool:
-    """Unlink *entry* and its sidecar if nobody holds its lock."""
+def remove_entry(
+    entry: Path, *, unless_pinned: bool = False, keep_pin: bool = False
+) -> bool:
+    """Unlink *entry* and its sidecar if nobody holds its lock. With *keep_pin*, the next
+    file in its place is pinned if this one was."""
     fd = _try_entry_lock(entry)
     if fd is None:
         return False
     try:
         if unless_pinned and is_pinned(entry):
             return False
-        entry.unlink(missing_ok=True)
-        sidecar_path(entry).unlink(missing_ok=True)
-        with _verified_lock:
-            _verified.pop(str(entry), None)
-            _quiet_since.pop(str(entry), None)
+        _unlink_entry(entry, keep_pin=keep_pin)
         # Who waits for the lock sees that its file is gone, and makes a new one. Without
         # this, each entry that ever was in the cache left a file for ever.
         if fd >= 0:
@@ -1627,9 +1626,15 @@ def remove_incomplete(source: Source, entry: Path) -> bool:
     """Remove an *entry* that is no complete file of *source*. False if it is one by now:
     another process has fetched it again."""
     with entry_lock(entry):
-        if entry.is_file() and entry_is_complete_for(source, entry):
-            return False
-        remove_entry_locked(entry)
+        if entry.is_file():
+            if entry_is_complete_for(source, entry):
+                return False
+            _log.warning(
+                "discarding non-FITS or incomplete cached copy of %s at %s",
+                source.display,
+                entry,
+            )
+            remove_entry_locked(entry)
         return True
 
 
@@ -2695,9 +2700,17 @@ def _ensure_locked(
 
 
 def remove_entry_locked(entry: Path) -> None:
-    """Drop *entry* (the caller holds its lock)."""
+    """Drop *entry* (the caller holds its lock), to have a better file there. That one is
+    pinned if this one was."""
+    _unlink_entry(entry, keep_pin=True)
+
+
+def _unlink_entry(entry: Path, *, keep_pin: bool) -> None:
+    pinned = keep_pin and is_pinned(entry)
     entry.unlink(missing_ok=True)
     sidecar_path(entry).unlink(missing_ok=True)
+    if pinned:
+        write_sidecar(entry, {"pinned": True})
     with _verified_lock:
         _verified.pop(str(entry), None)
         _quiet_since.pop(str(entry), None)

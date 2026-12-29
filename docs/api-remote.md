@@ -307,6 +307,7 @@ local tier).
   being fetched are never evicted. A reader that already opened an evicted
   file keeps reading it; pin a working set (`stage(pin=True)`,
   `torchfits cache pin`) so eviction never removes it from under a job.
+  A pin holds until `torchfits cache unpin`, also when the file is fetched again.
   `stage()` without `pin=` warns when the files that it staged do not all fit the
   budget. Datasets then fetch a file again when they want it. Pinned entries count in
   the budget: if they alone are over it, every other entry goes within seconds after the

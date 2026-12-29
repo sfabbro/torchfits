@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import multiprocessing as mp
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -379,6 +380,62 @@ def test_corrupt_block_is_detected_dropped_and_rederived(shared, tmp_path):
     assert _same(ds[0], expect)
     assert not entry.exists()
     assert _same(ds[0], expect) and entry.exists()
+
+
+@pytest.mark.parametrize("damage", ["in place", "short"])
+@pytest.mark.parametrize("layout", ["fits", "blocks"])
+def test_a_damaged_entry_comes_back_pinned(shared, tmp_path, layout, damage):
+    """Its pin went away with it, so that the budget could evict the new one."""
+    src = tmp_path / "a.fits"
+    hdu = _case("rice_scaled_int16", src)
+    entry = _derive(src, layout, pin=True)
+    size = entry.stat().st_size
+    ds = FitsImageDataset([str(src)], hdu=hdu, cache_layout=layout, return_label=False)
+    expect = torchfits.read(str(src), hdu=hdu).unsqueeze(0)
+    assert _same(ds[0], expect)
+    if damage == "short":
+        os.truncate(entry, size - 2880)
+    else:
+        with open(entry, "r+b") as handle:
+            handle.seek(4096 if layout == "blocks" else 0)
+            handle.write(b"\xff" * 2880)
+    # The one in place has to be looked at again.
+    store.write_sidecar(entry, {**store.read_sidecar(entry), "verified": None})
+    for _ in range(2):
+        assert _same(ds[0], expect)
+    assert entry.stat().st_size == size and store.is_pinned(entry)
+
+
+def test_a_copy_of_a_new_version_stays_pinned(shared, tmp_path):
+    src = tmp_path / "a.fits"
+    _case("rice_scaled_int16", src)
+    entry = _derive(src, "blocks", pin=True)
+    src.unlink()
+    hdu = _case("rice_uint16", src)
+    assert _derive(src, "blocks") == entry and store.is_pinned(entry)
+    assert _same(_decoded.read_blocks(entry, hdu), torchfits.read(str(src), hdu=hdu))
+
+
+@pytest.mark.parametrize("layout", ["fits", "blocks"])
+def test_an_evicted_entry_is_not_a_damaged_one(shared, tmp_path, caplog, layout):
+    """It was called corrupt. One that another process had made meanwhile was removed."""
+    src = tmp_path / "a.fits"
+    hdu = _case("rice_scaled_int16", src)
+    entry = _derive(src, layout)
+    ds = FitsImageDataset([str(src)], hdu=hdu, cache_layout=layout, return_label=False)
+    expect = torchfits.read(str(src), hdu=hdu).unsqueeze(0)
+    assert _same(ds[0], expect)
+    away = tmp_path / "away"
+    os.rename(entry, away)
+    _decoded.drop_corrupt(entry, FileNotFoundError(2, "No such file", str(entry)))
+    if layout == "blocks":
+        shutil.copy(away, entry)
+        assert _same(_decoded.read_blocks(entry, hdu), expect[0])
+        os.replace(away, entry)
+        _decoded.drop_corrupt(entry, ValueError("a block of the one before"))
+        assert entry.exists()
+    assert "corrupt" not in caplog.text
+    assert _same(ds[0], expect)
 
 
 def test_verification_runs_once_and_is_recorded(shared, tmp_path, monkeypatch):

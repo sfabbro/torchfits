@@ -283,6 +283,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opens it is read. It was a `RuntimeError` that ended the training.
 - With `TORCHFITS_OFFLINE=1`, a full local disk makes room for the next file as it does
   otherwise, and the budget does not evict the only copy of a file.
+- A pinned entry stays pinned when it is damaged and has to be fetched again, and so does
+  a decoded copy (`decode=`) when its file has changed.
+- A decoded copy that another process has evicted is not reported as corrupt, and the one
+  that another process has made in its place is not removed.
 - Pinned entries that are over the budget alone do not make every fetch look at all
   entries of the cache.
 - A URL that does not exist leaves no lock file in the cache.

@@ -352,7 +352,7 @@ def _derive_locked(
                 "version": (origin.token or {}).get("version"),
                 "derived": time.time(),
                 "size": dest.stat().st_size,
-                "pinned": bool(pin),
+                "pinned": bool(pin) or store.is_pinned(dest),
             },
         )
     return True
@@ -943,6 +943,7 @@ def _index_of(path: Path | str, fd: int) -> BlocksIndex:
     hit = _index_memo.get(key)
     if hit is not None and hit.stamp == stamp:
         return hit
+    _index_memo.pop(key, None)  # so that drop_corrupt() knows which file it is about
     head = _posix.pread(fd, PAGE, 0)
     if len(head) < _HEAD.size:
         raise ValueError(f"{path}: truncated blocks entry")
@@ -1217,15 +1218,22 @@ def read_blocks_into(path: Path, hdu: Any, out: "torch.Tensor") -> bool:
 
 
 def drop_corrupt(path: Path, exc: BaseException) -> None:
-    """Remove a derived entry that failed a check (the next use derives it)."""
-    _log.warning("dropping corrupt decoded cache entry %s: %s", path, exc)
+    """Remove a derived entry that failed a check (the next use derives it), unless it is
+    gone, or another file by now: another process can evict it or make it again."""
+    index = _index_memo.get(str(path))
     for key, value in list(_resolve_memo.items()):
         if value[0] == path:
             _resolve_memo.pop(key, None)
     _index_memo.pop(str(path), None)
     _verified_memo.pop(str(path), None)
     _valid_memo.pop(str(path), None)
-    store.remove_entry(path)
+    try:
+        stamp = _stamp(os.stat(path))
+    except FileNotFoundError:
+        return
+    if index is None or index.stamp == stamp:
+        _log.warning("dropping corrupt decoded cache entry %s: %s", path, exc)
+        store.remove_entry(path, keep_pin=True)
 
 
 # --------------------------------------------------------------------------

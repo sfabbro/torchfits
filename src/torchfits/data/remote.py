@@ -501,18 +501,12 @@ def _resolve_local_path(
     key = _state_key(cache_key, dest)
     if dest.is_file():
         asked = open_source(path)
-        if not _store.entry_is_complete_for(asked, dest) and _store.remove_incomplete(
+        # An entry can be poisoned by an earlier release that cached any 200 body, or
+        # be a truncated connection-close body: drop it and fetch again instead of
+        # failing on it forever.
+        if _store.entry_is_complete_for(asked, dest) or not _store.remove_incomplete(
             asked, dest
         ):
-            # Poisoned by an earlier release that cached any 200 body, or a
-            # truncated connection-close body: drop it and fetch again
-            # instead of failing on it forever.
-            _log.warning(
-                "discarding non-FITS or incomplete cached copy of %s at %s",
-                redact_uri(path),
-                dest,
-            )
-        else:
             _store.touch(dest)
             _store.count("remote_hits")
             _cleanup_state(key)

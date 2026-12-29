@@ -405,7 +405,7 @@ def run_verify(args: argparse.Namespace) -> int:
         bad += 1
         print(f"FAIL  {label}: {reason}")
         if args.remove:
-            store.remove_entry(info.path)
+            store.remove_entry(info.path, keep_pin=True)
     return EXIT_VERIFY_FAIL if bad else EXIT_OK
 
 

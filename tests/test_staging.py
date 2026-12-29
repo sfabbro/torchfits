@@ -149,17 +149,21 @@ def test_a_manifest_lists_the_copy_of_a_vanished_filesystem_source(tmp_path, cac
 
 def test_a_stale_filesystem_copy_is_replaced_with_its_sidecar(tmp_path, caches):
     """A changed source whose entry has a sidecar (a pin, an older copy) is
-    replaced under the entry lock: the sidecar never outlives its copy."""
+    replaced under the entry lock: the sidecar never outlives its copy. Only the pin
+    does, until somebody takes it away."""
     (src,) = _write_images(tmp_path / "project", 1)
     out = tmp_path / "nvme"
     first = torchfits.stage(str(src), to=out, pin=True)
     entry = Path(first.paths[0])
-    assert store.read_sidecar(entry)["pinned"] is True
-    torchfits.write(str(src), torch.ones(16, 16), overwrite=True)
+    before = store.read_sidecar(entry)
+    assert before["pinned"] is True
+    torchfits.write(str(src), torch.ones(64, 64), overwrite=True)
     second = torchfits.stage(str(src), to=out)
     assert second.fetched == [str(src)]
     assert entry.read_bytes() == src.read_bytes()
-    assert store.read_sidecar(entry).get("pinned") is not True
+    after = store.read_sidecar(entry)
+    assert after["pinned"] is True and after["size"] == entry.stat().st_size
+    assert after["size"] != before["size"] and after["fetched"] > before["fetched"]
 
 
 def test_a_file_put_in_the_sources_place_is_copied_again(tmp_path, caches):

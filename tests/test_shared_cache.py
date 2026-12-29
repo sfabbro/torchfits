@@ -775,3 +775,16 @@ def test_a_lock_that_others_always_remove(shared, monkeypatch, caplog):
     assert "again and again" in caplog.text
     assert not store._lockless(entry)
     assert os.listdir(shared) == [store.lock_path(entry).name]
+
+
+def test_a_damaged_entry_comes_back_pinned(web, shared):
+    """Its pin went away with it, so that the budget could evict the new one."""
+    url = web.url("1.fits")
+    (path,) = map(Path, torchfits.stage([url], pin=True))
+    size = path.stat().st_size
+    os.truncate(path, 5760)
+    assert resolve_local_path(url) == str(path)
+    assert path.stat().st_size == size and store.is_pinned(path)
+    os.truncate(path, 5760)
+    assert torchfits.stage([url]) == [str(path)]
+    assert path.stat().st_size == size and store.is_pinned(path)
