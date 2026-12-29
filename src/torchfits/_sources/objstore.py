@@ -139,7 +139,7 @@ def _load_anew() -> None:
             path = f"/proc/self/fd/{descriptor}"
         else:
             descriptor, path = tempfile.mkstemp(suffix=os.path.basename(library))
-        with open(library, "rb") as file:
+        with _posix.open_file(library) as file:
             _posix.pwrite_all(descriptor, file.read(), 0)
         for name in parents:
             del sys.modules[name]

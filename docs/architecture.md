@@ -289,7 +289,8 @@ can read and write whatever the other threads did. It begins without open images
 with a pool of its own. A fork also waits until no other thread loads a module of
 torchfits, PyTorch, NumPy, Arrow or obstore, because Python never frees the lock of a
 half-loaded module in a child. It waits for a minute at the most, and then goes on
-without that. Lock files of the cache that are open at that moment do not stay open in
+without that. A thread that begins to load one between that wait and the fork is
+forgotten in the child, which loads the module from the beginning. Lock files of the cache that are open at that moment do not stay open in
 the child (`_sources/base.py`). All of this is one pair of hooks (`_posix._Forks`),
 because Python runs a hook that is registered while a fork waits only after that fork.
 `_posix` imports `logging` and `concurrent.futures` so that their hooks are there first.

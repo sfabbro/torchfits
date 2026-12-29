@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 from typing import IO, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
+from .. import _posix
 from .._compression import open_wrapped, sniff
 from .._errors import FITSFileNotFoundError
 from ._file_ops import (
@@ -39,7 +40,7 @@ def open_fits_bytes(path: str) -> IO[bytes]:
     """Binary stream of the FITS bytes at ``path`` (decompressed for gzip and
     bzip2 files)."""
     stream = open_wrapped(path, sniff(path))
-    return open(path, "rb") if stream is None else stream
+    return _posix.open_file(path) if stream is None else stream
 
 
 def _header_cards(raw: bytes) -> List[str]:

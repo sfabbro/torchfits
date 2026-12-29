@@ -150,6 +150,94 @@ def test_a_child_can_load_what_another_thread_was_loading(tmp_path, what):
     assert done.returncode == 0, done.stderr
 
 
+AFTER_THE_LAST_LOOK = textwrap.dedent(
+    """
+    import importlib.machinery, os, signal, sys, threading, types, warnings
+
+    warnings.simplefilter("ignore")
+    folder, what = sys.argv[1:]
+    here = types.SimpleNamespace(begun=threading.Event(), goes_on=threading.Event())
+    sys.modules["here"] = here
+
+    def begin():
+        if "torchfits" in sys.modules:
+            thread.start()
+            here.begun.wait(10)
+
+    # This hook is older than those of torchfits, so it runs after them.
+    os.register_at_fork(before=begin)
+    import torchfits
+
+    modules = {
+        "slow": "import torchfits.slow_part, slow_other; late = lambda: 3",
+        "slow_part": "import sys, torchfits.slow; slow = sys.modules['torchfits.slow']",
+        "slow_other": "import here; here.begun.set(); here.goes_on.wait(); four = 4",
+    }
+    for name, text in modules.items():
+        with open(os.path.join(folder, name + ".py"), "w") as file:
+            file.write(text)
+    torchfits.__path__.append(folder)
+    sys.path.insert(0, folder)
+
+    class Loader(importlib.machinery.SourceFileLoader):
+        def create_module(self, spec):
+            here.begun.set()
+            here.goes_on.wait()
+
+    class Finder(importlib.machinery.PathFinder):
+        @classmethod
+        def find_spec(cls, name, path=None, target=None):
+            spec = super().find_spec(name, path, target)
+            if name == "torchfits.slow":
+                spec.loader = Loader(name, spec.origin)
+            return spec
+
+    if what == "nothing of it":
+        sys.meta_path.insert(0, Finder)
+
+    def use():
+        import torchfits.slow
+        slow, part = torchfits.slow, sys.modules["torchfits.slow_part"]
+        assert part.slow is slow is sys.modules["torchfits.slow"]
+        assert part is torchfits.slow_part and slow.late() == 3
+        assert slow.slow_other.four == 4
+        done.append(1)
+
+    done = []
+    thread = threading.Thread(target=use)
+    pid = os.fork()
+    assert here.begun.is_set()
+    if pid == 0:
+        signal.alarm(10)
+        here.goes_on = threading.Event()
+        here.goes_on.set()
+        try:
+            use()
+            torchfits.read, torchfits.table.read
+        finally:
+            os._exit(0 if done else 1)
+    failed = os.waitpid(pid, 0)[1]
+    here.goes_on.set()
+    thread.join()
+    use()
+    assert len(done) == 2
+    sys.exit(f"the child ended with status {failed}" if failed else 0)
+    """
+)
+
+
+@pytest.mark.parametrize("what", ["nothing of it", "a half of it"])
+def test_a_thread_begins_to_load_after_the_last_look(tmp_path, what):
+    """At that moment, nothing can keep the fork from happening."""
+    done = subprocess.run(
+        [sys.executable, "-c", AFTER_THE_LAST_LOOK, str(tmp_path), what],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+
+
 MOMENTS = textwrap.dedent(
     """
     import os, random, signal, sys, threading, time, warnings

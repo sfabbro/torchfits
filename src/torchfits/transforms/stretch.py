@@ -183,7 +183,7 @@ class LogStretch(FITSTransform):
             # 37.9 turned into 7.943e34.
             max_safe_exp = math.log10(torch.finfo(x_up.dtype).max)
             exponent = (x_up * self._norm).clamp_max(max_safe_exp)
-            val = torch.pow(10.0, exponent).sub_(1.0).div_(self.a)
+            val = torch.pow(10.0, exponent).sub(1.0).div_(self.a)
             return val.clamp_max(torch.finfo(orig_dtype).max).to(orig_dtype)
 
         def slope(flux: torch.Tensor) -> torch.Tensor:

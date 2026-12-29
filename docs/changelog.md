@@ -296,6 +296,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Partial reads of files on servers work with the cache on CephFS, such as `/arc` of
   CANFAR. CephFS says of every file that all of it is stored, so 1.4 took it for a file
   system without sparse files, and fetched the whole file for each cutout or header
+- Files on CephFS and Lustre are no longer read in pieces of 4 MiB where a few bytes are
+  enough, such as to see if a file in the cache is a FITS file
+- `torchfits convert` joins light curves of Kepler and of TESS, and `time_columns=` reads
+  their times: the unit of these is `BJD - 2457000, days`, which was an error
+- `table.to_pandas(self_destruct=True)` ended the process
+- `LogStretch.inverse()` can be differentiated. For the gradients of
+  `MeshBackgroundSubtract`, the background is a constant, as in all other transforms
+- A child of `os.fork()` could wait for ever if another thread loaded a module of torchfits
+  for the first time at that moment
 - Every read of a remote file goes on when another program cleans the cache meanwhile, or
   has no more room for it, and also when `cache.clear_cache(disk=True)` runs in another
   thread. `table.scan()`, `open_subset_reader()` and `read_cutouts()` gave zeros, and other

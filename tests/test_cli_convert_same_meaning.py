@@ -220,3 +220,46 @@ def test_comments_of_columns_through_write(tmp_path, described):
     renamed = data.rename_columns(["N", "DEC"])
     torchfits.table.write(str(out), renamed, header=header, overwrite=True)
     assert "right" not in said_about(out)["TTYPE2"][1]
+
+
+KEPLER = {"TUNIT1": "BJD - 2454833", "TIMESYS": "TDB", "BJDREFI": 2454833}
+TESS = {"TUNIT1": "BJD - 2457000, days", "TIMESYS": "TDB", "BJDREFI": 2457000}
+
+
+@pytest.mark.parametrize("form", FORMATS)
+@pytest.mark.parametrize(
+    "header", [KEPLER, TESS, {"TUNIT1": "ticks", "MJDREF": 58849.0}]
+)
+def test_light_curves_with_a_date_in_their_unit(tmp_path, capsys, form, header):
+    """Two of one mission were refused, as their unit is no unit of FITS."""
+    for name in ("a.fits", "b.fits"):
+        table(tmp_path / name, header, unit=None, TIME=np.arange(3.0))
+    assert join(tmp_path, form) == 0, capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "header, said",
+    [
+        ({"TUNIT1": "ticks"}, "has no MJDREF, but MJDREF = 58849.0"),
+        ({"MJDREF": 58849.0}, "has no TUNIT1, but TUNIT1 = 'ticks'"),
+        ({"TUNIT1": "ticks", "MJDREF": 5.0}, "has MJDREF = 5.0, but MJDREF = 58849.0"),
+    ],
+)
+def test_units_that_nobody_can_read(tmp_path, capsys, header, said):
+    table(
+        tmp_path / "a.fits",
+        {"TUNIT1": "ticks", "MJDREF": 58849.0},
+        unit=None,
+        TIME=np.arange(3.0),
+    )
+    table(tmp_path / "b.fits", header, unit=None, TIME=np.arange(3.0))
+    assert join(tmp_path, "fits") == 2
+    assert f"column TIME {said} in" in capsys.readouterr().err
+
+
+def test_light_curves_of_two_missions(tmp_path, capsys):
+    table(tmp_path / "a.fits", KEPLER, unit=None, TIME=np.arange(3.0))
+    table(tmp_path / "b.fits", TESS, unit=None, TIME=np.arange(3.0))
+    assert join(tmp_path, "fits") == 2
+    said = "column TIME is in BJD - 2457000, days, but in BJD - 2454833"
+    assert said in capsys.readouterr().err

@@ -16,6 +16,8 @@ Metadata interpretation only: a numeric column is mapped to an Arrow
   single-value keyword (``MJDREFI`` alone does not replace ``MJDREF``).
 - The unit: the column's ``TUNITn``, else ``TIMEUNIT``, else seconds
   (``s``, ``min``, ``h``, ``d``, ``a`` = 365.25 d, ``cy`` = 36525 d).
+- A ``TUNITn`` with a date, as in light curves of Kepler (``BJD - 2454833``) and TESS
+  (``BJD - 2457000, days``): days from that date, whatever the other cards say.
 - ``TIMEZERO`` and ``TIMEOFFS`` are added to relative times, in that unit.
 
 A column named ``MJD`` (or ``JD``) holds absolute Modified (or plain) Julian
@@ -243,6 +245,30 @@ def _parse_iso(text: str) -> tuple[_dt.datetime, int]:
     return when, leap
 
 
+# Light curves of Kepler and TESS count days from a date that only their unit tells:
+# ``BJD - 2454833`` and ``BJD - 2457000, days``.
+_DATE_IN_UNIT = re.compile(
+    r"^([BHM]?)JD\s*-\s*(\d+(?:\.\d+)?)\s*(?:,?\s*d(?:ays?)?)?$", re.IGNORECASE
+)
+
+
+def _unit_and_reference(
+    header: Mapping[str, Any], index: int | None, column: str
+) -> tuple[int, int, float, str]:
+    """``(nanoseconds, integer MJD, fraction of a day, the keyword used)`` of a column
+    that counts from a date."""
+    unit = _text(header.get(f"TUNIT{index}")) if index is not None else None
+    match = _DATE_IN_UNIT.match(unit or "")
+    if match is None:
+        unit_ns = _unit_ns(unit or _text(header.get("TIMEUNIT")), column)
+        return (unit_ns, *_reference_mjd(header))
+    whole, rest = _split_days(float(match[2]))
+    if match[1].upper() != "M":
+        extra, rest = _split_days(rest + 0.5)
+        whole += extra - 2_400_001
+    return _NS_PER_DAY, whole, rest, f"TUNIT{index}"
+
+
 def _unit_ns(raw: str | None, column: str) -> int:
     unit = (raw or "s").strip()
     found = _UNIT_NS.get(unit) or _UNIT_NS.get(unit.lower())
@@ -339,8 +365,7 @@ def time_axis(header: Mapping[str, Any], name: str) -> TimeAxis | None:
         return TimeAxis(scale, None, None, place)
     if upper in _ABSOLUTE_NAMES:
         return TimeAxis(scale, _NS_PER_DAY, None, place)
-    unit_ns = _unit_ns(unit or _text(header.get("TIMEUNIT")), name)
-    whole, rest, _ = _reference_mjd(header)
+    unit_ns, whole, rest, _ = _unit_and_reference(header, index, name)
     zero = (_number(header, "TIMEZERO") or 0.0) + (_number(header, "TIMEOFFS") or 0.0)
     more, rest = _split_days(rest + zero * (unit_ns / _NS_PER_DAY))
     return TimeAxis(scale, unit_ns, (whole + more, rest), place)
@@ -418,8 +443,7 @@ def _convert_column(
         unit_ns, base_ns, base_days = _NS_PER_DAY, 0, 0
         meta["fits_time_kind"] = "jd" if absolute else "mjd"
     else:
-        unit_ns = _unit_ns(tunit or _text(header.get("TIMEUNIT")), name)
-        ref_days, ref_frac, ref_key = _reference_mjd(header)
+        unit_ns, ref_days, ref_frac, ref_key = _unit_and_reference(header, index, name)
         # A leap-second DATEREF is 23:59:59 plus one elapsed second.
         leap = (
             _parse_iso(_text(header.get("DATEREF")) or "")[1]

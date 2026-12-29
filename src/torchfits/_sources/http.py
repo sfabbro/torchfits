@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import http.client
+import io
 import json
 import os
 import urllib.error
@@ -324,7 +325,10 @@ class HttpSource(Source):
         try:
             flags = os.O_WRONLY | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC
             flags |= os.O_APPEND if append else os.O_TRUNC
-            with os.fdopen(_posix.open(tmp, flags, 0o644), mode) as handle:
+            # Each piece goes to the file at once: the file system can suggest a buffer of
+            # 4 MiB (CephFS), and a process that is killed would lose what is in it.
+            fd = _posix.open(tmp, flags, 0o644)
+            with os.fdopen(fd, mode, buffering=io.DEFAULT_BUFFER_SIZE) as handle:
                 while True:
                     if check is not None:
                         check()

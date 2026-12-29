@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from typing import Any, TypeVar
 
+from .. import _posix
 from torchfits import _native
 
 from torchfits._errors import UnsupportedURLSchemeError
@@ -217,7 +218,7 @@ def _refuse_iraf_image(path: str) -> None:
     if not path.endswith(".imh"):
         return
     try:
-        with open(path, "rb") as handle:
+        with _posix.open_file(path) as handle:
             magic = handle.read(10).replace(b"\0", b"")[:5]
     except OSError:
         return  # the read itself reports it

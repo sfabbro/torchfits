@@ -11,6 +11,7 @@ import sys
 from typing import Any, NamedTuple, Optional
 
 import torch
+from .. import _posix
 from .._warn import warn_caller
 
 
@@ -1278,7 +1279,7 @@ def _logical_null_masks(path: str, hdu: int, names: list[str]) -> dict[str, Any]
     if not nrows or at != row_bytes:
         return {}  # a layout this walk does not account for: keep the reads
     parts: dict[str, list[Any]] = {name: [] for name in offsets}
-    with open(path, "rb") as handle:
+    with _posix.open_file(path) as handle:
         size = os.fstat(handle.fileno()).st_size
         extent = next(
             (

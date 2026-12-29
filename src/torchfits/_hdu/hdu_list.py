@@ -9,6 +9,7 @@ from functools import partial
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, List, Optional, Type, Union, cast
 
+from .. import _posix
 from torchfits._io_engine.paths import (
     guard_fits_path,
     local_read_path,
@@ -337,7 +338,7 @@ class HDUList:
                         continue
                     # Unread random groups: the data is decoded from the
                     # source file on first use, so the file must still open.
-                    with open(local_read_path(groups._source_path), "rb"):
+                    with _posix.open_file(local_read_path(groups._source_path)):
                         pass
 
             return True

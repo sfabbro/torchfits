@@ -570,17 +570,20 @@ class MeshBackgroundSubtract(FITSTransform):
             self._last_bg = torch.zeros_like(empty)
             return view.replace(empty - self._last_bg)
         effective = view.effective_mask(mask)
-        grid = self._estimate_grid(flux, effective, view.ivar)
-        height, width = int(flux.shape[-2]), int(flux.shape[-1])
-        gh, gw = int(grid.shape[-2]), int(grid.shape[-1])
-        # interpolate() needs (N, C, H, W): flatten the leading batch dims.
-        flat = grid.reshape(-1, 1, gh, gw)
-        bg = torch.nn.functional.interpolate(
-            flat,
-            size=(height, width),
-            mode="bilinear",
-            align_corners=False,
-        ).reshape(*grid.shape[:-2], height, width)
+        # For gradients, the background is a constant, as the statistics of all other
+        # transforms are, and what inverse() needs does not keep a graph alive.
+        with torch.no_grad():
+            grid = self._estimate_grid(flux, effective, view.ivar)
+            height, width = int(flux.shape[-2]), int(flux.shape[-1])
+            gh, gw = int(grid.shape[-2]), int(grid.shape[-1])
+            # interpolate() needs (N, C, H, W): flatten the leading batch dims.
+            flat = grid.reshape(-1, 1, gh, gw)
+            bg = torch.nn.functional.interpolate(
+                flat,
+                size=(height, width),
+                mode="bilinear",
+                align_corners=False,
+            ).reshape(*grid.shape[:-2], height, width)
         self._last_bg = bg
         return view.apply(torch.sub, bg)
 

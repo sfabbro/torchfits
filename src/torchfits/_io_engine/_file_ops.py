@@ -341,7 +341,7 @@ def _publishable_temp(
         import bz2
         import shutil
 
-        with open(temp_path, "rb") as src, bz2.open(packed_path, "wb") as dst:
+        with _posix.open_file(temp_path) as src, bz2.open(packed_path, "wb") as dst:
             shutil.copyfileobj(src, dst)
     os.unlink(temp_path)
     return packed_path

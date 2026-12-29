@@ -17,6 +17,7 @@ import os
 import re
 from typing import Any
 
+from .. import _posix
 from .._fits_structure import iter_fits_hdus
 from .._hdu.card import written_key_name, written_values
 from .._hdu.groups import GroupsHDU, RandomGroups
@@ -237,7 +238,7 @@ def write_random_groups(
             checksum=False,
             options=None,
         )
-        with open(scratch, "rb") as handle:
+        with _posix.open_file(scratch) as handle:
             raw = handle.read()
     finally:
         if os.path.exists(scratch):

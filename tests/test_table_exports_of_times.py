@@ -120,3 +120,58 @@ def test_large_integers_with_nulls_for_pandas(tmp_path, kind):
     assert frame["ID"].tolist() == [LARGE, pd.NA, 5]
     (part,) = torchfits.table.to_pandas(path, stream=True)
     assert part["ID"][0] == LARGE
+
+
+@pytest.mark.parametrize(
+    "unit, form, zero",
+    [
+        ("BJD - 2454833", "jd", 2454833.0),
+        ("BJD - 2457000, days", "jd", 2457000.0),
+        ("HJD-2450000.5 d", "jd", 2450000.5),
+        ("jd - 2400000.5 day", "jd", 2400000.5),
+        ("MJD - 58849", "mjd", 58849.0),
+        ("MJD - 58849.25 days", "mjd", 58849.25),
+    ],
+)
+def test_a_date_in_the_unit(tmp_path, unit, form, zero):
+    """Kepler and TESS write theirs so, and no other card says from when they count."""
+    from astropy.time import Time
+
+    path = str(tmp_path / "curve.fits")
+    header = {"TIMESYS": "TDB", "TUNIT1": unit, "MJDREF": 1.0}
+    values = np.array([0.0, 1.5, 2000.123456, 40.0]) - (form == "jd") * 0.25
+    torchfits.table.write(path, {"TIME": values}, header=header)
+    found = torchfits.table.read(path, time_columns=True)["TIME"]
+    assert found.type == pa.timestamp("ns")
+    wanted = Time(zero, values, format=form, scale="tdb").datetime64
+    assert np.abs(found.to_numpy() - wanted).max() <= np.timedelta64(100, "ns")
+
+
+def test_a_unit_that_only_looks_like_a_date(tmp_path):
+    path = str(tmp_path / "curve.fits")
+    for unit in ("BJD", "BJD - T0", "BJD - 2457000 s", "BJD + 2457000"):
+        header = {"TIMESYS": "TDB", "TUNIT1": unit}
+        torchfits.table.write(path, {"TIME": [1.0]}, header=header, overwrite=True)
+        with pytest.raises(ValueError, match="time column 'TIME' has unit"):
+            torchfits.table.read(path, time_columns=True)
+
+
+@pytest.mark.parametrize("options", [{"self_destruct": True}, {}])
+def test_pandas_frees_the_table_while_it_copies(options):
+    """With ``self_destruct=True``, a look at the table after that ended the process."""
+    pytest.importorskip("pandas")
+    values = np.arange(1000.0)
+    fields = [
+        pa.field("TIME", pa.timestamp("ns"), metadata={"fits_timesys": "TT"}),
+        pa.field("ID", pa.int64()),
+        pa.field("RATE", pa.float64()),
+    ]
+    dates, large = values.astype("datetime64[ns]"), [2**60 + 1, None] * 500
+    arrays = [pa.array(dates), pa.array(large), pa.array(values.tolist())]
+    table = pa.Table.from_arrays(arrays, schema=pa.schema(fields))
+    del arrays
+    found = torchfits.table.to_pandas(table, **options)
+    assert (found["TIME"] == dates).all() and (found["RATE"] == values).all()
+    assert found["ID"][0] == 2**60 + 1
+    assert found["ID"].isna().sum() == 500
+    assert found.attrs == {"fits_time_scales": {"TIME": "TT"}}

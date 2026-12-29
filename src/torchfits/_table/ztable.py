@@ -30,6 +30,8 @@ import os
 import re
 from typing import Any, Iterable, NamedTuple, Optional, Sequence
 
+from .. import _posix
+
 FITS_BLOCK = 2880
 CODECS = ("GZIP_1", "GZIP_2", "RICE_1")
 # fpack's default: tiles of about 10 MB of uncompressed rows.
@@ -399,7 +401,7 @@ def _walk(path: str) -> list[tuple[int, int, int, bytes]]:
 
     out = []
     size = os.path.getsize(path)
-    with open(path, "rb") as f:
+    with _posix.open_file(path) as f:
         extents = list(iter_fits_hdus(f, size))
         for ext in extents:
             f.seek(ext.header_start)

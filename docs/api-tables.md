@@ -329,7 +329,8 @@ only (no WCS); the default `None` leaves every column as stored.
   time: `MJDREFI` + `MJDREFF`, else `MJDREF`, else `JDREFI` + `JDREFF`, else
   `JDREF`, else `DATEREF`, else MJD 0, plus `TIMEZERO` and `TIMEOFFS`, in
   the unit of the column's `TUNITn`, else `TIMEUNIT`, else seconds (`s`,
-  `min`, `h`, `d`, `a` = 365.25 d, `cy`).
+  `min`, `h`, `d`, `a` = 365.25 d, `cy`). A unit with a date, as in light curves of
+  Kepler (`BJD - 2454833`) and TESS (`BJD - 2457000, days`), means days from that date.
 - The time scale is the column's `TCTYPn` when it names one, else
   `TIMESYS` (default `UTC`). Arrow timestamps carry no time scale, so:
   `UTC` (and `GMT`) becomes a `tz="UTC"` timestamp, and offsets from a UTC

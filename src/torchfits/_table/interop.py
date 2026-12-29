@@ -480,19 +480,19 @@ def _pandas_with_time_scales(table: Any, pandas_kwargs: dict[str, Any]) -> Any:
     with nulls get a nullable type of pandas, and keep their values."""
     from .time_columns import time_scales
 
-    large = []
+    # With ``self_destruct=True``, nobody may look at the table after pandas has it.
+    scales, columns = time_scales(table), {}
     if not {"types_mapper", "integer_object_nulls"} & pandas_kwargs.keys():
-        large = _large_integers_with_nulls(table)
-    frame = table.to_pandas(**pandas_kwargs)
-    for name in large:
-        import pandas as pd
-        import pyarrow as pa
+        for name in _large_integers_with_nulls(table):
+            import pandas as pd
+            import pyarrow as pa
 
-        nullable = {pa.int64(): pd.Int64Dtype(), pa.uint64(): pd.UInt64Dtype()}
-        column = table.column(name).to_pandas(types_mapper=nullable.get)
+            nullable = {pa.int64(): pd.Int64Dtype(), pa.uint64(): pd.UInt64Dtype()}
+            columns[name] = table.column(name).to_pandas(types_mapper=nullable.get)
+    frame = table.to_pandas(**pandas_kwargs)
+    for name, column in columns.items():
         column.index = frame.index
         frame[name] = column
-    scales = time_scales(table)
     if scales:
         frame.attrs["fits_time_scales"] = scales
     return frame

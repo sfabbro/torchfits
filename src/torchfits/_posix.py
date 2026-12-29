@@ -27,7 +27,7 @@ import weakref
 from collections import deque
 from itertools import takewhile
 from operator import methodcaller
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any, BinaryIO, Sequence
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -98,6 +98,13 @@ else:  # pragma: no cover - exercised by tests/test_posix_fallback.py
         return total
 
 
+def open_file(path: str | os.PathLike[str]) -> BinaryIO:
+    """``open(path, "rb")`` with a buffer of 64 KiB. Python takes as many bytes as the
+    file system suggests, which are 4 MiB on CephFS and on Lustre, and reads them all for
+    somebody who needs the first nine."""
+    return io.open(path, "rb", buffering=1 << 16)
+
+
 def pread_all(fd: int, n: int, offset: int) -> bytes:
     """Bytes ``[offset, offset + n)``: fewer only where the file ends."""
     data = pread(fd, n, offset)
@@ -138,12 +145,17 @@ class _Forks:
     ``logging`` have to be there first, for the thread that a fork waits for may need its
     lock: ``import torch`` does. The only other ones of Python that take a lock are those
     of ``concurrent.futures``, with a pair for its lock. It is here for the same reasons.
+
+    Between the last look at the modules and the fork itself, a thread can begin to load
+    one more. Nothing that others may wait for keeps it from that, so the child forgets
+    what such a thread has done (:func:`_forget_loading`).
     """
 
     def __init__(self) -> None:
         self.locks: list[Any] = []
         self.gates: list[NoFork] = []
         self._taken: dict[int, list[Any]] = {}
+        self._loaded: dict[int, set[str]] = {}
         # Twice: a Ctrl-C during the fork ends the first hook before it has begun. The
         # first one that Python calls does the work.
         for _ in range(2 if hasattr(os, "register_at_fork") else 0):
@@ -161,6 +173,7 @@ class _Forks:
         if me in self._taken:
             return
         taken = self._taken[me] = []
+        self._loaded[me] = set()
         end = time.monotonic() + _MOST_WAIT_S
         while True:
             # All or none: a thread that has one of them may wait for the next.
@@ -169,6 +182,7 @@ class _Forks:
             if len(taken) == len(locks) and not _is_loading():
                 threads = self._threads()
                 _take(threads, _MOST_WAIT_AT_GATE_S, taken)
+                self._loaded[me] = set(sys.modules)
                 if len(taken) < len(locks) + len(threads) or not _is_loading():
                     return
             if time.monotonic() >= end:
@@ -181,11 +195,15 @@ class _Forks:
         taken = self._taken.get(me)
         if taken is not None:
             _free(taken)
+            self._loaded.pop(me, None)
             del self._taken[me]
 
     def _begin_in_child(self) -> None:
-        taken = self._taken.get(threading.get_ident())
+        me = threading.get_ident()
+        taken = self._taken.get(me)
         if taken is not None:
+            _forget_loading(self._loaded.get(me, set()))
+            self._loaded.clear()
             left = [lock for lock in self.locks + self._threads() if lock not in taken]
             _free(taken)
             for lock in left:  # after the longest wait: their threads are not here
@@ -243,15 +261,46 @@ _MOST_WAIT_S = 60.0
 _MOST_WAIT_AT_GATE_S = 10.0
 
 
+def _loading() -> dict[str, int | None]:
+    """The modules that other threads are loading, each with its thread, or None if that
+    is just about to begin."""
+    locks = getattr(getattr(importlib, "_bootstrap", None), "_module_locks", {})
+    known = [(name, ref()) for name, ref in list(locks.items())]
+    owners = {name: getattr(lock, "owner", None) for name, lock in known if lock}
+    return {name: it for name, it in owners.items() if it != threading.get_ident()}
+
+
 def _is_loading() -> bool:
     """Whether another thread is loading a module of one of these packages."""
-    locks = getattr(getattr(importlib, "_bootstrap", None), "_module_locks", {})
-    for name, known in list(locks.items()):
-        if name.partition(".")[0] in _LOADED_LATE:
-            owner = getattr(known(), "owner", None)
-            if owner is not None and owner != threading.get_ident():
-                return True
-    return False
+    return any(name.partition(".")[0] in _LOADED_LATE for name in _loading())
+
+
+def _forget_loading(before: set[str]) -> None:
+    """Let a child load the modules of this package that a thread of its parent was
+    loading, and what these need, as if that thread had not begun.
+
+    *before* has the names of all modules that were there at the last moment when nobody
+    did so. Others of this package may have seen one that is not complete."""
+
+    def is_ours(name: str) -> bool:
+        return name.partition(".")[0] == "torchfits"
+
+    loading = _loading()
+    threads = {thread for name, thread in loading.items() if is_ours(name)}
+    if not threads:
+        return
+    names = {name for name, thread in loading.items() if thread in threads}
+    for name in names:
+        importlib._bootstrap._module_locks.pop(name, None)  # type: ignore[attr-defined]
+    for name, module in list(sys.modules.items()):
+        is_new = is_ours(name) and name not in before
+        spec = getattr(module, "__spec__", None)
+        if is_new or name in names and getattr(spec, "_initializing", False):
+            del sys.modules[name]
+            parent, _, last = name.rpartition(".")
+            package = getattr(sys.modules.get(parent), "__dict__", {})
+            if package.get(last) is module:
+                del package[last]
 
 
 _forks = _Forks()
@@ -308,6 +357,7 @@ __all__ = [
     "O_BINARY",
     "hold_over_fork",
     "make_folder",
+    "open_file",
     "open",
     "owned_by_other_user",
     "pread",

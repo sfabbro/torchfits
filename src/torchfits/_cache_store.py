@@ -703,7 +703,7 @@ FITS_PAYLOAD_MAGIC = (b"SIMPLE  =", *WRAPPER_MAGIC)
 
 def looks_like_fits_payload(path: Path) -> bool:
     try:
-        with open(path, "rb") as handle:
+        with _posix.open_file(path) as handle:
             head = handle.read(9)
     except OSError:
         return False
@@ -742,7 +742,7 @@ def verify_fits_payload(path: Path, *, framed: bool) -> None:
     early fails its end-of-stream / CRC check; Unix ``compress`` and
     ``pack`` carry no such check and are refused as unverifiable.
     """
-    with open(path, "rb") as handle:
+    with _posix.open_file(path) as handle:
         head = handle.read(9)
         if head.startswith(b"SIMPLE  ="):
             handle.seek(0)
@@ -815,7 +815,7 @@ def check_datasums(path: Path) -> str:
     no FITS); one compressed otherwise (Unix compress, pack, LZH) is
     ``"unchecked"``.
     """
-    with open(path, "rb") as handle:
+    with _posix.open_file(path) as handle:
         head = handle.read(9)
         if head.startswith(b"SIMPLE  ="):
             return _check_datasums_handle(handle, os.fstat(handle.fileno()).st_size)
@@ -1003,7 +1003,7 @@ def entry_is_complete(dest: Path) -> bool:
 def read_sidecar(entry: Path) -> dict[str, Any]:
     """*entry*'s metadata (``{}`` when its sidecar is missing or unreadable)."""
     try:
-        with open(sidecar_path(entry), "rb") as handle:
+        with _posix.open_file(sidecar_path(entry)) as handle:
             data = json.loads(handle.read())
     except (OSError, ValueError):
         return {}
@@ -1365,7 +1365,9 @@ def _validate_payload(
     try:
         # A small body the source kept in memory is validated from
         # there: the bytes on disk are the ones it just wrote.
-        handle: Any = io.BytesIO(payload) if payload is not None else open(tmp, "rb")
+        handle: Any = (
+            io.BytesIO(payload) if payload is not None else _posix.open_file(tmp)
+        )
     except FileNotFoundError:
         what = f"{shown}: the file was removed while it arrived"
         raise EntryRemoved(errno.ENOENT, what, str(tmp)) from None

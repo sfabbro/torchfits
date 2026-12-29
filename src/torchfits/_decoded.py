@@ -554,7 +554,7 @@ def write_fits_layout(src: Path, dest: Path) -> None:
         scan_hdus,
     )
 
-    with open(src, "rb") as probe:
+    with _posix.open_file(src) as probe:
         head = probe.read(9)
     plain_src = head.startswith(b"SIMPLE  =")
     if not (plain_src or wrapper_of(head) in STREAMED):
@@ -979,7 +979,7 @@ def verify_blocks(path: Path, index: BlocksIndex | None = None) -> None:
     """
     index = index or open_blocks(path)
     chunk = bytearray(8 << 20)
-    with open(path, "rb") as handle:
+    with _posix.open_file(path) as handle:
         fd = handle.fileno()
         size = os.fstat(fd).st_size
         if size == 0:

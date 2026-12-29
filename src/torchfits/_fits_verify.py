@@ -19,6 +19,7 @@ tensor runtime.
 
 from __future__ import annotations
 
+from . import _posix
 from torchfits._errors import TorchFitsError
 import gzip
 import os
@@ -66,7 +67,7 @@ def open_fits_stream(
     a plain file is seekable with its byte length. Anything else (``.Z``,
     zip, not FITS) raises :class:`NotFitsBytes`.
     """
-    with open(path, "rb") as probe:
+    with _posix.open_file(path) as probe:
         magic = probe.read(9)
     unwrapped = open_wrapped(path, wrapper_of(magic))
     if unwrapped is not None:
@@ -75,7 +76,7 @@ def open_fits_stream(
         return
     if not magic.startswith(b"SIMPLE  ="):
         raise NotFitsBytes(str(path))
-    with open(path, "rb") as stream:
+    with _posix.open_file(path) as stream:
         yield stream, os.fstat(stream.fileno()).st_size
 
 

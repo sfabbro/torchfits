@@ -15,6 +15,12 @@ from .time_columns import TimeAxis, columns_by_name, time_axis
 
 # How the columns of an event list become places on the sky, one card for each column.
 _PLACES = ("TCTYP", "TCUNI", "TCRPX", "TCRVL", "TCDLT")
+# What says how the numbers of a time column count.
+_TIMES = ("TUNIT", "TCTYP", "TRPOS")
+_ALL_TIMES = (
+    *("TIMESYS", "TREFPOS", "TIMEUNIT", "TIMEZERO", "TIMEOFFS", "MJDREF", "MJDREFI"),
+    *("MJDREFF", "JDREF", "JDREFI", "JDREFF", "DATEREF"),
+)
 # Days. A single MJDREF is a number of 64 bits, which has steps of 0.6 microseconds,
 # and other files have the same date as MJDREFI and MJDREFF.
 _SAME_DATE = 1e-11
@@ -33,7 +39,23 @@ def difference(
     unit_there = unit_text(first.get(f"TUNIT{there}"))
     if unit and unit_there and not _is_same_unit(unit, unit_there):
         return f"is in {unit}, but in {unit_there}"
-    axis, axis_there = time_axis(header, name), time_axis(first, name)
+    try:
+        axis, axis_there = time_axis(header, name), time_axis(first, name)
+    except ValueError:  # nobody can read them, but they can say the same
+        keys = [(f"{key}{here}", f"{key}{there}") for key in _TIMES]
+        for key, key_there in keys + [(key, key) for key in _ALL_TIMES]:
+            value, value_there = header.get(key), first.get(key_there)
+            if value is None or value_there is None:
+                is_same = value is value_there
+            else:
+                is_same = _is_same(value, value_there)
+            if not is_same:
+                told = f"no {key}" if value is None else f"{key} = {value!r}"
+                told_there = f"no {key_there}"
+                if value_there is not None:
+                    told_there = f"{key_there} = {value_there!r}"
+                return f"has {told}, but {told_there}"
+        return None
     if axis is not None or axis_there is not None:
         if axis is None or axis_there is None or not _is_same_time(axis, axis_there):
             return f"holds {axis or 'no times'}, but {axis_there or 'no times'}"

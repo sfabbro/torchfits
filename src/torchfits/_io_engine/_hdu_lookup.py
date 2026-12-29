@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 from typing import Any, Callable, NoReturn, TypeVar
 
+from .. import _posix
 from torchfits import _native
 
 from .._compression import READABLE, wrapper_of
@@ -80,7 +81,7 @@ def format_error(path: Any, hdu: Any = None) -> FITSFormatError | None:
     if os.path.isdir(base):
         return FITSFormatError.for_path(shown, "is a directory, not a FITS file")
     try:
-        with open(base, "rb") as handle:
+        with _posix.open_file(base) as handle:
             size = os.fstat(handle.fileno()).st_size
             head = handle.read(80)
             if size == 0:

@@ -15,6 +15,7 @@ import math
 import os
 from typing import Any, Callable, Iterable, Mapping, NamedTuple
 
+from .. import _posix
 from .._compression import MAGIC_BYTES, wrapper_of
 from .._fits_structure import FITS_BLOCK, FITS_CARD
 
@@ -46,7 +47,7 @@ def _measure(path: str, hdu: int) -> _Space | None:
     from torchfits import _native
 
     try:
-        with open(path, "rb") as handle:
+        with _posix.open_file(path) as handle:
             if wrapper_of(handle.read(MAGIC_BYTES)) is not None:
                 return None
             size = os.fstat(handle.fileno()).st_size

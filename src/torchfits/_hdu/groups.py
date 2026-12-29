@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Any, Iterator, Optional
 
+from .. import _posix
 from .._compression import open_wrapped, sniff
 from .._fits_structure import FitsStructureError, iter_fits_hdus
 from .._int_codes import CODE_BITPIX, CONVENTION_DTYPE, CONVENTION_OFFSET
@@ -130,7 +131,7 @@ def _open_stream(path: str) -> Any:
     stream = open_wrapped(path, sniff(path))
     if stream is not None:
         return stream, None
-    handle = open(path, "rb")
+    handle = _posix.open_file(path)
     return handle, os.fstat(handle.fileno()).st_size
 
 
