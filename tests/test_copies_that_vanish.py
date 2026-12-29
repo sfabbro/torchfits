@@ -291,14 +291,21 @@ def test_reads_while_a_thread_cleans_the_cache(web: Web, files, tmp_path):
     url = web.url("all.fits")
     is_over = threading.Event()
     wrong: list[Any] = []
+    begin = time.monotonic()
+    for name in names:
+        READS[name](url, tmp_path)
+    # A read gives up if its files go again and again before it has them all, which
+    # they would do on a busy machine.
+    pause = max(0.25, 2 * (time.monotonic() - begin))
+    end = time.monotonic() + 8 * pause
 
     def clean() -> None:
-        while not is_over.wait(0.25):
+        while not is_over.wait(pause):
             cache.clear_cache(disk=True)
 
     def work(name: str) -> None:
         try:
-            for _ in range(20):
+            while time.monotonic() < end:
                 if not _is_same(READS[name](url, tmp_path), right[name]):
                     wrong.append(name)
         except Exception as exc:  # noqa: BLE001 - the test shows it
