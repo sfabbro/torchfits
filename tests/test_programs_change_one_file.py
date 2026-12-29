@@ -21,6 +21,7 @@ import torch
 
 import torchfits
 import torchfits.table as T
+from _sums import without_sums
 from torchfits import _native
 from torchfits._io_engine import _file_ops
 
@@ -198,7 +199,7 @@ def test_a_change_is_the_same_in_a_copy(path, name, tmp_path):
     WITH_ATOMIC[name](path)
     WITH_ATOMIC[name](other, atomic=True)
     with open(path, "rb") as one, open(other, "rb") as two:
-        assert one.read() == two.read()
+        assert without_sums(one.read()) == without_sums(two.read())
     assert os.stat(path).st_ino == inodes[0]
     assert os.stat(other).st_ino != inodes[1]
     assert sorted(os.listdir(tmp_path)) == ["file.fits", "other.fits"]

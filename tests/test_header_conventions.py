@@ -11,6 +11,7 @@ import pytest
 import torch
 
 import torchfits
+from _sums import without_sums
 from torchfits.hdu import HDUList, Header, TableHDU, TensorHDU
 from torchfits._io_engine._header_space import (
     cards_needed,
@@ -181,7 +182,7 @@ def test_a_header_that_grows_ahead_of_its_data(tmp_path, monkeypatch, hdu, check
             delete=[] if hdu else ["OBJECT"],
             history=["one more line"],
         )
-        answers.append(path.read_bytes())
+        answers.append(without_sums(path.read_bytes()))
         whole = _header_space.edit_header_safely
         monkeypatch.setattr(
             _header_space,

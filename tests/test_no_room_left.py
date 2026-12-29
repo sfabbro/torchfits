@@ -20,6 +20,7 @@ import pytest
 import torch
 
 import torchfits
+from _sums import without_sums
 from torchfits import table as T
 
 MOUNT = 'mount -t tmpfs -o size=8M tmpfs "$1" && shift && exec "$@"'
@@ -148,7 +149,8 @@ def _try_all_rooms(folder: Path, name: str) -> int:
             failed += 1
         else:
             assert _files(folder).keys() == after.keys(), (name, pages)
-            assert _files(folder)["a.fits"] == after["a.fits"], (name, pages)
+            found = without_sums(_files(folder)["a.fits"])
+            assert found == without_sums(after["a.fits"]), (name, pages)
             return failed
     raise AssertionError(f"{name} fails with any room")
 

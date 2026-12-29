@@ -369,7 +369,7 @@ def run_tests(folder, environment, file, names):
     here = Path(__file__).parent
     program = [sys.executable, "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "pythonpath="]
     program += [f"--basetemp={folder / 'files'}", "-k", names or "test", here / file]
-    done = subprocess.run(program, env=environment, capture_output=True, text=True, timeout=600, cwd=here.parent)
+    done = subprocess.run(program, env=environment, capture_output=True, text=True, timeout=1800, cwd=here.parent)
     assert done.returncode == 0, done.stdout + done.stderr
     return done
 

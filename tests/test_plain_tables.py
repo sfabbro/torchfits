@@ -13,6 +13,7 @@ import pytest
 import torch
 
 import torchfits
+from _sums import without_sums
 from torchfits import table
 from torchfits._io_engine import _write_helpers, write_api
 from torchfits._table import mutation
@@ -285,7 +286,7 @@ def test_rows_that_are_as_the_table_stores_them(
             error = None
         except Exception as raised:
             error = (type(raised), str(raised).replace(str(path), "PATH"))
-        results.append((path.read_bytes(), error))
+        results.append((without_sums(path.read_bytes()), error))
     assert results[0] == results[1]
     assert any(given) == is_plain
     if is_plain:

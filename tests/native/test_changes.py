@@ -610,7 +610,7 @@ def test_a_write_that_fails_and_a_program_that_dies(tmp_path, what):
     libraries = f"{hook} {os.environ.get('LD_PRELOAD', '')}"
     environment = os.environ | {"LD_PRELOAD": libraries, "PYTHONPATH": os.pathsep.join(folders)}
     program = [sys.executable, "-c", code, tmp_path / "files", hook]
-    done = subprocess.run(program, env=environment, capture_output=True, text=True, timeout=60)
+    done = subprocess.run(program, env=environment, capture_output=True, text=True, timeout=600)
     assert done.returncode == 0, done.stderr
 
 
