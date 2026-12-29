@@ -281,7 +281,9 @@ file, its extensions included. `BITPIX` follows the dtype of `data`
 `uint32` and `uint64` take the image `BZERO` conventions, so they read back
 as the same dtype; anything else raises `TypeError`) and the parameters are
 stored in the same type, after inverting the header's `PSCALn` / `PZEROn`,
-so a file read and written back keeps its stored parameter values. `data` is
+so a file read and written back keeps its stored parameter values. A parameter that the
+type cannot hold is a `ValueError`: NaN, or fractions without a `PSCALn`, next to integer
+`data`. `data` is
 written as given: the header's `BSCALE`, `BZERO` and `BLANK` are dropped (a
 read applied them), and the only `BZERO` written is such a convention's
 offset. The other header cards, `header=` and `checksum=True` work as for

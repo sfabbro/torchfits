@@ -7,6 +7,7 @@ values come from NumPy, not from another FITS reader.
 from __future__ import annotations
 
 import gzip
+import importlib
 import json
 import subprocess
 import sys
@@ -437,3 +438,68 @@ def test_write_zero_groups_writes_an_empty_data_unit(tmp_path):
     back = torchfits.read(str(out))
     assert tuple(back.data.shape) == (0, 2, 2)
     assert tuple(back.par_array.shape) == (0, 1)
+
+
+def _with_parameter(values, dtype=torch.float64, **scaling) -> RandomGroups:
+    """Groups with one parameter."""
+    values = torch.as_tensor(values)
+    data = torch.zeros((len(values), 2), dtype=dtype)
+    return RandomGroups(data, values[:, None], ("UU",), torchfits.Header(scaling))
+
+
+@pytest.mark.parametrize(
+    "scale", [1 / 299792458.0, 2.0**-52 / 3, 1.2345678901234567e-05, -7e200 / 3]
+)
+def test_all_digits_of_the_scaling_are_written(tmp_path, scale):
+    path = str(tmp_path / "g.fits")
+    values = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64) * scale
+    zero = 2.4515451234567891e6 / 7
+    torchfits.write(path, _with_parameter(values, PSCAL1=scale))
+    assert torch.equal(torchfits.read(path).par("UU"), values)
+    torchfits.write(
+        path,
+        _with_parameter([zero], PSCAL1=0.1234567890123456, PZERO1=zero),
+        overwrite=True,
+    )
+    header = torchfits.read_header(path)
+    assert (header["PSCAL1"], header["PZERO1"]) == (0.1234567890123456, zero)
+    with importlib.import_module("astropy.io.fits").open(path) as hdul:
+        hdul.verify("exception")
+        assert hdul[0].header["PZERO1"] == zero
+
+
+def test_parameters_that_integers_cannot_hold(tmp_path):
+    path = str(tmp_path / "g.fits")
+    for wrong, reason in [
+        (float("nan"), "not a number"),
+        (float("inf"), "infinite"),
+        (1.5, "fractions"),
+        (2.0**31, "does not fit"),
+    ]:
+        groups = _with_parameter([1.0, wrong], torch.int32)
+        with pytest.raises(ValueError, match=reason):
+            torchfits.write(path, groups)
+    with pytest.raises(ValueError, match="does not fit"):
+        torchfits.write(path, _with_parameter([2.0**63], torch.int64))
+    with pytest.raises(ValueError, match="does not fit"):
+        wide = torch.tensor([1e300], dtype=torch.float64)
+        torchfits.write(path, _with_parameter(wide, torch.float32))
+    assert not list(tmp_path.iterdir())
+    # With a scale, the nearest of its steps.
+    torchfits.write(path, _with_parameter([1.5, 2.26], torch.int32, PSCAL1=0.25))
+    assert torchfits.read(path).par("UU").tolist() == [1.5, 2.25]
+    # Integers are exact, also those that float64 does not have.
+    large = torch.tensor([2**62 + 1, -5])
+    torchfits.write(path, _with_parameter(large, torch.int64), overwrite=True)
+    data_start = 2880
+    stored = np.fromfile(path, ">i8", offset=data_start, count=6).reshape(2, 3)
+    assert stored[:, 0].tolist() == large.tolist()
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_missing_parameters_of_floating_point_groups(tmp_path, dtype):
+    path = str(tmp_path / "g.fits")
+    values = torch.tensor([1.5, float("nan"), float("inf")], dtype=torch.float64)
+    torchfits.write(path, _with_parameter(values, dtype))
+    back = torchfits.read(path).par("UU").double()
+    torch.testing.assert_close(back, values, rtol=0, atol=0, equal_nan=True)

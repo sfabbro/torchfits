@@ -129,7 +129,7 @@ def _selected(path, header):
 def _groups(path, header):
     groups = RandomGroups(
         data=torch.arange(12, dtype=torch.int16).reshape(3, 2, 2),
-        par_array=torch.tensor([[0.5], [1.5], [2.5]], dtype=torch.float64),
+        par_array=torch.tensor([[1.0], [3.0], [5.0]], dtype=torch.float64),
         parnames=("U",),
         header=_cards(header),
     )

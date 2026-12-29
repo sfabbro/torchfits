@@ -65,9 +65,9 @@ def _card(key: str, value: Any, comment: str = "") -> str:
     elif isinstance(value, float):
         if not math.isfinite(value):
             raise ValueError(f"{key} = {value!r}: FITS cards hold finite numbers")
-        text = repr(value).upper()
-        if len(text) > 20:
-            text = f"{value:.13E}"
+        text = repr(
+            value
+        ).upper()  # all of its digits: a card has room for more than 20
         if "." not in text and "E" not in text:
             text += ".0"
         text = text.rjust(20)
@@ -106,6 +106,49 @@ def _user_cards(raw: bytes, extent: Any) -> list[str]:
             continue
         out.append(card)
     return out
+
+
+def _stored_parameter(
+    values: Any, storage: Any, scale: float, zero: float, name: str, number: int
+) -> Any:
+    """The parameter of all groups as the file has it, in the type of the data."""
+    is_scaled = (scale, zero) != (1.0, 0.0)
+    column = values
+    if is_scaled or column.dtype.kind not in "iu":
+        column = column.astype(np.float64)
+    if is_scaled:
+        column = (column - zero) / scale
+    if not column.size:
+        return column.astype(storage)
+    where = f"random groups parameter {name}"
+    scaling = f"PSCAL{number}/PZERO{number}"
+    if storage.kind == "f":
+        with np.errstate(over="ignore"):
+            stored = column.astype(storage)
+        if (np.isinf(stored) & ~np.isinf(values)).any():
+            raise ValueError(
+                f"{where} does not fit BITPIX = {-8 * storage.itemsize} after {scaling}"
+            )
+        return stored
+    bits = 8 * storage.itemsize
+    if column.dtype.kind == "f":
+        if not np.isfinite(column).all():
+            raise ValueError(
+                f"{where} has a value that is infinite or not a number, which the "
+                f"integers of BITPIX = {bits} cannot hold; use floating-point data"
+            )
+        whole = np.rint(column)
+        if not is_scaled and (whole != column).any():
+            raise ValueError(
+                f"{where} has fractions, which the integers of BITPIX = {bits} cannot "
+                f"hold; give {scaling} in the header, or use floating-point data"
+            )
+        column = whole
+    info = np.iinfo(storage)
+    # As integers of Python: 2**63 - 1 is no float64.
+    if int(column.min()) < info.min or int(column.max()) > info.max:
+        raise ValueError(f"{where} does not fit BITPIX = {bits} after {scaling}")
+    return column.astype(storage)
 
 
 def write_random_groups(
@@ -184,18 +227,9 @@ def write_random_groups(
         scale = float(given.get(f"PSCAL{i + 1}", 1.0) or 1.0)
         zero = float(given.get(f"PZERO{i + 1}", 0.0) or 0.0)
         scales.append((scale, zero))
-        column = params[:, i].astype(np.float64)
-        if (scale, zero) != (1.0, 0.0):
-            column = (column - zero) / scale
-        if storage.kind in "iu":
-            column = np.rint(column)
-            info = np.iinfo(storage)
-            if column.size and (column.min() < info.min or column.max() > info.max):
-                raise ValueError(
-                    f"random groups parameter {parnames[i]!r} does not fit "
-                    f"BITPIX = {bitpix} after PSCAL{i + 1}/PZERO{i + 1}"
-                )
-        stored[:, i] = column.astype(storage)
+        stored[:, i] = _stored_parameter(
+            params[:, i], storage, scale, zero, f"{parnames[i]!r}", i + 1
+        )
 
     cards = [
         _card("SIMPLE", True, "file does conform to FITS standard"),
