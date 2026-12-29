@@ -214,25 +214,33 @@ pub fn columns<'a>(hdu: &'a Hdu, reader: &str) -> Result<&'a Columns> {
 }
 
 fn find_columns(hdu: &Hdu) -> Columns {
-    let (count, is_packed) = (hdu.columns.len(), is_packed(hdu));
-    let (mut names, mut formats) = (vec![None; count], vec![None; count]);
-    // If a card comes twice, the first one counts, but not for TFORM: the numbers are read as the last one says.
-    for card in hdu.header.cards() {
-        let (texts, is_last) = match &card[..5] {
-            b"TTYPE" => (&mut names, false),
-            b"TFORM" if !is_packed => (&mut formats, true),
-            b"ZFORM" if is_packed => (&mut formats, false),
-            _ => continue,
-        };
+    let (count, cards) = (hdu.columns.len(), hdu.header.cards());
+    // The numbers are read as the last TFORM says.
+    let formats = match is_packed(hdu) {
+        true => texts_of_columns(cards, b"ZFORM", count, false),
+        false => texts_of_columns(cards, b"TFORM", count, true),
+    };
+    Columns {
+        names: names(cards, count),
+        formats,
+    }
+}
+
+/// What users call the columns of a table with these cards. If a TTYPE comes twice, the first one counts.
+pub(crate) fn names(cards: &[Card], count: usize) -> Vec<String> {
+    complete(texts_of_columns(cards, b"TTYPE", count, false))
+}
+
+/// The strings on the cards with this name and the number of a column, of which the first or the last one counts.
+fn texts_of_columns(cards: &[Card], name: &[u8; 5], count: usize, is_last: bool) -> Vec<String> {
+    let mut texts = vec![None; count];
+    for card in cards.iter().filter(|card| card.starts_with(name)) {
         let place = number_in_name(card).and_then(|number| texts.get_mut(number - 1));
         if let Some(place) = place.filter(|place| is_last || place.is_none()) {
             *place = Some(text_of(card));
         }
     }
-    Columns {
-        names: complete(names.into_iter().map(Option::unwrap_or_default).collect()),
-        formats: formats.into_iter().map(Option::unwrap_or_default).collect(),
-    }
+    texts.into_iter().map(Option::unwrap_or_default).collect()
 }
 
 /// The number of the column that a card is about, whose name is five letters and a number from 1 on.

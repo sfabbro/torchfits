@@ -14,7 +14,7 @@ use torchfits::writing::packed::{pack, unpack};
 use torchfits::writing::tables::{New, Null, Schema, add};
 use torchfits::writing::texts::Texts;
 use torchfits::writing::{Edit, sum_up};
-use torchfits_compat::cards as raw;
+use torchfits_compat::{cards as raw, header};
 
 use crate::files::Temporary;
 use crate::limits::{USUAL, within};
@@ -218,19 +218,26 @@ impl Column {
         if array.bytes().len() / array.dtype().size() != count {
             return;
         }
-        // `F12.3` keeps three digits behind the point, however small the number is.
+        // `F12.3` keeps three digits behind the point, however small the number is, and `E12.3` three behind the first.
         let format = self.schema.format.as_deref().unwrap_or_default();
-        let digits = format.strip_prefix('F').and_then(|format| format.split_once('.'));
-        let digits = digits.and_then(|(_, digits)| digits.parse().ok());
-        let step = digits.map_or(0.0, |digits: i32| 0.5001 * 10f64.powi(-digits));
+        let digits = format.split_once('.').map_or("", |(_, digits)| digits);
+        let step = 0.5001 * 10f64.powi(-digits.trim().parse().unwrap_or(0));
+        let (step, of_number) = match format.bytes().next() {
+            Some(b'F') if is_ascii => (step, 0.0),
+            Some(b'E' | b'D') if is_ascii => (0.0, step),
+            _ => (0.0, 0.0),
+        };
         for at in 0..count {
             match (integer(&old, at), real(&old, at), integer(array, at), real(array, at)) {
                 (Some(old), _, Some(new), _) => assert_eq!(new, old, "number {at}"),
-                (Some(old), _, _, Some(new)) => is_near(old as f64, new, step, at),
+                (Some(old), _, _, Some(new)) => {
+                    let old = old as f64;
+                    is_near(old, new, step.max(old.abs() * of_number), at);
+                }
                 (_, Some(old), Some(new), _) => {
                     assert!((new as f64 - old).abs() < 1.0 + old.abs() * 1e-15, "{old:e} is {new}");
                 }
-                (_, Some(old), _, Some(new)) => is_near(old, new, step, at),
+                (_, Some(old), _, Some(new)) => is_near(old, new, step.max(old.abs() * of_number), at),
                 _ => {}
             }
         }
@@ -409,7 +416,9 @@ fn header_of(old: &Fits, number: i64, made: &torchfits::tables::packed::Summary)
     }
     for (at, card) in cards.iter().enumerate() {
         let is_of_column = card[0] == b'T' && !card.starts_with(b"TFIELDS ") && !card.starts_with(b"THEAP ");
-        if is_of_column && cards[..at].iter().any(|other| other[..8] == card[..8]) {
+        // They can have the same name with other bytes behind it, as in `TFORM9` with a zero.
+        let is_same = |other: &raw::Card| other[..8] == card[..8] || header::name(other) == header::name(card);
+        if is_of_column && cards[..at].iter().any(is_same) {
             return None;
         }
         if is_of_column && !card.contains(&b'\n') {

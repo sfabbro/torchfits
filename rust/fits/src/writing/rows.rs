@@ -71,9 +71,8 @@ pub(super) struct Rows {
 }
 
 /// The names that readers give to the columns.
-pub fn names(columns: &[Column]) -> Vec<String> {
-    let name = |column: &Column| String::from_utf8_lossy(column.name()).into_owned();
-    about::complete(columns.iter().map(name).collect())
+fn names(file: &File) -> Vec<String> {
+    about::names(file.cards(), file.columns.len())
 }
 
 /// The index of a column: the one that readers call so, or else the one that CFITSIO finds, for which `a` is `A`.
@@ -173,7 +172,7 @@ fn carry_out(file: &mut File, plan: Plan<'_>, threads: usize, what: &str) -> Res
 
 /// Bring what the caller has into the form that the columns need.
 fn prepare<'a>(file: &mut File, batch: Batch<'a>, rows: usize, what: &str) -> Result<Vec<Ready<'a>>> {
-    let names = names(&file.columns);
+    let names = names(file);
     let mut columns = BTreeMap::new();
     for (name, payload) in batch.columns {
         let index = find(file, &names, &name);
@@ -636,7 +635,7 @@ fn fits(file: &File, batch: &Batch<'_>) -> bool {
         let there = given.get(index).filter(|(other, _)| *other == name);
         there.or_else(|| given.iter().find(|(other, _)| *other == name))
     };
-    let mut columns = names(&file.columns).into_iter().enumerate().map(of).zip(&file.columns);
+    let mut columns = names(file).into_iter().enumerate().map(of).zip(&file.columns);
     given.len() == file.columns.len()
         && columns.all(|(given, column)| given.is_some_and(|(_, numbers)| numbers.is_as_stored(column, batch.rows)))
 }
@@ -722,7 +721,7 @@ pub fn delete(at: At<'_>, first: usize, count: usize) -> Result<()> {
 /// Give columns other names. All of them get theirs at once, so two can trade names.
 pub fn rename(at: At<'_>, names_of: &BTreeMap<String, String>) -> Result<()> {
     let (edit, _) = table(at)?;
-    let there = names(&edit.columns);
+    let there = names(&edit);
     let mut new: BTreeMap<usize, &str> = BTreeMap::new();
     for (old, name) in names_of.iter().filter(|(old, name)| old != name) {
         let index = find(&edit, &there, old);
@@ -762,7 +761,7 @@ pub fn rename(at: At<'_>, names_of: &BTreeMap<String, String>) -> Result<()> {
 /// Remove columns. What they have in the heap stays there.
 pub fn drop(at: At<'_>, columns: &[String]) -> Result<()> {
     let (edit, _) = table(at)?;
-    let names = names(&edit.columns);
+    let names = names(&edit);
     let mut numbers = BTreeSet::new();
     for name in columns {
         let index = find(&edit, &names, name);
