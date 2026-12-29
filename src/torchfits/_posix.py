@@ -17,6 +17,7 @@ from __future__ import annotations
 # Their hooks for forks have to be there before ours.
 import concurrent.futures.thread  # noqa: F401
 import importlib
+import io
 import logging  # noqa: F401
 import os
 import sys
@@ -274,6 +275,26 @@ def make_folder(path: Path) -> None:
             if path.exists() and not path.is_dir():
                 raise
     path.mkdir(parents=True, exist_ok=True)
+
+
+#: CephFS does not know which parts of a file nobody has written. They take no room, and
+#: it counts them in ``st_blocks`` nevertheless.
+_CEPH = ("ceph", "fuse.ceph", "fuse.ceph-fuse")
+
+
+def counts_holes(device: int, mounts: str = "/proc/self/mountinfo") -> bool:
+    """Whether ``st_blocks`` is the size of a file and not the room that it takes, on the
+    file system with this ``st_dev``."""
+    try:
+        wanted = f"{os.major(device)}:{os.minor(device)}"
+        with io.open(mounts, encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                about, _, source = line.partition(" - ")
+                if about.split(" ", 3)[2:3] == [wanted]:
+                    return source.split(" ", 1)[0] in _CEPH
+    except (OSError, AttributeError):  # there is no such list on other systems
+        pass
+    return False
 
 
 def owned_by_other_user(st: os.stat_result) -> bool:

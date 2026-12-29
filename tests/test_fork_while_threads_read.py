@@ -314,7 +314,7 @@ def test_a_fork_at_a_bad_moment(tmp_path, script):
 
 SERVERS = textwrap.dedent(
     """
-    import faulthandler, os, random, signal, sys, threading, time, warnings
+    import faulthandler, os, random, signal, sys, threading, time, traceback, warnings
     from _web import image, serve
     import torchfits
     from torchfits import cache
@@ -352,7 +352,8 @@ SERVERS = textwrap.dedent(
                     torchfits.read(url)
                 else:
                     torchfits.read_header(url)
-                if chance.random() < 0.05:
+                if chance.random() < 0.05 and time.monotonic() > cleared[0] + pause:
+                    cleared[0] = time.monotonic()
                     cache.clear_cache(disk=True)
 
         def child(number, scheme):
@@ -362,6 +363,12 @@ SERVERS = textwrap.dedent(
             assert value(url) == {number}
             torchfits.stage(url, refresh=True)
 
+        # A transfer gives up if its files go again and again before it is over, which
+        # they would do on a busy machine.
+        cleared = [time.monotonic()]
+        for number in range(3):
+            torchfits.stage(url_of(number, schemes[0]), refresh=True)
+        pause = max(0.2, 3 * (time.monotonic() - cleared[0]))
         threads = [threading.Thread(target=loop, args=(k,)) for k in range(3)]
         for thread in threads:
             thread.start()
@@ -373,6 +380,8 @@ SERVERS = textwrap.dedent(
                 try:
                     child(i % 20, schemes[i % len(schemes)])
                     code = 0
+                except BaseException:
+                    traceback.print_exc()
                 finally:
                     os._exit(code)
             failed.append(os.waitpid(pid, 0)[1])

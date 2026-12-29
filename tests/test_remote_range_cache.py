@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import _range_http_server as range_server
-from torchfits import http_util
+from torchfits import _posix, http_util
 from torchfits._io_engine import range_cache, range_fetch
 from torchfits._io_engine.range_cache import RangeCache, coalesce, subtract
 from torchfits._io_engine.range_fetch import HttpRangeSource, RangeSourceChanged
@@ -698,3 +698,57 @@ def test_a_new_entry_is_never_validated_by_the_machine_uptime(tmp_path, monkeypa
     again = RangeCache(root, budget=1 << 30).entry(source)
     again.open()
     assert again.read(0, 16) == b"B" * 16
+
+
+MOUNTS = """\
+22 1 253:0 / / rw,relatime shared:1 - ext4 /dev/vda rw
+40 22 0:51 /volumes/_nogroup /arc rw,relatime shared:2 master:3 - ceph 10.0.0.1:6789 rw
+41 22 0:52 / /far rw,nosuid - fuse.ceph-fuse ceph-fuse rw,user_id=0
+42 22 0:53 / /scratch rw,relatime - xfs /dev/ceph rw
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "makedev"), reason="devices have no numbers")
+def test_cephfs_is_told_apart(tmp_path):
+    mounts = tmp_path / "mountinfo"
+    mounts.write_text(MOUNTS)
+    found = [
+        _posix.counts_holes(os.makedev(major, minor), str(mounts))
+        for major, minor in [(253, 0), (0, 51), (0, 52), (0, 53), (0, 5), (7, 1)]
+    ]
+    assert found == [False, True, True, False, False, False]
+    assert not _posix.counts_holes(os.makedev(0, 51), str(tmp_path / "none"))
+    assert _posix.counts_holes(tmp_path.stat().st_dev) in (True, False)
+
+
+def test_a_file_system_that_counts_the_holes(server, tmp_path, monkeypatch):
+    """CephFS says of a sparse file that all of it takes room. The whole file was fetched
+    for each partial read, and the cache looked full."""
+    root, base, _log = server
+    blob = _blob(6 << 20)
+    for name in ("big", "other"):
+        (root / name).write_bytes(blob)
+    monkeypatch.setattr(range_cache, "EVICT_GRACE_S", 0.0)
+    monkeypatch.setattr(range_cache, "LOOK_AGAIN_S", 0.0)
+    monkeypatch.setattr(range_cache, "_room", lambda st: st.st_size)
+
+    monkeypatch.setattr(_posix, "counts_holes", lambda device: False)
+    with pytest.raises(range_cache.PartialUnsupported, match="sparse files"):
+        _entry(RangeCache(tmp_path / "dense", budget=1 << 30), f"{base}/big")
+
+    monkeypatch.setattr(_posix, "counts_holes", lambda device: True)
+    cache = RangeCache(tmp_path / "far", budget=8 << 20)
+    entries = [_entry(cache, f"{base}/{name}") for name in ("big", "other")]
+    for entry in entries:
+        entry.ensure([(5_000_000, 5_000_100)], gap=0)
+        assert entry.read(5_000_000, 100) == blob[5_000_000:5_000_100]
+    digests = {entry.digest for entry in entries}
+    assert cache._usage() == dict.fromkeys(digests, range_cache.OPEN_HEAD_BYTES + 100)
+    assert all(entry.data_path and entry.data_path.exists() for entry in entries)
+
+    # An index that nobody can read says nothing: the file counts as a whole.
+    entries[0].index_path.write_text('{"data": ')
+    assert cache._usage()[entries[0].digest] == len(blob)
+    entries[1].ensure([(2 << 20, 5 << 20)])
+    assert not entries[0].data_path or not entries[0].data_path.exists()
+    assert entries[1].data_path and entries[1].data_path.exists()

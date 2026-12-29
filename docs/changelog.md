@@ -293,6 +293,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   losslessly
 - Astropy reads compressed images with more than 2 GiB of tiles, and there can be more
   than 4 GiB of them
+- Partial reads of files on servers work with the cache on CephFS, such as `/arc` of
+  CANFAR. CephFS says of every file that all of it is stored, so 1.4 took it for a file
+  system without sparse files, and fetched the whole file for each cutout or header
 - Every read of a remote file goes on when another program cleans the cache meanwhile, or
   has no more room for it, and also when `cache.clear_cache(disk=True)` runs in another
   thread. `table.scan()`, `open_subset_reader()` and `read_cutouts()` gave zeros, and other

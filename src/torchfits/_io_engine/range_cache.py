@@ -441,6 +441,11 @@ def _shown(source: RangeSource) -> str:
     return redact_uri(source.key)
 
 
+def _room(st: os.stat_result) -> int:
+    """How many bytes a file takes on the disk."""
+    return int(getattr(st, "st_blocks", 0)) * 512
+
+
 def _file_ident(path: Path) -> tuple[int, int] | None:
     """``(st_dev, st_ino)`` of *path*, or ``None`` when it is not a file."""
     try:
@@ -598,8 +603,8 @@ class RangeEntry:
             if os.fstat(fd).st_size != size:
                 os.ftruncate(fd, size)
             st = os.fstat(fd)
-            allocated = getattr(st, "st_blocks", 0) * 512
-            if size > (4 << 20) and allocated >= min(size, 4 << 20):
+            is_full = size > (4 << 20) and _room(st) >= min(size, 4 << 20)
+            if is_full and not _posix.counts_holes(st.st_dev):
                 raise PartialUnsupported(
                     f"{path.parent}: filesystem does not keep sparse files; "
                     "partial remote reads need one (set TORCHFITS_RANGE_CACHE)"
@@ -1366,6 +1371,9 @@ class RangeCache:
     def _usage(self) -> dict[str, int]:
         """The bytes on disk of each entry, by its digest."""
         usage: dict[str, int] = {}
+        counts_holes = False
+        with contextlib.suppress(OSError):
+            counts_holes = _posix.counts_holes(os.stat(self.root).st_dev)
         with contextlib.suppress(OSError), os.scandir(self.root) as files:
             for file in files:
                 own = _OWN_NAME.fullmatch(file.name)
@@ -1373,9 +1381,24 @@ class RangeCache:
                     continue
                 digest = file.name.split("-", 1)[0]
                 with contextlib.suppress(OSError):  # another process has evicted it
-                    size = getattr(file.stat(), "st_blocks", 0) * 512
+                    size = _room(file.stat())
+                    if counts_holes:
+                        size = min(size, self._fetched(digest, file.name, size))
                     usage[digest] = usage.get(digest, 0) + size
         return usage
+
+    def _fetched(self, digest: str, data: str, size: int) -> int:
+        """The bytes that the index says are in this data file of *size* bytes."""
+        try:
+            text = (self.root / f"{digest}.json").read_text(encoding="utf-8")
+            raw = json.loads(text)
+            if raw["data"] == data:
+                return total_bytes(
+                    (int(start), int(end)) for start, end in raw["ranges"]
+                )
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return size
 
     def _evict_until(
         self, budget: int, usage: dict[str, int], total: int, keep: str | None
