@@ -68,6 +68,7 @@ from .range_fetch import WholeAnswer
 from .range_cache import (
     DEFAULT_GAP_BYTES,
     FILL_RACE_RETRIES,
+    MAX_REQUESTS,
     MOST_NEW_COPIES,
     PartialUnsupported,
     Range,
@@ -679,7 +680,8 @@ def plan_image_subset(hdu: Hdu, x1: int, y1: int, x2: int, y2: int) -> list[Rang
     if (n1 - (x2 - x1)) * elem <= IMAGE_ROW_GAP_BYTES:
         for p in range(planes):
             plane = base + p * n2 * row
-            out.append((plane + y1 * row, plane + y2 * row))
+            begin = plane + y1 * row + x1 * elem
+            out.append((begin, plane + (y2 - 1) * row + x2 * elem))
     else:
         seg = (x2 - x1) * elem
         for p in range(planes):
@@ -967,25 +969,32 @@ def localize_subset(
 
     def plan(local: Localized) -> tuple[str, int]:
         index = local.resolve(hdu)
-        ensure_subset(local, index, x1, y1, x2, y2)
+        ensure_subsets(local, index, [(x1, y1, x2, y2)])
         return local.path, index
 
     return _run(url, plan, head_bytes=WINDOW_PROBE_BYTES)
 
 
-def ensure_subset(
-    local: Localized, index: int, x1: int, y1: int, x2: int, y2: int
+def ensure_subsets(
+    local: Localized, index: int, boxes: Iterable[tuple[int, int, int, int]]
 ) -> None:
-    """Fetch what a window of HDU *index* needs into *local*'s cache."""
+    """Fetch what these windows ``(x1, y1, x2, y2)`` of HDU *index* need into *local*'s
+    cache, as many parts at the same time as it can."""
     h = local.get(index)
+
+    def ensure(ranges: Iterable[Range]) -> None:
+        # Of more ranges than this, one call would fetch what is between them, too.
+        parts = coalesce(ranges, DEFAULT_GAP_BYTES)
+        for at in range(0, len(parts), MAX_REQUESTS):
+            local.ensure(parts[at : at + MAX_REQUESTS])
+
     if h.is_compressed_image:
-        rows = _tile_rows(h, x1, y1, x2, y2)
-        row_ranges = _rows_to_ranges(rows)
-        local.ensure(_table_row_bytes(h, None, row_ranges))
-        columns = binary_columns(h)
-        local.ensure(heap_spans(local.entry, h, columns, row_ranges))
+        rows = {row for box in boxes for row in _tile_rows(h, *box)}
+        row_ranges = _rows_to_ranges(sorted(rows))
+        ensure(_table_row_bytes(h, None, row_ranges))
+        ensure(heap_spans(local.entry, h, binary_columns(h), row_ranges))
     elif h.xtension in ("PRIMARY", "IMAGE"):
-        local.ensure(plan_image_subset(h, x1, y1, x2, y2))
+        ensure(part for box in boxes for part in plan_image_subset(h, *box))
     # Anything else: headers suffice for the reader to raise its own error.
 
 

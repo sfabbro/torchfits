@@ -308,3 +308,35 @@ def test_a_transfer_goes_on_only_if_its_version_is_sure(
     [path] = torchfits.stage(web.url("a.fits"))
     assert torchfits.read(path).unique().tolist() == [2 if seconds < 60 else 1]
     assert {status for _, status in web.sent} == statuses
+
+
+@pytest.mark.parametrize("compress", [None, "RICE_1"])
+def test_many_cutouts_of_one_call_come_at_the_same_time(
+    web, tmp_path, monkeypatch, compress
+):
+    """One after the other, each took the time of one request or two."""
+    path = tmp_path / "a.fits"
+    pixels = torch.randint(0, 30_000, (1500, 1000), dtype=torch.int16)
+    torchfits.write(str(path), pixels, compress=compress)
+    web.files["a.fits"] = path.read_bytes()
+    url, hdu = web.url("a.fits"), int(compress is not None)
+    corners = torch.stack([torch.arange(12) * 80, torch.arange(12) * 120], 1)
+    right = torchfits.read_cutouts(str(path), hdu, corners, 8)
+    web.wait = lambda path: 0.1
+    assert torch.equal(torchfits.read_cutouts(url, hdu, corners, 8), right)
+    assert web.most_at_once >= 6
+    assert {status for _, status in web.sent} == {206}
+
+
+def test_more_parts_than_one_round_has(web, tmp_path):
+    """The bytes between them do not come, however many there are."""
+    path = tmp_path / "a.fits"
+    pixels = torch.arange(900 * 40_000, dtype=torch.int32).reshape(900, 40_000)
+    torchfits.write(str(path), pixels)
+    web.files["a.fits"] = path.read_bytes()
+    corners = torch.stack([torch.arange(300) * 130, torch.arange(300) * 3], 1)
+    range_cache.range_cache_stats(reset=True)
+    found = torchfits.read_cutouts(web.url("a.fits"), 0, corners, 1)
+    assert torch.equal(found.flatten(), torch.arange(300, dtype=torch.int32) * 120_130)
+    assert len(web.log) > 256
+    assert range_cache.range_cache_stats()["bytes_fetched"] < 1_000_000

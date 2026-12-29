@@ -641,8 +641,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 - Partial reads work for servers that give a `Last-Modified` and no `ETag`, if the file is
-  older than a minute. IRSA (WISE, 2MASS, ZTF) is one of them: a header of a WISE atlas
+  older than a minute. The images of WISE at IRSA are such files: a header of an atlas
   image brought all 67 MB in 18 s, and takes 0.8 s now.
+- `read_cutouts()` of an image on a server fetches all cutouts at the same time, and not
+  one after the other: 32 of a Euclid mosaic of 1.5 GB take 1.7 s, where 8 took 3 s.
 - A server that does not know `Range` and sends the whole file is asked for it once, and
   not twice. Services that make a cutout for each request need seconds for it.
 - Read an image and its header in one step. That takes a sixth of the time for a small
