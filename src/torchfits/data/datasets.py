@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import glob as _glob
+import hashlib
 import os
 import random
 import shutil
@@ -189,6 +190,10 @@ class _EpochSeed:
     forked worker. Two datasets built with the same ``seed`` in the same
     process still replay the same sequence of epochs, so a run remains
     reproducible.
+
+    ``initial_seed()`` is another one in each worker, and ranks have the same one if all
+    begin with the same ``torch.manual_seed``, so the rank is a source, too. A hash mixes
+    them: with sums of small numbers, two workers often had the same seed.
     """
 
     __slots__ = ("_base", "_epoch")
@@ -197,13 +202,13 @@ class _EpochSeed:
         self._base = int(base)
         self._epoch = 0
 
-    def next(self) -> int:
+    def next(self, rank: int = 0) -> int:
         """Return this epoch's seed and advance the counter."""
         self._epoch += 1
-        mixed = (self._base * 1_000_003 + self._epoch) ^ (
-            torch.initial_seed() & 0x7FFFFFFF
-        )
-        return mixed & 0x7FFFFFFF
+        sources = repr((self._base, self._epoch, torch.initial_seed(), rank)).encode()
+        mixed = hashlib.blake2b(sources, digest_size=8).digest()
+        # PyTorch takes signed numbers of 64 bits, and the number of a worker is added.
+        return int.from_bytes(mixed, "little") >> 2
 
 
 def _buffered_shuffle(
@@ -247,6 +252,8 @@ class _EpochStream:
     """
 
     shuffle_buffer_size: int | None
+    rank: int | None
+    world_size: int | None
     _epoch_seed: _EpochSeed
     _epoch: int
 
@@ -271,7 +278,8 @@ class _EpochStream:
 
     def __iter__(self) -> Iterator[Any]:
         share_cpus_in_worker()
-        self._epoch = self._epoch_seed.next()
+        rank, _ = _resolve_rank_and_world_size(self.rank, self.world_size)
+        self._epoch = self._epoch_seed.next(rank)
         return self._stream()
 
 

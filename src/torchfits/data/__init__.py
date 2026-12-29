@@ -1362,7 +1362,8 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         if type(self)._generate is not FitsTableIterableDataset._generate:
             return super().__iter__()
         share_cpus_in_worker()
-        self._epoch = self._epoch_seed.next()
+        rank, _ = _resolve_rank_and_world_size(self.rank, self.world_size)
+        self._epoch = self._epoch_seed.next(rank)
         return self._generate_shuffled(size)
 
     def __repr__(self) -> str:

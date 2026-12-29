@@ -518,7 +518,8 @@ if __name__ == "__main__":
       every rank and worker sees its own disjoint slice on every epoch.
     * **The order within the shard** changes every epoch when `shuffle=True` or
       `shuffle_buffer_size=` is set: the shuffle mixes a per-dataset epoch
-      counter with `torch.initial_seed()`.
+      counter with `torch.initial_seed()` and the rank. No two workers or ranks draw the
+      same random numbers, also for the windows of cutouts.
 
     `seed=` makes a run reproducible: two datasets built with the same
     `seed` in the same process replay the same sequence of epochs. If you need
