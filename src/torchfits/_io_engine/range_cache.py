@@ -1501,6 +1501,6 @@ def _invalidate_local_caches(path: str) -> None:
     try:
         from .caches import invalidate_path_caches
 
-        invalidate_path_caches(path)
+        invalidate_path_caches(path, is_ours=False)
     except Exception:  # noqa: BLE001 - best effort; mtime bump covers natives
         _log.debug("cache invalidation for %s failed", path, exc_info=True)

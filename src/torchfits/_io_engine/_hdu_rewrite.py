@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 else:
     # Torch-free at import: rewriting file-backed images moves numpy arrays.
     torch = LazyModule("torch")
-from ._file_ops import in_a_copy, one_move_at_a_time
+from ._file_ops import hdus_moved, in_a_copy, one_move_at_a_time
 from ._hdu_edit import (
     _CHECKSUM_KEYS,
     _file_hdus,
@@ -840,18 +840,18 @@ def insert_hdu(
             restamp.append(1)
         after: List[Piece] = [converted, (path, old_data, end)]
         _publish_with(path, new_hdu, [], after, restamp=restamp)
-        return
-
-    cut = hdus[index - 1][2]
-    _publish_with(
-        path,
-        new_hdu,
-        [(path, 0, cut)],
-        [(path, cut, end)],
-        compress=compress,
-        options=options,
-        restamp=[index] if stamp else [],
-    )
+    else:
+        cut = hdus[index - 1][2]
+        _publish_with(
+            path,
+            new_hdu,
+            [(path, 0, cut)],
+            [(path, cut, end)],
+            compress=compress,
+            options=options,
+            restamp=[index] if stamp else [],
+        )
+    hdus_moved(path, lambda at: at + (at >= index))
 
 
 @one_move_at_a_time
@@ -916,3 +916,4 @@ def replace_hdu(
         options=options,
         restamp=[target] if stamp else [],
     )
+    hdus_moved(path, lambda at: None if at == target else at)

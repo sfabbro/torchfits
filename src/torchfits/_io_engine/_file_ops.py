@@ -22,7 +22,7 @@ from typing import Any, Optional, TypeVar, Union, cast
 from torchfits import _native, _posix
 from torchfits._compression import STREAMED, sniff
 from torchfits._env import durable
-from .caches import invalidate_path_caches
+from .caches import invalidate_path_caches, open_files_of
 from .one_version import after_own_change, before_own_change
 from .paths import coerce_fits_path, edit_path, refuse_clobber_prefix
 from .which_hdu import whole_file, with_which_hdu
@@ -56,6 +56,49 @@ def _no_change_of(name: str) -> Iterator[str]:
             entry[1] -= 1
             if entry[1] == 0:
                 del _files_in_change[name]
+
+
+def hdus_moved(path: str, to: Callable[[int], Optional[int]]) -> None:
+    """After a change that gives HDUs other numbers: *to* has the new one of each, or
+    None. HDUs of open lists go with it. Only under the lock of the change."""
+    for file in open_files_of(path):
+        file.move(to)
+
+
+@contextlib.contextmanager
+def another_file(path: str) -> Iterator[None]:
+    """Around the moment in which another file takes this name: no HDU of an open list
+    is in that one."""
+    if not open_files_of(path):
+        yield
+        return
+    with no_change_of(path):
+        yield
+        hdus_moved(path, lambda hdu: None)
+
+
+@contextlib.contextmanager
+def hdus_written_again(path: str, hdus: Any) -> Iterator[None]:
+    """Around the writing of a file that can have HDUs of its own among *hdus*: they are
+    in the new file, too, at other places."""
+    hdus = getattr(hdus, "_hdus", hdus)  # those of an HDUList
+    files = open_files_of(path) if isinstance(hdus, (list, tuple)) else []
+    places: dict[int, dict[int, int]] = {}
+    for at, hdu in enumerate(hdus if files else ()):
+        place_of = getattr(hdu, "_place_in", None)
+        found = place_of() if place_of is not None else None
+        if found is not None:
+            places.setdefault(id(found[0]), {})[found[1]] = at
+    if not places:
+        yield
+        return
+    with no_change_of(path):
+        yield
+        # An empty primary HDU can have come in front.
+        more = _native.read_num_hdus(path) - len(hdus)
+        for file in files:
+            now = places.get(id(file), {})
+            file.put({hdu: at + more for hdu, at in now.items()})
 
 
 def one_change_at_a_time(change: _Change, *, moves_rows: bool = False) -> _Change:
@@ -210,7 +253,9 @@ def _atomic_replace_target(
             _publishable_temp(temp_path, target, wrapper) if gzip_gz else temp_path
         )
         os.chmod(finished, original_mode)
-        publish(finished, target, replace=True)
+        is_edit = keep_gzip_body
+        with contextlib.nullcontext() if is_edit else another_file(target):
+            publish(finished, target, replace=True)
     finally:
         for leftover in {temp_path, finished}:
             if os.path.exists(leftover):
@@ -365,7 +410,8 @@ def _atomic_create_target(
         yield temp_path
         finished = _publishable_temp(temp_path, target) if gzip_gz else temp_path
         try:
-            publish(finished, target, replace=replace)
+            with another_file(target):
+                publish(finished, target, replace=replace)
         except FileExistsError:
             raise already_exists(path) from None
     finally:

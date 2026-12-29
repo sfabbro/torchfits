@@ -36,10 +36,8 @@ cache_stats: dict[str, int] = dict(_CACHE_STATS_DEFAULT)
 # callers can compose operations without exposing partially updated LRU state.
 cache_lock = hold_over_fork(RLock())
 file_cache: OrderedDict[Any, Any] = OrderedDict()
-# Registry of open HDUList file handles, keyed by real path.
-# NOTE: a list is sufficient while concurrent opens per path stay small;
-# use weak references if long-lived high-fanout readers ever make this grow.
-_open_hdulist_registry: dict[str, list[tuple[Any, Any]]] = {}
+# The open files of lists of HDUs, by the real path.
+_open_hdulist_registry: dict[str, list[weakref.ref[Any]]] = {}
 
 IO_CACHE_SUBSYSTEMS = MappingProxyType(
     {
@@ -362,8 +360,9 @@ def store_cached_read(cache_key: Any, value: Any, capacity: int) -> None:
         cache_stats["cache_size"] = len(file_cache)
 
 
-def _register_open_hdulist(path: str, handle: Any, hdulist: Any) -> None:
-    """Register an HDUList's open file handle so mutations can close it."""
+def _register_open_file(path: str, handle: Any) -> None:
+    """Register the file of an HDUList, so that mutations can close it, and say where its
+    HDUs are now."""
     try:
         real = os.path.realpath(path)
     except (OSError, ValueError):
@@ -374,90 +373,49 @@ def _register_open_hdulist(path: str, handle: Any, hdulist: Any) -> None:
     # the process unless the caller closed it explicitly.
     with cache_lock:
         _prune_dead_hdulists_locked()
-        _open_hdulist_registry.setdefault(real, []).append(
-            (_weak(handle), _weak(hdulist))
-        )
-    try:
-        hdulist._registry_key = real
-    except AttributeError:  # an object with __slots__ / read-only attributes
-        pass
+        _open_hdulist_registry.setdefault(real, []).append(weakref.ref(handle))
 
 
 def _prune_dead_hdulists_locked() -> None:
-    """Drop entries whose HDUList and handle were both collected without a
-    ``close()``, so an empty registry lets writes skip the path lookup in
+    """Drop entries whose handle nobody has any more, neither a list nor one of its
+    HDUs, so an empty registry lets writes skip the path lookup in
     :func:`_close_hdulist_for_path`. Caller holds ``cache_lock``."""
     for key, entries in list(_open_hdulist_registry.items()):
-        alive = [e for e in entries if e[0]() is not None or e[1]() is not None]
+        alive = [entry for entry in entries if entry() is not None]
         if not alive:
             del _open_hdulist_registry[key]
         elif len(alive) != len(entries):
             _open_hdulist_registry[key] = alive
 
 
-def _weak(obj: Any) -> Any:
-    """A zero-argument callable returning *obj* (a weakref when possible)."""
-    try:
-        return weakref.ref(obj)
-    except TypeError:
-        return lambda: obj
-
-
-def _unregister_open_hdulist(key: str | None, handle: Any) -> None:
-    """Drop *handle* from the open-HDUList registry under the registry lock.
-
-    Called by ``HDUList.close`` so its deregistration cannot clobber a
-    concurrent :func:`_register_open_hdulist` append or another close's
-    write-back (lost update on the shared registry).
-    """
-    with cache_lock:
-        if key is not None:
-            entries = _open_hdulist_registry.get(key, [])
-            remaining = [entry for entry in entries if entry[0]() is not handle]
-            if len(remaining) != len(entries):
-                if remaining:
-                    _open_hdulist_registry[key] = remaining
-                else:
-                    _open_hdulist_registry.pop(key, None)
-            return
-        for real_path in list(_open_hdulist_registry.keys()):
-            entries = _open_hdulist_registry.get(real_path, [])
-            remaining = [entry for entry in entries if entry[0]() is not handle]
-            if len(remaining) == len(entries):
-                continue
-            if remaining:
-                _open_hdulist_registry[real_path] = remaining
-            else:
-                _open_hdulist_registry.pop(real_path, None)
-            return
-
-
-def _close_hdulist_for_path(path: str) -> None:
-    """Close and unregister any open HDUList file handle for *path*.
-
-    Called by :func:`invalidate_path_caches` before file mutations so that
-    the native code can open the file for writing.
-    """
+def open_files_of(path: str) -> list[Any]:
+    """The files of all lists of HDUs that are open for *path*, or that were, as long
+    as somebody has a table of them."""
     if not _open_hdulist_registry:
         # Nothing is open (the common case for a write): skip the realpath,
         # a stat per path component. An HDUList registering concurrently
         # opens the file after this point and so sees the new contents.
-        return
+        return []
     try:
         real = os.path.realpath(path)
     except (OSError, ValueError):
         real = os.path.abspath(path)
     with cache_lock:
-        entries = _open_hdulist_registry.pop(real, [])
         _prune_dead_hdulists_locked()
-    if not entries:
-        return
-    for handle_ref, hdulist_ref in entries:
-        handle, hdulist = handle_ref(), hdulist_ref()
-        if handle is None:
-            continue  # collected with its HDUs: nothing holds the file open
+        entries = _open_hdulist_registry.get(real, [])
+        return [file for entry in entries if (file := entry()) is not None]
+
+
+def _close_hdulist_for_path(path: str) -> None:
+    """Close the file of each list of HDUs for *path*.
+
+    Called by :func:`invalidate_path_caches` before file mutations so that
+    the native code can open the file for writing. The lists know from it that the
+    change is one of this process, and go on.
+    """
+    for file in open_files_of(path):
         try:
-            handle.close()
+            file.follow()
         except Exception:
             # Cleanup before a mutation: the mutation's own open reports a
             # handle that is really still open.
@@ -466,21 +424,14 @@ def _close_hdulist_for_path(path: str) -> None:
             logging.getLogger(__name__).debug(
                 "closing an open HDUList handle for %r failed", path, exc_info=True
             )
-        # Prevent double-close when HDUList.__exit__ calls close() later.
-        if hdulist is None:
-            continue
-        try:
-            hdulist._file_handle = None
-            hdulist._lazy_handle = None
-            hdulist._registry_key = None
-        except AttributeError:
-            pass
 
 
-def invalidate_path_caches(path: str) -> None:
-    """Invalidate Python-side caches and open handles for one path."""
+def invalidate_path_caches(path: str, *, is_ours: bool = True) -> None:
+    """Invalidate Python-side caches and open handles for one path, which has changed
+    or will do so: by this process, or because of a new version on a server."""
     # Close any open HDUList file handle so mutations can open the file for writing.
-    _close_hdulist_for_path(path)
+    if is_ours:
+        _close_hdulist_for_path(path)
 
     with cache_lock:
         _invalidate_path_caches_locked(path)

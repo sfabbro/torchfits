@@ -122,13 +122,13 @@ def test_shape_and_dtype_follow_the_header_until_it_is_closed(tmp_path):
     for ask in (lambda: view.shape, lambda: view.dtype, lambda: view[0]):
         with pytest.raises(RuntimeError, match="closed"):
             ask()
-    # Who writes to a file closes the lists that have it.
+    # Who writes the file again takes the image away from the lists that have it.
     hdul = torchfits.open(path)
     view = hdul[0].data
     assert (view.shape, view[0].shape) == ((4, 5), (1, 5))
     torchfits.write(path, torch.zeros(2, 2), overwrite=True)
     for ask in (lambda: view.shape, lambda: view.dtype, lambda: view[0]):
-        with pytest.raises(RuntimeError, match="closed"):
+        with pytest.raises(RuntimeError, match="open it again"):
             ask()
 
 

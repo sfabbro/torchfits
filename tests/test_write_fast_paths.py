@@ -749,13 +749,13 @@ def test_cache_invalidation_skips_realpath_with_no_open_hdulist(tmp_path, monkey
     _ = hdul[0].to_tensor()  # opens the shared native handle
     assert caches._open_hdulist_registry
     torchfits.write(str(path), torch.ones(2, 2), overwrite=True)
-    assert hdul._lazy_handle is None  # closed and unregistered by the write
+    assert hdul._lazy_handle._handle is None  # closed by the write
     hdul.close()
     assert torch.equal(torchfits.read_tensor(str(path)), torch.ones(2, 2))
 
 
 def test_collected_unclosed_hdulists_do_not_keep_the_slow_path(tmp_path, monkeypatch):
-    """A registry entry whose HDUList and handle were collected without a
+    """A registry entry whose handle was collected without a
     close() stayed forever, so every later write paid the path lookup."""
     from torchfits._io_engine import caches
 
@@ -766,7 +766,7 @@ def test_collected_unclosed_hdulists_do_not_keep_the_slow_path(tmp_path, monkeyp
         return None
 
     monkeypatch.setattr(
-        caches, "_open_hdulist_registry", {str(tmp_path / "gone.fits"): [(dead, dead)]}
+        caches, "_open_hdulist_registry", {str(tmp_path / "gone.fits"): [dead]}
     )
     torchfits.write(str(path), torch.ones(2, 2), overwrite=True)
     assert not caches._open_hdulist_registry

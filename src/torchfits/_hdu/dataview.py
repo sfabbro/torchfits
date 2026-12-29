@@ -274,26 +274,35 @@ class DataView:
         compressed: bool = False,
     ):
         self._compressed = compressed
-        self._handle = file_handle
+        self._first_handle = file_handle
         self._opened = opened
-        self._index = hdu_index
+        self._first_index = hdu_index
         self._header = header
         # What the header in the list says, which stays true for as long as the list is
         # open. Without a list, the file says it each time.
         self._shape: tuple[int, ...] | None = None
         self._bitpix: int | None = None
-        # The handle has a quick way, as long as its file is the one that it opened.
-        self._is_first = opened is None or opened.has_first_version
+
+    @property
+    def _handle(self) -> Any:
+        opened = self._opened
+        return self._first_handle if opened is None else opened.get()
+
+    @property
+    def _index(self) -> int:
+        """The number that this HDU has in its file now."""
+        opened, first = self._opened, self._first_index
+        return first if opened is None else opened.place(first)
 
     def _read(self, work: Callable[[], Any]) -> Any:
-        return read_of(self._opened, self._index, work, by_name=False)
+        return read_of(self._opened, self._first_index, work, by_name=False)
 
     @property
     def shape(self) -> Tuple[int, ...]:
         opened = self._opened
         shape = self._shape
         if shape is None or opened is None or opened.is_closed:
-            shape = tuple(self._read(partial(self._handle.shape, self._index)))
+            shape = tuple(self._read(lambda: self._handle.shape(self._index)))
             self._shape = shape
         return shape
 
@@ -340,8 +349,8 @@ class DataView:
     def _whole(self) -> Tensor:
         if not self.shape:
             raise ValueError("The HDU has no data (NAXIS = 0): nothing to read")
-        read = partial(self._handle.read_image, self._index)
-        return cast("Tensor", self._read(read))
+        read = self._read(lambda: self._handle.read_image(self._index))
+        return cast("Tensor", read)
 
     def __getattr__(self, name: str) -> Any:
         message = f"'DataView' object has no attribute {name!r}"
@@ -372,7 +381,7 @@ class DataView:
         opened = self._opened
         bitpix = self._bitpix
         if bitpix is None or opened is None or opened.is_closed:
-            bitpix = int(self._read(partial(self._handle.bitpix, self._index)))
+            bitpix = int(self._read(lambda: self._handle.bitpix(self._index)))
             self._bitpix = bitpix
         if bitpix not in _BITPIX_TO_KIND:
             return _dtype("float32")
@@ -389,8 +398,15 @@ class DataView:
         correct; the kept axis is what makes one code path serve both. Use
         ``torchfits.read`` when numpy-style indexing semantics are wanted.
         """
-        if self._is_first:
-            window = self._handle.cut(self._index, slice_spec)
+        # The handle has a quick way, as long as its file is the one that it opened.
+        opened = self._opened
+        if opened is None or opened.has_first_version:
+            try:
+                window = self._first_handle.cut(self._first_index, slice_spec)
+            except RuntimeError:
+                if opened is None or opened.has_first_version:
+                    raise
+                window = None  # another thread changes the file
             if window is not None:
                 return cast("Tensor", window)
         return cast("Tensor", self._read(partial(self._cut, slice_spec)))

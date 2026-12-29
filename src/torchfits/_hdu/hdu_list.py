@@ -94,7 +94,6 @@ class HDUList:
         self._file_handle: Any = None
         self._lazy_handle: Any = None
         self._source_path: Optional[str] = None
-        self._registry_key: Optional[str] = None
 
     @classmethod
     def fromfile(
@@ -131,9 +130,9 @@ class HDUList:
             lazy = OpenFile(path, watch, [header for _, header, _ in hdus])
             hdul._lazy_handle = lazy
 
-            from .._io_engine.caches import _register_open_hdulist
+            from .._io_engine.caches import _register_open_file
 
-            _register_open_hdulist(path, lazy, hdul)
+            _register_open_file(path, lazy)
 
             primary_header: Header | None = None
             for i, (hdu_type, header, codec) in enumerate(hdus):
@@ -261,16 +260,6 @@ class HDUList:
     def close(self) -> None:
         target = self._file_handle or self._lazy_handle
         if target:
-            # Unregister before closing so the registry doesn't hold a stale
-            # entry. The removal itself runs under the registry lock:
-            # an unlocked read-modify-write here lost concurrent registrations.
-            try:
-                from .._io_engine.caches import _unregister_open_hdulist
-
-                _unregister_open_hdulist(self._registry_key, target)
-                self._registry_key = None
-            except Exception:
-                pass  # cleanup only: the handle must still be closed below
             try:
                 target.close()
             finally:

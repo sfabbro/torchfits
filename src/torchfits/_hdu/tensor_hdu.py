@@ -56,7 +56,7 @@ class TensorHDU:
             header = Header(header or None)
         self._header = header or Header()
         self._file_handle = file_handle
-        self._hdu_index = hdu_index
+        self._first_index = hdu_index
         self._source_path = source_path
         self._lazy_handle = lazy_handle
         self._data_view = (
@@ -68,6 +68,17 @@ class TensorHDU:
         self._io_lock = threading.RLock()
         # The codec of a compressed image, whose header does not name it.
         self._codec: str | None = None
+
+    @property
+    def _hdu_index(self) -> int:
+        """The number that this HDU has in its file now."""
+        file = self._lazy_handle
+        return self._first_index if file is None else file.place(self._first_index)
+
+    def _place_in(self) -> tuple[Any, int] | None:
+        """The open file, and the number of this HDU when it was opened."""
+        file = self._lazy_handle
+        return None if file is None else (file, self._first_index)
 
     def _ensure_data_view(self) -> DataView:
         """Open the shared file handle on first data access.
@@ -90,7 +101,7 @@ class TensorHDU:
                     raise ValueError("No file handle available")
                 self._data_view = DataView(
                     handle,
-                    self._hdu_index,
+                    self._first_index,
                     header=self._header,
                     opened=self._lazy_handle,
                     compressed=self._compression() is not None,
@@ -160,15 +171,20 @@ class TensorHDU:
                 raise RuntimeError(
                     "TensorHDU file handle is closed; cannot read image data"
                 )
-            if isinstance(self._source_path, str) and self._source_path:
-                hdu = self._hdu_index
-                read = partial(
-                    _native.read_image, self._source_path, hdu, raw=raw_scale
-                )
-                return read_of(self._lazy_handle, hdu, read)
-            if self._file_handle is None:
-                raise ValueError("No file handle available")
-            return self._file_handle.read_image(self._hdu_index, raw=raw_scale)
+            path = self._source_path
+            opened, first = self._lazy_handle, self._first_index
+            if not isinstance(path, str) or not path:
+                if self._file_handle is None:
+                    raise ValueError("No file handle available")
+                return self._file_handle.read_image(self._hdu_index, raw=raw_scale)
+
+        # Without the lock: this can wait for a thread that changes the file, and that
+        # one can need the pixels of this HDU for it.
+        def read() -> Any:
+            hdu = first if opened is None else opened.place(first)
+            return _native.read_image(path, hdu, raw=raw_scale)
+
+        return read_of(opened, first, read)
 
     def chunks(self, chunk_size: Tuple[int, ...]) -> Iterator[Tensor]:
         """Yield row-band slabs of the image lazily (bounded memory).
@@ -219,16 +235,17 @@ class TensorHDU:
                 raise RuntimeError(
                     "TensorHDU file handle is closed; cannot iterate chunks"
                 )
-            hdu = int(self._hdu_index)
+            opened, first = self._lazy_handle, self._first_index
 
-            def begin() -> tuple[Any, ScanWatch, int, int]:
-                reader = _native.ImageReader(source, hdu)
-                watch = ScanWatch(source, reader.version)
-                with watch:
-                    return reader, watch, reader.width, reader.height
+        def begin() -> tuple[Any, ScanWatch, int, int]:
+            hdu = first if opened is None else opened.place(first)
+            reader = _native.ImageReader(source, hdu)
+            watch = ScanWatch(source, reader.version)
+            with watch:
+                return reader, watch, reader.width, reader.height
 
-            begin_again = partial(until_same, source, begin)
-            reader, watch, width, height = read_of(self._lazy_handle, hdu, begin_again)
+        begin_again = partial(until_same, source, begin)
+        reader, watch, width, height = read_of(opened, first, begin_again)
         try:
             step = max(1, int(chunk_size[0])) if chunk_size else 64
             for y0 in range(0, height, step):

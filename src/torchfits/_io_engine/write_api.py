@@ -25,6 +25,8 @@ from ._file_ops import (
     _reclaim_stale_temps,
     _require_writable_parent,
     already_exists,
+    another_file,
+    hdus_written_again,
 )
 from .caches import invalidate_path_caches
 from .groups_write import is_random_groups_payload
@@ -167,6 +169,18 @@ def write(
         checksum=checksum,
         options=options,
     )
+    with hdus_written_again(path, data):
+        _write_and_publish(path, data, write_to, overwrite, compress, path_exists)
+
+
+def _write_and_publish(
+    path: str,
+    data: Any,
+    write_to: Callable[..., None],
+    overwrite: bool,
+    compress: Union[bool, str],
+    path_exists: bool,
+) -> None:
     if _is_one_native_call(path, data, compress):
         _write_at_once(path, data, partial(write_to, replace=overwrite))
         return
@@ -215,7 +229,8 @@ def _write_at_once(path: str, data: Any, write_to: Callable[[str], None]) -> Non
     """:func:`_write_checked` for a single native call, which publishes the file
     too, and what comes after each write."""
     try:
-        _write_checked(path, data, write_to, publishes=True)
+        with another_file(path):
+            _write_checked(path, data, write_to, publishes=True)
     except FileExistsError:
         raise already_exists(path) from None
     except OSError:

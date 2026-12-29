@@ -60,7 +60,7 @@ class TableHDURef:
         # len()/columns describe the same table read() returns.
         self._header: Optional[Header] = header
         self._source_path = source_path
-        self._source_hdu = source_hdu
+        self._first_hdu = source_hdu
         # ``columns=[]`` is a request for *no* columns, not for every column:
         # the read path treats an empty projection as unset
         # (_read_schema._validate_projection_columns), so accepting one here
@@ -83,18 +83,38 @@ class TableHDURef:
 
     def __getstate__(self) -> dict[str, Any]:
         # Another process does not have that list.
-        return {**self.__dict__, "_opened": None, "_names": (None, [])}
+        here: dict[str, Any] = {
+            "_opened": None,
+            "_first_hdu": self._source_hdu,
+            "_names": (None, []),
+        }
+        return {**self.__dict__, **here}
 
-    def _of_same_header(self, work: Callable[[], Any]) -> Any:
-        """What ``work()`` reads, as long as the file still has this header."""
-        return read_of(self._opened, self._source_hdu or 0, work)
+    @property
+    def _source_hdu(self) -> int | None:
+        """The number that this HDU has in its file now."""
+        file, first = self._opened, self._first_hdu
+        return first if file is None or first is None else file.place(first)
+
+    def _place_in(self) -> tuple[Any, int] | None:
+        """The open file, and the number of this HDU when it was opened."""
+        file, first = self._opened, self._first_hdu
+        return None if file is None or first is None else (file, first)
+
+    def _of_same_header(self, work: Callable[[str, int], Any]) -> Any:
+        """What ``work(path, hdu)`` reads, as long as the file still has this header."""
+
+        def read() -> Any:
+            return work(*self._require_source())
+
+        return read_of(self._opened, self._first_hdu or 0, read)
 
     def _narrowed(self, **projection: Any) -> TableHDURef:
         """This table with another projection."""
         ref = TableHDURef(
             header=self.header,
             source_path=self._source_path,
-            source_hdu=self._source_hdu,
+            source_hdu=self._first_hdu,
             **projection,
         )
         ref._opened = self._opened
@@ -245,7 +265,6 @@ class TableHDURef:
     ) -> Dict[str, Any]:
         import torchfits
 
-        path, hdu = self._require_source()
         if columns is None:
             columns = list(self._columns) if self._columns is not None else None
         if row_slice is None:
@@ -260,8 +279,6 @@ class TableHDURef:
             effective_mmap = False
         read = partial(
             torchfits.read,
-            path,
-            hdu=hdu,
             columns=columns,
             start_row=start_row,
             num_rows=num_rows,
@@ -292,10 +309,11 @@ class TableHDURef:
         from .._table.read import tensor_reader
         from .._table.rows import Scan, window_in
 
-        path, hdu = self._require_source()
         columns = list(self._columns) if self._columns is not None else None
 
-        def begin() -> tuple[list[dict[str, Any]], Iterator[dict[str, Any]]]:
+        def begin(
+            path: str, hdu: int
+        ) -> tuple[list[dict[str, Any]], Iterator[dict[str, Any]]]:
             scan = Scan(path, hdu, tensor_reader(columns))
             rows = scan.parts(window_in(self._row_slice), batch_size)
             return list(islice(rows, 1)), rows
@@ -392,11 +410,8 @@ class TableHDURef:
         _reject_forwarded_kwargs("to_arrow", kwargs)
         import torchfits
 
-        path, hdu = self._require_source()
         read = partial(
             torchfits.table.read,
-            path,
-            hdu=hdu,
             columns=list(self._columns) if self._columns is not None else None,
             row_slice=self._row_slice,
             **kwargs,
@@ -414,11 +429,8 @@ class TableHDURef:
         _reject_forwarded_kwargs("scan_arrow", kwargs)
         import torchfits
 
-        path, hdu = self._require_source()
         scan = partial(
             torchfits.table.scan,
-            path,
-            hdu=hdu,
             columns=list(self._columns) if self._columns is not None else None,
             row_slice=self._row_slice,
             **kwargs,
@@ -436,11 +448,8 @@ class TableHDURef:
         _reject_forwarded_kwargs("reader_arrow", kwargs)
         import torchfits
 
-        path, hdu = self._require_source()
         reader = partial(
             torchfits.table.reader,
-            path,
-            hdu=hdu,
             columns=list(self._columns) if self._columns is not None else None,
             row_slice=self._row_slice,
             **kwargs,
