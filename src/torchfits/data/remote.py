@@ -20,7 +20,7 @@ import queue
 import tempfile
 import threading
 import warnings
-from concurrent.futures import ThreadPoolExecutor
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator
@@ -47,6 +47,7 @@ from torchfits._sources.base import env_snapshot
 from torchfits._sources.http import (  # noqa: F401
     _read_resume_validators as _read_resume_validators,
 )
+from torchfits._threads import DaemonPool
 from torchfits.cache import remote_cache_root
 from torchfits.vos_uri import is_vos_path as is_vos_path
 from torchfits.vos_uri import normalize_vos_uri as normalize_vos_uri
@@ -118,6 +119,9 @@ class PrefetchCancelled(OSError, TorchFitsError):
     """A prefetch whose :class:`PrefetchScope` was retired before it finished."""
 
 
+_scopes: "weakref.WeakSet[PrefetchScope]" = weakref.WeakSet()
+
+
 class PrefetchScope:
     """Cancellation token for the prefetches one consumer (an iterator) starts.
 
@@ -134,6 +138,12 @@ class PrefetchScope:
         # interleave between the cancellation check and the ``mkdir``.
         self._lock = threading.Lock()
         self._keys: set[_StateKey] = set()
+        _scopes.add(self)
+
+    def _forget_parent(self) -> None:
+        """In a forked child: the transfers so far are of the parent process."""
+        self._lock = threading.Lock()
+        self._keys.clear()
 
     @property
     def cancelled(self) -> bool:
@@ -609,18 +619,16 @@ class _PrefetchHandle:
         self._done.wait(timeout)
 
 
-_pool: ThreadPoolExecutor | None = None
+_pool: DaemonPool | None = None
 _pool_pid = -1
 
 
-def _prefetch_pool() -> ThreadPoolExecutor:
+def _prefetch_pool() -> DaemonPool:
     """The process's prefetch pool (a forked worker builds its own)."""
     global _pool, _pool_pid
     with _commit_guard:
         if _pool is None or _pool_pid != os.getpid():
-            _pool = ThreadPoolExecutor(
-                PREFETCH_CONCURRENCY, thread_name_prefix="torchfits-prefetch-pool"
-            )
+            _pool = DaemonPool(PREFETCH_CONCURRENCY, "torchfits-prefetch-pool")
             _pool_pid = os.getpid()
         return _pool
 
@@ -663,15 +671,24 @@ _commit_pid = -1
 _commit_guard = threading.Lock()
 
 
-def _reset_commit_guard_in_child() -> None:
-    # A forked DataLoader worker must not inherit the guard mid-acquire; its
-    # pool and committer are rebuilt on first use (they are keyed by pid).
-    global _commit_guard
+def _reset_in_child() -> None:
+    # A forked DataLoader worker inherits what the parent knows about its transfers, but
+    # none of the threads that do them: it would wait for their end forever, or for a
+    # lock that one of them had. So it begins without any. Its pool and its committer
+    # are made at the first use, because they belong to one process.
+    global _commit_guard, _prefetch_lock, _prefetch_slots
     _commit_guard = threading.Lock()
+    _prefetch_lock = threading.Lock()
+    _prefetch_slots = threading.BoundedSemaphore(PREFETCH_CONCURRENCY)
+    for of_parent in (_prefetch_threads, _prefetch_errors, _prefetch_scopes):
+        of_parent.clear()
+    _download_locks.clear()
+    for scope in list(_scopes):
+        scope._forget_parent()
 
 
 if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_reset_commit_guard_in_child)
+    os.register_at_fork(after_in_child=_reset_in_child)
 
 
 def _commit_queued(source: Source, dest: Path, pending: Any) -> None:

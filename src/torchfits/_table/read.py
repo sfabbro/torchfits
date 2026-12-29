@@ -273,12 +273,12 @@ def _scan(
 
         return get
 
-    parts = Scan(path, hdu, prepare).parts
+    scan = Scan(path, hdu, prepare)
 
     def run(rows: Any) -> Iterator[Any]:
         # Without a row that passes the test, there is a batch without rows.
         found = False
-        for batch in parts(window_in(rows), batch_size):
+        for batch in scan.parts(window_in(rows), batch_size):
             found = True
             yield batch
         if not found and where is not None:
@@ -286,7 +286,7 @@ def _scan(
 
     if remote is None:
         return empty, run(row_slice)
-    return empty, remote.iterate(run, row_slice)
+    return empty, remote.iterate(run, row_slice, scan.follow)
 
 
 def read(
@@ -481,12 +481,14 @@ def scan_torch(
         non_blocking=non_blocking,
         pin_memory=pin_memory,
     )
-    parts = Scan(path, hdu, prepare).parts
+    scan = Scan(path, hdu, prepare)
 
     def run(rows: Any) -> Iterator[dict[str, Any]]:
-        return parts(window_in(rows), batch_size)
+        return scan.parts(window_in(rows), batch_size)
 
-    return run(row_slice) if remote is None else remote.iterate(run, row_slice)
+    if remote is None:
+        return run(row_slice)
+    return remote.iterate(run, row_slice, scan.follow)
 
 
 def tensor_reader(

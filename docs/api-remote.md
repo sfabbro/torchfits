@@ -43,10 +43,14 @@ local_paths = list(staged)  # staged.mapping[url] for one source
 From the shell: `torchfits cache stage @files.txt -j 16 --pin` (see
 [`torchfits cache`](cli.md#cache)).
 
-Without staging, a dataset over remote URLs fetches each file on first
-access and prefetches the next ones in the background: 16 ahead, or 64 once
-the files turn out to be small (1 MiB or less, where the link's latency
-rather than its bandwidth sets the pace), at most 64 transfers per process.
+Without staging, a dataset over remote URLs fetches the files of a batch at the
+same time, whichever items the sampler picks. Where the items follow each other in
+order (`shuffle=False`, one shard of a `DistributedSampler`, an iterable dataset), it
+prefetches the next ones in the background as well: up to 16 ahead, or 64 once the
+files turn out to be small (1 MiB or less, where the link's latency rather than its
+bandwidth sets the pace). At most 64 transfers run per process. Files that no sampler
+asks for are not fetched, but for a few behind items that are neighbours by chance.
+The program can end, also with Ctrl-C, while transfers run: the next one resumes them.
 HTTP(S) files reuse keep-alive connections (no TCP/TLS handshake per file),
 each still dialled at the addresses the SSRF guard checked.
 
@@ -81,8 +85,8 @@ failures, proven complete and `DATASUM`-checked before it becomes visible.
 | `sources` | `str`, path, or iterable of them | *(required)* | URLs (`http(s)://`, `vos:`, `vault:`, `s3://`, `gs://`, `az://`) or filesystem paths; a directory stages every file under it |
 | `to` | `str`, path or `None` | `None` | Staging directory. `None` uses the cache: the node-local tier when one is detected, else the shared cache, so datasets over the same URLs hit the staged copies. With a directory, pass it as the dataset's `cache_dir` too, or use the returned paths |
 | `workers` | `int` | `32` | Concurrent remote transfers (small remote files are latency-bound); large objects are also split into parallel parts, at most 32 in flight per process. A remote file of 1 MiB or less is fetched into memory under its entry lock and promoted by the calling thread. Filesystem copies of 4 MiB or more run up to four side by side, smaller ones one at a time (a very large file as parallel in-kernel streams) |
-| `pin` | `bool` | `False` | Pin the entries: the cache budget never evicts them |
-| `refresh` | `bool` | `False` | Revalidate cache hits against the source version (one metadata request each) and fetch changed sources again. Filesystem sources are always revalidated |
+| `pin` | `bool` | `False` | Pin the entries, each before its transfer begins: the cache budget never evicts them |
+| `refresh` | `bool` | `False` | Revalidate cache hits against the source version (one metadata request each) and fetch changed sources again, as well as those whose server names no version (no `ETag` and no `Last-Modified`). The copy so far and its pin stay until the new one is complete. Filesystem sources are always revalidated |
 | `manifest` | path, `True` or `None` | `None` | Write a JSON manifest (source with credentials redacted, local path, size, version, `DATASUM` result, fetched or cached, pinned); `True` writes `torchfits-manifest.json` in the staging directory |
 | `progress` | callable or `None` | `None` | Called with a `StageProgress` (a `torchfits.Progress`) after each source finishes |
 | `cleanup` | `bool` | `False` | Remove the files this call fetched when the result's `with` block exits, or at interpreter exit otherwise (job-scoped staging). Entries that were already cached are never removed |
@@ -297,15 +301,22 @@ local tier).
   being fetched are never evicted. A reader that already opened an evicted
   file keeps reading it; pin a working set (`stage(pin=True)`,
   `torchfits cache pin`) so eviction never removes it from under a job.
+  `stage()` without `pin=` warns when the files that it staged do not all fit the
+  budget. Datasets then fetch a file again when they want it.
+- **Versions.** An entry of a remote file is trusted until `stage(refresh=True)` or
+  `torchfits cache prune` replaces or removes it. Partial reads look for a new version
+  after `TORCHFITS_RANGE_CACHE_TTL` seconds.
 - **Damaged entries.** Each resolve checks an entry's size and modification
   time, and walks its headers again when they changed. A torchfits dataset
   skips that check on warm epochs while the entry's directory is unchanged.
   Instead, when its read finds the entry gone (`FileNotFoundError`) or cut
   short in place (`TruncatedFITSError`), it resolves the entry again, which
-  fetches it again, and retries the read once.
+  fetches it again, and retries the read once. So does a scan or a reader of a
+  remote table or image whose byte ranges another program has removed.
 - **Full disk.** `ENOSPC`/`EDQUOT` during a fetch removes the partial file,
   evicts least recently used entries and retries once; then it raises
-  `torchfits.CacheFullError`.
+  `torchfits.CacheFullError`. Partial reads evict byte ranges that no read in this
+  process uses.
 - **Offline.** With `TORCHFITS_OFFLINE=1`, cached entries are served (a
   shared-tier hit is still copied to an empty local tier), and any fetch --
   dataset, `stage()`, `torchfits.read()` of a URL, `torchfits probe` -- raises
@@ -374,8 +385,9 @@ Dropped connections, timeouts, the HTTP statuses `408`, `425`, `429`, `500`,
 `502`, `503`, `504`, `507` and `509`, and object-store throttling and server
 errors are retried `TORCHFITS_FETCH_RETRIES` times (default 3) with
 exponential backoff and full jitter, honouring `Retry-After`; HTTP and
-object-store transfers resume from the partial file (`If-Range` / `If-Match` on the ETag,
-so a changed source restarts instead of mixing versions). Missing objects,
+object-store transfers resume from the partial file (`If-Range` / `If-Match` on the
+ETag, and the size, `ETag` and `Last-Modified` of the answer are compared too, so a
+changed source restarts instead of mixing versions). Missing objects,
 `401`/`403` (including expired credentials) and other client errors fail at
 once with `FileNotFoundError` or `PermissionError`. VOSpace (`vos:`,
 `vault:`) copies follow the same policy: the `vos` client's transfer errors,
@@ -408,7 +420,7 @@ and is a `torchfits.TorchFitsError`.
 | Exception | Raised when | Also a |
 |---|---|---|
 | `torchfits.OfflineError` | `TORCHFITS_OFFLINE=1` and the source is not in the cache | `OSError`, `TorchFitsError` |
-| `torchfits.CacheFullError` | the cache disk is full (`ENOSPC`/`EDQUOT`) and evicting least recently used unpinned entries, then one retry, did not make room (or nothing was evictable) | `OSError`, `TorchFitsError` |
+| `torchfits.CacheFullError` | the cache disk is full (`ENOSPC`/`EDQUOT`), for a whole file or for the byte ranges of a partial read, and evicting least recently used unpinned entries, then one retry, did not make room (or nothing was evictable) | `OSError`, `TorchFitsError` |
 | `torchfits.IntegrityError` | a fetched file's `DATASUM` or size does not match (`TORCHFITS_CACHE_VERIFY=0` skips the checksum) | `OSError`, `TorchFitsError` |
 | `torchfits.TransientFetchError` | a dropped connection, stalled or truncated body, or retryable status (see [Integrity and failures](#integrity-and-failures)) that is still failing after `TORCHFITS_FETCH_RETRIES` retries | `OSError`, `TorchFitsError` |
 | `torchfits.SourceAuthError` | the source refused the credentials (`401` / `403`, expired tokens) | `PermissionError`, `TorchFitsError` |

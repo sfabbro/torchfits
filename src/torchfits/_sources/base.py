@@ -88,15 +88,13 @@ class SourceVersion:
         )
 
     def matches(self, other: "SourceVersion | None") -> bool:
-        """True when *other* names the same content (unknown fields are lenient
-        only when both sides lack them)."""
-        if other is None:
-            return False
-        if self.tag != other.tag:
+        """True when *other* names the same content. Without a tag, nobody knows: a new
+        version can have the same size."""
+        if other is None or self.tag is None or self.tag != other.tag:
             return False
         if self.size is not None and other.size is not None:
             return self.size == other.size
-        return self.tag is not None
+        return True
 
 
 @dataclass(frozen=True)

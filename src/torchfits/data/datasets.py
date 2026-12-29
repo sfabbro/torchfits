@@ -31,6 +31,7 @@ from .._io_engine.paths import cfitsio_base_path, coerce_fits_path
 from .._io_engine.which_hdu import PLAIN_HDUS, as_hdu
 from .._worker_threads import share_cpus_in_worker
 from ._made import Ask, MadeBatch, asked_for_batch, asked_for_items
+from ._order import Order
 from .collate import is_zero, room_for_batch
 from .remote import (
     _quiet_cached_path,
@@ -338,7 +339,7 @@ def _each_file(
         if ask is not None and read_some is not None:
             part = indices[i : i + ask.wanted]
             paths = [local(j)() for j in range(i, i + len(part))]
-            made = read_some(paths, ask if finish is None else None)
+            made = _read_paths(read_some, paths, ask if finish is None else None)
             if made is None:
                 alone = i + len(part)
             else:
@@ -353,7 +354,8 @@ def _each_file(
                 continue
         idx, find = indices[i], local(i)
         i += 1
-        yield item_of(idx, read(files[idx], find))
+        item = files[idx]
+        yield item_of(idx, _read_again(item, functools.partial(read, item), find))
 
 
 def _resolve_paths(paths: Paths) -> list[str]:
@@ -468,7 +470,8 @@ def _are_all_local(dataset: Any) -> bool:
 
 
 def _item_read_path(dataset: Any, idx: int, *, quiet: bool = False) -> str:
-    """Local path of map-style item *idx*, prefetching the next remote files.
+    """Local path of map-style item *idx*, prefetching the files that probably
+    come next (see :class:`~torchfits.data._order.Order`).
 
     Whether *this* item is remote is checked on every call (a prefix test),
     so an entry edited in place (``ds.files[i] = "vos:..."``) is still
@@ -481,21 +484,36 @@ def _item_read_path(dataset: Any, idx: int, *, quiet: bool = False) -> str:
     path = files[idx]
     if not is_remote_url(path) and _are_all_local(dataset):
         return path  # type: ignore[no-any-return]
-    # Sequential reads (the common DataLoader order) only add the files that
-    # entered the look-ahead window since the previous item, instead of
-    # re-checking the whole window on every item.
-    end = idx + 1 + prefetch_window()
-    start = idx + 1
-    mark = dataset.__dict__.get("_prefetch_mark")
-    if mark is not None and mark[0] is files and mark[1] == idx - 1:
-        start = max(start, min(mark[2], end))
-    dataset.__dict__["_prefetch_mark"] = (files, idx, max(start, end))
+    order = dataset.__dict__.get("_order")
+    if order is None:
+        order = dataset.__dict__["_order"] = Order()
     return _local_read_path(
         path,
-        prefetch_ahead=files[start:end],
+        prefetch_ahead=[
+            files[i] for i in order.after(idx, len(files), prefetch_window())
+        ],
         cache_dir=dataset.cache_dir,
         quiet=quiet,
     )
+
+
+def _fetch_batch(dataset: Any, sources: Sequence[str]) -> None:
+    """Begin to fetch the remote files of a batch, all of them at the same time.
+
+    A loader that shuffles, or that has a sampler, tells the next files only
+    with each batch."""
+    remote = [source for source in sources if is_remote_url(source)]
+    layout = dataset.__dict__.get("cache_layout")
+    if len(remote) > 1 and layout is not None:
+        from .._decoded import probably_derived
+
+        remote = [
+            source
+            for source in remote
+            if not probably_derived(source, layout, cache_dir=dataset.cache_dir)
+        ]
+    if len(remote) > 1:
+        prefetch_urls(remote, cache_dir=dataset.cache_dir)
 
 
 _R = TypeVar("_R")
@@ -519,8 +537,40 @@ def _read_item(dataset: Any, idx: int, load: Callable[[str], _R]) -> _R:
         if path == source or not is_remote_url(source):
             raise
         _store_forget(path)
-        dataset.__dict__.pop("_prefetch_mark", None)  # prefetch the window again
+        # What was fetched ahead of this item can be gone as well, so that this
+        # begins anew, and with few files.
+        dataset.__dict__.pop("_order", None)
         return load(_item_read_path(dataset, idx))
+
+
+def _read_again(
+    source: str,
+    read: Callable[[Callable[[], str]], _R],
+    find: Callable[[], str],
+    find_again: Callable[[], Callable[[], str]] | None = None,
+) -> _R:
+    """``read(find)``, where ``find()`` gives the local path of ``source``, as
+    :func:`_read_item` does it: once more if the cached copy that it found vanished
+    or was cut short. ``find_again()`` is for a ``find`` that keeps its answer."""
+    found: list[str | None] = []
+
+    def found_by() -> str:
+        found.append(None)
+        path = find()
+        found[-1] = path
+        return path
+
+    try:
+        return read(found_by)
+    except (FileNotFoundError, TruncatedFITSError):
+        if not is_remote_url(source):
+            raise
+        if found:
+            path = found[-1]
+            if path is None:
+                raise  # the server has no such file
+            _store_forget(path)
+        return read(find if find_again is None else find_again())
 
 
 def _label_tensor(value: Any) -> torch.Tensor:
@@ -680,8 +730,14 @@ def _decoded_entry(
     from torchfits import _decoded
     from torchfits._sources import redact_uri
 
+    def derive(find: Callable[[], str]) -> str:
+        entry = _decoded.resolve(
+            item, layout, cache_dir=cache_dir, fetch=lambda _item: find()
+        )
+        return str(entry)
+
     try:
-        return str(_decoded.resolve(item, layout, cache_dir=cache_dir, fetch=fetch))
+        return _read_again(item, derive, lambda: fetch(item))
     except (FileNotFoundError, PermissionError):
         raise
     except Exception as exc:
@@ -1452,6 +1508,17 @@ def _read_payloads(
         return None
 
 
+def _read_paths(
+    read_some: Callable[[list[str], Ask | None], Any], paths: list[str], ask: Ask | None
+) -> Any | None:
+    """``read_some(paths, ask)``, or ``None`` if one of the files is not there or is
+    cut short: whoever reads them one by one can fetch it again."""
+    try:
+        return read_some(paths, ask)
+    except (FileNotFoundError, TruncatedFITSError):
+        return None
+
+
 def _items_at_once(
     dataset: Any,
     indices: Sequence[int],
@@ -1467,7 +1534,7 @@ def _items_at_once(
         paths = [dataset.files[i] for i in indices]
     else:
         paths = [_item_read_path(dataset, i, quiet=True) for i in indices]
-    made = read_some(paths, ask)
+    made = _read_paths(read_some, paths, ask)
     if made is None:
         return None
     if ask is not None:
@@ -1608,6 +1675,8 @@ class FitsTensorDataset(Dataset[Any]):
         everything in a subclass that changes how an item is read.
         """
         share_cpus_in_worker()
+        if not _are_all_local(self):
+            _fetch_batch(self, [self.files[i] for i in indices])
         if not (
             _is_as_in(self, FitsTensorDataset, "__getitem__", "_load", "_finish")
             and self._reads_at_once()
@@ -1893,6 +1962,8 @@ class FitsCubeDataset(FitsTensorDataset):
         """``[self[i] for i in indices]``, read together as in
         :class:`FitsTensorDataset`."""
         share_cpus_in_worker()
+        if not _are_all_local(self):
+            _fetch_batch(self, [self.files[i] for i in indices])
         if self._reads_planes():
             labels = self._labels if self._return_label else None
             ask = None
@@ -2446,6 +2517,8 @@ class FitsSpectrumDataset(Dataset[Any]):
         """``[self[i] for i in indices]``, read together as in
         :class:`FitsTensorDataset`."""
         share_cpus_in_worker()
+        if not _are_all_local(self):
+            _fetch_batch(self, [self.files[i] for i in indices])
         if _is_as_in(self, FitsSpectrumDataset, "__getitem__", "_read"):
             ask = None
             if self.transform is None:

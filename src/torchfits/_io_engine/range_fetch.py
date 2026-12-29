@@ -40,7 +40,6 @@ from torchfits.http_util import (
     _parse_http_content_range,
     _pool_for,
     _refuse_when_offline,
-    _quickack,
     _uses_proxy,
     auth_headers,
     build_http_opener,
@@ -359,69 +358,59 @@ class HttpRangeSource:
         if self._send_auth:
             headers.update(auth_headers())
         headers.setdefault("User-Agent", "torchfits")
-        timeout = http_timeout()
-        for attempt in (0, 1):
-            conn, reused = pool.get(timeout)
-            try:
-                conn.request("GET", target, headers=headers)
-                _quickack(conn)
-                response = conn.getresponse()
-            except (http.client.HTTPException, ConnectionError, OSError) as exc:
+        try:
+            conn, response = pool.ask(target, headers, http_timeout())
+        except (http.client.HTTPException, OSError) as exc:
+            raise _io_error(self._shown, exc) from exc
+        try:
+            status = response.status
+            if status in (301, 302, 303, 307, 308):
+                response.read()
                 conn.close()
-                if reused and attempt == 0:
-                    # A keep-alive connection the server already closed.
-                    continue
-                raise _io_error(self._shown, exc) from exc
-            try:
-                status = response.status
-                if status in (301, 302, 303, 307, 308):
-                    response.read()
+                return None
+            if status == 416:
+                response.read()
+                if response.will_close:
                     conn.close()
-                    return None
-                if status == 416:
-                    response.read()
-                    if response.will_close:
-                        conn.close()
-                    else:
-                        pool.put(conn)
-                    raise HttpRangeNotSatisfied(
-                        f"{self._shown}: Range not satisfied (HTTP 416, start={start})"
-                    )
-                if status == 206:
-                    data = response.read()
                 else:
-                    # Never download a whole object by accident: drop the
-                    # connection instead of draining a 200 body.
-                    data = b""
-                    conn.close()
-                    return self._check(
-                        status,
-                        response.headers,
-                        data,
-                        start,
-                        end,
-                        expect,
-                        "If-Range" in headers,
-                    )
-            except (*_TYPED, RangeSourceChanged):
-                raise
-            except (http.client.HTTPException, OSError) as exc:
-                conn.close()
-                raise _io_error(self._shown, exc) from exc
-            if response.will_close:
-                conn.close()
+                    pool.put(conn)
+                raise HttpRangeNotSatisfied(
+                    f"{self._shown}: Range not satisfied (HTTP 416, start={start})"
+                )
+            if status == 206:
+                data = response.read()
             else:
-                pool.put(conn)
-            return self._check(
-                status,
-                response.headers,
-                data,
-                start,
-                end,
-                expect,
-                "If-Range" in headers,
-            )
-        raise OSError(f"{self._shown}: connection failed")  # pragma: no cover
+                # Never download a whole object by accident: drop the
+                # connection instead of draining a 200 body.
+                data = b""
+                conn.close()
+                return self._check(
+                    status,
+                    response.headers,
+                    data,
+                    start,
+                    end,
+                    expect,
+                    "If-Range" in headers,
+                )
+        except (*_TYPED, RangeSourceChanged):
+            raise
+        except (http.client.HTTPException, OSError) as exc:
+            conn.close()
+            raise _io_error(self._shown, exc) from exc
+        if response.will_close:
+            conn.close()
+        else:
+            pool.put(conn)
+        return self._check(
+            status,
+            response.headers,
+            data,
+            start,
+            end,
+            expect,
+            "If-Range" in headers,
+        )
 
     def open_stream(self, start: int = 0) -> tuple[Any, SourceStat]:
         """An open-ended ranged GET (``bytes=start-``), unread; and the stat.

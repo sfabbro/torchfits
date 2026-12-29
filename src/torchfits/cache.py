@@ -169,6 +169,7 @@ def get_cache_stats() -> Dict[str, Any]:
 
 def clear_cache(*, disk: bool = False) -> None:
     """Clear in-process caches and optionally downloaded files."""
+    range_cache = sys.modules.get("torchfits._io_engine.range_cache")
     try:
         # One engine call clears every in-process layer, the native
         # SharedReadMeta included (it warns itself when the extension is
@@ -179,7 +180,6 @@ def clear_cache(*, disk: bool = False) -> None:
         from ._cache_store import reset_stats
 
         reset_stats()
-        range_cache = sys.modules.get("torchfits._io_engine.range_cache")
         if range_cache is not None:
             range_cache.range_cache_stats(reset=True)
     except Exception as exc:
@@ -210,6 +210,12 @@ def clear_cache(*, disk: bool = False) -> None:
                 _remove_tree(local)
             else:
                 _remove_remote_downloads(local)
+        # Parts of remote files: their files are open in this process, or their folder
+        # (TORCHFITS_RANGE_CACHE) is another one, of which only they are removed.
+        if range_cache is not None or os.environ.get("TORCHFITS_RANGE_CACHE"):
+            from ._io_engine.range_cache import default_range_cache
+
+            default_range_cache().clear()
 
 
 def clear_all_caches() -> None:

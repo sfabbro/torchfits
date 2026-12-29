@@ -45,7 +45,9 @@ from __future__ import annotations
 
 from torchfits import _posix
 from torchfits._errors import TorchFitsError
+from torchfits._threads import DaemonPool
 import contextlib
+import errno
 import functools
 import hashlib
 import json
@@ -55,7 +57,6 @@ import re
 import secrets
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Sequence, TypeVar
@@ -63,6 +64,7 @@ from typing import Any, Callable, Iterable, Iterator, Sequence, TypeVar
 from torchfits._sources import base as _base
 from torchfits._sources.base import (
     O_CLOEXEC,
+    CacheFullError,
     TransientFetchError,
     scrub_secrets,
     O_NOFOLLOW,
@@ -107,6 +109,15 @@ EVICT_GRACE_S = 30.0
 # budget. Before that, only entries of other processes could be too many.
 LOOK_AGAIN_S = 10.0
 LOOK_AGAIN_PART = 16
+# An entry in use says so again after so many seconds, which keeps it from eviction.
+TOUCH_AGAIN_S = 5.0
+# So many entries keep their file open for the next read, and so many are known at all.
+MOST_OPEN = 64
+MOST_ENTRIES = 1024
+# A range can take a block of the disk more at both ends.
+BLOCKS = 8192
+# The errors of a disk without room, and of a user who may not have more of it.
+_NO_ROOM = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 _INDEX_VERSION = 1  # bump when the index layout changes
 
 
@@ -303,10 +314,10 @@ def _record(source: RangeSource, nbytes: int, started: float) -> None:
 # ---------------------------------------------------------------------------
 
 _executor_lock = threading.Lock()
-_executor: tuple[int, int, ThreadPoolExecutor] | None = None
+_executor: tuple[int, int, DaemonPool] | None = None
 
 
-def _pool() -> ThreadPoolExecutor:
+def _pool() -> DaemonPool:
     global _executor
     workers = range_fetch_workers()
     with _executor_lock:
@@ -314,9 +325,7 @@ def _pool() -> ThreadPoolExecutor:
             _executor = (
                 os.getpid(),
                 workers,
-                ThreadPoolExecutor(
-                    max_workers=workers, thread_name_prefix="torchfits-range"
-                ),
+                DaemonPool(workers, "torchfits-range"),
             )
         return _executor[2]
 
@@ -331,7 +340,12 @@ def _flock(path: Path) -> Iterator[None]:
     if _fcntl is None:
         yield
         return
-    fd = _posix.open(path, os.O_RDWR | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    flags = os.O_RDWR | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC
+    try:
+        fd = _posix.open(path, flags, 0o600)
+    except FileNotFoundError:  # somebody has removed the whole folder meanwhile
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = _posix.open(path, flags, 0o600)
     locked = False
     try:
         # False: no flock on this filesystem. Index updates are still atomic
@@ -395,6 +409,13 @@ def _file_ident(path: Path) -> tuple[int, int] | None:
     return (st.st_dev, st.st_ino)
 
 
+# The files of an entry: its bytes, its index (also a new one that is not complete yet),
+# and its lock.
+_OWN_NAME = re.compile(
+    r"[0-9a-f]{32}(?:(?:-[0-9a-f]+)+\.fits|\.json(?:\.[0-9a-f]+\.tmp)?|\.lock)"
+)
+
+
 def _version_tag(stat: SourceStat) -> str:
     return hashlib.sha256(stat.version.encode("utf-8")).hexdigest()[:12]
 
@@ -428,9 +449,14 @@ class RangeEntry:
         self._staged: list[tuple[int, bytes]] = []
         # When open() last found the entry current (monotonic seconds).
         self._checked_at = float("-inf")
+        # When the index last got a new time (monotonic seconds).
+        self._touched_at = float("-inf")
         #: Bumped whenever new bytes land in the data file (readers holding
         #: buffered handles on it reopen when it changes).
         self.generation = 0
+
+    def __del__(self) -> None:
+        self._close_fd()
 
     # -- index ------------------------------------------------------------
 
@@ -474,10 +500,14 @@ class RangeEntry:
             tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600
         )
         try:
-            os.write(fd, json.dumps(payload).encode("utf-8"))
-        finally:
-            os.close(fd)
-        os.replace(tmp, self.index_path)
+            try:
+                _posix.pwrite_all(fd, json.dumps(payload).encode("utf-8"), 0)
+            finally:
+                os.close(fd)
+            os.replace(tmp, self.index_path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     def _adopt(self, raw: dict[str, Any]) -> None:
         stat = SourceStat(
@@ -539,6 +569,17 @@ class RangeEntry:
             raise
         os.close(fd)
 
+    def let_go(self) -> None:
+        """Close the file until the next read, unless somebody works with it now.
+
+        Who does so finds out that the file is gone, if it is, and closes it then.
+        """
+        if self._lock.acquire(blocking=False):
+            try:
+                self._close_fd()
+            finally:
+                self._lock.release()
+
     def _close_fd(self) -> None:
         if self._fd is not None:
             try:
@@ -553,11 +594,15 @@ class RangeEntry:
         if self._fd is not None and self._fd_path == self.data_path:
             return self._fd
         self._close_fd()
-        fd = _posix.open(self.data_path, os.O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+        try:
+            fd = _posix.open(self.data_path, os.O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+        except FileNotFoundError as exc:
+            raise self._replaced() from exc
         st = os.fstat(fd)
         self._fd = fd
         self._fd_path = self.data_path
         self._ident = (st.st_dev, st.st_ino)
+        self._cache.opened(self)
         return fd
 
     def _validators_trusted(self, stat: SourceStat) -> bool:
@@ -649,6 +694,32 @@ class RangeEntry:
         bytes right after it reads them from the same response instead of
         paying another round trip. :meth:`close_stream` drops it.
         """
+        added = self._with_room(lambda: self._open_once(stream, head_bytes))
+        if added:
+            self._cache.enforce_budget(keep=self.digest, added=added + BLOCKS)
+
+    def _with_room(self, work: Callable[[], _T]) -> _T:
+        """*work()*, once more after other entries have made room on a full disk."""
+        try:
+            return work()
+        except OSError as exc:
+            if exc.errno not in _NO_ROOM:
+                raise
+        self._cache.make_room(keep=self.digest)
+        try:
+            return work()
+        except OSError as exc:
+            if exc.errno not in _NO_ROOM:
+                raise
+            raise CacheFullError(
+                exc.errno,
+                f"no room for the parts of {_shown(self.source)} that this read "
+                f"needs in {self._cache.root}, also without what was read before "
+                "(TORCHFITS_RANGE_CACHE names another folder)",
+            ) from exc
+
+    def _open_once(self, stream: bool, head_bytes: int) -> int:
+        """How many bytes the cache has got by it."""
         with self._lock:
             ttl = range_cache_ttl()
             if (
@@ -661,7 +732,7 @@ class RangeEntry:
                 # Checked recently in this process: the warm path costs no
                 # request and no index read.
                 self._touch()
-                return
+                return 0
             self._cache.root.mkdir(parents=True, exist_ok=True)
             check_cache_dir(self._cache.root)
             with _flock(self.lock_path):
@@ -683,7 +754,7 @@ class RangeEntry:
                     elif fresh:
                         self._touch()
                         self._checked_at = time.monotonic()
-                        return
+                        return 0
             # Validate (or learn) the version: one small ranged GET.
             head: bytes | None = None
             head_written = False
@@ -745,9 +816,9 @@ class RangeEntry:
                 self._touch()
                 self._checked_at = time.monotonic()
             if head and not head_written:
-                fd = self._open_fd()
-                _posix.pwrite_all(fd, head, 0)
                 try:
+                    fd = self._open_fd()
+                    _posix.pwrite_all(fd, head, 0)
                     self._record([(0, len(head))])
                 except _DataFileReplaced:
                     self._resync()  # the head is fetched again when needed
@@ -757,6 +828,7 @@ class RangeEntry:
                     self._stream = (body, len(head))
                 else:
                     body.close()
+            return len(head or b"")
 
     def close_stream(self) -> None:
         """Close the open-ended response :meth:`open` kept, if any."""
@@ -784,7 +856,22 @@ class RangeEntry:
             self._checked_at = float("-inf")
             self.generation += 1
 
+    def _replaced(self) -> _DataFileReplaced:
+        return _DataFileReplaced(
+            f"{_shown(self.source)}: cache file replaced during the read"
+        )
+
+    def _version(self) -> SourceStat:
+        """The version that the bytes here belong to."""
+        if self.stat is None or self.data_path is None:
+            # Another reader of the same URL has seen the change.
+            raise RangeSourceChanged(
+                f"{_shown(self.source)}: remote file changed during the read"
+            )
+        return self.stat
+
     def _touch(self) -> None:
+        self._touched_at = time.monotonic()
         try:
             os.utime(self.index_path)
         except OSError:
@@ -821,10 +908,10 @@ class RangeEntry:
                 self._staged = keep
             if not staged or self.stat is None or self.data_path is None:
                 return
-            fd = self._open_fd()
-            for offset, data in staged:
-                _posix.pwrite_all(fd, data, offset)
             try:
+                fd = self._open_fd()
+                for offset, data in staged:
+                    _posix.pwrite_all(fd, data, offset)
                 self._record([(o, o + len(b)) for o, b in staged])
             except _DataFileReplaced:
                 # Prefetched into a file that is gone: drop them (the read
@@ -846,6 +933,9 @@ class RangeEntry:
         cached version.
         """
         wanted = list(ranges)
+        return self._with_room(lambda: self._ensure_here(wanted, gap, defer))
+
+    def _ensure_here(self, wanted: list[Range], gap: int, defer: bool) -> int:
         try:
             return self._ensure_once(wanted, gap, defer)
         except _DataFileReplaced:
@@ -860,8 +950,10 @@ class RangeEntry:
 
     def _ensure_once(self, wanted: list[Range], gap: int, defer: bool) -> int:
         with self._lock:
-            assert self.stat is not None and self.data_path is not None
+            self._version()
             _count(ensure_calls=1)
+            if time.monotonic() - self._touched_at > TOUCH_AGAIN_S:
+                self._touch()  # a long scan may find all of its rows here
             if not defer and self._staged:
                 # missing() counts staged bytes as cached, but the caller
                 # reads the data file next: a background prefetch may have
@@ -879,6 +971,7 @@ class RangeEntry:
                 return 0
             # Refresh from the index first: another process may have fetched.
             raw = self._load_index()
+            assert self.data_path is not None
             if raw is not None and raw.get("data") == self.data_path.name:
                 self._adopt(raw)
             missing = self.missing(wanted)
@@ -932,7 +1025,7 @@ class RangeEntry:
                     jobs.append((pos, stop))
                     pos = stop
             fd = self._open_fd()
-            stat = self.stat
+            stat = self._version()
             source = self.source
             stream = self._stream
             staged: list[tuple[int, bytes]] = []
@@ -1035,8 +1128,7 @@ class RangeEntry:
             if error is not None:
                 raise error
             fetched = total_bytes(done)
-        # Each range can take a block of the disk more at both ends.
-        on_disk = fetched + 8192 * len(done)
+        on_disk = fetched + BLOCKS * len(done)
         self._cache.enforce_budget(keep=self.digest, added=on_disk)
         return fetched
 
@@ -1053,9 +1145,7 @@ class RangeEntry:
                 held = os.fstat(self._fd)
                 ident = _file_ident(self.data_path)
                 if held.st_nlink == 0 or ident != (held.st_dev, held.st_ino):
-                    raise _DataFileReplaced(
-                        f"{_shown(self.source)}: cache file replaced during the read"
-                    )
+                    raise self._replaced()
             raw = self._load_index()
             have = self.ranges
             if raw is not None and raw.get("data") == self.data_path.name:
@@ -1067,9 +1157,7 @@ class RangeEntry:
                 # version, or the same one re-created); the bytes just
                 # written belong to a file it already unlinked.
                 self._adopt(raw)
-                raise _DataFileReplaced(
-                    f"{_shown(self.source)}: cache file replaced during the read"
-                )
+                raise self._replaced()
             self.ranges = coalesce([*have, *done])
             self._write_index(self.stat, self.data_path.name, self.ranges)
         self.generation += 1
@@ -1103,7 +1191,12 @@ class RangeEntry:
         with self._lock:
             if not _covered(self.ranges, offset, end):
                 self.ensure([(offset, min(size, offset + max(n, readahead)))], gap=0)
-            fd = self._open_fd()
+            try:
+                fd = self._open_fd()
+            except _DataFileReplaced:
+                # Evicted while nobody had it open here.
+                self.ensure([(offset, end)])
+                fd = self._open_fd()
             return _posix.pread_all(fd, end - offset, offset)
 
     def reader(self, *, readahead: int = 64 * 1024) -> RangeReader:
@@ -1147,7 +1240,10 @@ class RangeCache:
     def __init__(self, root: Path, *, budget: int | None = None) -> None:
         self.root = root
         self._budget = budget
+        # The one that was used longest ago comes first.
         self._entries: dict[tuple[int, str], RangeEntry] = {}
+        # Those that have their file open, in the order in which they opened it.
+        self._open: list[RangeEntry] = []
         self._lock = threading.Lock()
         # What this process has added, and what the last look at the directory found:
         # when it was, how much this process had added, and how much there was.
@@ -1163,11 +1259,22 @@ class RangeCache:
     def entry(self, source: RangeSource) -> RangeEntry:
         key = (os.getpid(), source.key)
         with self._lock:
-            found = self._entries.get(key)
-            if found is None:
-                found = RangeEntry(self, source)
-                self._entries[key] = found
+            found = self._entries.pop(key, None) or RangeEntry(self, source)
+            self._entries[key] = found
+            if len(self._entries) > MOST_ENTRIES:
+                # Whoever still has it goes on with it. It is made again from its index.
+                del self._entries[next(iter(self._entries))]
             return found
+
+    def opened(self, entry: RangeEntry) -> None:
+        """Remember that ``entry`` has opened its file. A process may only have so many
+        open, so if there are too many now, the first ones are closed."""
+        with self._lock:
+            others = [e for e in self._open if e is not entry and e._fd is not None]
+            self._open = [*others, entry]
+            too_many = self._open[:-MOST_OPEN]
+        for other in too_many:
+            other.let_go()
 
     def enforce_budget(self, *, keep: str | None = None, added: int = 0) -> None:
         """Evict least-recently used entries until the cache fits its budget."""
@@ -1188,12 +1295,20 @@ class RangeCache:
         with self._lock:
             self._looked = (time.monotonic(), added, total)
 
+    def make_room(self, *, keep: str | None = None) -> None:
+        """Evict all that nobody uses, for a disk that is full."""
+        usage = self._usage()
+        self._evict_until(0, usage, sum(usage.values()), keep)
+        with self._lock:
+            self._looked = None
+
     def _usage(self) -> dict[str, int]:
         """The bytes on disk of each entry, by its digest."""
         usage: dict[str, int] = {}
         with contextlib.suppress(OSError), os.scandir(self.root) as files:
             for file in files:
-                if not file.name.endswith(".fits"):
+                own = _OWN_NAME.fullmatch(file.name)
+                if own is None or not file.name.endswith(".fits"):
                     continue
                 digest = file.name.split("-", 1)[0]
                 with contextlib.suppress(OSError):  # another process has evicted it
@@ -1235,24 +1350,32 @@ class RangeCache:
                 ):
                     (self.root / name).unlink(missing_ok=True)
         with self._lock:
-            for key, entry in list(self._entries.items()):
-                if entry.digest == digest:
-                    entry.stat = None
-                    entry.data_path = None
-                    entry.ranges = []
-                    del self._entries[key]
+            gone = [key for key, e in self._entries.items() if e.digest == digest]
+            # Who still has one of them sees that its file is gone, and fetches again.
+            entries = [self._entries.pop(key) for key in gone]
+            entries += [e for e in self._open if e.digest == digest]
+        self._forget(entries)
+
+    def _forget(self, entries: Iterable[RangeEntry]) -> None:
+        """Close the files of these entries, which are not in the directory any more:
+        they take room on the disk for as long as somebody has them open."""
+        for entry in entries:
+            path = entry.data_path
+            entry.let_go()
+            if path is not None and self.on_new_bytes is not None:
+                self.on_new_bytes(str(path))
 
     def clear(self) -> None:
-        """Remove every entry (tests; ``torchfits cache`` will build on it)."""
+        """Remove every entry, and nothing else that somebody has in this folder."""
         with self._lock:
+            entries = {*self._entries.values(), *self._open}
             self._entries.clear()
             self._looked = None
-        try:
-            names = os.listdir(self.root)
-        except OSError:
-            return
-        for name in names:
-            (self.root / name).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            for name in os.listdir(self.root):
+                if _OWN_NAME.fullmatch(name):
+                    (self.root / name).unlink(missing_ok=True)
+        self._forget(entries)
 
 
 _default_lock = threading.Lock()

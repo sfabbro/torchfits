@@ -881,7 +881,7 @@ variables are listed with their effect under
 | `make_loader(prefetch_factor=)` | `2` | PyTorch's own default: two batches per worker in flight. |
 | `make_loader(prefetch_depth=)` | `1` | One batch copied to the device ahead of the one in use is enough to overlap the copy with a training step; more only holds more pinned memory. |
 | `FitsTableDataset(lazy=True)` `block_rows=` / `cache_blocks=` | `256` / `64` | 16,384 rows cached per process (per worker): ~9 MB on a 2M-row, 8-column table, with sequential access near eager speed. Uniformly random access misses on most rows whatever the block size, so the small block keeps each miss cheap; raise `block_rows` for windowed shuffles (see [lazy tables](api-data.md)). |
-| Remote dataset look-ahead | 16 files, 64 once files are small | Per-file latency dominates small files; large files are bandwidth-bound and need fewer in flight. |
+| Remote dataset look-ahead | the batch, then up to 16 files in order, 64 once files are small | Per-file latency dominates small files; large files are bandwidth-bound and need fewer in flight. Behind a random item, nothing is known, and nothing is fetched. |
 | `TORCHFITS_HTTP_RANGE_WORKERS` | `8` | Concurrent ranged GETs per partial read: enough to fill a high-latency link without opening more keep-alive connections per host than servers usually allow. |
 | `TORCHFITS_RANGE_CACHE_BYTES` / `_TTL` | 256 MiB / 60 s | Partial-read bytes kept on disk, LRU-evicted; a cached file's version is trusted for a minute before one small request re-validates it. |
 | `TORCHFITS_CACHE_MAX_BYTES` | unset (no limit) | The managed cache never evicts unless a budget is set: a silent eviction mid-job would refetch a training set. |

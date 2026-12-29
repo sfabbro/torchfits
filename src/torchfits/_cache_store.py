@@ -389,6 +389,11 @@ def record_transfer(
         )
 
 
+def evictions() -> int:
+    """How many entries the budget has cost so far in this process."""
+    return int(_stats["remote_evictions"])
+
+
 def stats() -> dict[str, Any]:
     with _stats_lock:
         out: dict[str, Any] = dict(_stats)
@@ -562,10 +567,11 @@ def _reset_thread_locks_in_child() -> None:
     # state the parent's threads held them, e.g. mid-prefetch: a held one
     # would block the child forever. The child has no such threads; start
     # with fresh locks (the cross-process flock still serialises writers).
-    global _thread_locks_guard, _stats_lock
+    global _thread_locks_guard, _stats_lock, _verified_lock
     _thread_locks_guard = threading.Lock()
     _thread_locks.clear()
     _stats_lock = threading.Lock()
+    _verified_lock = threading.Lock()
 
 
 if hasattr(os, "register_at_fork"):
@@ -1151,12 +1157,14 @@ def tier_usage(tier: Tier) -> int:
     return total
 
 
-def remove_entry(entry: Path) -> bool:
+def remove_entry(entry: Path, *, unless_pinned: bool = False) -> bool:
     """Unlink *entry* and its sidecar if nobody holds its lock."""
     fd = _try_entry_lock(entry)
     if fd is None:
         return False
     try:
+        if unless_pinned and is_pinned(entry):
+            return False
         entry.unlink(missing_ok=True)
         sidecar_path(entry).unlink(missing_ok=True)
         with _verified_lock:
@@ -1192,7 +1200,8 @@ def evict(
             break
         if info.pinned or (keep is not None and info.path == keep):
             continue
-        if remove_entry(info.path):
+        # Somebody may have pinned it since the list was made.
+        if remove_entry(info.path, unless_pinned=True):
             count("remote_evictions")
             usage -= info.size
             freed += info.size
@@ -1233,15 +1242,33 @@ def enforce_budget(entry: Path) -> None:
         evict(tier, target_bytes=tier.max_bytes, keep=entry)
 
 
+def is_pinned(entry: Path) -> bool:
+    return bool(read_sidecar(entry).get("pinned"))
+
+
 def set_pinned(entry: Path, pinned: bool) -> None:
+    """Say whether the budget may evict *entry*. This can come before the entry itself,
+    which keeps what is said here when it arrives."""
     with entry_lock(entry):
-        meta = read_sidecar(entry)
-        meta["pinned"] = bool(pinned)
-        write_sidecar(entry, meta)
+        set_pinned_locked(entry, pinned)
+
+
+def set_pinned_locked(entry: Path, pinned: bool) -> None:
+    """:func:`set_pinned` for a caller that holds the lock of *entry*."""
+    meta = read_sidecar(entry)
+    meta["pinned"] = bool(pinned)
+    write_sidecar(entry, meta)
 
 
 # --------------------------------------------------------------------------
 # Fetch, validate, promote.
+
+
+def forget_missing(entry: Path) -> None:
+    """Remove the sidecar of an *entry* that is not there."""
+    with entry_lock(entry):
+        if not entry.is_file():
+            sidecar_path(entry).unlink(missing_ok=True)
 
 
 def _cleanup_partial(tmp: Path) -> None:
@@ -1360,10 +1387,11 @@ def fetch_once(
         size, datasum = _validate_payload(source, tmp, result)
         if check is not None:
             check()
+        pinned = is_pinned(dest)
         os.replace(tmp, dest)
         if result.resume_state:
             _unlink(str(tmp) + ".meta")
-        meta = _entry_meta(source, result, size, datasum, pinned=False)
+        meta = _entry_meta(source, result, size, datasum, pinned=pinned)
         write_sidecar(dest, meta, fresh=True)
         _fresh.entry = (str(dest), _mark_verified(dest), meta)
         return dest
@@ -1686,7 +1714,7 @@ def copy_between_tiers(
         tmp.unlink(missing_ok=True)
         raise
     meta = read_sidecar(upstream)
-    meta["pinned"] = False
+    meta["pinned"] = is_pinned(dest)
     write_sidecar(dest, meta)
     enforce_budget(dest)
     return dest
@@ -1713,13 +1741,15 @@ def fill(
     make_dir: MakeDir | None = None,
     progress: Progress | None = None,
     attempt_fn: Callable[[Path], Path] | None = None,
+    refresh: bool = False,
 ) -> Path:
     """Make *dest* hold *source* (caller holds *dest*'s lock).
 
     *attempt_fn(path)* replaces :func:`fetch_once` for one transfer attempt.
 
     For a local-tier *dest*, the shared tier is consulted first and filled
-    (one fetch, under its own lock) before the copy to node-local storage.
+    (one fetch, under its own lock) before the copy to node-local storage. With
+    *refresh*, what it holds has to be the source's current version.
     """
     upstream = upstream_for(source.cache_key, dest)
     if upstream is None:
@@ -1732,9 +1762,11 @@ def fill(
             attempt_fn=attempt_fn,
         )
     with entry_lock(upstream):
-        if not (upstream.is_file() and entry_is_complete_for(source, upstream)):
-            if upstream.is_file():
-                remove_entry_locked(upstream)
+        usable = upstream.is_file()
+        if usable and not entry_is_complete_for(source, upstream):
+            remove_entry_locked(upstream)
+            usable = False
+        if not usable or refresh and not revalidate(source, upstream):
             fetch_with_retries(
                 source,
                 upstream,
@@ -1967,25 +1999,25 @@ def ensure(
         return dest, False
     with entry_lock(dest, make_dir):
         if dest.is_file():
-            usable = entry_is_complete_for(source, dest)
-            if usable and refresh and not offline():
-                usable = revalidate(source, dest)
-            if usable:
+            if not entry_is_complete_for(source, dest):
+                remove_entry_locked(dest)
+            elif not refresh or offline() or revalidate(source, dest):
                 touch(dest)
                 return dest, False
-            remove_entry_locked(dest)
+            # A complete copy of an older version stays until the new one is here.
         if offline():
             upstream = upstream_for(source.cache_key, dest)
             if upstream is not None and upstream.is_file():
                 return copy_between_tiers(upstream, dest, check=check), True
             require_online(source.display)
-        if refresh:
-            upstream = upstream_for(source.cache_key, dest)
-            if upstream is not None and upstream.is_file():
-                with entry_lock(upstream):
-                    if not revalidate(source, upstream):
-                        remove_entry_locked(upstream)
-        fill(source, dest, check=check, make_dir=make_dir, progress=progress)
+        fill(
+            source,
+            dest,
+            check=check,
+            make_dir=make_dir,
+            progress=progress,
+            refresh=refresh,
+        )
         return dest, True
 
 

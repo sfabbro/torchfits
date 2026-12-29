@@ -28,6 +28,7 @@ cache (:func:`whole_file`).
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import re
@@ -44,6 +45,8 @@ from typing import (
     cast,
 )
 
+from torchfits import _native
+from torchfits._errors import HDUNotFoundError, HDUTypeError
 from torchfits._fits_structure import (
     BINARY_TABLE_XTENSIONS,
     FitsStructureError,
@@ -683,8 +686,6 @@ class Localized:
     ) -> int:
         """Index of *hdu* (int or EXTNAME) with torchfits' own lookup rules, which are
         others for a table: an image can have the same name."""
-        from .._errors import HDUNotFoundError
-
         if isinstance(hdu, bool):
             raise PartialUnsupported("bool HDU")
         if isinstance(hdu, int):
@@ -696,8 +697,6 @@ class Localized:
                     pass
             raise HDUNotFoundError.for_request(self.shown, hdu, len(self.hdus))
         if isinstance(hdu, str):
-            from torchfits import _native
-
             self.hdus  # a name may be on any HDU: every header must be cached
             find: Any = _native.find_table if of_table else _native.find_hdu
             try:
@@ -719,6 +718,19 @@ class Localized:
         self._check_version()
         self.entry.ensure(ranges, defer=defer)
 
+    def into_one_file(self, fetch: Callable[[], _T]) -> _T:
+        """*fetch()*, and once more if the local copy was another file in the end.
+
+        When somebody has evicted the copy, a new one begins without what earlier
+        requests of the same read have put into the old one.
+        """
+        for _ in range(MOST_NEW_COPIES):
+            before = self.entry.data_path
+            fetched = fetch()
+            if self.entry.data_path == before:
+                return fetched
+        raise PartialUnsupported("somebody removes the local copy again and again")
+
 
 def _run(
     url: str,
@@ -737,7 +749,7 @@ def _run(
             entry = open_entry(url, stream=stream, head_bytes=head_bytes)
             local = Localized(url, entry)
             local.get(0)  # a plain FITS file at all? (gzip etc. fall back)
-            return plan(local)
+            return local.into_one_file(functools.partial(plan, local))
         except RangeSourceChanged:
             if attempt == 0:
                 continue
@@ -991,13 +1003,15 @@ def localize_read(
     num_rows: int = -1,
     mode: str = "auto",
     autodetect_hdu: Callable[[str], int] | None = None,
+    of_table: bool = False,
 ) -> tuple[str, Any]:
     """``(path, hdu)`` for ``torchfits.read`` of a possibly remote *path*.
 
     Fetches the headers plus, per requested HDU, its whole data unit -- or,
     for a table, the requested row window and columns -- and returns the
     sparse local copy, or the whole file when partial reads are off or
-    impossible.
+    impossible. Without an HDU, it is the first table if the caller wants one
+    (*of_table*), and else the one that *autodetect_hdu* finds.
     """
     if not (partial_enabled() and is_partial_url(path)):
         return whole_file(path), hdu
@@ -1008,10 +1022,15 @@ def localize_read(
         if target is None or (
             isinstance(target, str) and target.strip().lower() == "auto"
         ):
-            if autodetect_hdu is None:
+            local.hdus  # whoever looks for it may need every header
+            if of_table:
+                target = _native.find_table(local.path)
+                if target is None:
+                    raise HDUTypeError.without_tables(local.shown)
+            elif autodetect_hdu is None:
                 raise PartialUnsupported("HDU autodetection unavailable")
-            local.hdus  # autodetection may look at every header
-            target = int(autodetect_hdu(local.path))
+            else:
+                target = int(autodetect_hdu(local.path))
         if isinstance(target, (list, tuple)):
             for item in target:
                 h = local.get(local.resolve(item))
@@ -1042,6 +1061,8 @@ SCAN_WINDOW_BYTES = 8 * 1024 * 1024
 
 
 _FILL_RACE_RETRIES = FILL_RACE_RETRIES
+# So often in a row can a local copy be gone before a read is through with it.
+MOST_NEW_COPIES = 4
 
 
 def is_fill_race(exc: BaseException) -> bool:
@@ -1077,17 +1098,26 @@ class RemoteScan:
         return self.local.path
 
     def _ensure(self, a: int, b: int) -> None:
-        # Publish what the prefetch fetched while the previous window's
-        # native reader was open, then fetch whatever is still missing.
-        self.local.entry.commit_staged()
-        ensure_table_rows(
-            self.local, self.index, columns=self.columns, row_ranges=[(a, b)]
-        )
+        def fetch() -> None:
+            # Publish what the prefetch fetched while the previous window's
+            # native reader was open, then fetch whatever is still missing.
+            self.local.entry.commit_staged()
+            ensure_table_rows(
+                self.local, self.index, columns=self.columns, row_ranges=[(a, b)]
+            )
+
+        self.local.into_one_file(fetch)
 
     def iterate(
-        self, run: Callable[[Any], Iterable[_T]], row_slice: Any
+        self,
+        run: Callable[[Any], Iterable[_T]],
+        row_slice: Any,
+        follow: Callable[[str], None],
     ) -> Iterator[_T]:
         """Yield ``run((a, b))`` over each window, prefetching the next one.
+
+        Another program can evict the local copy at any time. Then the rows arrive
+        in a new one, and ``follow`` has to open it, given its name, before ``run``.
 
         Windows are whole multiples of the batch size starting at the scan's
         first row, so the batches are exactly those of a local scan.
@@ -1096,13 +1126,14 @@ class RemoteScan:
             (a, min(self.stop, a + self.window))
             for a in range(self.first, self.stop, self.window)
         ]
-        return self._iterate(run, row_slice, windows)
+        return self._iterate(run, row_slice, windows, follow)
 
     def _iterate(
         self,
         run: Callable[[Any], Iterable[_T]],
         row_slice: Any,
         windows: list[Range],
+        follow: Callable[[str], None],
     ) -> Iterator[_T]:
         if not windows:
             yield from run(row_slice)
@@ -1118,18 +1149,23 @@ class RemoteScan:
                     daemon=True,
                 )
                 ahead.start()
-            # Fetched by the previous window's prefetch (waits for it while it
-            # runs); an error there is raised here, by the read's own fetch.
-            self._ensure(a, b)
             pos = a
             races = 0
             while True:
+                # Fetched by the previous window's prefetch (waits for it while it
+                # runs); an error there is raised here, by the read's own fetch.
+                self._ensure(pos, b)
                 try:
+                    follow(self.path)
                     for batch in run((pos, b)):
                         yield batch
                         pos += _batch_rows(batch)
                         races = 0  # progress: the budget is per stall
                     break
+                except FileNotFoundError:  # evicted in this very moment
+                    if races == MOST_NEW_COPIES:
+                        raise
+                    races += 1
                 except RuntimeError as exc:
                     # Another reader of this URL (thread or process) filled
                     # other ranges of the cache file under the scan's open

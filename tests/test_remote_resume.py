@@ -459,7 +459,7 @@ def test_failed_download_keeps_resume_state_with_fcntl(tmp_path, monkeypatch):
     partial = dest.with_suffix(dest.suffix + ".partial")
     assert partial.exists()
     assert Path(str(partial) + ".meta").read_text() == json.dumps(
-        {"etag": '"v1"', "last_modified": None}
+        {"etag": '"v1"', "last_modified": None, "size": 4096}
     )
     assert not dest.exists()
 

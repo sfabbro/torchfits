@@ -1,0 +1,163 @@
+"""A web server in a thread, for tests that change what it does while they run.
+
+``web.files`` has the bytes for each path, and a request for any other path gets a 404.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import http.server
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+import torch
+
+import torchfits
+
+
+def image(value: float, side: int = 40) -> bytes:
+    """A FITS file with a square image of this value."""
+    with tempfile.TemporaryDirectory() as folder:
+        torchfits.write(f"{folder}/a.fits", torch.full((side, side), float(value)))
+        return Path(folder, "a.fits").read_bytes()
+
+
+class Web:
+    """What the server has, and how it answers."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+        #: Path, status and first byte of each answer.
+        self.log: list[tuple[str, int, int]] = []
+        #: Whether an answer says which version of the file it is from.
+        self.has_etag = True
+        self.has_ranges = True
+        #: Whether it knows If-Range, which asks for the rest of the same version only.
+        self.has_conditions = True
+        #: Seconds until the server closes a connection that nobody uses.
+        self.idle = 30.0
+        #: Seconds before an answer, by its path.
+        self.wait: Callable[[str], float] = lambda path: 0.0
+        #: How many bytes of an answer arrive before the connection breaks.
+        self.cut: Callable[[str], int | None] = lambda path: None
+        #: Whether the length of a file is only known at its end.
+        self.is_chunked = False
+        #: An answer other than the file, such as 410.
+        self.status: Callable[[str], int | None] = lambda path: None
+        #: The largest number of answers that this server has worked on at one time.
+        self.most_at_once = 0
+        self._running = 0
+        self._lock = threading.Lock()
+        self.port = 0
+        self.base = ""
+
+    def url(self, path: str) -> str:
+        return f"{self.base}/{path}"
+
+    def asked(self, path: str) -> int:
+        """The number of answers for this path."""
+        return sum(path == other for other, _status, _first in self.log)
+
+    @contextlib.contextmanager
+    def _one_more(self) -> Iterator[None]:
+        with self._lock:
+            self._running += 1
+            self.most_at_once = max(self.most_at_once, self._running)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._running -= 1
+
+
+def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def setup(self) -> None:
+            self.timeout = web.idle
+            super().setup()
+
+        def do_HEAD(self) -> None:  # noqa: N802 - the name that http.server wants
+            with web._one_more():
+                self._answer(with_body=False)
+
+        def do_GET(self) -> None:  # noqa: N802
+            with web._one_more():
+                self._answer(with_body=True)
+
+        def _answer(self, *, with_body: bool) -> None:
+            path = unquote(urlsplit(self.path).path.lstrip("/"))
+            time.sleep(web.wait(path))
+            data, other = web.files.get(path), web.status(path)
+            if data is None or other is not None:
+                other = 404 if other is None else other
+                web.log.append((path, other, 0))
+                self.send_error(other)
+                return
+            etag = '"' + hashlib.sha256(data).hexdigest()[:16] + '"'
+            size, first, last = len(data), 0, len(data)
+            asked = self.headers.get("Range", "") if web.has_ranges else ""
+            condition = self.headers.get("If-Range") if web.has_conditions else None
+            status = 200
+            if asked.startswith("bytes=") and condition in (None, etag):
+                begin, _, end = asked[6:].partition("-")
+                first = int(begin)
+                last = min(int(end) + 1, size) if end else size
+                status = 206 if first < last else 416
+            web.log.append((path, status, first))
+            self.send_response(status)
+            if web.has_etag:
+                self.send_header("ETag", etag)
+            if web.has_ranges:
+                self.send_header("Accept-Ranges", "bytes")
+            if status == 416:
+                self.send_header("Content-Range", f"bytes */{size}")
+                last = first
+            elif status == 206:
+                self.send_header("Content-Range", f"bytes {first}-{last - 1}/{size}")
+            body, cut = data[first:last], web.cut(path)
+            if web.is_chunked:
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                if with_body:
+                    self.wfile.write(b"%x\r\n" % len(body))
+                    self.wfile.write(body if cut is None else body[:cut])
+                    self.wfile.write(b"\r\n0\r\n\r\n" if cut is None else b"")
+                self.close_connection = cut is not None
+                return
+            self.send_header("Content-Length", str(last - first))
+            self.end_headers()
+            if with_body:
+                self.wfile.write(body if cut is None else body[:cut])
+            if cut is not None and cut < len(body):
+                self.close_connection = True
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    return Handler
+
+
+@contextlib.contextmanager
+def serve() -> Iterator[Web]:
+    """A server until the end of the block."""
+    web = Web()
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _handler(web))
+    server.daemon_threads = True
+    web.port = int(server.server_address[1])
+    web.base = f"http://127.0.0.1:{web.port}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield web
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()

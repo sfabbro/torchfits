@@ -229,6 +229,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- A long read of a remote table or image (`table.scan()`, `open_subset_reader()`) goes on
+  when another program cleans the cache of byte ranges, or has no more room for it. It
+  gave zeros, or ended with an error about a file in the cache. A change of the file on
+  the server raises `RangeSourceChanged`
+- Rows of a remote table without `hdu=` come from the first table, as for a local file.
+  They were read from an image in front of it, or refused
+- A download that was interrupted never goes on with another version of the file, also
+  from servers that send no `ETag` or do not know `If-Range`
+- Loaders with workers do not wait for ever for a transfer that the parent process had
+  begun, and a program ends at once, also with Ctrl-C, while transfers run. It waited for
+  all of them
+- Datasets of remote files fetch the files of a batch at the same time, and ahead of it
+  only what comes next in order. Every item had fetched the 16 or 64 files that stand
+  behind it in the list, so that each part of a distributed job downloaded nearly all of
+  them, and a shuffled epoch with a small `TORCHFITS_CACHE_MAX_BYTES` most of them many
+  times
+- Every dataset fetches a remote file again that has left the cache, or was cut short
+  there, before it is read. Iterable, multi-band and decoded ones ended with an error
+- `stage(pin=True)` pins each file before it arrives. With a budget smaller than the
+  files, some were evicted before the pin. Without `pin=`, a warning says that not all of
+  them fit
+- `stage(refresh=True)` keeps the copy and its pin until the new one is complete, and
+  fetches again what comes from a server that names no version
+- Partial reads close the files of the cache that they do not need any more, keep to
+  `TORCHFITS_RANGE_CACHE_BYTES` also for the first bytes of each file, never remove files
+  of others from a `TORCHFITS_RANGE_CACHE` directory, and raise `CacheFullError` for a
+  full disk after they have made what room they can. `clear_cache(disk=True)` clears
+  this cache as well
+- A connection that a server has closed in the meantime does not cost a retry
+- `append_rows()`, `update_rows()` and their relatives find a column by the name that
+  readers give it, also where two cards name it or a byte in the card is not allowed
 - Unsigned integers and `int8` under a floating-point `format` are written as the numbers
   that they are. They were stored less the offset of their type, so that small `uint64`
   and `uint32` numbers beside it lost all of their digits: 3 was read as 0

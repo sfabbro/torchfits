@@ -181,6 +181,7 @@ def _read(
             num_rows=options.num_rows,
             mode=options.mode,
             autodetect_hdu=autodetect_hdu,
+            of_table=force_table or _selects_rows(options),
         )
     if isinstance(hdu, (list, tuple)):
         return _read_hdus(path, hdu, device, mmap, options, return_header, force_table)

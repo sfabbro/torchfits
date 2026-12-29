@@ -307,6 +307,12 @@ class Scan:
             self._read = self._prepare(self._table)
         self._is_fresh = True
 
+    def follow(self, path: str) -> None:
+        """Take the next parts from ``path``, another copy of the same file."""
+        if path != self._path:
+            self._path = path
+            until_same(path, self._begin)
+
     def parts(
         self, window: Callable[[int], tuple[int, int]], size: int
     ) -> Iterator[Any]:

@@ -1326,7 +1326,7 @@ def test_remote_scan_resumes_a_window_after_a_fill_race(server, catalog):
                 )
             yield {"rows": list(range(start, min(b, start + 1000)))}
 
-    batches = list(scan.iterate(run, (0, 3000)))
+    batches = list(scan.iterate(run, (0, 3000), lambda path: None))
     assert [b["rows"][0] for b in batches] == [0, 1000, 2000]
     # Resumed after the two batches already yielded, not from the start.
     assert calls == [(0, 3000), (2000, 3000)]

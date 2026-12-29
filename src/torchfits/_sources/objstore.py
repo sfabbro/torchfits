@@ -25,12 +25,13 @@ import re
 import threading
 import urllib.parse
 from datetime import timedelta
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from torchfits import _posix
 from torchfits._io_engine.paths import cfitsio_open_name
+from torchfits._threads import DaemonPool
+
 from .base import (
     O_CLOEXEC,
     O_NOFOLLOW,
@@ -71,10 +72,22 @@ _REQUEST_TIMEOUT = timedelta(seconds=600)
 
 #: Ranged parts in flight per process, across objects (bounds memory:
 #: each holds up to PART_BYTES).
-_part_slots = threading.BoundedSemaphore(32)
+_PARTS_AT_ONCE = 32
+_part_slots = threading.BoundedSemaphore(_PARTS_AT_ONCE)
 
 _stores: dict[tuple[str, str, str], Any] = {}
 _stores_lock = threading.Lock()
+
+
+def _reset_locks_in_child() -> None:
+    # A forked worker must not wait for what threads of its parent have.
+    global _part_slots, _stores_lock
+    _part_slots = threading.BoundedSemaphore(_PARTS_AT_ONCE)
+    _stores_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_locks_in_child)
 
 
 def is_object_store_url(path: str) -> bool:
@@ -558,7 +571,7 @@ class ObjectStoreSource(Source):
             done[0] = True
 
         os.ftruncate(fd, parts[-1][1])
-        pool = ThreadPoolExecutor(max(1, STREAMS), thread_name_prefix="torchfits-get")
+        pool = DaemonPool(max(1, STREAMS), "torchfits-get")
         try:
             futures = [pool.submit(fetch, i) for i in range(1, len(bounds))]
             first_body()

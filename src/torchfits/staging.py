@@ -20,12 +20,14 @@ import os
 import stat as stat_module
 import threading
 import time
+import warnings
 from collections.abc import Iterable
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, CancelledError, Future, wait
 from pathlib import Path
 from typing import Any, Callable
 
 from ._progress import StageProgress
+from ._threads import DaemonPool
 
 __all__ = ["StageProgress", "StageResult", "stage"]
 
@@ -331,7 +333,14 @@ def stage(
     created: list[str] = []
     decoded: dict[str, str] = {}
     counters = {"done": 0, "bytes": 0}
+    evicted = store.evictions()
     started = time.perf_counter()
+
+    stopped = threading.Event()
+
+    def check() -> None:
+        if stopped.is_set():
+            raise CancelledError("stage() has ended")
 
     def add_bytes(n: int) -> None:
         with lock:
@@ -417,6 +426,17 @@ def stage(
         if progress is not None:
             progress(event)
 
+    def pin_ahead(source: Any) -> None:
+        """Pin the entry before it is there: once it is, the budget could evict it at
+        any time, also for other files of this call."""
+        if pin:
+            store.set_pinned(store.entry_path(source.cache_key, fast_root), True)
+
+    def unpin(source: Any) -> None:
+        """Nothing is pinned for a file that did not arrive."""
+        if pin and source is not None:
+            store.forget_missing(store.entry_path(source.cache_key, fast_root))
+
     def transfer(item: str) -> tuple[Path | None, bool, BaseException | None]:
         """The regular transfer (any thread): lock, fetch (with retries),
         promote; ``(path, fetched, error)`` for :func:`finish`."""
@@ -426,11 +446,17 @@ def stage(
         source: Any = None
         try:
             source = open_source(item)
+            pin_ahead(source)
             path, fetched = store.ensure(
-                source, cache_dir=root, refresh=refresh, progress=add_bytes
+                source,
+                cache_dir=root,
+                check=check,
+                refresh=refresh,
+                progress=add_bytes,
             )
         except Exception as exc:  # collected; raised after all transfers
             error = exc
+            unpin(source)
         finally:
             if source is not None:
                 source.release()
@@ -442,14 +468,18 @@ def stage(
         source: Any = None
         try:
             source = open_source(item)
+            pin_ahead(source)
             dest = store.entry_path(source.cache_key, fast_root)
             return source, store.fetch_small_locked(
                 source,
                 dest,
                 limit=SMALL_OBJECT_BYTES,
-                fallback=lambda: store.fill(source, dest, progress=add_bytes),
+                fallback=lambda: store.fill(
+                    source, dest, check=check, progress=add_bytes
+                ),
             )
         except Exception as exc:  # collected; raised after all transfers
+            unpin(source)
             return source, exc
         finally:
             if source is not None:
@@ -518,14 +548,13 @@ def stage(
     # Worker threads only transfer: this thread finishes every source (its
     # record, its decoded entry, the progress callback), so a callback runs
     # here and a raise from it stops the call -- nothing new starts.
-    pools: list[ThreadPoolExecutor] = []
+    pools: list[DaemonPool] = []
     futures: dict[Future[Any], tuple[str, str]] = {}  # future -> (kind, item)
     queue = list(local_items)  # small local copies, on this thread
     try:
         if large_local:
-            local_pool = ThreadPoolExecutor(
-                min(LOCAL_STREAMS, workers, len(large_local)),
-                thread_name_prefix="torchfits-stage-copy",
+            local_pool = DaemonPool(
+                min(LOCAL_STREAMS, workers, len(large_local)), "torchfits-stage-copy"
             )
             pools.append(local_pool)
             for item in large_local:
@@ -533,7 +562,7 @@ def stage(
         if pool_size <= 1:
             queue = remote_items + queue
         else:
-            pool = ThreadPoolExecutor(pool_size, thread_name_prefix="torchfits-stage")
+            pool = DaemonPool(pool_size, "torchfits-stage")
             pools.append(pool)
             for item in remote_items:
                 if batch:
@@ -576,8 +605,7 @@ def stage(
                 item = queue.pop(0)
                 finish(item, *transfer(item))
     except BaseException:
-        for pending in futures:
-            pending.cancel()
+        stopped.set()  # the running transfers end with their next piece
         for executor in pools:
             executor.shutdown(wait=False, cancel_futures=True)
         raise
@@ -611,6 +639,17 @@ def stage(
     )
     if cleanup and created:
         atexit.register(result.cleanup)
+    if store.evictions() > evicted:
+        gone = sum(not os.path.exists(path) for path in results.values())
+        if gone:
+            warnings.warn(
+                f"{gone} of {len(results)} staged files are not there any more, because "
+                "all of them take more than the budget of the cache "
+                "(TORCHFITS_CACHE_MAX_BYTES). Datasets fetch them again; pin=True "
+                "keeps them",
+                RuntimeWarning,
+                stacklevel=2,
+            )
     if failures:
         first_source, first = next(iter(failures.items()))
         if len(failures) > 1:

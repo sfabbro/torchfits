@@ -301,7 +301,7 @@ def ensure_derived(
             store.touch(dest)
             store.count("decoded_hits")
             if pin:
-                store.set_pinned(dest, True)
+                store.set_pinned_locked(dest, True)
             return dest, False
         if origin.local is None or not origin.local.is_file():
             raise FileNotFoundError(
@@ -1258,6 +1258,17 @@ def resolve(
         store.count("decoded_hits")
     _remember(memo_key, dest, origin, cache_dir)
     return dest
+
+
+def probably_derived(
+    item: str, layout: str, *, cache_dir: Path | None = None, values: str = "physical"
+) -> bool:
+    """Cheap hint that *item* has a derived entry, for what to fetch ahead."""
+    memo_key = (item, layout, values, None if cache_dir is None else str(cache_dir))
+    if memo_key in _resolve_memo:
+        return True
+    origin = origin_of(item, cache_dir=cache_dir)
+    return derived_path(origin, layout, values, cache_dir).is_file()
 
 
 # item -> (entry, watched file, its stamp, entry stamp): a warm read re-checks

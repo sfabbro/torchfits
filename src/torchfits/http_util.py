@@ -18,6 +18,7 @@ import math
 import os
 import queue
 import re
+import select
 import socket
 import sys
 import threading
@@ -645,29 +646,56 @@ class _ConnectionPool:
         self.addrs = addrs
         self._idle: queue.LifoQueue[http.client.HTTPConnection] = queue.LifoQueue()
 
-    def get(self, timeout: float) -> tuple[http.client.HTTPConnection, bool]:
+    def ask(
+        self, target: str, headers: Mapping[str, str], timeout: float
+    ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
+        """The connection and the response of a GET.
+
+        A server closes connections that nobody has used for some seconds, five for
+        Apache. Mostly that can be seen before one is used again. If a request fails on
+        a connection that was idle, a new one takes over, and the other idle ones go
+        too: they are likely to be as old.
+        """
+        idle = self._idle_one(timeout)
+        if idle is not None:
+            try:
+                return idle, _ask(idle, target, headers)
+            except (http.client.HTTPException, OSError):
+                idle.close()
+                self.close()
+        conn = self._new_one(timeout)
         try:
-            idle = self._idle.get_nowait()
+            return conn, _ask(conn, target, headers)
+        except (http.client.HTTPException, OSError):
+            conn.close()
+            raise
+
+    def _idle_one(self, timeout: float) -> http.client.HTTPConnection | None:
+        while True:
+            try:
+                idle = self._idle.get_nowait()
+            except queue.Empty:
+                return None
+            if idle.sock is not None and _is_readable(idle.sock):
+                idle.close()
+                continue
             idle.timeout = timeout
             if idle.sock is not None:
                 idle.sock.settimeout(timeout)
-            return idle, True
-        except queue.Empty:
-            pass
-        conn: http.client.HTTPConnection
+            return idle
+
+    def _new_one(self, timeout: float) -> http.client.HTTPConnection:
         if self.scheme == "https":
-            conn = _PinnedHTTPSConnection(
+            return _PinnedHTTPSConnection(
                 self.host,
                 self.addrs,
                 port=self.port,
                 timeout=timeout,
                 context=_default_ssl_context(),
             )
-        else:
-            conn = _PinnedHTTPConnection(
-                self.host, self.addrs, port=self.port, timeout=timeout
-            )
-        return conn, False
+        return _PinnedHTTPConnection(
+            self.host, self.addrs, port=self.port, timeout=timeout
+        )
 
     def put(self, conn: http.client.HTTPConnection) -> None:
         if self._idle.qsize() >= _POOL_IDLE_MAX:
@@ -683,8 +711,39 @@ class _ConnectionPool:
                 return
 
 
+def _is_readable(sock: socket.socket) -> bool:
+    """Whether something has arrived. On an idle connection, this is its end."""
+    try:
+        if hasattr(select, "poll"):  # takes any number of open files
+            poll = select.poll()
+            poll.register(sock, select.POLLIN)
+            return bool(poll.poll(0))
+        return bool(select.select([sock], [], [], 0)[0])
+    except (OSError, ValueError):
+        return True
+
+
+def _ask(
+    conn: http.client.HTTPConnection, target: str, headers: Mapping[str, str]
+) -> http.client.HTTPResponse:
+    conn.request("GET", target, headers=headers)
+    _quickack(conn)
+    return conn.getresponse()
+
+
 _pools_lock = threading.Lock()
 _pools: dict[tuple[Any, ...], _ConnectionPool] = {}
+
+
+def _reset_pools_in_child() -> None:
+    # A forked worker must not wait for a lock that a thread of its parent has. The
+    # parent's connections are not for it either: each pool belongs to one process.
+    global _pools_lock
+    _pools_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_pools_in_child)
 
 
 def _pool_for(url: str) -> _ConnectionPool:
@@ -834,19 +893,7 @@ def http_open_keepalive(
     if headers:
         merged.update(headers)
     merged.setdefault("User-Agent", "torchfits")
-    for attempt in (0, 1):
-        conn, reused = pool.get(wait)
-        try:
-            conn.request("GET", target, headers=merged)
-            _quickack(conn)
-            response = conn.getresponse()
-        except (http.client.HTTPException, OSError):
-            conn.close()
-            if reused and attempt == 0:
-                # A keep-alive connection the server closed while idle.
-                continue
-            raise
-        break
+    conn, response = pool.ask(target, merged, wait)
     status = response.status
     if status in _REDIRECTS:
         response.close()

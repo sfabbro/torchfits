@@ -51,7 +51,7 @@ RESUME_MIN_BYTES = 1024 * 1024
 _PAYLOAD_MAX = 1024 * 1024
 
 
-def _read_resume_validators(meta_path: Path) -> dict[str, str]:
+def _read_resume_validators(meta_path: Path) -> dict[str, Any]:
     try:
         data = json.loads(meta_path.read_text())
         return data if isinstance(data, dict) else {}
@@ -68,6 +68,26 @@ def _content_length(raw: str | None) -> int | None:
     if raw and raw.isascii() and raw.isdigit():
         return int(raw)
     return None
+
+
+class _OtherVersion(Exception):
+    """The rest of a file belongs to another version of it than the partial does."""
+
+
+def _is_other_version(stored: dict[str, Any], headers: Any, size: int | None) -> bool:
+    """Whether the validators of a partial and the ones of its rest contradict each other.
+
+    ``If-Range`` asks the server for this comparison, but not every one knows it.
+    """
+    there = {
+        "etag": headers.get("ETag"),
+        "last_modified": headers.get("Last-Modified"),
+        "size": size,
+    }
+    for name, value in there.items():
+        if value is not None and stored.get(name) not in (None, value):
+            return True
+    return False
 
 
 def _version_from_headers(headers: Any, size: int | None) -> SourceVersion:
@@ -187,6 +207,10 @@ class HttpSource(Source):
                 return self._consume(
                     response, tmp, meta_path, existing, check, progress, shown, leftover
                 )
+        except _OtherVersion:
+            tmp.unlink(missing_ok=True)
+            meta_path.unlink(missing_ok=True)
+            return self.download(tmp, check=check, progress=progress)
         except HttpBlockedError:
             raise
         except urllib.error.HTTPError as exc:
@@ -233,6 +257,10 @@ class HttpSource(Source):
                 f"{None if content_range is None else content_range[0]}, "
                 f"expected {existing}"
             )
+        stored = _read_resume_validators(meta_path) if append else {}
+        if append and content_range is not None:
+            if _is_other_version(stored, response.headers, content_range[2]):
+                raise _OtherVersion
         if not append:
             existing = 0
         mode = "ab" if append else "wb"
@@ -242,7 +270,9 @@ class HttpSource(Source):
         wrote = 0
         etag = response.headers.get("ETag")
         last_modified = response.headers.get("Last-Modified")
-        validators = json.dumps({"etag": etag, "last_modified": last_modified})
+        validators = json.dumps(
+            {"etag": etag, "last_modified": last_modified, "size": expected}
+        )
         resumable = append
         if not append:
             # Capture validators so a later interrupted attempt can resume
@@ -259,7 +289,6 @@ class HttpSource(Source):
                 # Only a leftover partial can have left resume state behind.
                 meta_path.unlink(missing_ok=True)
         else:
-            stored = _read_resume_validators(meta_path)
             etag = etag or stored.get("etag")
             last_modified = last_modified or stored.get("last_modified")
 

@@ -29,10 +29,12 @@ from .._io_engine.which_hdu import NamedHDU, as_hdu
 from .datasets import (
     Name,
     _decoded_item,
+    _fetch_batch,
     _item_read_path,
     _label_tensor,
     _local_read_path,
     _promote_dtypes,
+    _read_again,
     _read_decoded_images,
     _read_image,
     _read_images,
@@ -54,8 +56,9 @@ class Ext:
 
     ``hdu`` is an index or an ``EXTNAME``; ``ver`` selects the ``EXTVER``
     among HDUs sharing that name (``None``: the first one, as ``read()``
-    does). ``hdu=("SCI", 2)`` is the same as ``hdu="SCI", ver=2``. ``file`` names the sample's file when a sample is a mapping of
-    several files (``None``: the band's ``file``, or the sample's only file).
+    does). ``hdu=("SCI", 2)`` is the same as ``hdu="SCI", ver=2``. ``file`` names
+    the sample's file when a sample is a mapping of several files (``None``: the
+    band's ``file``, or the sample's only file).
     """
 
     hdu: int | str | tuple[str, int] = 0
@@ -430,6 +433,17 @@ class FitsMultiBandDataset(Dataset[Any]):
         )
 
     def _read_file(
+        self, idx: int, key: str | None, wanted: list[tuple[int, str, Ext]]
+    ) -> tuple[str, list[torch.Tensor]]:
+        """The source path of file *key* of sample *idx*, and these planes of it. A
+        cached copy that is gone or cut short is fetched again."""
+        source, local = self._local(idx, key)
+        read = functools.partial(self._read_wanted, source, wanted=wanted)
+        return source, _read_again(
+            source, read, local, lambda: self._local(idx, key)[1]
+        )
+
+    def _read_wanted(
         self,
         source: str,
         local: Callable[[], str],
@@ -502,10 +516,8 @@ class FitsMultiBandDataset(Dataset[Any]):
                 by_file.setdefault(ext.file, []).append((b, plane, ext))
         planes_read: dict[tuple[int, str], tuple[torch.Tensor, str, Ext]] = {}
         for key, wanted in by_file.items():
-            source, local = self._local(idx, key)
-            for (b, plane, ext), tensor in zip(
-                wanted, self._read_file(source, local, wanted)
-            ):
+            source, tensors = self._read_file(idx, key, wanted)
+            for (b, plane, ext), tensor in zip(wanted, tensors):
                 planes_read[(b, plane)] = (tensor, source, ext)
 
         ref_tensor, ref_source, ref_ext = planes_read[(0, "sci")]
@@ -585,6 +597,22 @@ class FitsMultiBandDataset(Dataset[Any]):
                     f"{source}{ext} (band {self.bands[b].name!r} dq): {exc}"
                 ) from exc
         return valid
+
+    def __getitems__(self, indices: Sequence[int]) -> list[Any]:
+        """``[self[i] for i in indices]``. Remote files are fetched together."""
+        _fetch_batch(self, [source for i in indices for source in self._sources(i)])
+        return [self[i] for i in indices]
+
+    def _sources(self, idx: int) -> list[str]:
+        """The files that sample *idx* is read from."""
+        sample = self.samples[idx]
+        if isinstance(sample, str):
+            return [str(self.files[idx]) if self._single_file else sample]
+        keys = {ext.file for planes in self._planes for _, ext in planes}
+        return [
+            sample[key] if key is not None else next(iter(sample.values()))
+            for key in keys
+        ]
 
     def __getitem__(self, idx: int) -> Any:
         share_cpus_in_worker()

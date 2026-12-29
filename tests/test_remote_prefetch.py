@@ -190,11 +190,11 @@ def test_retired_scope_never_creates_its_directory(tmp_path, monkeypatch):
 def test_dataset_prefetches_a_window_of_files_concurrently(
     tmp_path, monkeypatch, fits_payload
 ):
-    """Reading item 0 starts transfers for the next PREFETCH_AHEAD files at
-    once instead of one at a time."""
-    from torchfits.data import FitsImageDataset
+    """Items in a row start transfers for the next PREFETCH_AHEAD files at once
+    instead of one at a time."""
+    from torchfits.data import FitsImageDataset, datasets
 
-    urls = [f"https://example.test/w{i}.fits" for i in range(12)]
+    urls = [f"https://example.test/w{i}.fits" for i in range(40)]
     active = 0
     peak = 0
     lock = threading.Lock()
@@ -216,8 +216,12 @@ def test_dataset_prefetches_a_window_of_files_concurrently(
         _http_source, "http_open", lambda u, **kw: Resp(fits_payload, 0.0)
     )
     ds = FitsImageDataset(urls, cache_dir=tmp_path / "c")
-    ds[0]
+    # Sizes of these files would widen the window.
+    monkeypatch.setattr(remote, "prefetch_window", lambda: remote.PREFETCH_AHEAD)
+    monkeypatch.setattr(datasets, "prefetch_window", remote.prefetch_window)
+    for item in range(12):
+        ds[item]
     _join_background()
     assert peak >= 4
     cached = {p.name for p in (tmp_path / "c").glob("*.fits")}
-    assert len(cached) == min(len(urls), 1 + remote.PREFETCH_AHEAD)
+    assert len(cached) == 12 + remote.PREFETCH_AHEAD

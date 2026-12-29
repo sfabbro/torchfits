@@ -17,11 +17,11 @@ import os
 import shutil
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from torchfits import _posix
 from torchfits._io_engine.paths import file_url_local_path
+from torchfits._threads import DaemonPool
 from .base import (
     O_CLOEXEC,
     O_NOFOLLOW,
@@ -247,7 +247,7 @@ def _copy_parallel(
     spans = [
         (off, min(CHUNK_BYTES, size - off)) for off in range(start, size, CHUNK_BYTES)
     ]
-    pool = ThreadPoolExecutor(STREAMS, thread_name_prefix="torchfits-copy")
+    pool = DaemonPool(STREAMS, "torchfits-copy")
     try:
         futures = [
             pool.submit(_copy_span, src, dst, off, n, check, progress, None, False)

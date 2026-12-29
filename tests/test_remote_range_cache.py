@@ -246,16 +246,18 @@ def test_the_whole_cache_is_not_looked_at_for_each_fetch(server, tmp_path, monke
     assert len(looks) == 2
     # Another process has filled the cache, which this one sees later.
     old = time.time() - 100
-    for name in ("other", "older"):
-        (cache.root / f"{name}-1.fits").write_bytes(_blob(1_000_000))
-        (cache.root / f"{name}.json").write_text("{}")
-        os.utime(cache.root / f"{name}.json", (old, old - (name == "older")))
+    data = {}
+    for name, digest in (("other", 32 * "a"), ("older", 32 * "b")):
+        data[name] = cache.root / f"{digest}-{12 * '0'}.fits"
+        data[name].write_bytes(_blob(1_000_000))
+        (cache.root / f"{digest}.json").write_text("{}")
+        os.utime(cache.root / f"{digest}.json", (old, old - (name == "older")))
     entry.ensure([(300_000, 301_000)])
-    assert len(looks) == 2 and (cache.root / "older-1.fits").exists()
+    assert len(looks) == 2 and data["older"].exists()
     monkeypatch.setattr(range_cache, "LOOK_AGAIN_S", 0.0)
     entry.ensure([(350_000, 351_000)])
-    assert len(looks) == 3 and not (cache.root / "older-1.fits").exists()
-    assert (cache.root / "other-1.fits").exists()
+    assert len(looks) == 3 and not data["older"].exists()
+    assert data["other"].exists()
     assert entry.data_path is not None and entry.data_path.exists()
 
 

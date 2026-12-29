@@ -1587,7 +1587,7 @@ were damaged before it still fail `verify_checksums()`.
 
 | Layer | Entry points | Role |
 |---|---|---|
-| Disk downloads | `torchfits.cache.clear_cache(disk=True)` / `clear_all_caches()` | Everything under the configured cache root; in a `TORCHFITS_REMOTE_CACHE` directory set elsewhere, only the download files torchfits named there |
+| Disk downloads | `torchfits.cache.clear_cache(disk=True)` / `clear_all_caches()` | Everything under the configured cache root; in a `TORCHFITS_REMOTE_CACHE` or `TORCHFITS_RANGE_CACHE` directory set elsewhere, only the files torchfits named there |
 | Aggregate statistics | `torchfits.cache.get_cache_stats()` | In-process I/O cache counters, plus remote-cache hits, fetches, bytes, retries and evictions ([Remote](api-remote.md#observability)) |
 | I/O metadata | `get_cache_performance()`, `clear_file_cache(...)` | In-process header / meta / data caches |
 | Native metadata | `clear_file_cache(..., cpp=True)` | The files that stay open, and what is known about them |

@@ -121,10 +121,10 @@ def read(
         file, hdu = which_hdu(coerce_fits_path(path), hdu)
 
         def read_rows() -> Any:
-            first, count = _rows_of_slice(file, hdu, row_slice)
+            table, first, count = _rows_of_slice(file, hdu, row_slice)
             return read(
                 file,
-                hdu,
+                table,
                 device,
                 mmap,
                 mode,
@@ -208,10 +208,11 @@ def _pipeline() -> Any:
     return _read_pipeline
 
 
-def _rows_of_slice(path: Any, hdu: Any, row_slice: Any) -> tuple[int, int]:
-    """``(start_row, num_rows)`` of a ``read(row_slice=)`` window, clipped to
-    the table as :func:`torchfits.table.read` clips it (a window past the
-    end selects no row); an image HDU or a list of HDUs is refused."""
+def _rows_of_slice(path: Any, hdu: Any, row_slice: Any) -> tuple[Any, int, int]:
+    """The table, ``start_row`` and ``num_rows`` of a ``read(row_slice=)`` window,
+    clipped to the table as :func:`torchfits.table.read` clips it (a window past the
+    end selects no row). Without an HDU, it is about the first table. An image HDU or a
+    list of HDUs is refused."""
     from ._table.utils import _normalize_row_slice
 
     from ._io_engine.which_hdu import is_auto
@@ -220,20 +221,31 @@ def _rows_of_slice(path: Any, hdu: Any, row_slice: Any) -> tuple[int, int]:
         raise ValueError("row_slice= selects the rows of one table HDU, not a list")
     start_row, num_rows = _normalize_row_slice(row_slice)
     if is_auto(hdu):
-        from ._io_engine.paths import is_remote_read_url
-
-        if not isinstance(path, str) or is_remote_read_url(path):
-            return start_row, num_rows  # the partial read resolves the HDU
-        # The HDU the read will autodetect: an image is refused here too.
-        hdu = _autodetect_hdu_impl(path)
+        if not isinstance(path, str):
+            return hdu, start_row, num_rows  # each file has its own
+        hdu = _first_table_of(path)
+        if hdu is None:
+            raise ValueError(f"row_slice= selects table rows, and {path} has no table")
     kind = str(read_hdu_type(path, hdu))
     if "TABLE" not in kind.upper():
         raise ValueError(
             f"row_slice= selects table rows; HDU {hdu!r} of {path} is {kind}"
         )
     if start_row - 1 >= int(read_nrows(path, hdu)):
-        return 1, 0
-    return start_row, num_rows
+        return hdu, 1, 0
+    return hdu, start_row, num_rows
+
+
+def _first_table_of(path: str) -> int | None:
+    from ._io_engine.paths import guard_fits_path, is_remote_read_url
+
+    path = guard_fits_path(path)
+    if is_remote_read_url(path):
+        from ._io_engine.remote_partial import localize_metadata
+
+        path, _ = localize_metadata(path)
+    number: int | None = _native.find_table(path)
+    return number
 
 
 @overload

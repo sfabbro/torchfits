@@ -86,16 +86,18 @@ class _LazyLocalPath:
     """``path``: the source's local copy, resolved -- fetched, for a remote
     source -- on first use. A table read its ``blocks`` cache entry serves
     never uses it, so a pruned download is not fetched again and an offline
-    run needs only the entry."""
+    run needs only the entry. A copy that has left the cache since then is
+    fetched again."""
 
     _source: str
     _path: str | None
 
     @property
     def path(self) -> str:
-        if self._path is None:
-            self._path = resolve_local_path(self._source)
-        return self._path
+        path = self._path
+        if path is None or (path != self._source and not os.path.exists(path)):
+            path = self._path = resolve_local_path(self._source)
+        return path
 
     @path.setter
     def path(self, value: str) -> None:
