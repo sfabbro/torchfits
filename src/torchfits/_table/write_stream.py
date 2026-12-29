@@ -23,12 +23,14 @@ integer column with nulls in the first batch gets an automatic TNULL.
 from __future__ import annotations
 
 import abc
+import math
 import os
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Callable, NoReturn, Optional, Self
 
 from .._errors import FITSPermissionError
+from .._int_codes import number_array
 from .._io_engine._ragged import VLA_DTYPES, is_ragged, ragged
 from .._native_arrays import dtype_name, is_tensor
 from .._warn import warn_caller
@@ -99,9 +101,10 @@ def _canonical_column(value: Any, name: str = "") -> Any:
         if value.device.type != "cpu":
             value = value.cpu()
         return tensor_array(value)
-    if isinstance(value, np.ndarray):
+    is_array = isinstance(value, np.ndarray)
+    if is_array and (value.dtype != np.object_ or value.ndim != 1):
         return value
-    if isinstance(value, (list, tuple)):
+    if is_array or isinstance(value, (list, tuple)):
         from .._io_engine._write_helpers import typed_list_column
 
         # Typed as table.write types a list: numbers as a NumPy array, its
@@ -176,10 +179,17 @@ def _is_untyped(value: Any) -> bool:
     return str(getattr(value, "dtype", None)) == "object"
 
 
+def _is_list(cell: Any) -> bool:
+    return isinstance(cell, (list, tuple))
+
+
 def _fits(numbers: Any, dtype: Any) -> bool:
     """Whether a column of *dtype* can hold these numbers of a list. Those with a point
     get its precision, as in the first batch. The others stay what they are."""
     kind = np.dtype(dtype).kind
+    if numbers.dtype.kind == "c" and kind == "c":
+        parts = numbers.reshape(-1).view(numbers.real.dtype)
+        return _fits(parts, np.finfo(dtype).dtype)
     if numbers.dtype.kind not in "iuf" or kind not in "iufc":
         return False
     if not numbers.size:
@@ -190,9 +200,35 @@ def _fits(numbers: Any, dtype: Any) -> bool:
     lowest, highest = int(numbers.min()), int(numbers.max())
     if kind in "fc":
         whole = 2 ** (np.finfo(dtype).nmant + 1)
-        return bool(-whole <= lowest and highest <= whole)
+        if -whole <= lowest and highest <= whole:
+            return True
+        flat = numbers.reshape(-1)
+        return bool(flat.tolist() == flat.astype(dtype).tolist())  # (exact in Python)
     limits = np.iinfo(dtype)
     return bool(limits.min <= lowest and highest <= limits.max)
+
+
+def _floating_type(format: Any, is_ascii: bool) -> Any:
+    """The type that a floating point or complex format takes, else None."""
+    from ..fits_schema import parse_tform
+
+    if format is None:
+        return None
+    code = str(format).strip().upper()[:1] if is_ascii else parse_tform(format).code
+    if code in ("C", "M"):
+        return np.dtype("c16")
+    return np.dtype("f8") if code in ("E", "D", "F") else None
+
+
+def _keeps_digits(dtype: Any, wanted: Any, arrays: Any) -> bool:
+    """Whether numbers of *dtype* can become some of *wanted* and lose nothing. NumPy
+    says so of the 64-bit integers and float64, which only holds those with up to 53
+    bits: it is the *arrays* of this dtype that decide."""
+    if not np.can_cast(dtype, wanted, "safe"):
+        return False
+    if dtype.kind not in "iu" or dtype.itemsize < 8 or wanted.kind not in "fc":
+        return True
+    return all(_fits(array, wanted) for array in arrays if array.dtype == dtype)
 
 
 def _null_marked_arrow(value: Any, name: str = "") -> Any:
@@ -297,9 +333,10 @@ def _laid_out_vla_dtype(header: Any, name: str, tforms: dict[str, str]) -> Any:
     return None if dtype is None else np.dtype(dtype)
 
 
-def _vla_element_dtypes(cells: Any) -> set[Any]:
+def _vla_element_dtypes(cells: Any, wanted: Any) -> set[Any]:
     """The numpy dtypes of a VLA column's non-empty cells (a cell with no
-    element has nothing to lose, whatever its dtype)."""
+    element has nothing to lose, whatever its dtype). *wanted* is the type for
+    cells that were lists, if it holds their numbers."""
     found = set()
     for cell in cells:
         if cell is None:
@@ -307,11 +344,23 @@ def _vla_element_dtypes(cells: Any) -> set[Any]:
         if is_tensor(cell):
             dtype, size = _tensor_numpy_dtype(cell), cell.numel()
         else:
-            arr = np.asarray(cell)
+            arr = number_array(cell)
             dtype, size = arr.dtype, arr.size
+            if wanted is not None and _fits(arr, wanted):
+                dtype = np.dtype(wanted)
         if size:
             found.add(dtype)
     return found
+
+
+def _of_type(numbers: Any, dtype: Any) -> Any:
+    """An array in this type. NaN is a missing number, so that it becomes NaN in both
+    parts of a complex one."""
+    if numbers.dtype.kind != "f" or np.dtype(dtype).kind != "c":
+        return numbers.astype(dtype)
+    from .._io_engine._write_helpers import _complex_cells
+
+    return _complex_cells(numbers, "C" if np.dtype(dtype).itemsize == 8 else "M")
 
 
 def _cast_vla_cells(cells: Any, dtype: Any) -> list[Any]:
@@ -320,7 +369,7 @@ def _cast_vla_cells(cells: Any, dtype: Any) -> list[Any]:
     for cell in cells:
         if is_tensor(cell):
             cell = tensor_array(cell)
-        out.append(None if cell is None else np.asarray(cell).astype(dtype))
+        out.append(None if cell is None else _of_type(number_array(cell), dtype))
     return out
 
 
@@ -507,6 +556,9 @@ class _StreamTableWriter(TableWriter):
         self._cells_of_text: dict[str, tuple[int, ...] | None] = {}
         # Those columns of a batch that are lists, whose numbers have no type.
         self._untyped: set[str] = set()
+        self._listed: set[str] = set()  # columns with lists of numbers as cells
+        # Those of a schema's floating point format, and the type that this can take.
+        self._floating: dict[str, Any] = {}
         # Each column's TFORM as the first batch laid it out: a later batch
         # holds values of a kind it stores (check_column_kind).
         self._tforms: dict[str, str] = {}
@@ -920,12 +972,15 @@ class _StreamTableWriter(TableWriter):
         dims = parse_tdim(meta.get("dim", meta.get("tdim")))
         return None if dims is None else tuple(reversed(dims))
 
-    def _format_of(self, name: str) -> Any:
-        """What the table, or the schema of one without rows, says of a column."""
+    def _schema_format(self, name: str) -> Any:
         from .._io_engine._write_helpers import _schema_format
 
+        return _schema_format((self._schema or {}).get(name))
+
+    def _format_of(self, name: str) -> Any:
+        """What the table, or the schema of one without rows, says of a column."""
         if self._native is None:
-            return _schema_format((self._schema or {}).get(name))
+            return self._schema_format(name)
         return self._tforms.get(name)
 
     def _columns_of_arrow_batch(self, batch: Any) -> dict[str, Any]:
@@ -953,6 +1008,7 @@ class _StreamTableWriter(TableWriter):
 
     def _raw_batch_columns(self, batch: Any) -> dict[str, Any]:
         self._untyped = set()
+        self._listed = set()
         if hasattr(batch, "column_names") and hasattr(batch, "column"):
             return self._columns_of_arrow_batch(batch)
         if isinstance(batch, Mapping):
@@ -971,6 +1027,12 @@ class _StreamTableWriter(TableWriter):
         names = list(cols)
         out: dict[str, Any] = {}
         self._untyped = {name for name, value in cols.items() if _is_untyped(value)}
+        self._listed = {
+            name
+            for name in self._untyped
+            if self._is_vla_column(name)
+            and all(cell is None or _is_list(cell) for cell in cols[name])
+        }
         from .._io_engine._write_helpers import (
             _frame_column,
             filled_float_nulls,
@@ -1428,13 +1490,22 @@ class _StreamTableWriter(TableWriter):
         for name, value in cols.items():
             is_text = name in self._cells_of_text
             kind = ("str",) if is_text else _column_kind(value)
-            if kind[0] == "vla" and kind[1] is None:
-                # Only None cells: no cell typed the column, which holds what
-                # the writer laid out (1PE, or the schema's format). Unchecked,
-                # later int8 cells went in as their convention codes (-1 read
-                # 127) and complex ones lost their imaginary part.
-                kind = ("vla", _laid_out_vla_dtype(header_map, name, tforms))
+            if (
+                kind[0] == "vla"
+                and not is_ragged(value)
+                and not _vla_element_dtypes(value, None)
+            ):
+                # No number typed the column, which holds what the writer laid
+                # out (1PE, or the schema's format). Unchecked, later int8 cells
+                # went in as their convention codes (-1 read 127), complex ones
+                # lost their imaginary part, and int64 cells after an empty list
+                # went through float64.
+                dtype = _laid_out_vla_dtype(header_map, name, tforms)
+                kind = ("vla", dtype)
             self._kinds[name] = kind
+            held = _floating_type(self._schema_format(name), self._ascii)
+            if held is not None:  # as table.write, whatever the first batch has had
+                self._floating[name] = held
             if kind[0] == "str":
                 self._widths[name] = _string_width(tforms.get(name, ""), self._ascii)
         self._pending_empty = None
@@ -1495,6 +1566,10 @@ class _StreamTableWriter(TableWriter):
                         f"column {name!r}: batch holds {got[0]} values, but the "
                         f"column was laid out as {want[1]} by the first batch"
                     )
+                if got[2] != want[2] and math.prod(got[2]) == math.prod(want[2]) == 1:
+                    # One value in each row, with and without a bracket.
+                    value = cols[name] = value.reshape(len(value), *want[2])
+                    got = _column_kind(value)
                 if got[2] != want[2] and got[2] != self._axes_of(name):
                     raise ValueError(
                         f"column {name!r}: cell shape {got[2]} does not match "
@@ -1509,8 +1584,13 @@ class _StreamTableWriter(TableWriter):
                             f"stored in the column's {want[1]} (laid out by "
                             "the first batch or schema); fill the nulls"
                         )
-                    fits = np.can_cast(got[1], want[1], "safe") or (
-                        name in self._untyped and _fits(value, want[1])
+                    held = self._floating.get(name)
+                    if held is not None and np.can_cast(got[1], held, "safe"):
+                        cols[name] = _of_type(value, held)
+                        continue
+                    fits = _keeps_digits(got[1], want[1], [value]) or (
+                        # (the numbers of an ASCII table are texts)
+                        (name in self._untyped or self._ascii) and _fits(value, want[1])
                     )
                     if not fits:
                         raise TypeError(
@@ -1518,7 +1598,7 @@ class _StreamTableWriter(TableWriter):
                             f"in the column's {want[1]} (fixed by the first "
                             "batch or schema) without loss"
                         )
-                    cols[name] = value.astype(want[1])
+                    cols[name] = _of_type(value, want[1])
             elif got[0] != want[0] and not (
                 want[0] == "vla" and _column_len(value) == 0
             ):
@@ -1534,10 +1614,20 @@ class _StreamTableWriter(TableWriter):
                 # cell with elements is judged: judging the first one only
                 # let a float64 2.5 after an int16 cell be stored as 2, and
                 # refused a batch of empty float64 cells.
-                found = _vla_element_dtypes(value)
-                if found - {want[1]}:
+                if (held := self._floating.get(name)) is not None:
+                    want = ("vla", held)
+                is_listed = name in self._listed
+                found = _vla_element_dtypes(value, want[1] if is_listed else None)
+                if is_listed or found - {want[1]}:
+                    arrays = [
+                        tensor_array(cell) if is_tensor(cell) else number_array(cell)
+                        for cell in value
+                        if cell is not None
+                    ]
                     for dtype in sorted(found, key=str):
-                        if not np.can_cast(dtype, want[1], "safe"):
+                        if held is not None and np.can_cast(dtype, held, "safe"):
+                            continue
+                        if not _keeps_digits(dtype, want[1], arrays):
                             raise TypeError(
                                 f"column {name!r}: variable-length cells of "
                                 f"dtype {dtype} cannot be stored in the "

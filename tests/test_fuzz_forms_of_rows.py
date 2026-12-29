@@ -46,10 +46,17 @@ NULLS = {"u1": 255, "i2": -99, "i4": -99, "i8": -99, "u2": 65535, "u4": 77, "u8"
 SHAPES = [(), (), (2,), (3,), (2, 2), (3, 1), (2, 1, 3)]
 
 
+# The formats of ASCII tables, which have one number or text in a cell.
+FIELDS = {"f4": "E16.8", "f8": "E24.16", **dict.fromkeys(NULLS, "I20")}
+
+
 class Column:
-    def __init__(self, chance):
-        self.kind = chance.choice(list(SOME))
-        self.shape = chance.choice(SHAPES)
+    def __init__(self, chance, is_ascii=False):
+        self.is_ascii = is_ascii
+        self.kind = chance.choice(
+            [kind for kind in SOME if kind != "?" or not is_ascii]
+        )
+        self.shape = chance.choice(SHAPES[: 1 if is_ascii else None])
         self.nulls = chance.choice((0, 0, 0.3))
         self.width = chance.choice((4, 5, 9))
         self.count = math.prod(self.shape)
@@ -60,6 +67,10 @@ class Column:
     @property
     def schema(self):
         """What a writer has to know that does not see it from the values."""
+        if self.kind == "text" and self.is_ascii:
+            return {"format": f"A{self.width}"}
+        if self.is_ascii and self.kind.startswith("f"):
+            return {"tnull": "none"}
         if self.kind == "text":
             dims = ",".join(map(str, (self.width, *reversed(self.shape))))
             dim = {"dim": f"({dims})"} if self.shape else {}
@@ -72,6 +83,8 @@ class Column:
         have no format of their own."""
         if self.kind == "text":
             return self.schema
+        if self.is_ascii:
+            return {"format": FIELDS[self.kind], **self.schema}
         if self.kind not in CODES:
             return None
         dims = ",".join(map(str, reversed(self.shape)))
@@ -81,10 +94,12 @@ class Column:
     def cells(self, chance, rows):
         """So many cells as flat lists. None for a null, also for a whole cell."""
 
+        some = SOME[self.kind]
+        if self.is_ascii and self.kind in ("i8", "u8"):
+            some = [0, 9, 2**53, 3]  # what these tables hold
+
         def value():
-            return (
-                None if chance.random() < self.nulls else chance.choice(SOME[self.kind])
-            )
+            return None if chance.random() < self.nulls else chance.choice(some)
 
         return [
             [None] * self.count
@@ -292,9 +307,13 @@ def check(path, columns, model, story):
     assert got.column_names == list(columns), story
     for name, column in columns.items():
         wanted = [column.said(cell) for cell in model[name]]
-        if column.kind == "f4":
-            wanted = [plain(np.array(c, "f8").astype("f4").tolist()) for c in wanted]
-        found = [plain(cell) for cell in got[name].to_pylist()]
+        found = got[name].to_pylist()
+        if column.kind == "f4":  # (which are float64 in an ASCII table)
+            wanted, found = (
+                [np.array(cell, "f8").astype("f4").tolist() for cell in cells]
+                for cells in (wanted, found)
+            )
+        wanted, found = ([plain(cell) for cell in cells] for cells in (wanted, found))
         assert found == wanted, (name, column, story)
 
 
@@ -329,7 +348,8 @@ def another_column(path, columns, model, chance, story):
     count = len(next(iter(model.values())))
     is_new = chance.random() < 0.5
     name = f"n{len(columns)}" if is_new else chance.choice(list(columns))
-    column = Column(chance) if is_new else columns[name]
+    is_ascii = next(iter(columns.values())).is_ascii
+    column = Column(chance, is_ascii) if is_new else columns[name]
     cells = {name: column.cells(chance, count)}
     story.append(f"{'insert' if is_new else 'replace'} {name} {column}")
     whole = column.whole_schema
@@ -355,9 +375,11 @@ def another_column(path, columns, model, chance, story):
     return {n: columns[n] for n in names}, {n: model[n] for n in names}
 
 
-def a_story(path, seed):
+def a_story(path, seed, kind="binary"):
     chance = random.Random(seed)
-    columns = {f"c{i}": Column(chance) for i in range(chance.randint(1, 4))}
+    columns = {
+        f"c{i}": Column(chance, kind == "ascii") for i in range(chance.randint(1, 4))
+    }
     story = [f"seed {seed}"]
     schema = {name: column.schema for name, column in columns.items() if column.schema}
     forms = TYPED
@@ -374,9 +396,9 @@ def a_story(path, seed):
     how = chance.choice(("write", "writer"))
     if how == "write":
         _, rows = rows_of(columns, model, chance, forms, story)
-        table.write(path, rows, schema=schema, overwrite=True)
+        table.write(path, rows, schema=schema, table_type=kind, overwrite=True)
     else:
-        with table.writer(path, schema=schema, overwrite=True) as out:
+        with table.writer(path, schema=schema, table_type=kind, overwrite=True) as out:
             out.write(rows_of(columns, model, chance, forms, story)[1])
             for _ in range(chance.randint(0, 3)):
                 story.append("batch")
@@ -414,6 +436,11 @@ def a_story(path, seed):
         }
         check(path, columns, model, story)
     return story
+
+
+@pytest.mark.parametrize("seed", fuzz.seeds(30))
+def test_rows_of_ascii_tables(tmp_path, seed):
+    a_story(str(tmp_path / "rows.fits"), seed, "ascii")
 
 
 @pytest.mark.parametrize("seed", fuzz.seeds(60))

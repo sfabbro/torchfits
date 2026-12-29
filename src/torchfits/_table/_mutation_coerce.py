@@ -24,6 +24,7 @@ from .._int_codes import (
     ascii_integer_storage,
     convention_dtype_of,
     exact_integer_dtype,
+    number_array,
 )
 from .._native_arrays import dtype_name
 from .._io_engine._ragged import VLA_DTYPES, Ragged, expand, joined_arrow, ragged
@@ -359,6 +360,12 @@ def column_write_cells(name: str, value: Any) -> Any:
         or pa.types.is_large_binary(value.type)
     ):
         return value.to_pylist()  # a null string: None, blank later
+    if value.null_count and (
+        pa.types.is_list(value.type) or pa.types.is_large_list(value.type)
+    ):
+        from .._io_engine._write_helpers import _arrow_column_values
+
+        return _arrow_column_values(pa.chunked_array([value]))  # a null: no values
     if value.null_count:
         cells = _masked_arrow_cells(pa, value)
         if cells is None:
@@ -963,7 +970,13 @@ def _normalize_mutation_rows(
                 expected_rows = len(values)
             normalized[col_name] = values
         elif col_name in complex_codes:
-            arr = _complex_rows(col_name, value, complex_codes[col_name], expected_rows)
+            arr = _complex_rows(
+                col_name,
+                value,
+                complex_codes[col_name],
+                expected_rows,
+                tform_map.get(col_name),
+            )
             if expected_rows is None:
                 expected_rows = int(arr.shape[0])
             normalized[col_name] = arr
@@ -1150,7 +1163,13 @@ def _normalize_update_rows(
                     )
             normalized[col_name] = arr
         elif col_name in codes.complex:
-            arr = _complex_rows(col_name, value, codes.complex[col_name], expected_rows)
+            arr = _complex_rows(
+                col_name,
+                value,
+                codes.complex[col_name],
+                expected_rows,
+                tform_map.get(col_name),
+            )
             if expected_rows is None:
                 expected_rows = int(arr.shape[0])
             normalized[col_name] = arr
@@ -1624,6 +1643,8 @@ def _coerce_table_vla_values(
                     arr = np.asarray(item, dtype=dtype)
             except ValueError:  # a ragged nested cell
                 raise cell_shape_error(name, index, None) from None
+            if arr.dtype.kind == "f":
+                arr = number_array(item, name)
             if arr.dtype == np.object_ and arr.ndim:
                 raise cell_shape_error(name, index, None)
         if arr.ndim > 1:
@@ -1784,7 +1805,7 @@ def _scaled_vla_codes(
     for item in items:
         if isinstance(item, torch.Tensor):
             item = tensor_array(item)
-        arr = np.asarray([] if item is None else item)
+        arr = number_array([] if item is None else item, name)
         if arr.dtype == np.object_:
             arr = np.asarray(item, dtype=np.float64)
         arr = arr.reshape(-1)
@@ -1843,7 +1864,7 @@ def _round_half_away(item: Any) -> Any:
 
 
 def _complex_rows(
-    name: str, value: Any, code: str, expected_rows: Optional[int]
+    name: str, value: Any, code: str, expected_rows: Optional[int], tform: Any
 ) -> "np.ndarray":
     """A row mutation's complex column *value*, with its null cells (a
     masked element, ``None`` or ``pandas.NA``: :func:`_split_null_cells`;
@@ -1852,6 +1873,8 @@ def _complex_rows(
     of real values was ``nan+0j``."""
     from .._io_engine._write_helpers import null_float
 
+    value = numbers_in_cells(value)
+    value = nulls_of_format(name, value, tform, ascii_table=False)
     value, nulls = _split_null_cells(name, value, 0)
     arr = _coerce_table_complex_values(
         name, value, code, expected_rows=expected_rows, allow_2d=True
@@ -2229,6 +2252,7 @@ def _infer_binary_column_format(name: str, values: Any) -> str:
             # a fixed logical column above).
             items = null_element_cells(name, items, booleans=True)
             sample = None
+            empty = None  # the first cell with a type, though without any value
             for item in items:
                 if item is None:
                     continue
@@ -2237,14 +2261,18 @@ def _infer_binary_column_format(name: str, values: Any) -> str:
                     if t.device.type != "cpu":
                         t = t.cpu()
                     if t.numel() == 0:
+                        empty = tensor_array(t) if empty is None else empty
                         continue
                     sample = tensor_array(t)
                     break
                 arr_item = np.asarray(item)
                 if arr_item.size == 0:
+                    if empty is None and isinstance(item, np.ndarray):
+                        empty = arr_item
                     continue
                 sample = arr_item
                 break
+            sample = empty if sample is None else sample
             if sample is None:
                 raise ValueError(
                     f"Cannot infer VLA base dtype for column '{name}'; provide format=..."
@@ -2277,6 +2305,7 @@ def _vla_column_dtype(name: str, values: Any, code: str, vla_dtype: Any) -> Any:
     column were stored as their raw bytes with no TZERO (-1 read 255)."""
     if vla_dtype is not None or code.upper() not in CODE_RANGE:
         return vla_dtype
+    first = None  # the type of a column without any value
     for item in _vla_items(name, values):
         if item is None:
             continue
@@ -2287,11 +2316,12 @@ def _vla_column_dtype(name: str, values: Any, code: str, vla_dtype: Any) -> Any:
             arr = np.asarray(item)
             dtype, size = arr.dtype, arr.size
         if size:
-            convention = OFFSET_CONVENTION.get(dtype.name)
-            if convention is not None and convention[0] == code.upper():
-                return dtype
-            return None
-    return None
+            first = dtype
+            break
+        if first is None and not isinstance(item, (list, tuple)):
+            first = dtype
+    convention = None if first is None else OFFSET_CONVENTION.get(first.name)
+    return first if convention and convention[0] == code.upper() else None
 
 
 def _normalize_column_values_for_format(

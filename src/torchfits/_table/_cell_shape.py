@@ -497,6 +497,26 @@ def _cells_of_arrow(name: str, value: Any) -> Any:
     return _arrow_column_values(column, name=name)
 
 
+def nan_in_lists(column: Any) -> Any:
+    """An Arrow column with NaN for each missing number of its lists, if they have
+    floating point numbers. Any other column stays what it is."""
+    import pyarrow as pa
+
+    typ = column.type
+    if not (pa.types.is_list(typ) or pa.types.is_large_list(typ)):
+        return column
+    if not pa.types.is_floating(typ.value_type) or not len(column):
+        return column
+    column = in_one_piece(column)
+    if not column.flatten().null_count:
+        return column
+    column = column.take(pa.array(np.arange(len(column))))  # (starts at its first row)
+    kind = pa.ListArray if pa.types.is_list(typ) else pa.LargeListArray
+    numbers = column.values.fill_null(float("nan"))
+    mask = column.is_null() if column.null_count else None
+    return kind.from_arrays(column.offsets, numbers, mask=mask)
+
+
 def lists_with_gaps(column: Any) -> list[Any] | None:
     """The rows of an Arrow column of nested lists, or of lists in which numbers are
     missing, as lists of Python: arrays of NumPy would have integers with nulls as
@@ -565,7 +585,8 @@ def _are_cells(value: Any) -> bool:
 
 def numbers_in_cells(value: Any, *, are_logical: bool | None = False) -> Any:
     """Lists of numbers or booleans, all of the same shape, as an array with a mask for
-    those that are missing (``None``). Anything else comes back as it is. *are_logical*
+    those that are missing (``None``), or NaN for complex ones. Anything else comes back
+    as it is. *are_logical*
     is what the column has to be, None for a new one: others have no place for booleans
     that are missing, and without a single value a new one has no type."""
     if not _are_cells(value):
@@ -582,7 +603,7 @@ def numbers_in_cells(value: Any, *, are_logical: bool | None = False) -> Any:
     typed = [tensor_array(cell) if is_tensor(cell) else cell for cell in value]
     if all(isinstance(cell, np.ndarray) for cell in typed):
         kinds = {(cell.shape, cell.dtype) for cell in typed}
-        if len(kinds) == 1 and typed[0].dtype.kind in "biuf":
+        if len(kinds) == 1 and typed[0].dtype.kind in "biufc":
             return np.stack(typed)
     elif not is_objects:
         try:
@@ -612,10 +633,12 @@ def numbers_in_cells(value: Any, *, are_logical: bool | None = False) -> Any:
     fill: Any = False if is_logical else 0
     filled = [fill if gap else one for one, gap in zip(flat, gaps)]
     numbers = np.asarray(_exact_int_list(filled))
-    if numbers.dtype.kind not in "biuf":
+    if numbers.dtype.kind not in "biufc":
         return value
+    if numbers.dtype.kind == "c":
+        numbers[np.array(gaps, dtype=bool)] = complex(math.nan, math.nan)
     numbers = numbers.reshape(len(cells), *shape)
-    if not any(gaps):
+    if not any(gaps) or numbers.dtype.kind == "c":
         return numbers
     if numbers.dtype.kind == "b" and are_logical is False:
         return value

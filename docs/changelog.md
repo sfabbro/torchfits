@@ -229,6 +229,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- Unsigned integers and `int8` under a floating-point `format` are written as the numbers
+  that they are. They were stored less the offset of their type, so that small `uint64`
+  and `uint32` numbers beside it lost all of their digits: 3 was read as 0
+- `table.writer()` keeps every digit of the integers that follow a first batch in which
+  all cells of a variable-length column are empty, and refuses 64-bit integers that a
+  `float64` column does not hold. They were rounded
+- A variable-length column without a single number has the type that Arrow, polars or an
+  empty array says, in every function that writes rows or columns
+- Missing cells and numbers in variable-length and complex columns are taken in every form,
+  and complex ones are NaN in both parts
 - A file that was cut off stays one when an HDU before the cut is changed. The missing
   bytes became zeros, and the file looked complete. A cut-off `.fits.gz` file is not
   written anew by `insert_hdu()`, `replace_hdu()` and `delete_hdu()`

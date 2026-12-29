@@ -114,6 +114,7 @@ def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
         arrow_cell_values,
         flat_slots,
         lists_with_gaps,
+        nan_in_lists,
     )
 
     column = in_one_piece(column)
@@ -138,6 +139,7 @@ def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
     if isinstance(typ, pa.FixedShapeTensorType):
         cells = arrow_cell_values(pa, column)
         return column.to_pylist() if cells is None else cells
+    column = nan_in_lists(column)
     if (lists := lists_with_gaps(column)) is not None:
         return lists
 

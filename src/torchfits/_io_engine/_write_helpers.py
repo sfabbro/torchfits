@@ -1302,6 +1302,7 @@ def _arrow_column_values(
         arrow_unnest,
         flat_slots,
         lists_with_gaps,
+        nan_in_lists,
     )
 
     try:
@@ -1332,6 +1333,7 @@ def _arrow_column_values(
                     np.asarray(missing, dtype=bool).reshape(shape),
                 )
                 return arrow_metadata_cells(encoded, field)
+        column = nan_in_lists(column)
         if (lists := lists_with_gaps(column)) is not None:
             return lists
         cells = arrow_cell_values(pa, column, field)
@@ -1710,6 +1712,10 @@ def _joined_texts(value: Any) -> Any:
     return value if texts is None else _byte_strings(texts)
 
 
+# How polars, and the Arrow types of pandas, name the types of cells with several values.
+_LISTS_OF_FRAMES = ("Array(", "List(", "list<", "large_list<", "fixed_size_list<")
+
+
 def _frame_column(series: Any) -> Any:
     """A pandas / polars column as numpy. A nullable boolean column with
     nulls comes back encoded as logical nulls (see :func:`logical_with_nulls`)
@@ -1718,21 +1724,15 @@ def _frame_column(series: Any) -> Any:
         import pyarrow as pa
 
         return _arrow_column_values(pa.chunked_array([series.to_arrow()]))
-    if str(getattr(series, "dtype", "")).startswith("Array("):
-        # Cells of polars that all have the same shape, as those of Arrow: NumPy would
-        # make floats of integers with nulls.
+    if str(getattr(series, "dtype", "")).startswith(_LISTS_OF_FRAMES):
+        # Cells with several numbers or texts, as those of Arrow: NumPy would make floats
+        # of integers with nulls, and forget the type of a column without any cell.
         import pyarrow as pa
 
-        return _arrow_column_values(pa.chunked_array([series.to_arrow()]))
-    if str(getattr(series, "dtype", "")).startswith(("List(", "list<", "large_list<")):
-        import pyarrow as pa
-
-        from .._table._cell_shape import lists_with_gaps
-
-        polars = hasattr(series, "to_arrow")
-        lists = lists_with_gaps(series.to_arrow() if polars else pa.array(series))
-        if lists is not None:
-            return lists
+        lists = series.to_arrow() if hasattr(series, "to_arrow") else pa.array(series)
+        if isinstance(lists, pa.Array):
+            lists = pa.chunked_array([lists])
+        return _arrow_column_values(lists)
     masked = _masked_frame_column(series)
     if masked is not None:
         return masked
@@ -2738,6 +2738,8 @@ def logical_with_nulls(value: Any, name: str = "?") -> Any:
     any_bool = element_null = cell_null = other = False
     shapes: set[tuple[int, ...]] = set()
     for item in value:
+        if is_tensor(item):
+            item = tensor_array(item.detach().cpu())
         if isinstance(item, (bool, np.bool_)):
             scalars.append(int(item))
             any_bool = True
@@ -2999,6 +3001,17 @@ def _uniform_numpy_cells(cells: Any) -> Any:
     return np.dtype(object) if shared is None else shared
 
 
+def _typed_by_first_cell(value: Any, cells: List[Any], dtype: Any) -> Any:
+    """*value*, whose *cells* are arrays or tensors of one *dtype* or None. If none of
+    them has a number and the first is None, the others are what types the column: an
+    empty array takes the place of None, from which the writer would make a ``1PE``."""
+    if not cells or cells[0] is not None or dtype == np.object_:
+        return value
+    if any(cell is not None and len(cell) for cell in cells):
+        return value
+    return [np.empty(0, dtype=dtype) for _ in cells]
+
+
 def _typed_cells(name: str, value: Any) -> Any:
     """The cells of variable-length column *value* (a list, tuple or 1-D
     object array with an array, tensor, list or tuple cell) as 1-D arrays of
@@ -3018,8 +3031,9 @@ def _typed_cells(name: str, value: Any) -> Any:
     writers refused it as a column type they do not take).
     """
     items = list(value)
-    if _uniform_numpy_cells(items) is not None:
-        return value  # the common case, kept to one cheap pass
+    if (dtype := _uniform_numpy_cells(items)) is not None:
+        # the common case, kept to one cheap pass
+        return _typed_by_first_cell(value, items, dtype)
     filled = null_element_cells(name, items)
     if filled is not items:
         value = items = filled
@@ -3046,7 +3060,7 @@ def _typed_cells(name: str, value: Any) -> Any:
             flat = False
         dtypes.append(dtype)
     if flat:
-        return value
+        return _typed_by_first_cell(value, items, dtypes[0]) if dtypes else value
     number_dtype = None  # the dtype the Python numbers are typed to
     if numbers:
         try:
@@ -3085,6 +3099,8 @@ def _typed_cells(name: str, value: Any) -> Any:
         cells.append(arr.reshape(-1))
     if common.kind in "fc" and all(dtype.kind in "biu" for dtype in dtypes):
         common = _exact_cells_dtype(name, [c for c in cells if c is not None])
+    if common.kind == "c":
+        cells = _complex_cells(cells, "C" if common.itemsize == 8 else "M")
     try:
         cells = [None if c is None else c.astype(common, copy=False) for c in cells]
     except (TypeError, ValueError, OverflowError):
@@ -4943,6 +4959,35 @@ def _schema_scaled(meta: Dict[str, Any], zero: Optional[int]) -> bool:
     return meta.get("bzero") is not None and zero is None
 
 
+def _floating_storage(
+    name: str, value: Any, tform: Any, zero: Optional[int]
+) -> Optional[_Storage]:
+    """Numbers of int8, uint16, uint32 or uint64 under a floating-point format: the
+    numbers themselves, as those of any other integer type. An offset would cost their
+    last digits: of uint64 numbers stored as ``value - 2**63``, a 3 came back as 0. With
+    a schema's own *zero*, ``value - zero`` is stored, if that gives every number back.
+    None for a column of another type."""
+    plain = scaled_storage(name, value, tform)
+    if plain is None or zero is None:
+        return None if plain is None else _Storage(plain[0])
+    stored = _convention_storage(value) or _convention_vla_storage(value)
+    if stored is None or stored[2] != zero:
+        caller_offset_storage(name, value, tform, zero)  # (refuses this offset)
+        return _Storage(plain[0])
+    held = "float32" if parse_tform(str(tform)).code == "E" else "float64"
+    pairs = [(stored[0], plain[0])]
+    if isinstance(plain[0], list):
+        pairs = list(zip(stored[0], plain[0], strict=True))
+    for shifted, number in pairs:
+        shifted = tensor_array(shifted) if is_tensor(shifted) else np.asarray(shifted)
+        if not (shifted.astype(held).astype(np.float64) + zero == number).all():
+            raise ValueError(
+                f"column {name!r}: its numbers less TZERO = {zero} do not fit "
+                f"{held}, the type of its format {tform!r}; leave out bzero"
+            )
+    return _Storage(stored[0], stored[1], zero)
+
+
 def _column_storage(
     name: str,
     value: Any,
@@ -4951,17 +4996,21 @@ def _column_storage(
     ascii_table: bool,
     zero: Optional[int],
     scaled: bool = False,
+    is_offset: bool = False,
 ) -> Optional[_Storage]:
     """How ``_prepare_unsigned_table_data_for_write`` writes a column, or
     None to write it as given. *tform* is the caller's TFORM, *zero* the
-    caller's integral TZERO (``caller_zero``), or None, and *scaled* whether
-    the caller scales the column (:func:`_schema_scaled`).
+    caller's integral TZERO (``caller_zero``), or None, *scaled* whether
+    the caller scales the column (:func:`_schema_scaled`), and *is_offset*
+    whether *zero* is the schema's, and not that of a header.
 
     The first strategy that applies wins: a numpy string dtype's width; in
     an ASCII table, int8 and unsigned values in a signed dtype that holds
     them (an ``Iw`` field is text, with no offset convention) and nothing
     else; in a scaled column, int8 and unsigned values as the stored
-    integers they are (:func:`scaled_storage`); the caller's TZERO on an
+    integers they are (:func:`scaled_storage`); under a floating-point format,
+    their values as floating-point numbers (:func:`_floating_storage`); the caller's
+    TZERO on an
     int8 / uint16 / uint32 / uint64 column or variable-length cells of those
     dtypes; that dtype's offset convention, for the column or for its
     variable-length cells.
@@ -4997,6 +5046,8 @@ def _column_storage(
         if isinstance(stored, list) or code is None:
             return _Storage(stored)
         return _Storage(stored, infer_format=_unsigned_table_tform(value, code))
+    if tform is not None and parse_tform(str(tform)).code in ("E", "D"):
+        return _floating_storage(name, value, tform, zero if is_offset else None)
     if zero is not None:
         caller = caller_offset_storage(name, value, tform, zero)
         if caller is not None:
@@ -5437,6 +5488,7 @@ def _prepare_unsigned_table_data_for_write(
             ascii_table=ascii_table,
             zero=zero,
             scaled=_schema_scaled(meta, zero),
+            is_offset=meta.get("bzero") is not None,
         )
         payload = value if storage is None else storage.value
         if check_payloads and not is_ragged(payload):

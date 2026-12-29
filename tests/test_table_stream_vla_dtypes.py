@@ -61,23 +61,28 @@ def test_stream_after_none_cells_stores_values(tmp_path, later, expected):
     assert _cells(path) == [[], [], expected]
 
 
-@pytest.mark.parametrize(
-    "later",
-    [
-        np.array([1 + 2j], np.complex64),
-        np.array([2**40 + 1], np.int64),
-        np.array([1.0000001]),
-    ],
-    ids=["complex64", "int64", "float64"],
-)
-def test_stream_after_none_cells_refuses_lossy_cells(tmp_path, later):
-    # complex cells lost their imaginary part in the 1PE column, int64 and
-    # float64 ones their precision.
+def test_stream_after_none_cells_refuses_complex_cells(tmp_path):
+    # Which lost their imaginary part in the 1PE column.
     path = tmp_path / "s.fits"
-    what = "'V' holds complex values" if later.dtype.kind == "c" else "'V'.*float32"
-    with pytest.raises(TypeError, match=what):
+    later = np.array([1 + 2j], np.complex64)
+    with pytest.raises(TypeError, match="'V' holds complex values"):
         _stream(str(path), [None], [later], schema={"V": {"format": "PE"}})
     assert not path.exists()
+
+
+@pytest.mark.parametrize("first", [None, [], np.array([1.5]), np.array([1.5], "f4")])
+def test_a_format_of_single_precision_rounds(tmp_path, first):
+    # That is what the format says, for every batch and for table.write alike.
+    path = str(tmp_path / "s.fits")
+    later = np.array([1.0000001, 2**40 + 1])
+    schema = {"V": {"format": "PE"}}
+    _stream(path, [first], [later], schema=schema)
+    start = [] if first is None else list(first)
+    assert _cells(path) == [start, later.astype("f4").tolist()]
+    table.write(path, {"V": [first, later]}, schema=schema, overwrite=True)
+    assert _cells(path) == [start, later.astype("f4").tolist()]
+    with pytest.raises(TypeError, match="'V' holds complex values"):
+        _stream(path, [first], [later * 1j], schema=schema, overwrite=True)
 
 
 def test_stream_after_none_cells_follows_the_schema_format(tmp_path):

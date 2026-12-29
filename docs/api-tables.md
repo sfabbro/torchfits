@@ -170,6 +170,10 @@ variable-length `W` cells as `uint64`. A fixed-width `W` column is refused.
 `append_rows`, `insert_rows` and `update_rows` write the values that a read
 returns to `S`, `U` and `V` columns.
 
+An unsigned or `int8` column under another integer `format` in `schema=` keeps the offset
+of its type (`uint16` under `J` is stored less 32768); `"bzero": 0` leaves it out. Under
+`E` and `D` its numbers are stored as they are.
+
 **Complex columns.** Arrow has no complex type: a `C` or `M` column makes
 `table.read` and the other Arrow readers (`scan`, `reader`, `schema`,
 `read_polars`, `read_astropy`, `to_pandas`, ...) raise `NotImplementedError`
@@ -1078,7 +1082,11 @@ with torchfits.table.writer(
   variable-length cells) whose dtype casts safely to the first batch's
   (`TypeError`; e.g. `int16` into an `int64` column is accepted, `float64`
   into it is not) and the same cell shape. The numbers of a list have no dtype: they go
-  into the column if it can hold every one of them. String widths are fixed too: a longer string raises `ValueError`
+  into the column if it can hold every one of them, and so do 64-bit integers for a
+  `float64` column. Under a floating-point `format` in `schema=`, each batch is rounded
+  to it, as in `table.write()`. A first batch without a number in a variable-length column
+  leaves it the type of its cells, or of `schema=`; an empty list has none, and makes a
+  `float64` column. String widths are fixed too: a longer string raises `ValueError`
   naming the column -- pass `schema={"NAME": {"format": "32A"}}` to size it
   up front.
 - **Nulls.** The null cells of `table.write()` (masked elements, `None`

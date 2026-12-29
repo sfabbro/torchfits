@@ -168,8 +168,8 @@ def convention_cells(value: Any) -> Optional[Tuple[List[Any], Tuple[str, int]]]:
     list column arrives as one) of arrays, tensors, numpy scalars (one-value
     cells) or None. The column has the dtype the native writer gives it:
     that of its non-empty cells (all one dtype), or with no element at all
-    that of its first cell. A None cell, and an empty cell of any dtype, is
-    an empty cell.
+    that of its first cell that is not None. A None cell, and an empty cell
+    of any dtype, is an empty cell.
     """
     if isinstance(value, np.ndarray):
         if value.dtype != np.object_ or value.ndim != 1:
@@ -187,7 +187,8 @@ def convention_cells(value: Any) -> Optional[Tuple[List[Any], Tuple[str, int]]]:
     cells: List[Any] = []
     convention: Optional[Tuple[str, int]] = None
     first: Optional[Tuple[str, int]] = None  # types a column with no element
-    for index, cell in enumerate(value):
+    is_typed = False
+    for cell in value:
         if cell is None:
             cells.append(None)
             continue
@@ -196,8 +197,8 @@ def convention_cells(value: Any) -> Optional[Tuple[List[Any], Tuple[str, int]]]:
         if cell.ndim > 1:
             return None  # the native writer refuses it
         found = dtype_convention(cell.dtype)
-        if index == 0:
-            first = found
+        if not is_typed:
+            first, is_typed = found, True
         if (cell.numel() if is_tensor(cell) else cell.size) == 0:
             cells.append(None)
             continue

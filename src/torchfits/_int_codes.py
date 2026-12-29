@@ -81,6 +81,17 @@ def exact_integers(items: Any, arr: Any, name: str | None = None) -> Any:
     return arr if dtype is None else np.array(items, dtype=dtype)
 
 
+def number_array(cell: Any, name: str | None = None) -> Any:
+    """``numpy.asarray(cell)``, but integers of a list stay what they are where NumPy
+    would make floating point numbers of them, as of ``[2**63 + 1, 2]``. *name* is the
+    column that an error names."""
+    array = np.asarray(cell)
+    if array.dtype.kind not in "fO" or not isinstance(cell, (list, tuple)):
+        return array
+    dtype = exact_integer_dtype(cell, array, name)
+    return array if dtype is None else np.array(cell, dtype=dtype)
+
+
 def exact_integer_dtype(items: Any, arr: Any, name: str | None = None) -> Any:
     """The dtype that holds the numbers of list *items* when
     ``numpy.asarray(items)``, *arr*, does not; None when *arr*'s does.
