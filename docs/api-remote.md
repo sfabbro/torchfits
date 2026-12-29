@@ -308,7 +308,9 @@ local tier).
   file keeps reading it; pin a working set (`stage(pin=True)`,
   `torchfits cache pin`) so eviction never removes it from under a job.
   `stage()` without `pin=` warns when the files that it staged do not all fit the
-  budget. Datasets then fetch a file again when they want it.
+  budget. Datasets then fetch a file again when they want it. Pinned entries count in
+  the budget: if they alone are over it, every other entry goes within seconds after the
+  next one has arrived.
 - **Versions.** Datasets, `open()` and the other functions that need the whole file
   trust an entry until `stage(refresh=True)` or `torchfits cache prune` replaces or
   removes it. Partial reads ask the server for the version again after
@@ -343,7 +345,8 @@ local tier).
   dataset, `stage()`, `torchfits.read()` of a URL, `torchfits probe` -- raises
   `torchfits.OfflineError` instead of touching the network. What `stage()` has fetched
   serves every function that reads the URL: also `read()`, `read_subset()`, the header
-  readers and the readers of tables.
+  readers and the readers of tables. The budget does not evict from the local tier what
+  is nowhere else then, as nobody could fetch it again.
 
 ## Observability
 
@@ -531,13 +534,14 @@ rows = table.read_torch(redshifts, columns=["TARGETID", "Z"], row_slice=slice(0,
   brings the bytes between its rows too, when that is quicker than one request for each
   row. Tile-compressed images need only the tiles that a cutout touches.
 - A table lies in its file row by row. `row_slice=` brings those rows, with all of their
-  columns unless they are wider than 64 KiB. `where=` has to look at every row, so it
-  reads the whole table, or all rows of a `row_slice=`.
+  columns unless the others take more than 256 KiB in each row. `where=` has to look at
+  every row, so it reads the whole table, or all rows of a `row_slice=`.
 - A table can be larger than the disk. If its rows take more than the budget of partial
   reads (`TORCHFITS_RANGE_CACHE_BYTES`, 256 MiB) and more than a tenth of what is free on
   the disk, they come in parts, and each part goes when the next ones need its room.
   `table.scan(url, where=...)` needs little memory for it as well. The rows are gone
-  afterwards, so `stage()` the file if you read it again and again.
+  afterwards, so `stage()` the file if you read it again and again. If the file changes on
+  the server before the last row is here, that is a `RangeSourceChanged`.
 - Ask for a small part first, such as `read_header(url, hdu)` or `torchfits probe URL`:
   neither brings the data.
 

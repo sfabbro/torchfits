@@ -541,10 +541,10 @@ def run_prune(args: argparse.Namespace) -> int:
             label = info.uri or info.path.name
             if args.dry_run:
                 print(f"would remove {label} ({_human(info.size)})")
-            elif store.remove_entry(info.path):
+            elif store.remove_entry(info.path, unless_pinned=True):
                 print(f"removed {label} ({_human(info.size)})")
             else:
-                print(f"busy, kept {label}")
+                print(f"kept {label}: it is in use, or pinned by now")
     return EXIT_OK
 
 

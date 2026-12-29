@@ -18,11 +18,12 @@ import torchfits
 from _web import image, serve
 from torchfits import _cache_store as store
 from torchfits import _decoded, _posix
-from torchfits._io_engine import range_cache
+from torchfits._io_engine import _read_pipeline, range_cache
 from torchfits._sources import base as source_base
 from torchfits._sources import fs
 from torchfits._sources.http import HttpSource
 from torchfits.cache import CacheFullError
+from torchfits.cli.main import main
 from torchfits.data import (
     FitsImageDataset,
     FitsImageIterableDataset,
@@ -603,3 +604,174 @@ def test_the_umask_says_who_can_use_a_lock(web, shared, mask, mode):
 if __name__ == "__main__":
     os.umask(0o022)
     _as_another_user(Path(sys.argv[1]), sys.argv[2])
+
+
+# --- offline, pinned files, and locks -------------------------------------------------
+
+
+@pytest.fixture
+def two_tiers(tmp_path, shared, monkeypatch):
+    monkeypatch.setenv("TORCHFITS_LOCAL_CACHE", str(tmp_path / "local"))
+    return store.tiers()
+
+
+def test_a_file_that_is_back_when_the_error_is_explained(web, shared, monkeypatch):
+    """It was gone when it should be opened, and another process had fetched it again a
+    moment later. That was a RuntimeError, after which nobody tried again."""
+    explain, reads = _read_pipeline.raise_lookup_failure, []
+    find = datasets._local_read_path
+
+    def goes(path, **options):
+        found = find(path, **options)
+        reads.append(found)
+        if len(reads) == 1:
+            os.rename(found, found + ".away")
+        return found
+
+    def comes_back(path, *args, **options):
+        if os.path.exists(f"{path}.away"):
+            os.rename(f"{path}.away", path)
+        return explain(path, *args, **options)
+
+    monkeypatch.setattr(datasets, "_local_read_path", goes)
+    monkeypatch.setattr(_read_pipeline, "raise_lookup_failure", comes_back)
+    image, _label = FitsImageDataset([web.url("3.fits")])[0]
+    assert float(image[0, 0, 0]) == 3.0 and len(reads) == 2
+
+
+def test_offline_a_full_disk_makes_room_too(web, two_tiers, monkeypatch):
+    """It was an OSError without the name of a file, and nothing was evicted."""
+    local, there = two_tiers
+    urls = [web.url(f"{n}.fits") for n in range(4)]
+    torchfits.stage(urls)
+    for url in urls[2:]:
+        store.remove_entry(store.entry_path(url, local.root))
+    monkeypatch.setenv("TORCHFITS_OFFLINE", "1")
+    true_copy, tries = fs.copy_file, []
+
+    def copy_file(source, target):
+        tries.append(source)
+        if len(list(Path(local.root).glob("*.fits"))) == 2:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        true_copy(source, target)
+
+    monkeypatch.setattr(fs, "copy_file", copy_file)
+    paths = torchfits.stage(urls[2:3])
+    assert float(torchfits.read(paths[0])[0, 0]) == 2.0 and len(tries) == 2
+
+
+def test_offline_nobody_removes_the_only_copy(web, two_tiers, monkeypatch):
+    local, there = two_tiers
+    urls = [web.url(f"{n}.fits") for n in range(4)]
+    torchfits.stage(urls)
+    store.remove_entry(store.entry_path(urls[0], there.root))
+    for url in urls[1:]:
+        store.remove_entry(store.entry_path(url, local.root))
+    monkeypatch.setenv("TORCHFITS_OFFLINE", "1")
+    monkeypatch.setenv("TORCHFITS_CACHE_MAX_BYTES", str(3 * 170_000))
+    dataset = FitsImageDataset(urls)
+    seen = [int(dataset[n][0][0, 0, 0]) for n in (0, 1, 2, 3, 0, 1)]
+    assert seen == [0, 1, 2, 3, 0, 1]
+    assert len(list(Path(local.root).glob("*.fits"))) <= 3
+
+
+def test_prune_keeps_what_somebody_pins_meanwhile(web, shared, monkeypatch, capsys):
+    urls = [web.url(f"{n}.fits") for n in range(3)]
+    paths = [Path(path) for path in torchfits.stage(urls)]
+    remove, seen = store.remove_entry, []
+
+    def remove_entry(path, **options):
+        if not seen:
+            store.set_pinned(paths[2], True)
+        seen.append(path)
+        return remove(path, **options)
+
+    monkeypatch.setattr(store, "remove_entry", remove_entry)
+    assert main(["cache", "prune", "--all"]) == 0
+    assert [path.exists() for path in paths] == [False, False, True]
+    assert "pinned by now" in capsys.readouterr().out
+
+
+def test_pins_over_the_budget_do_not_cost_a_look_each_time(
+    web, shared, monkeypatch, tmp_path
+):
+    urls = [web.url(f"{n}.fits") for n in range(8)]
+    torchfits.stage(urls[:3], pin=True)
+    monkeypatch.setenv("TORCHFITS_CACHE_MAX_BYTES", "300000")
+    looks, usage = [], store.tier_usage
+
+    def tier_usage(tier):
+        looks.append(tier)
+        time.sleep(0.05)  # as with very many files
+        return usage(tier)
+
+    monkeypatch.setattr(store, "tier_usage", tier_usage)
+    monkeypatch.setattr(store, "_known_tiers", {})
+    for url in urls[3:]:
+        resolve_local_path(url)
+    assert 0 < len(looks) <= 3
+
+
+def test_a_damaged_entry_that_another_process_has_replaced(web, shared, monkeypatch):
+    """Between the look at it and its removal, another one had fetched and pinned it."""
+    url = web.url("1.fits")
+    path = Path(resolve_local_path(url))
+    good, is_complete = path.read_bytes(), store.entry_is_complete_for
+    looks = []
+
+    def entry_is_complete_for(source, entry):
+        found = is_complete(source, entry)
+        looks.append(found)
+        if len(looks) == 1:
+            path.write_bytes(good)
+            store.set_pinned(path, True)
+        return found
+
+    monkeypatch.setattr(store, "entry_is_complete_for", entry_is_complete_for)
+    os.truncate(path, 5760)
+    asked = len(web.log)
+    assert resolve_local_path(url) == str(path)
+    assert looks == [False, True] and len(web.log) == asked
+    assert path.read_bytes() == good and store.is_pinned(path)
+
+
+@pytest.mark.parametrize("pin", [False, True])
+def test_a_url_that_does_not_exist_leaves_nothing(web, shared, pin):
+    with pytest.raises(FileNotFoundError):
+        torchfits.stage([web.url("none.fits")], pin=pin)
+    assert os.listdir(shared) == []
+
+
+def test_a_note_that_nobody_may_read(web, shared, monkeypatch):
+    """It could say that the file is pinned."""
+    path = Path(resolve_local_path(web.url("1.fits")))
+    assert not store.is_pinned(path)
+    open_file = _posix.open_file
+
+    def refuse(name, *args):
+        if str(name).endswith(".json"):
+            raise PermissionError(errno.EACCES, "Permission denied", str(name))
+        return open_file(name, *args)
+
+    monkeypatch.setattr(_posix, "open_file", refuse)
+    assert store.is_pinned(path)
+    assert not store.remove_entry(path, unless_pinned=True) and path.exists()
+
+
+def test_a_lock_that_others_always_remove(shared, monkeypatch, caplog):
+    """The whole folder counted as one without locks from then on."""
+    shared.mkdir()
+    entry = shared / ("0" * 32 + ".fits")
+    is_removed = source_base.is_removed
+
+    def is_removed_by_others(fd, path):
+        return path == store.lock_path(entry) or is_removed(fd, path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(source_base, "is_removed", is_removed_by_others)
+        for _ in range(4):
+            with store.entry_lock(entry):
+                pass
+    assert "again and again" in caplog.text
+    assert not store._lockless(entry)
+    assert os.listdir(shared) == [store.lock_path(entry).name]

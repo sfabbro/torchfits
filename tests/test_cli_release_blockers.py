@@ -269,11 +269,11 @@ def test_http_probe_parses_multi_block_header(monkeypatch) -> None:
     assert record["naxis2"] == 13
 
 
-def _long_header(cards: int) -> bytes:
+def _long_header(cards: int, first: int = 0) -> bytes:
     """Another word that begins like END is in the middle."""
     begin = ["SIMPLE  =                    T", "BITPIX  =                   16"]
     begin += ["NAXIS   =                    0", "COMMENT END       END     "]
-    middle = [f"KEY{i:05d}= {i:20d}" for i in range(cards)]
+    middle = [f"KEY{i:05d}= {first + i:20d}" for i in range(cards)]
     text = "".join(card.ljust(80) for card in [*begin, *middle, "END"])
     return text.ljust(-(-len(text) // 2880) * 2880).encode("ascii")
 
@@ -296,11 +296,22 @@ def test_probe_reads_on_until_the_end_of_the_header(
     web.files["short.fits"] = _long_header(cards)[:-2880]
     web.files["a.fits.gz"] = gzip.compress(web.files["a.fits"])
     web.files["a.fits.bz2"] = bz2.compress(web.files["a.fits"])
+    # What bgzip and pbzip2 write has many parts, each of which ends.
+    for name, pack in (
+        ("many.fits.gz", gzip.compress),
+        ("many.fits.bz2", bz2.compress),
+    ):
+        data = web.files["a.fits"][:1_000_000]
+        parts = [data[at : at + 9000] for at in range(0, len(data), 9000)]
+        web.files[name] = b"".join(map(pack, parts))
     web.files["page"] = b"<!DOCTYPE html>" + bytes(1_000_000)
     assert main(["probe", web.url("a.fits"), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)[0]["bitpix"] == 16
     assert len(web.log) == (requests if has_ranges else 1)
     assert main(["probe", web.url("a.fits.gz"), web.url("a.fits.bz2"), "--json"]) == 0
+    assert [each["bitpix"] for each in json.loads(capsys.readouterr().out)] == [16, 16]
+    many = web.url("many.fits.gz"), web.url("many.fits.bz2")
+    assert main(["probe", *many, "--json"]) == 0
     assert [each["bitpix"] for each in json.loads(capsys.readouterr().out)] == [16, 16]
     assert main(["probe", web.url("short.fits")]) == 3
     told = capsys.readouterr().err
@@ -311,6 +322,27 @@ def test_probe_reads_on_until_the_end_of_the_header(
         capsys.readouterr().err
     )
     assert len(web.log) == 1
+
+
+@pytest.mark.parametrize("has_etag", [True, False])
+def test_probe_reads_the_header_of_one_version(web, monkeypatch, has_etag) -> None:
+    """The first cards were from one version of a file, and the last from the next."""
+    seen: list[dict] = []
+    record = probe_module._remote_record
+    monkeypatch.setattr(
+        probe_module,
+        "_remote_record",
+        lambda path, cards, **kw: seen.append(cards) or record(path, cards, **kw),
+    )
+    web.has_etag, web.has_times = has_etag, True
+    web.files["a.fits"] = _long_header(1000)
+
+    def change(path: str) -> None:
+        web.files["a.fits"] = _long_header(1000, 5000)
+
+    web.halfway = change
+    _probe_http_now(web.url("a.fits"), header_bytes=1 << 24, timeout=10)
+    assert seen[0]["KEY00000"] == 5000 and seen[0]["KEY00999"] == 5999
 
 
 def test_vos_probe_parses_multi_block_header(monkeypatch) -> None:

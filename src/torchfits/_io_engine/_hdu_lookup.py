@@ -278,6 +278,9 @@ def raise_lookup_failure(
     if not is_local_fits_path(path):
         return
     error = missing_file_error(path)
+    if error is None and "(os error 2)" in str(exc):
+        # It was not there, and another program has written it since.
+        error = FITSFileNotFoundError(f"FITS file not found: {path}")
     if error is not None:
         raise error from exc
     if isinstance(exc, FITSFormatError) and not isinstance(exc, TruncatedFITSError):

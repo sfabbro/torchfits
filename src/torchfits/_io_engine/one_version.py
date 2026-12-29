@@ -10,6 +10,7 @@ Torch-free: metadata-only commands use this too.
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable, Sequence
 from typing import Any, TypeVar
@@ -33,11 +34,18 @@ _SECOND = 1_000_000_000
 # Sparse copies of remote files, which any reader may fill in at any time. They only get
 # more complete by it.
 _growing: set[str] = set()
+_most_growing = 1000
 
 
 def is_growing(path: str) -> None:
     """Say that changes of this file are no other versions of it."""
+    global _most_growing
     _growing.add(path)
+    if len(_growing) > _most_growing:
+        for name in list(_growing):
+            if not os.path.exists(name):
+                _growing.discard(name)
+        _most_growing = max(1000, 2 * len(_growing))
 
 
 def has_gone(path: str) -> None:

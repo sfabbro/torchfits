@@ -103,7 +103,15 @@ def _read_header(read: Callable[[int], bytes], most: int) -> bytes:
         if not came:
             unpack = _unpacker(more)
         came += len(more)
-        chunk += more if unpack is None else unpack.decompress(more, most - len(chunk))
+        while more and unpack is not None and len(chunk) < most:
+            chunk += unpack.decompress(more, most - len(chunk))
+            if not unpack.eof:
+                break
+            # What bgzip and pbzip2 have packed is one such part behind the other.
+            more = unpack.unused_data
+            unpack = _unpacker(more) if more else unpack
+        if unpack is None:
+            chunk += more
         if chunk and not chunk.startswith(b"SIMPLE"):
             raise OSError(f"this is not a FITS file, for it begins with {chunk[:16]!r}")
     return chunk
@@ -278,12 +286,17 @@ def _remote_record(path: str, cards: dict[str, Any], *, source: str) -> dict[str
     return record
 
 
+class _OtherVersion(OSError):
+    """The file on the server is another one than in the answer before."""
+
+
 class _HttpBody:
     """The bytes of a file on a server from the first one on, in one request for each part.
     A server that sends the whole file, whatever it is asked for, gets one request."""
 
-    def __init__(self, url: str, timeout: float) -> None:
-        self._url, self._timeout = url, timeout
+    def __init__(self, url: str, timeout: float, *, in_parts: bool = True) -> None:
+        self._url, self._timeout, self._in_parts = url, timeout, in_parts
+        self._version: Any = None
         self._at, self._is_over = 0, False
         self._whole: Any = None
 
@@ -296,6 +309,8 @@ class _HttpBody:
             return b""
         if self._whole is None:
             part = {"Range": f"bytes={self._at}-{self._at + size - 1}"}
+            if not self._in_parts:
+                part = {}
             try:
                 response = http_open(self._url, headers=part, timeout=self._timeout)
             except HTTPError as exc:
@@ -307,12 +322,24 @@ class _HttpBody:
                 response.close()
                 raise OSError("the server gave a part of the file, and then all of it")
             self._whole = response
+            version = self._version_of(response)
+            if self._at and version != self._version:
+                self.close()
+                raise _OtherVersion(f"{self._url}: the file has changed on its server")
+            self._version = version
         more: bytes = self._whole.read(size)
         if getattr(self._whole, "status", 206) == 206:
             self.close()
         self._at += len(more)
         self._is_over = len(more) < size
         return more
+
+    @staticmethod
+    def _version_of(response: Any) -> tuple[str | None, ...]:
+        """What the answer says about the version of the file, and its size."""
+        headers = getattr(response, "headers", None) or {}
+        size = (headers.get("Content-Range") or "").rpartition("/")[2]
+        return size, headers.get("ETag"), headers.get("Last-Modified")
 
     def close(self) -> None:
         whole, self._whole = self._whole, None
@@ -323,10 +350,16 @@ class _HttpBody:
 def _probe_http_now(url: str, *, header_bytes: int, timeout: float) -> dict[str, Any]:
     from ..http_util import HttpBlockedError
 
-    body = _HttpBody(url, timeout)
-    try:
+    def read(in_parts: bool) -> bytes:
+        body = _HttpBody(url, timeout, in_parts=in_parts)
         with contextlib.closing(body):
-            chunk = _read_header(body.read, header_bytes)
+            return _read_header(body.read, header_bytes)
+
+    try:
+        try:
+            chunk = read(True)
+        except _OtherVersion:
+            chunk = read(False)  # one answer is of one version
     except HttpBlockedError as exc:
         raise IoError(str(exc)) from exc
     except Exception as exc:

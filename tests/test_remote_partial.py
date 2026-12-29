@@ -834,9 +834,9 @@ def test_narrow_projection_of_wide_rows_fetches_only_that_column(server, www):
     import torchfits.table as T
 
     base, log = server
-    n = 300
+    n = 60
     cols: list[tuple[str, str, object]] = [
-        ("BLOB", "70000B", np.zeros((n, 70000), np.uint8)),
+        ("BLOB", "270000B", np.zeros((n, 270_000), np.uint8)),
         ("ID", "1J", np.arange(n, dtype=">i4") * 7),
     ]
     path = www / "wide_table.fits"
@@ -845,11 +845,11 @@ def test_narrow_projection_of_wide_rows_fetches_only_that_column(server, www):
     )
     url = f"{base}/wide_table.fits"
     since = _mark(log)
-    got = T.read(url, hdu=1, columns=["ID"], row_slice=(100, 200))
-    _same_table(got, T.read(str(path), hdu=1, columns=["ID"], row_slice=(100, 200)))
+    got = T.read(url, hdu=1, columns=["ID"], row_slice=(20, 50))
+    _same_table(got, T.read(str(path), hdu=1, columns=["ID"], row_slice=(20, 50)))
     fetched = sum(h[2] for h in _hits(log, "/wide_table.fits", since))
-    # 100 cells of 4 bytes (one request each) instead of 7 MB of rows.
-    assert fetched < 2 * 64 * 1024 + 100 * 4
+    # 30 cells of 4 bytes (one request each) instead of 8 MB of rows.
+    assert fetched < 2 * 64 * 1024 + 30 * 4
 
 
 def test_legacy_a3dtable_is_read_partially(server, www):
@@ -857,9 +857,9 @@ def test_legacy_a3dtable_is_read_partially(server, www):
     import torchfits.table as T
 
     base, log = server
-    n = 300
+    n = 60
     cols: list[tuple[str, str, object]] = [
-        ("BLOB", "70000B", np.zeros((n, 70000), np.uint8)),
+        ("BLOB", "270000B", np.zeros((n, 270_000), np.uint8)),
         ("ID", "1J", (np.arange(n) * 7).astype(">i4")),
     ]
     blob = image_hdu(np.zeros((0,), np.int16), primary=True) + bintable_hdu(n, cols)
@@ -868,10 +868,10 @@ def test_legacy_a3dtable_is_read_partially(server, www):
     path.write_bytes(blob)
     url = f"{base}/a3d_table.fits"
     since = _mark(log)
-    got = T.read(url, hdu=1, columns=["ID"], row_slice=(100, 200))
-    assert got.column("ID").to_pylist() == [7 * i for i in range(100, 200)]
+    got = T.read(url, hdu=1, columns=["ID"], row_slice=(20, 50))
+    assert got.column("ID").to_pylist() == [7 * i for i in range(20, 50)]
     fetched = sum(h[2] for h in _hits(log, "/a3d_table.fits", since))
-    assert fetched < 2 * 64 * 1024 + 100 * 4
+    assert fetched < 2 * 64 * 1024 + 30 * 4
 
 
 def test_random_groups_read_matches_the_local_read(server, www):

@@ -267,6 +267,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of disk and 280 MB of memory.
 - A forked child that went on with a scan of its parent of a table on a server could wait
   forever for a lock that a thread of the parent had held.
+- Many rows of a table on a server that are far apart (`rows=`), and arrays of variable
+  length that are in another order than their rows, bring only their bytes. With more than
+  256 pieces, all that lies between them came along.
+- Without `hdu=`, or with `hdu="auto"`, the readers of tables take the first table of a URL
+  from a few parts of the file. The one brought the whole file, the other was an error.
+- Two servers behind one name that give a file without an `ETag` and with different times
+  do not make its reads fail. It is read as a whole then.
+- `torchfits probe URL` does not put a header together from two versions of a file that
+  changes meanwhile, and reads `.gz` and `.bz2` files of several members, as `bgzip` and
+  `pbzip2` write them.
+- `torchfits cache prune` keeps an entry that somebody pins while it runs, and says so. An
+  entry whose sidecar cannot be read counts as pinned.
+- A file that another process evicts and fetches again in the moment in which a dataset
+  opens it is read. It was a `RuntimeError` that ended the training.
+- With `TORCHFITS_OFFLINE=1`, a full local disk makes room for the next file as it does
+  otherwise, and the budget does not evict the only copy of a file.
+- Pinned entries that are over the budget alone do not make every fetch look at all
+  entries of the cache.
+- A URL that does not exist leaves no lock file in the cache.
 - A dataset can be larger than the disk of the cache. The files that it fetched ahead took
   the room that was made for the next one, and `CacheFullError` ended the training at a
   random place.

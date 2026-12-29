@@ -31,6 +31,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import http.client
+import itertools
 import logging
 import os
 import re
@@ -76,11 +77,13 @@ from .range_cache import (
     coalesce,
     default_range_cache,
     range_cache_ttl,
+    subtract,
     total_bytes,
 )
 from .one_version import has_gone, is_growing
 from .paths import FetchedCopy, local_read_path
 from .range_fetch import RangeSourceChanged, is_range_url, range_source_for
+from .which_hdu import is_auto
 from .._numpy import np
 
 _log = logging.getLogger(__name__)
@@ -96,7 +99,7 @@ HEADER_READAHEAD = 64 * 1024
 # and a billed call on object stores) costs about as much as transferring
 # this much, so a 64-row cutout of a 20000-pixel-wide float32 image is one
 # request, not 64. Wider rows keep one range per row segment.
-IMAGE_ROW_GAP_BYTES = 256 * 1024
+ROW_GAP_BYTES = 256 * 1024
 
 
 def partial_enabled() -> bool:
@@ -442,9 +445,8 @@ def hdu_index(
     equal extensions -- the usual MEF -- the data arrives with the header
     instead of one round trip later.
     """
-    assert entry.stat is not None
-    key = (entry.digest, entry.stat.version)
     with entry._lock:
+        key = (entry.digest, entry._version().version)
         with _index_lock:
             walk = _index_memo.get(key)
         if walk is None:
@@ -678,7 +680,7 @@ def plan_image_subset(hdu: Hdu, x1: int, y1: int, x2: int, y2: int) -> list[Rang
     # The pixels follow any PCOUNT parameter values, as CFITSIO reads them.
     base = hdu.data_start + max(0, hdu.int("PCOUNT", 0)) * elem
     out: list[Range] = []
-    if (n1 - (x2 - x1)) * elem <= IMAGE_ROW_GAP_BYTES:
+    if (n1 - (x2 - x1)) * elem <= ROW_GAP_BYTES:
         for p in range(planes):
             plane = base + p * n2 * row
             begin = plane + y1 * row + x1 * elem
@@ -748,7 +750,7 @@ def _table_row_bytes(
     fields = coalesce((c.offset, c.offset + c.width) for c in columns)
     selected = sum(e - s for s, e in fields)
     nrows = sum(b - a for a, b in row_ranges)
-    if rowbytes - selected <= DEFAULT_GAP_BYTES or nrows * len(fields) > 1_000_000:
+    if rowbytes - selected <= ROW_GAP_BYTES or nrows * len(fields) > 1_000_000:
         return whole
     out: list[Range] = []
     for a, b in row_ranges:
@@ -825,8 +827,11 @@ class Localized:
     @property
     def path(self) -> str:
         """The local copy, which messages call by its URL."""
-        assert self.entry.data_path is not None
-        path = FetchedCopy(self.entry.data_path)
+        self._check_version()
+        data = self.entry.data_path
+        if data is None:  # another reader has seen a change in this moment
+            raise RangeSourceChanged(f"{self.shown}: remote file changed")
+        path = FetchedCopy(data)
         path.url = self.shown
         is_growing(str(path))
         return path
@@ -838,6 +843,14 @@ class Localized:
         others for a table: an image can have the same name."""
         if isinstance(hdu, bool):
             raise PartialUnsupported("bool HDU")
+        if of_table and is_auto(hdu):
+            for index in itertools.count():
+                try:
+                    found = self.get(index)
+                except IndexError:
+                    raise HDUTypeError.without_tables(self.shown) from None
+                if found.is_table or found.is_compressed_table:
+                    return index
         if isinstance(hdu, int):
             if hdu >= 0:
                 try:
@@ -924,14 +937,20 @@ def _run(
     """
     for attempt in (0, 1):
         entry: RangeEntry | None = None
+        has_only_time = False
         try:
             entry = open_entry(url, stream=stream, head_bytes=head_bytes)
+            has_only_time = entry.stat is not None and entry.stat.strong_etag is None
             local = Localized(url, entry)
             local.get(0)  # a plain FITS file at all? (gzip etc. fall back)
             return local.into_one_file(functools.partial(plan, local))
         except RangeSourceChanged:
             if attempt == 0:
                 continue
+            if has_only_time:
+                # One name can stand for several servers, on each of which the same
+                # file has another time. All of it from one answer is of one version.
+                return None
             raise
         except (PartialUnsupported, HttpRangeNotSatisfied) as exc:
             _log.debug(
@@ -976,26 +995,36 @@ def localize_subset(
     return _run(url, plan, head_bytes=WINDOW_PROBE_BYTES)
 
 
+def _ensure_parts(
+    local: Localized, ranges: Iterable[Range], *, defer: bool = False
+) -> None:
+    """Fetch these parts, as many of them at the same time as one call can.
+
+    That call would also fetch what is between the parts, if there were more of them.
+    What is between two of so many comes along when it costs no more than a request.
+    """
+    parts = coalesce(ranges, DEFAULT_GAP_BYTES)
+    if len(parts) > MAX_REQUESTS:
+        parts = coalesce(parts, ROW_GAP_BYTES)
+    for at in range(0, max(1, len(parts)), MAX_REQUESTS):
+        local.ensure(parts[at : at + MAX_REQUESTS], defer=defer)
+
+
 def ensure_subsets(
     local: Localized, index: int, boxes: Iterable[tuple[int, int, int, int]]
 ) -> None:
     """Fetch what these windows ``(x1, y1, x2, y2)`` of HDU *index* need into *local*'s
     cache, as many parts at the same time as it can."""
     h = local.get(index)
-
-    def ensure(ranges: Iterable[Range]) -> None:
-        # Of more ranges than this, one call would fetch what is between them, too.
-        parts = coalesce(ranges, DEFAULT_GAP_BYTES)
-        for at in range(0, len(parts), MAX_REQUESTS):
-            local.ensure(parts[at : at + MAX_REQUESTS])
-
     if h.is_compressed_image:
         rows = {row for box in boxes for row in _tile_rows(h, *box)}
         row_ranges = _rows_to_ranges(sorted(rows))
-        ensure(_table_row_bytes(h, None, row_ranges))
-        ensure(heap_spans(local.entry, h, binary_columns(h), row_ranges))
+        _ensure_parts(local, _table_row_bytes(h, None, row_ranges))
+        _ensure_parts(local, heap_spans(local.entry, h, binary_columns(h), row_ranges))
     elif h.xtension in ("PRIMARY", "IMAGE"):
-        ensure(part for box in boxes for part in plan_image_subset(h, *box))
+        _ensure_parts(
+            local, (part for box in boxes for part in plan_image_subset(h, *box))
+        )
     # Anything else: headers suffice for the reader to raise its own error.
 
 
@@ -1032,7 +1061,7 @@ def ensure_table_rows(
     row_ranges = [(max(0, a), min(nrows, b)) for a, b in row_ranges if b > a]
     row_ranges = [r for r in row_ranges if r[1] > r[0]]
     if h.xtension == "TABLE":
-        local.ensure(_table_row_bytes(h, None, row_ranges), defer=defer)
+        _ensure_parts(local, _table_row_bytes(h, None, row_ranges), defer=defer)
         return
     all_columns = binary_columns(h)
     names: list[str] | None = None
@@ -1041,12 +1070,12 @@ def ensure_table_rows(
         if extra is not None:
             names = [*columns, *extra]
     selected = _select_columns(all_columns, names)
-    local.ensure(_table_row_bytes(h, selected, row_ranges), defer=defer)
+    _ensure_parts(local, _table_row_bytes(h, selected, row_ranges), defer=defer)
     if defer:
         return
     vla_cols = [c for c in (selected or all_columns) if c.vla is not None]
     if vla_cols:
-        local.ensure(heap_spans(local.entry, h, vla_cols, row_ranges))
+        _ensure_parts(local, heap_spans(local.entry, h, vla_cols, row_ranges))
 
 
 def ensure_ztable_rows(
@@ -1124,7 +1153,7 @@ def _bytes_of_row(
     names = [*columns, *extra] if columns and extra is not None else None
     picked = _select_columns(every, names) or every
     width = sum(column.width for column in picked)
-    if rowbytes - width <= DEFAULT_GAP_BYTES:
+    if rowbytes - width <= ROW_GAP_BYTES:
         width = rowbytes
     if any(column.vla for column in picked):
         width += hdu.int("PCOUNT", 0) // max(1, hdu.int("NAXIS2", 1))
@@ -1338,6 +1367,8 @@ class RemoteScan:
     where: Optional[str] = None
     # The bytes of rows that may be on the disk, None if all of them may stay there.
     room: int | None = None
+    # The bytes of rows that it has let go so far.
+    _let_go: int = 0
     # Whether the local copy is for this scan alone.
     _is_own: bool = False
     _process: int = field(default_factory=os.getpid)
@@ -1387,14 +1418,22 @@ class RemoteScan:
         entry = self.local.entry
         if self._is_own and total_bytes(entry.ranges) <= self.room:
             return
+        self.local._check_version()  # the windows are those of this one
         hdus = hdu_index(entry, upto=self.index)[: self.index + 1]
         headers = [(h.extent.header_start, h.data_start) for h in hdus]
         if self._is_own:
+            self._let_go += total_bytes(subtract(entry.ranges, headers))
+            if self._let_go > 1.5 * (hdus[-1].data_end - hdus[-1].data_start):
+                # The arrays of one row after the other are all over the heap, and
+                # each part of the rows would fetch most of it again.
+                self.room = None
+                return
             has_gone(str(entry.data_path))
             entry.begin_with(headers, of=entry)
         else:
             # Other readers of the same table go on with the one that they share.
-            self.local = Localized(self.local.url, entry.own_copy(headers))
+            url, version = self.local.url, self.local.version
+            self.local = Localized(url, entry.own_copy(headers), version)
             self._is_own = True
 
     def _end(self) -> None:

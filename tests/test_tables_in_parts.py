@@ -3,7 +3,10 @@ their rows come in parts, and each part goes before there are too many."""
 
 from __future__ import annotations
 
+import email.utils
 import gc
+import io
+import itertools
 import os
 import shutil
 import signal
@@ -17,8 +20,9 @@ import pytest
 import torch
 
 import torchfits
-from _web import Web
+from _web import Web, image
 from torchfits import table
+from torchfits._fits_structure import iter_fits_hdus
 from torchfits._io_engine import one_version, range_cache, range_fetch, remote_partial
 
 ROWS = 5000
@@ -304,3 +308,135 @@ def test_the_windows_grow(web, local, monkeypatch):
         web.url("t.fits"), 2, columns=["LIST"], row_slice=None, batch_size=1
     )
     assert lists is not None and lists.window < scan.window / 2
+
+
+# --- a file that changes, and several servers with one name --------------------------
+
+
+@pytest.mark.parametrize("room", [200 * KB, None])
+@pytest.mark.parametrize("is_there", [True, False])
+@pytest.mark.parametrize("scan", [table.scan, table.scan_torch])
+def test_a_scan_of_the_version_before(
+    url, web, local, tmp_path, monkeypatch, scan, room, is_there
+):
+    """Another reader sees the new version before the scan has its first rows. In parts,
+    it took as many rows of the new one as the old one had, without an error."""
+    monkeypatch.setattr(range_cache.RangeCache, "room_for", lambda *_: room)
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "0")
+    batches = scan(url, 2, columns=["N"], batch_size=100)
+    other = tmp_path / "t.fits"
+    shutil.copy(local, other)
+    table.append_rows(str(other), {"N": torch.tensor([1], dtype=torch.int32)}, hdu=2)
+    web.files["t.fits"] = other.read_bytes()
+    if is_there:
+        assert table.read(url, 2, row_slice=(0, 10)).num_rows == 10
+    else:
+        # Whoever knows that the old one is gone, and nothing of the new one.
+        remote_partial.open_entry(url).invalidate()
+    with pytest.raises(range_fetch.RangeSourceChanged, match="remote file changed"):
+        list(batches)
+    assert not _own_files()
+
+
+def test_servers_that_give_the_same_file_another_time(web, local):
+    """Without an ETag, nobody can say that their parts belong together. One answer with
+    all of it does."""
+    web.files["t.fits"] = local.read_bytes()
+    web.has_etag = False
+    answers = itertools.count()
+
+    def names(command: str, names: dict[str, str]) -> dict[str, str]:
+        when = 1_700_000_000 + next(answers) % 2
+        return {**names, "Last-Modified": email.utils.formatdate(when, usegmt=True)}
+
+    web.names = names
+    url = web.url("t.fits")
+    got = table.read(url, 2, columns=["N"], row_slice=(3000, 3100))
+    assert got["N"].to_pylist() == list(range(3000, 3100))
+    assert len(torchfits.read(url, hdu=2, start_row=50, num_rows=7)["N"]) == 7
+
+
+# --- what is fetched -----------------------------------------------------------------
+
+
+def _fetched() -> int:
+    return range_cache.range_cache_stats()["bytes_fetched"]
+
+
+@pytest.mark.parametrize("hdu", [None, "auto"])
+def test_the_first_table_of_a_file_on_a_server(web, local, hdu):
+    """None brought the whole file, and "auto" was an error."""
+    web.files["t.fits"] = local.read_bytes()
+    url, here = web.url("t.fits"), str(local)
+    before = _fetched()
+    for read in (table.read, table.read_torch):
+        got = read(url, hdu, columns=["N"], row_slice=(0, 10))
+        assert got["N"].__array__().tolist() == list(range(10))
+    batches = table.scan(url, hdu, columns=["N"], row_slice=(0, 10))
+    assert sum(batch.num_rows for batch in batches) == 10
+    assert table.schema(url, hdu) == table.schema(here, hdu)
+    assert _fetched() - before < len(web.files["t.fits"]) / 4
+    assert {status for _path, status in web.sent} == {206}
+    web.files["image.fits"] = image(1.0)
+    with pytest.raises(torchfits.HDUTypeError, match="table"):
+        table.read(web.url("image.fits"), hdu)
+
+
+@pytest.fixture
+def no_gaps(monkeypatch):
+    """What lies between two parts is so expensive that nobody wants it."""
+    monkeypatch.setattr(remote_partial, "DEFAULT_GAP_BYTES", 0)
+    monkeypatch.setattr(remote_partial, "ROW_GAP_BYTES", 0)
+    options = range_cache.RangeEntry.ensure.__kwdefaults__
+    monkeypatch.setitem(options, "gap", 0)
+
+
+def test_many_rows_that_are_far_apart(web, local, no_gaps):
+    """From 256 parts on, all that is between them came along. In a table of 22 GB that
+    is all of it for a thousand rows."""
+    web.files["t.fits"] = local.read_bytes()
+    url = web.url("t.fits")
+    rows = list(range(3, ROWS, 7))
+    table.read(url, 2, columns=["N"], rows=[0])
+    before = _fetched()
+    got = table.read(url, 2, columns=["N", "X"], rows=rows)
+    assert got.equals(table.read(str(local), 2, columns=["N", "X"], rows=rows))
+    # The first of them have come with the headers.
+    assert len(rows) * 6 < _fetched() - before < len(rows) * 12
+
+
+def test_arrays_that_are_all_over_the_heap(web, local, tmp_path, monkeypatch):
+    """As after the rows have been sorted. Each part of the rows needs arrays from
+    everywhere, so what has come has to stay after a while."""
+    data = bytearray(local.read_bytes())
+    path = tmp_path / "t.fits"
+    header = torchfits.read_header(str(local), 2)
+    width = header["NAXIS1"]
+    begin = _data_start(bytes(data), 2)
+    rows = torch.frombuffer(data, dtype=torch.uint8, count=ROWS * width, offset=begin)
+    order = torch.randperm(ROWS, generator=torch.Generator().manual_seed(5))
+    rows.view(ROWS, width)[:] = rows.view(ROWS, width)[order].clone()
+    path.write_bytes(data)
+    web.files["t.fits"] = bytes(data)
+    monkeypatch.setattr(remote_partial, "SCAN_WINDOW_BYTES", 40 * KB)
+    monkeypatch.setattr(range_cache.RangeCache, "room_for", lambda *_: 100 * KB)
+    before = _fetched()
+    batches = list(table.scan(web.url("t.fits"), 2, batch_size=50))
+    assert pa.Table.from_batches(batches).equals(table.read(str(path), 2))
+    assert _fetched() - before < 4 * len(data)
+
+
+def _data_start(data: bytes, hdu: int) -> int:
+    extents = list(iter_fits_hdus(io.BytesIO(data), len(data)))
+    return extents[hdu].data_start
+
+
+def test_names_of_files_that_have_gone_are_forgotten(tmp_path, monkeypatch):
+    monkeypatch.setattr(one_version, "_growing", set())
+    monkeypatch.setattr(one_version, "_most_growing", 10)
+    here = tmp_path / "here.fits"
+    here.touch()
+    one_version.is_growing(str(here))
+    for number in range(5000):
+        one_version.is_growing(str(tmp_path / f"{number}.fits"))
+    assert len(one_version._growing) <= 1001 and str(here) in one_version._growing

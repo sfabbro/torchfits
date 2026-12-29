@@ -769,8 +769,7 @@ class RangeEntry:
 
     @property
     def size(self) -> int:
-        assert self.stat is not None
-        return self.stat.size
+        return self._version().size
 
     def open(self, *, stream: bool = False, head_bytes: int = 0) -> None:
         """Load (or create) the entry and make sure its version is current.

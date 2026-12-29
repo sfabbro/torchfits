@@ -496,6 +496,18 @@ def _lockless(entry: Path) -> bool:
     return _fcntl is None or str(entry.parent) in _lockless_dirs
 
 
+def _knows_its_files(folder: Path) -> bool:
+    """Whether the file system of *folder* says that a file that is open and the one of
+    its name are the same. Its locks are of no use otherwise."""
+    entry = folder / f"{os.urandom(16).hex()}.fits"  # nobody else removes this one
+    fd = _open_lock(entry)
+    try:
+        return not _base.is_removed(fd, lock_path(entry))
+    finally:
+        _base.close_lock_file(_fcntl, fd)
+        lock_path(entry).unlink(missing_ok=True)
+
+
 _T = TypeVar("_T")
 
 _LOCK_FLAGS = os.O_CREAT | os.O_RDWR | _base.O_NOFOLLOW | _base.O_CLOEXEC
@@ -575,8 +587,18 @@ def acquire_entry_lock(entry: Path, make_dir: MakeDir | None = None) -> HeldLock
                 return HeldLock(lock, fd, str(entry))
             _base.close_lock_file(_fcntl, fd)
             left -= 1
-            if not locked or not left:
+            if not locked:
                 _lockless_dirs.add(str(entry.parent))
+            elif not left:
+                if not _knows_its_files(entry.parent):
+                    _lockless_dirs.add(str(entry.parent))
+                    break
+                _log.warning(
+                    "others remove %s again and again: this process goes on without "
+                    "that lock, and writes a file of its own",
+                    path,
+                )
+                break
         return HeldLock(lock, None, str(entry))
     except BaseException:
         lock.release()
@@ -1439,12 +1461,20 @@ def evict(
     free_bytes: int = 0,
     keep: Collection[Path] = (),
 ) -> list[Path]:
+    """What :func:`_evict` does. Returns the files that are gone."""
+    return _evict(tier, target_bytes, free_bytes, keep)[0]
+
+
+def _evict(
+    tier: Tier, target_bytes: int | None, free_bytes: int, keep: Collection[Path]
+) -> tuple[list[Path], bool]:
     """Evict what is left of unfinished transfers, and then the least recently used
-    unpinned entries of *tier*. Returns the files that are gone.
+    unpinned entries of *tier*. Returns the files that are gone, and whether those that
+    have to stay are too much for *target_bytes* on their own.
 
     Stops once usage is at most *target_bytes* (when given) and at least
-    *free_bytes* were released. Pinned entries, *keep*, and entries whose lock
-    is held (being fetched) are never removed.
+    *free_bytes* were released. Pinned entries, *keep*, entries whose lock
+    is held (being fetched), and offline those that are nowhere else are never removed.
 
     To look at all entries takes the longer the more there are. So with
     :data:`MANY_ENTRIES`, a twentieth of what is there goes at once.
@@ -1457,11 +1487,13 @@ def evict(
         to_free = max(to_free, usage - target_bytes)
     if to_free > 0 and len(entries) >= MANY_ENTRIES:
         to_free = max(to_free, usage // 20)
+    kept = 0
     for path, size in entries:
         if to_free <= 0:
             break
         # Somebody may still pin it before this has its lock.
-        if path in keep or is_pinned(path):
+        if path in keep or is_pinned(path) or not can_refill(path):
+            kept += size
             continue
         if remove_entry(path, unless_pinned=True):
             count("remote_evictions")
@@ -1478,7 +1510,7 @@ def evict(
             usage,
             target_bytes,
         )
-    return removed
+    return removed, target_bytes is not None and kept > target_bytes
 
 
 def can_refill(entry: Path) -> bool:
@@ -1506,6 +1538,8 @@ class _Known:
         self.lock = threading.Lock()
         self.used = 0
         self.until = 0.0
+        # Whether what has to stay, such as pinned files, is too much for the budget.
+        self.is_stuck = False
 
 
 _known_tiers: dict[str, _Known] = {}
@@ -1527,17 +1561,29 @@ def enforce_budget(entry: Path) -> None:
         with suppress(OSError):
             known.used += os.stat(entry).st_size
         begin = time.monotonic()
-        if known.used <= tier.max_bytes and begin < known.until:
+        fits = known.used <= tier.max_bytes or known.is_stuck
+        if fits and begin < known.until:
             return
-        known.used = tier_usage(tier)
-        known.until = begin + min(20 * (time.monotonic() - begin), 10.0)
+        known.used, known.is_stuck = tier_usage(tier), False
         if known.used > tier.max_bytes:
-            evict(tier, target_bytes=tier.max_bytes, keep=(entry,))
+            known.is_stuck = _evict(tier, tier.max_bytes, 0, (entry,))[1]
             known.used = tier_usage(tier)
+        now = time.monotonic()
+        known.until = now + min(20 * (now - begin), 10.0)
 
 
 def is_pinned(entry: Path) -> bool:
-    return bool(read_sidecar(entry).get("pinned"))
+    """Whether somebody wants to keep *entry*, or this process cannot find it out."""
+    try:
+        with _posix.open_file(sidecar_path(entry)) as handle:
+            data = json.loads(handle.read())
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    except ValueError:
+        return False
+    return isinstance(data, dict) and bool(data.get("pinned"))
 
 
 def set_pinned(entry: Path, pinned: bool) -> None:
@@ -1563,6 +1609,28 @@ def forget_missing(entry: Path) -> None:
     with entry_lock(entry):
         if not entry.is_file():
             sidecar_path(entry).unlink(missing_ok=True)
+            _drop_unused_lock(entry)
+
+
+def _drop_unused_lock(entry: Path) -> None:
+    """Remove the file of the lock of an *entry* of which nothing else is here, so that
+    not each URL that does not exist leaves one. The caller holds the lock."""
+    lock = lock_path(entry)
+    with suppress(OSError):
+        for name in os.listdir(entry.parent):
+            if name.removeprefix(".").startswith(entry.name) and name != lock.name:
+                return
+        lock.unlink(missing_ok=True)
+
+
+def remove_incomplete(source: Source, entry: Path) -> bool:
+    """Remove an *entry* that is no complete file of *source*. False if it is one by now:
+    another process has fetched it again."""
+    with entry_lock(entry):
+        if entry.is_file() and entry_is_complete_for(source, entry):
+            return False
+        remove_entry_locked(entry)
+        return True
 
 
 def _cleanup_partial(tmp: Path) -> None:
@@ -2602,16 +2670,27 @@ def _ensure_locked(
                 and upstream.is_file()
                 and entry_is_complete_for(source, upstream)
             ):
-                return copy_between_tiers(upstream, dest, check=check), True
+                return _copy_if_there_is_room(
+                    source,
+                    upstream,
+                    dest,
+                    check=check,
+                    make_dir=make_dir,
+                    has_lock=False,
+                ), True
             require_online(source.display)
-        fill(
-            source,
-            dest,
-            check=check,
-            make_dir=make_dir,
-            progress=progress,
-            refresh=refresh,
-        )
+        try:
+            fill(
+                source,
+                dest,
+                check=check,
+                make_dir=make_dir,
+                progress=progress,
+                refresh=refresh,
+            )
+        except BaseException:
+            _drop_unused_lock(dest)
+            raise
         return dest, True
 
 
