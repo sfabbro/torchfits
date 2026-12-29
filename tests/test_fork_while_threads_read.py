@@ -733,7 +733,8 @@ WRITERS = {
 @pytest.mark.parametrize("has_begun", [False, True])
 @pytest.mark.parametrize("name", WRITERS)
 def test_a_child_does_not_end_what_its_parent_writes(tmp_path, name, has_begun):
-    """It removed the parent's unfinished file, or put it in place half written."""
+    """It removed the parent's unfinished file, put it in place half written, or wrote
+    into it, even when it was in its place already."""
     make, options = WRITERS[name]
     ends = {
         "drops it": lambda: (kept.clear(), gc.collect()),
@@ -741,6 +742,7 @@ def test_a_child_does_not_end_what_its_parent_writes(tmp_path, name, has_begun):
         "leaves its block after an error": lambda: kept[0].__exit__(
             SystemExit, SystemExit(), None
         ),
+        "writes to it": lambda: kept[0].write(rows),
         "closes it": lambda: kept[0].close(),
         "leaves its block": lambda: kept[0].__exit__(None, None, None),
     }
@@ -759,7 +761,9 @@ def test_a_child_does_not_end_what_its_parent_writes(tmp_path, name, has_begun):
         said = in_child(end)
         is_refused = "belongs to the process that has opened it" in said
         assert (
-            is_refused if how in ("closes it", "leaves its block") else said == "done"
+            is_refused
+            if how in ("writes to it", "closes it", "leaves its block")
+            else said == "done"
         )
         assert sorted(os.listdir(folder)) == before, how
         for _ in range(1 if has_begun else 2):

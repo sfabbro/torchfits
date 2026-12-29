@@ -4,6 +4,8 @@ import copy
 import multiprocessing
 import os
 import pickle
+import sys
+import threading
 
 import pytest
 import torch
@@ -11,6 +13,7 @@ from torch.utils.data import DataLoader, Dataset
 
 import torchfits
 from torchfits import FileChangedError, HDUList, TensorHDU
+from torchfits._io_engine import _file_ops
 
 
 def through_pickle(thing):
@@ -98,6 +101,90 @@ def test_a_copy_follows_the_changes_of_this_process(path, copied):
     with pytest.raises(FileChangedError, match="has removed HDU 1"):
         other[1].to_tensor()
     assert other[2].read()["A"].tolist() == list(range(7))
+
+
+@pytest.mark.parametrize("copied", [pickle.dumps, copy.deepcopy])
+def test_a_copy_waits_for_the_end_of_a_change(path, tmp_path, copied):
+    """Nobody told a copy from the middle of a change when that was over. It took the
+    file for the right one that was there when somebody first read from it."""
+    another = str(tmp_path / "another.fits")
+    torchfits.write(another, torch.full((3, 4), 99.0))
+    begins, goes_on = threading.Event(), threading.Event()
+
+    def change():
+        with _file_ops._our_change_of(os.path.realpath(path)):
+            begins.set()
+            goes_on.wait(60)
+            torchfits.update_header(path, {"NEW": 5}, hdu=0)
+
+    with torchfits.open(path) as hdus:
+        copies = []
+        threads = [
+            threading.Thread(target=change),
+            threading.Thread(target=lambda: copies.append(copied(hdus))),
+        ]
+        threads[0].start()
+        begins.wait(60)
+        threads[1].start()
+        threads[1].join(0.2)
+        goes_on.set()
+        for thread in threads:
+            thread.join()
+        check(hdus)
+        if copied is pickle.dumps:
+            copies = [pickle.loads(copies[0]) for _ in range(2)]
+        check(copies[0])
+        os.replace(another, path)  # as another program does it
+        for wrong in (hdus, *copies):
+            with pytest.raises(FileChangedError):
+                wrong[0].to_tensor()
+
+
+@COPIES
+def test_copies_while_threads_read(tmp_path, copied):
+    """RuntimeError: dictionary changed size during iteration."""
+    path = str(tmp_path / "many.fits")
+    numbers = range(200)
+    torchfits.write(path, HDUList([TensorHDU(torch.full((2,), n)) for n in numbers]))
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-5)
+    try:
+        for n in range(5):
+            hdus = torchfits.open(path)
+            os.utime(path, (n, n))  # so each HDU looks if it is the same
+            readers = [
+                threading.Thread(target=lambda: [hdu.to_tensor() for hdu in hdus])
+                for _ in range(3)
+            ]
+            for thread in readers:
+                thread.start()
+            while any(thread.is_alive() for thread in readers):
+                assert copied(hdus)[7].to_tensor().tolist() == [7, 7]
+            for thread in readers:
+                thread.join()
+    finally:
+        sys.setswitchinterval(interval)
+
+
+@pytest.mark.parametrize("change", ["another file", "another HDU in front"])
+def test_the_copy_of_a_reader_whose_file_has_changed(path, tmp_path, change):
+    with torchfits.open_subset_reader(path, 1) as reader:
+        expected = reader(0, 0, 3, 2)
+        sent, other = pickle.dumps(reader), copy.deepcopy(reader)
+        assert torch.equal(pickle.loads(sent)(0, 0, 3, 2), expected)
+        if change == "another file":
+            another = str(tmp_path / "another.fits")
+            torchfits.write(another, torch.ones(3, 4))
+            torchfits.insert_hdu(another, torch.ones(5, 6), index=1)
+            os.replace(another, path)
+        else:
+            torchfits.insert_hdu(path, torch.ones(5, 6), index=1)
+        for open_again in (pickle.loads, copy.deepcopy):
+            with pytest.raises(FileChangedError, match="since its reader was opened"):
+                open_again(sent if open_again is pickle.loads else reader)
+        # Both go on with the file that they have open.
+        assert torch.equal(other(0, 0, 3, 2), expected)
+        assert torch.equal(reader(0, 0, 3, 2), expected)
 
 
 @pytest.mark.parametrize("when", ["before", "after"])

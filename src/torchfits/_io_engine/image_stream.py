@@ -437,8 +437,11 @@ class ImageWriter:
     # -- internals -------------------------------------------------------------
 
     def _check_open(self) -> None:
+        from ._file_ops import only_in_process
+
         if self._closed:
             raise ValueError("ImageWriter is closed")
+        only_in_process(self._process, "ImageWriter")
 
     def _abort_locked(self) -> None:
         if self._closed:

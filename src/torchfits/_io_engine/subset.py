@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
     from .remote_partial import Localized
 
-from .._errors import HDUTypeError, TorchFitsError, path_text
+from .._errors import FileChangedError, HDUTypeError, TorchFitsError, path_text
 from .device import to_device, validate_device
 from ._hdu_lookup import (
     call_with_lookup,
@@ -218,11 +218,13 @@ class SubsetReader:
         # What reads the pixels.
         self._source: Any = self._reader if self._remote is None else self._remote
 
-    def __reduce__(self) -> tuple[type[SubsetReader], tuple[Any, ...]]:
+    def __reduce__(self) -> tuple[Any, ...]:
         """Another process, such as a worker of a DataLoader, opens the file again."""
         if self._asked is None:
             raise RuntimeError("SubsetReader is closed")
-        return SubsetReader, self._asked
+        # A copy of a remote file in the cache of another computer is another file.
+        version = None if is_remote_read_url(self._asked[0]) else self.version()
+        return _open_again, (version, *self._asked)
 
     @property
     def hdu(self) -> int:
@@ -296,6 +298,18 @@ class SubsetReader:
         tb: Any,
     ) -> None:
         self.close()
+
+
+def _open_again(version: Any, path: str, hdu: int | str, device: str) -> SubsetReader:
+    """The copy of a reader that was open for this version of the file."""
+    reader = SubsetReader(path, hdu, device)
+    # Two computers that share a disk can have another number for it, the first one here.
+    if version is not None and reader.version()[1:4] != version[1:4]:
+        reader.close()
+        raise FileChangedError.for_path(
+            path, "has changed since its reader was opened; open it again"
+        )
+    return reader
 
 
 def _checked(path: Any, hdu: Any) -> tuple[str, int | str]:

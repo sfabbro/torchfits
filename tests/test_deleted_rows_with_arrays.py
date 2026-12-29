@@ -1,6 +1,7 @@
 """Deleting rows of a table with arrays of variable length, whose heap closes its gaps."""
 
 import os
+import shutil
 import subprocess
 import sys
 
@@ -66,12 +67,13 @@ def test_the_other_rows_keep_their_arrays(tmp_path, seed):
     starts = np.zeros(len(counts), dtype=int)
     order = dice.permutation(len(counts))
     starts[order] = np.cumsum(gaps + 4 * counts[order]) - 4 * counts[order]
-    if seed % 3 == 0:  # two rows with the same array
-        one, other = dice.integers(0, len(counts), 2)
-        starts[one], counts[one] = starts[other], counts[other]
+    if seed % 3 == 0:  # some rows with the same array
+        for one, other in dice.integers(0, len(counts), (3, 2)):
+            starts[one], counts[one] = starts[other], counts[other]
     size = int((starts + 4 * counts).max()) + 7
     heap = dice.integers(0, 1 << 20, size // 4 + 1, "u4").tobytes()[:size]
     lists = [list(zip(starts, counts))[n::columns] for n in range(columns)]
+    places = [list(places) for places in zip(*lists)]
     path = str(tmp_path / "table.fits")
     write_table(path, heap, lists)
     left = arrays(path)
@@ -81,10 +83,24 @@ def test_the_other_rows_keep_their_arrays(tmp_path, seed):
         torchfits.table.delete_rows(path, slice(first, first + count), hdu=1)
         for values in left.values():
             del values[first : first + count]
+        del places[first : first + count]
         assert arrays(path) == left
-        there = sum(4 * len(v) for name in left if name != "N" for v in left[name])
-        assert heap_size(path) == there
+        assert heap_size(path) == sum(4 * n for _, n in set(sum(places, [])))
         assert os.path.getsize(path) % 2880 == 0
+
+
+def test_arrays_that_share_some_of_their_bytes(tmp_path):
+    """They go on with it. Each of them got its own, if there was room for that."""
+    path = str(tmp_path / "table.fits")
+    heap = np.arange(100, dtype=">i4").tobytes()
+    write_table(path, heap, [[(0, 20), (200, 10), (208, 10), (100, 8), (204, 2)]])
+    left = arrays(path)["A0"]
+    torchfits.table.delete_rows(path, slice(0, 1), hdu=1)
+    assert arrays(path)["A0"] == left[1:]
+    assert heap_size(path) == 32 + 48
+    torchfits.table.delete_rows(path, slice(0, 1), hdu=1)
+    assert arrays(path)["A0"] == left[2:]
+    assert heap_size(path) == 32 + 44
 
 
 def test_a_row_that_points_out_of_the_heap(tmp_path):
@@ -100,22 +116,69 @@ def test_a_row_that_points_out_of_the_heap(tmp_path):
 
 DELETE = """
 import resource, sys, torchfits
-delete, path, small = torchfits.table.delete_rows, *sys.argv[1:]
+delete, path, small, first, room = torchfits.table.delete_rows, *sys.argv[1:]
 delete(small, slice(0, 1), hdu=1)  # so that everything is loaded
 with open("/proc/self/status") as file:
     in_use = next(int(line.split()[1]) << 10 for line in file if "VmData" in line)
-resource.setrlimit(resource.RLIMIT_DATA, (in_use + (200 << 20), -1))
-delete(path, slice(1, 2), hdu=1)
+resource.setrlimit(resource.RLIMIT_DATA, (in_use + (int(room) << 20), -1))
+delete(path, slice(int(first), int(first) + 1), hdu=1)
 """
 
 
+def delete_with_little_memory(folder, path, row, room):
+    """Delete this row in a program that gets so many megabytes for it."""
+    small = str(folder / f"small-{room}.fits")
+    write_table(small, bytes(20), [[(0, 1), (8, 3)]])
+    command = [sys.executable, "-c", DELETE, path, small, str(row), str(room)]
+    # With that, glibc does not set room apart for each thread.
+    environment = {**os.environ, "MALLOC_ARENA_MAX": "1"}
+    subprocess.run(command, check=True, timeout=100, env=environment)
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="needs a limit of the memory")
-def test_a_heap_of_five_gigabytes(tmp_path):
+@pytest.mark.parametrize("room", [8, 16, 24, 32, 64])
+def test_little_memory_for_many_arrays(tmp_path, room):
+    """The rows had moved already when there was no memory for the places of the arrays,
+    so all rows had an array of another one."""
+    path, rows = str(tmp_path / "table.fits"), 1_000_000
+    heap = np.arange(rows, dtype=">i4").tobytes()
+    write_table(path, heap, [[(0, 1)] * rows])
+    with fits.open(path, mode="update", memmap=False) as file:
+        start = file[1]._data_offset
+    with open(path, "r+b") as file:
+        table = np.memmap(file, ">i4", offset=start, shape=(rows, 3))
+        table[:, 2] = 4 * np.arange(rows)
+        table.flush()
+    delete_with_little_memory(tmp_path, path, 5, room)
+    found = torchfits.table.read(path, 1).to_pydict()
+    assert found["N"] == [*range(5), *range(6, rows)]
+    assert [v for (v,) in found["A0"]] == found["N"]
+    # The gap can stay. The next one who has enough memory closes it.
+    assert heap_size(path) == 4 * (rows - 1) or (
+        heap_size(path) == 4 * rows and room < 64
+    )
+    torchfits.table.delete_rows(path, slice(0, 1), hdu=1)
+    assert heap_size(path) == 4 * (rows - 2)
+    found = torchfits.table.read(path, 1).to_pydict()
+    assert [v for (v,) in found["A0"]] == [*range(1, 5), *range(6, rows)]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a limit of the memory")
+@pytest.mark.parametrize("gigabytes", [1, 5])
+def test_a_heap_of_gigabytes(tmp_path, gigabytes):
     """Deleting a row took as much memory as the whole heap. Arrays that have no gap
     before them do not move at all."""
-    path, size = str(tmp_path / "table.fits"), 5 << 30
+    path, size = str(tmp_path / "table.fits"), gigabytes << 30
+    # The heap moves with the end of the rows, and then its holes take room.
+    if shutil.disk_usage(tmp_path).free < size + (1 << 30):
+        pytest.skip("the disk has no room for this file")
     # Nothing but holes, and the file system has to know that for this test.
-    places = [(0, 3), (2 << 30, 5), (size - 6_000_000, 1_250_000), (size - 80, 20)]
+    places = [
+        (0, 3),
+        (size // 2 - 6, 5),
+        (size - 6_000_000, 1_250_000),
+        (size - 80, 20),
+    ]
     write_table(path, size, [places], letters="QQ")
     numbers = np.arange(1_250_000, dtype=">i4")
     start = 2 * 2880 + len(places) * 20  # behind two headers and the rows
@@ -125,9 +188,7 @@ def test_a_heap_of_five_gigabytes(tmp_path):
             file.write(numbers[:count].tobytes())
     if os.stat(path).st_blocks * 512 > 1 << 30:
         pytest.skip("this file system has no files with holes")
-    small = str(tmp_path / "small.fits")
-    write_table(small, bytes(20), [[(0, 1), (8, 3)]])
-    subprocess.run([sys.executable, "-c", DELETE, path, small], check=True, timeout=100)
+    delete_with_little_memory(tmp_path, path, 1, 200)
     found = torchfits.table.read(path, 1).to_pydict()
     assert found["N"] == [0, 2, 3]
     assert [len(v) for v in found["A0"]] == [3, 1_250_000, 20]

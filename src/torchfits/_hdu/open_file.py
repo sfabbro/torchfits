@@ -54,20 +54,56 @@ class OpenFile:
         self.has_first_version = True
 
     def __getstate__(self) -> dict[str, Any]:
-        """For another process, or a copy: it opens the file for itself, and still
-        knows which version belongs to the headers."""
-        with self._lock:
-            return {
-                **self.__dict__,
-                "_lock": None,
-                "_handle": None,
-                "_watch_of_handle": None,
-            }
+        """For another process: it opens the file for itself, and still knows which
+        version belongs to the headers. Nobody will tell it when a change by this
+        process is over, so this waits for the end."""
+        state = self._for_a_copy()
+        if state["_watch"] is None:
+            state["_foreign"].update(range(len(state["_cards"])))
+        return state
+
+    def _for_a_copy(self) -> dict[str, Any]:
+        from .._io_engine._file_ops import is_changing, no_change_of
+
+        with no_change_of(self._path):
+            if self._watch is None and not is_changing(self._path):
+                try:
+                    until_same(self._path, self._begin_again)
+                except Exception:
+                    pass  # it is gone, or changes all the time
+            with self._lock:
+                return {
+                    **self.__dict__,
+                    "_lock": None,
+                    "_handle": None,
+                    "_watch_of_handle": None,
+                    # Other threads may read while somebody goes through these.
+                    "_later": dict(self._later),
+                    "_cards": list(self._cards),
+                    "_places": list(self._places),
+                    "_foreign": set(self._foreign),
+                }
 
     def __setstate__(self, state: dict[str, Any]) -> None:
+        from .._io_engine._file_ops import no_change_of
+
         self.__dict__.update(state)
         self._lock = threading.Lock()
-        _register_open_file(self._path, self)
+        # In the middle of a change, it would hear of the end and not of the beginning.
+        with no_change_of(self._path):
+            _register_open_file(self._path, self)
+
+    def __copy__(self) -> OpenFile:
+        """One that follows the changes of this process from the same moment on."""
+        from .._io_engine._file_ops import no_change_of
+
+        with no_change_of(self._path):
+            made = type(self).__new__(type(self))
+            made.__setstate__(self._for_a_copy())
+            return made
+
+    def __deepcopy__(self, memo: Any) -> OpenFile:
+        return self.__copy__()
 
     def get(self) -> Any:
         with self._lock:
