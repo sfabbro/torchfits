@@ -4,13 +4,20 @@ The child has only the thread that forked. A lock that another thread held at
 that moment stays locked there for ever, and the child used to wait for it.
 """
 
+import contextlib
+import gc
 import os
+import signal
 import subprocess
 import sys
 import textwrap
 import threading
+from pathlib import Path
 
 import pytest
+import torch
+
+import torchfits
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
 
@@ -611,3 +618,198 @@ def test_a_child_has_no_lock_file_of_its_parent(tmp_path):
         for thread in threads:
             thread.join()
     assert not base._lock_files
+
+
+def in_child(work):
+    """What a child says that does *work*: nothing, or the error."""
+    hear, say = os.pipe()
+    child = os.fork()
+    if child == 0:
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.alarm(10)
+        said = b"done"
+        try:
+            work()
+        except BaseException as error:
+            said = f"{type(error).__name__}: {error}".encode()
+        os.write(say, said)
+        os._exit(0)
+    os.close(say)
+    said = os.read(hear, 1000).decode()
+    os.close(hear)
+    os.waitpid(child, 0)
+    return said or "it waited forever"
+
+
+@contextlib.contextmanager
+def held_by_a_thread(lock):
+    has_it, stop = threading.Event(), threading.Event()
+
+    def hold():
+        with lock:
+            has_it.set()
+            stop.wait(60)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    has_it.wait(60)
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+
+
+FORKS = pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
+
+
+@FORKS
+def test_a_thread_opens_the_image_that_a_child_reads(tmp_path, monkeypatch):
+    from torchfits._hdu.open_file import OpenFile
+
+    path = str(tmp_path / "image.fits")
+    torchfits.write(path, torch.ones(4, 4))
+    opens, go_on, get = threading.Event(), threading.Event(), OpenFile.get
+
+    def get_slowly(file):
+        if threading.current_thread() is thread:
+            opens.set()
+            go_on.wait(60)
+        return get(file)
+
+    monkeypatch.setattr(OpenFile, "get", get_slowly)
+    with torchfits.open(path) as hdus:
+
+        def read():
+            assert hdus[0].data[0:2, 0:2].tolist() == [[1.0, 1.0], [1.0, 1.0]]
+            assert hdus[0].to_tensor().sum() == 16
+            assert sum(band.shape[0] for band in hdus[0].chunks((3,))) == 4
+
+        thread = threading.Thread(target=read)
+        thread.start()
+        opens.wait(60)
+        try:
+            assert in_child(read) == "done"
+        finally:
+            go_on.set()
+            thread.join()
+        read()
+
+
+@FORKS
+def test_a_thread_writes_with_the_writer_that_a_child_drops(tmp_path):
+    writer = torchfits.image.writer(str(tmp_path / "new.fits"), (4, 4), torch.float32)
+    with held_by_a_thread(writer._lock):
+        assert in_child(writer.abort) == "done"
+    writer.write(torch.ones(4, 4))
+    writer.close()
+    assert torchfits.read(str(tmp_path / "new.fits")).sum() == 16
+
+
+def table_writer(path, **options):
+    writer = torchfits.table.writer(path, **options)
+    rows = {"a": torch.arange(5)}
+    return writer, rows, lambda: torchfits.table.read_torch(path, hdu=writer.hdu)["a"]
+
+
+def image_writer(path, **options):
+    writer = torchfits.image.writer(path, (10, 5), torch.int16, **options)
+    rows = torch.arange(5, dtype=torch.int16).expand(5, 5).T.contiguous()
+    return writer, rows, lambda: torchfits.read(path)[:, 0]
+
+
+WRITERS = {
+    "table": (table_writer, {}),
+    "table, over a file": (table_writer, {"overwrite": True}),
+    "table, compressed": (table_writer, {"compress": True}),
+    "table, in a file": (table_writer, {"append": True}),
+    "image": (image_writer, {}),
+    "image, over a file": (image_writer, {"overwrite": True}),
+    "image, compressed": (image_writer, {"compress": "GZIP_1", "tile_shape": (5, 5)}),
+}
+
+
+@FORKS
+@pytest.mark.parametrize("has_begun", [False, True])
+@pytest.mark.parametrize("name", WRITERS)
+def test_a_child_does_not_end_what_its_parent_writes(tmp_path, name, has_begun):
+    """It removed the parent's unfinished file, or put it in place half written."""
+    make, options = WRITERS[name]
+    ends = {
+        "drops it": lambda: (kept.clear(), gc.collect()),
+        "aborts it": lambda: kept[0].abort(),
+        "leaves its block after an error": lambda: kept[0].__exit__(
+            SystemExit, SystemExit(), None
+        ),
+        "closes it": lambda: kept[0].close(),
+        "leaves its block": lambda: kept[0].__exit__(None, None, None),
+    }
+    for number, (how, end) in enumerate(ends.items()):
+        folder = tmp_path / str(number)
+        folder.mkdir()
+        path = str(folder / "new.fits")
+        if options.get("overwrite") or options.get("append"):
+            torchfits.table.write(path, {"old": torch.arange(3)})
+        writer, rows, read = make(path, **options)
+        kept = [writer]
+        if has_begun:
+            writer.write(rows)
+        before = sorted(os.listdir(folder))
+        del writer
+        said = in_child(end)
+        is_refused = "belongs to the process that has opened it" in said
+        assert (
+            is_refused if how in ("closes it", "leaves its block") else said == "done"
+        )
+        assert sorted(os.listdir(folder)) == before, how
+        for _ in range(1 if has_begun else 2):
+            kept[0].write(rows)
+        kept[0].close()
+        assert read().tolist() == [0, 1, 2, 3, 4] * 2, how
+        assert os.listdir(folder) == ["new.fits"], how
+
+
+@FORKS
+def test_a_child_does_not_begin_a_table_of_its_parent(tmp_path):
+    writer, rows, read = table_writer(str(tmp_path / "new.fits"))
+    assert "belongs to the process" in in_child(lambda: writer.write(rows))
+    writer.write(rows)
+    writer.close()
+    assert read().tolist() == [0, 1, 2, 3, 4]
+
+
+@FORKS
+def test_a_child_leaves_the_block_of_a_new_file(tmp_path):
+    """The block belongs to the parent, however the child comes to its end."""
+    from torchfits._io_engine._file_ops import atomic_write_target
+
+    for is_there in (False, True):
+        path = tmp_path / f"{is_there}.fits"
+        if is_there:
+            path.write_bytes(b"old")
+        block = atomic_write_target(str(path), True)
+        temporary = Path(block.__enter__())
+        temporary.write_bytes(b"new")
+        said = in_child(lambda: block.__exit__(None, None, None))
+        assert "belongs to the process" in said
+        assert in_child(block.gen.close) == "done"
+        assert temporary.read_bytes() == b"new"
+        assert path.exists() == is_there
+        block.__exit__(None, None, None)
+        assert path.read_bytes() == b"new"
+
+
+@FORKS
+def test_a_child_drops_a_stream_whose_copies_the_parent_reads(tmp_path):
+    from torchfits.data import FitsStagedCutoutIterableDataset
+
+    path, scratch = tmp_path / "image.fits", tmp_path / "scratch"
+    torchfits.write(path, torch.arange(400.0).reshape(20, 20))
+    data = FitsStagedCutoutIterableDataset([path], 8, 4, staging_dir=scratch)
+    kept = [iter(data)]
+    next(kept[0])
+    before = sorted(scratch.rglob("*"))
+    assert before
+    assert in_child(lambda: (kept.clear(), gc.collect())) == "done"
+    assert sorted(scratch.rglob("*")) == before
+    assert len(list(kept[0])) == 7

@@ -12,6 +12,7 @@ from .._errors import FileChangedError
 from .._fits_structure import axis_count
 from .._io_engine.device import to_device
 from .._io_engine.one_version import Changed, ScanWatch, until_same
+from .._posix import hold_over_fork
 from ._repr import render_html_table
 from .dataview import DataView, _BITPIX_TO_KIND, _dtype, decoded_kind
 from .header import Header
@@ -19,6 +20,9 @@ from .open_file import read_of
 
 if TYPE_CHECKING:
     from torch import Tensor
+
+# For what an open HDU knows of its file. Nobody waits for anything else while having it.
+_state_lock = hold_over_fork(threading.RLock())
 
 
 def _image_geometry_keys(header: Any) -> tuple[str, str]:
@@ -65,7 +69,6 @@ class TensorHDU:
             else None
         )
         self._closed = False
-        self._io_lock = threading.RLock()
         # The codec of a compressed image, whose header does not name it.
         self._codec: str | None = None
 
@@ -86,27 +89,31 @@ class TensorHDU:
         Headers need no open file and no PyTorch, so a file-backed HDU starts
         without them.
         """
-        with self._io_lock:
-            if self._closed:
-                raise RuntimeError(
-                    "TensorHDU file handle is closed; cannot read image data"
-                )
-            if self._data_view is None:
-                if self._lazy_handle is not None:
-                    handle = self._lazy_handle.get()
-                    self._file_handle = handle
-                else:
-                    handle = self._file_handle
-                if handle is None:
-                    raise ValueError("No file handle available")
-                self._data_view = DataView(
-                    handle,
-                    self._first_index,
-                    header=self._header,
-                    opened=self._lazy_handle,
-                    compressed=self._compression() is not None,
-                )
+        with _state_lock:
+            self._check_open()
+            opened, handle = self._lazy_handle, self._file_handle
+        if opened is not None:
+            handle = opened.get()
+        if handle is None:
+            raise ValueError("No file handle available")
+        view = DataView(
+            handle,
+            self._first_index,
+            header=self._header,
+            opened=opened,
+            compressed=self._compression() is not None,
+        )
+        with _state_lock:
+            self._check_open()
+            if self._data_view is None:  # no other thread was faster
+                self._file_handle, self._data_view = handle, view
             return self._data_view
+
+    def _check_open(self) -> None:
+        if self._closed:
+            raise RuntimeError(
+                "TensorHDU file handle is closed; cannot read image data"
+            )
 
     @property
     def data(self) -> DataView:
@@ -153,7 +160,7 @@ class TensorHDU:
 
     def mark_closed(self) -> None:
         """Detach file-backed state; safe to call from HDUList.close()."""
-        with self._io_lock:
+        with _state_lock:
             self._closed = True
             self._file_handle = None
             self._lazy_handle = None
@@ -166,20 +173,15 @@ class TensorHDU:
 
     def _read_native(self, *, raw_scale: bool = False) -> Any:
         """Decode a file-backed image, optionally preserving its stored values."""
-        with self._io_lock:
-            if self._closed:
-                raise RuntimeError(
-                    "TensorHDU file handle is closed; cannot read image data"
-                )
-            path = self._source_path
+        with _state_lock:
+            self._check_open()
+            path, handle = self._source_path, self._file_handle
             opened, first = self._lazy_handle, self._first_index
-            if not isinstance(path, str) or not path:
-                if self._file_handle is None:
-                    raise ValueError("No file handle available")
-                return self._file_handle.read_image(self._hdu_index, raw=raw_scale)
+        if not isinstance(path, str) or not path:
+            if handle is None:
+                raise ValueError("No file handle available")
+            return handle.read_image(self._hdu_index, raw=raw_scale)
 
-        # Without the lock: this can wait for a thread that changes the file, and that
-        # one can need the pixels of this HDU for it.
         def read() -> Any:
             hdu = first if opened is None else opened.place(first)
             return _native.read_image(path, hdu, raw=raw_scale)
@@ -230,7 +232,7 @@ class TensorHDU:
                 yield data[start : start + step]
             return
 
-        with self._io_lock:
+        with _state_lock:
             if self._closed:
                 raise RuntimeError(
                     "TensorHDU file handle is closed; cannot iterate chunks"
@@ -249,7 +251,7 @@ class TensorHDU:
         try:
             step = max(1, int(chunk_size[0])) if chunk_size else 64
             for y0 in range(0, height, step):
-                with self._io_lock:
+                with _state_lock:
                     closed = self._closed
                 if closed:
                     raise RuntimeError("TensorHDU was closed during chunk iteration")

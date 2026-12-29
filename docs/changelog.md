@@ -305,6 +305,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MeshBackgroundSubtract`, the background is a constant, as in all other transforms
 - A child of `os.fork()` could wait for ever if another thread loaded a module of torchfits
   for the first time at that moment
+- A child of `os.fork()`, such as a worker of a `DataLoader`, could wait for ever for the
+  pixels of an HDU of an open `HDUList` if another thread was reading the first ones of
+  this HDU at that moment
+- A child of `os.fork()` that let go of a `table.writer()` or `image.writer()` of its
+  parent removed the unfinished file, and `close()` in the child put it in place half
+  written. The same happened to the staged files of a `FitsStagedCutoutIterableDataset`.
+  Now all of these files belong to the parent, and `close()` in a child is an error
 - A child of `os.fork()` keeps all modules of torchfits that are complete, also if the fork
   has waited 60 seconds for a thread that loads another one. It loaded all of them again,
   and a `FITSFileNotFoundError` of the parent was another class there

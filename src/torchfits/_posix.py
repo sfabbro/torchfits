@@ -321,6 +321,25 @@ def hold_over_fork(lock: Any) -> Any:
     return lock
 
 
+_with_locks: weakref.WeakSet[Any] = weakref.WeakSet()
+
+
+def new_locks_in_child(owner: Any) -> None:
+    """Call ``owner._new_locks()`` in every forked child, for an object that has locks of
+    its own: a thread of the parent may have one of them at that moment, and nobody in
+    the child would ever give it back."""
+    _with_locks.add(owner)
+
+
+def _new_locks() -> None:
+    for owner in list(_with_locks):
+        owner._new_locks()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_new_locks)
+
+
 def make_folder(path: Path) -> None:
     """``path.mkdir(parents=True, exist_ok=True)``, which fails if somebody removes this
     folder, or one above it, at the same moment."""
@@ -366,6 +385,7 @@ __all__ = [
     "O_BINARY",
     "hold_over_fork",
     "make_folder",
+    "new_locks_in_child",
     "open_file",
     "open",
     "owned_by_other_user",

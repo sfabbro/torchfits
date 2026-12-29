@@ -553,16 +553,23 @@ def _write_compressed(
     """Write the table uncompressed to a temp file, then tile-compress it."""
     path = os.fspath(path)
     _check_compressed_target(path, overwrite)
-    plain = _plain_temp_path(path)
+    plain, process = _plain_temp_path(path), os.getpid()
     try:
         write_plain(plain)
         _publish_compressed(plain, path, overwrite, compress, tile_rows)
     finally:
-        invalidate_path_caches(plain)
-        try:
-            os.unlink(plain)
-        except OSError:
-            pass
+        _remove_plain(plain, process)
+
+
+def _remove_plain(plain: str, process: int) -> None:
+    """Remove the uncompressed file of *process*, and not in a child of it."""
+    if os.getpid() != process:
+        return
+    invalidate_path_caches(plain)
+    try:
+        os.unlink(plain)
+    except OSError:
+        pass
 
 
 class _CompressingTableWriter(TableWriter):
@@ -588,6 +595,7 @@ class _CompressingTableWriter(TableWriter):
         self._compress = compress
         self._tile_rows = tile_rows
         self._plain = _plain_temp_path(path)
+        self._process = os.getpid()
         self._inner = _StreamTableWriter(self._plain, overwrite=True, **kwargs)
 
     @property
@@ -614,6 +622,7 @@ class _CompressingTableWriter(TableWriter):
     def close(self) -> None:
         if self._inner.closed:
             return
+        self._inner._check_process()
         try:
             self._inner.close()
             _publish_compressed(
@@ -633,11 +642,7 @@ class _CompressingTableWriter(TableWriter):
             self._cleanup()
 
     def _cleanup(self) -> None:
-        invalidate_path_caches(self._plain)
-        try:
-            os.unlink(self._plain)
-        except OSError:
-            pass
+        _remove_plain(self._plain, self._process)
 
 
 def _column_name_index_map(header_map: dict[str, Any]) -> dict[int, str]:

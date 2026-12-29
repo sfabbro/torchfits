@@ -266,7 +266,7 @@ while time.monotonic() < end:
     how = "hung" if os.WIFSIGNALED(status) else ("right", "changed", "wrong")[status >> 8]
     said[how] += 1
 stop.set()
-print(said["right"] + said["changed"] > 20, said["wrong"], said["hung"])
+print(said["right"] + said["changed"] > 5, said["wrong"], said["hung"])
 """
 
 

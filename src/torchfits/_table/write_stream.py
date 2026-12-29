@@ -585,6 +585,7 @@ class _StreamTableWriter(TableWriter):
         # as they are.
         self._plain: Optional[tuple[Any, ...]] = None
         self._append_hdu = append
+        self._process = os.getpid()
         self._hdu = 1
         self._rows_published = 0
         self._target: Any = None
@@ -637,6 +638,7 @@ class _StreamTableWriter(TableWriter):
         """Finish the table (NAXIS2, checksums) and publish it at ``path``."""
         if self._closed:
             return
+        self._check_process()
         from .._io_engine._file_ops import _invalidate_written_target
         from .._io_engine.caches import invalidate_path_caches
 
@@ -690,6 +692,8 @@ class _StreamTableWriter(TableWriter):
             self._hdu = len(existing)
 
     def _remove_scratch(self) -> None:
+        if os.getpid() != self._process:
+            return  # the parent of this process still writes it
         try:
             os.unlink(self._temp)
         except FileNotFoundError:
@@ -719,9 +723,15 @@ class _StreamTableWriter(TableWriter):
 
     # -- internals -------------------------------------------------------------
 
+    def _check_process(self) -> None:
+        from .._io_engine._file_ops import only_in_process
+
+        only_in_process(self._process, "TableWriter")
+
     def _check_open(self) -> None:
         if self._closed:
             raise ValueError("TableWriter is closed")
+        self._check_process()
 
     def _user_tnull(self, name: str) -> Any:
         meta = (self._schema or {}).get(name) or {}

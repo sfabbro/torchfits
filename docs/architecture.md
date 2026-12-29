@@ -297,9 +297,10 @@ changes it locks it, and so does whoever makes a copy that takes its place
 **Forks.** A child has only the thread that forked, and a lock that another thread held
 at that moment would stay locked in it for ever. So every lock of the library can be
 opened by a child that finds it locked (`lock` in `bolide-base`), or the fork waits
-until the other thread has released it (`_posix.hold_over_fork` in Python), and a child
-can read and write whatever the other threads did. It begins without open images and
-with a pool of its own. A fork also waits until no other thread loads a module of
+until the other thread has released it (`_posix.hold_over_fork` in Python), or the child
+gives an object a new one (`_posix.new_locks_in_child`). A child can read and write
+whatever the other threads did. It begins without open images and with a pool of its own.
+A fork also waits until no other thread loads a module of
 torchfits, PyTorch, NumPy, Arrow or obstore, because Python never frees the lock of a
 half-loaded module in a child. It waits for a minute at the most, and then goes on
 without that. A thread that begins to load one between that wait and the fork is
@@ -308,8 +309,10 @@ the child (`_sources/base.py`). All of this is one pair of hooks (`_posix._Forks
 because Python runs a hook that is registered while a fork waits only after that fork.
 `_posix` imports `logging` and `concurrent.futures` so that their hooks are there first.
 Otherwise a fork would hold their locks while it waits for a thread that needs them.
-Only an object that another thread was just using (a `SubsetReader`, an open `HDUList`)
-is of no use in the child: open the file again there.
+An open `HDUList`, a `SubsetReader` and an open image can be used in the child, also if
+another thread was just using them. A new file belongs to the process that writes it: a
+child leaves the unfinished file as it is, however it lets go of the writer, and cannot
+close it (`_file_ops.only_in_process`).
 
 **One number of threads.** One pool of threads (`pool` in `bolide-base`) works on
 images, tables, batches of files, and whatever else is split. PyTorch's pool is not

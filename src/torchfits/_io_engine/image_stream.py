@@ -240,7 +240,9 @@ class ImageWriter:
         from .paths import guard_write_path
 
         self._closed = True  # until the temp target is set up
-        self._lock = threading.Lock()
+        self._process = os.getpid()
+        self._new_locks()
+        _posix.new_locks_in_child(self)
         self._fd: Optional[int] = None
         self._native: Any = None
         self._path = os.fspath(path)
@@ -307,6 +309,9 @@ class ImageWriter:
             self.abort()
             raise
 
+    def _new_locks(self) -> None:
+        self._lock = threading.Lock()
+
     # -- public API ----------------------------------------------------------
 
     @property
@@ -367,12 +372,13 @@ class ImageWriter:
         """Finish the image (header cards, checksums) and publish it at ``path``."""
         from torchfits import _native
 
-        from ._file_ops import _invalidate_written_target
+        from ._file_ops import _invalidate_written_target, only_in_process
         from .caches import invalidate_path_caches
 
         with self._lock:
             if self._closed:
                 return
+            only_in_process(self._process, "ImageWriter")
             try:
                 if self._native is not None:
                     if self._next_row != self._shape[0]:

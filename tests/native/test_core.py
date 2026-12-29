@@ -543,12 +543,17 @@ for threads in 0, -1, 1.0, "2", 1 << 63:
 
 @pytest.mark.skipif(sys.platform != "linux", reason="it finds out its memory from /proc")
 def test_any_number_of_threads_can_be_asked_for(quick_disk, tmp_path):
-    """There are never more than cores, and nobody makes room for more."""
+    """There are never more than cores, and nobody makes room for more.
+
+    Without the setting, `malloc` reserves 64 MiB of addresses or more for each thread, and there are computers with
+    hundreds of cores.
+    """
     pixels, paths = np.random.default_rng(1).integers(-99, 99, (1100, 1000), "i2"), []
     for tile in None, (1, 1000), pixels.shape:
         paths.append(tmp_path / f"{len(paths)}.fits")
         fitsio.write(paths[-1], pixels, compress=tile and "RICE_1", tile_dims=tile)
-    subprocess.run([sys.executable, "-P", "-c", WITH_THREADS, *paths], check=True, timeout=60)
+    few_arenas = os.environ | {"MALLOC_ARENA_MAX": "1"}
+    subprocess.run([sys.executable, "-P", "-c", WITH_THREADS, *paths], env=few_arenas, check=True, timeout=60)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="it finds the mapped files in /proc")

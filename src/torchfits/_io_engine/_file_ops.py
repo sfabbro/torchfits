@@ -232,6 +232,25 @@ def _cut_off(path: Any, error: RuntimeError) -> Optional[Exception]:
     return cut_off
 
 
+def only_in_process(process: int, name: str) -> None:
+    """Refuse to go on with *name* in a child of the process that has begun it."""
+    if os.getpid() != process:
+        raise RuntimeError(
+            f"{name} belongs to the process that has opened it, and this is a child of "
+            "that one"
+        )
+
+
+def _remove_own(process: int, paths: set[str]) -> None:
+    """Remove files that *process* has made. A forked child that comes to the end of
+    the same block leaves them to its parent, which still writes them."""
+    if os.getpid() != process:
+        return
+    for path in paths:
+        if os.path.exists(path):
+            os.unlink(path)
+
+
 @contextlib.contextmanager
 def _atomic_replace_target(
     path: str,
@@ -281,9 +300,10 @@ def _atomic_replace_target(
     original_mode = stat.S_IMODE(target_stat.st_mode)
     wrapper = _body_wrapper(target) if gzip_gz and keep_gzip_body else None
     temp_path = _sibling_temp_path(target)
-    finished = temp_path
+    finished, process = temp_path, os.getpid()
     try:
         yield temp_path
+        only_in_process(process, f"The new {path}")
         finished = (
             _publishable_temp(temp_path, target, wrapper) if gzip_gz else temp_path
         )
@@ -292,9 +312,7 @@ def _atomic_replace_target(
         with contextlib.nullcontext() if is_edit else another_file(target):
             publish(finished, target, replace=True)
     finally:
-        for leftover in {temp_path, finished}:
-            if os.path.exists(leftover):
-                os.unlink(leftover)
+        _remove_own(process, {temp_path, finished})
 
 
 def publish(path: str, target: str, *, replace: bool) -> None:
@@ -440,9 +458,10 @@ def _atomic_create_target(
     """
     target = os.path.realpath(path) if target is None else target
     temp_path = _sibling_temp_path(target)
-    finished = temp_path
+    finished, process = temp_path, os.getpid()
     try:
         yield temp_path
+        only_in_process(process, f"The new {path}")
         finished = _publishable_temp(temp_path, target) if gzip_gz else temp_path
         try:
             with another_file(target):
@@ -450,9 +469,7 @@ def _atomic_create_target(
         except FileExistsError:
             raise already_exists(path) from None
     finally:
-        for leftover in {temp_path, finished}:
-            if os.path.exists(leftover):
-                os.unlink(leftover)
+        _remove_own(process, {temp_path, finished})
 
 
 def already_exists(path: str) -> FileExistsError:
