@@ -415,6 +415,7 @@ pub unsafe extern "C" fn torchfits_ffdrow(handle: *mut Handle, first: i64, count
 /// See [`with`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn torchfits_ffdcol(handle: *mut Handle, column: c_int, status: Out<c_int>) -> c_int {
+    let about = tables::About::Cfitsio;
     // SAFETY: the caller says so.
-    unsafe { with(handle, status, |file| tables::delete_column(file, column)) }
+    unsafe { with(handle, status, |file| tables::delete_column(file, column, about)) }
 }

@@ -443,8 +443,9 @@ def stored_null_map(header_map: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-# Keywords indexed by table column (FITS 4.0 sec. 7.2-7.3, WCS paper III),
-# optionally followed by a WCS alternate-version letter. Such a keyword has
+# Keywords indexed by table column (FITS 4.0 sec. 7.2-7.3, WCS paper III, and the
+# description, UCD and utype of a column that VizieR and STILTS write), optionally
+# followed by a WCS alternate-version letter. Such a keyword has
 # at most 8 characters and a column index of 1 to 3 ASCII digits (TFIELDS
 # <= 999): a longer name is written as a HIERARCH card of its own, and \d
 # also matches a non-ASCII digit, which the writers refuse ("TNULL\u0663").
@@ -453,7 +454,8 @@ def stored_null_map(header_map: Mapping[str, Any]) -> dict[str, Any]:
 _COLUMN_CARD_RE = re.compile(
     r"^(?=.{1,8}\Z)"
     r"(TTYPE|TFORM|TUNIT|TNULL|TSCAL|TZERO|TDISP|TDIM|TBCOL|TLMIN|TLMAX|TDMIN"
-    r"|TDMAX|TCTYP|TCUNI|TCRPX|TCRVL|TCDLT|TCROT|TCRDE|TCSYE|TCNAM|TRPOS)"
+    r"|TDMAX|TCTYP|TCUNI|TCRPX|TCRVL|TCDLT|TCROT|TCRDE|TCSYE|TCNAM|TRPOS"
+    r"|TCOMM|TUCD|TUTYP)"
     r"([0-9]{1,3})([A-Z]?)\Z"
 )
 

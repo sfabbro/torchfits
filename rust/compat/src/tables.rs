@@ -546,7 +546,7 @@ pub fn set_rows(file: &mut File, rows: i64) -> Done {
 }
 
 /// Delete a column (`ffdcol`). What it has in the heap stays there.
-pub fn delete_column(file: &mut File, number: c_int) -> Done {
+pub fn delete_column(file: &mut File, number: c_int, about: About) -> Done {
     file.define()?;
     if file.layout.hdutype == IMAGE_HDU {
         let message = "Can only delete column from TABLE or BINTABLE extension (ffdcol)";
@@ -567,7 +567,7 @@ pub fn delete_column(file: &mut File, number: c_int) -> Done {
         file.shift(heap, layout.heapsize, -bytes)?;
     }
     file.remove_blocks(blocks)?;
-    forget_column(file, number)
+    forget_column(file, number, about)
 }
 
 /// Where the cells of a column begin in the rows, and how many bytes of each row go away with it.
@@ -595,14 +595,14 @@ fn cells(file: &mut File, number: c_int) -> Done<(i64, i64)> {
 }
 
 /// Take a column out of the header, with everything that says so. This is the last step of [`delete_column`].
-pub fn forget_column(file: &mut File, number: c_int) -> Done {
+pub fn forget_column(file: &mut File, number: c_int, about: About) -> Done {
     let ((at, width), count) = (cells(file, number)?, file.columns.len());
     let row = file.layout.rowlength - width;
     move_heap(file, -width * file.layout.numrows);
     move_starts(file, at, width)?;
     file.change_size(b"TFIELDS", count as i64 - 1)?;
     file.change_size(b"NAXIS1", row)?;
-    renumber(file, number as usize, count)?;
+    renumber(file, number as usize, count, about)?;
     file.redefine()
 }
 
@@ -656,22 +656,47 @@ fn move_starts(file: &mut File, at: i64, bytes: i64) -> Done {
     Ok(())
 }
 
+/// Which keywords are about a column, and go with it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum About {
+    /// Those that CFITSIO knows. The others stay where they are, and are then about the next column.
+    Cfitsio,
+    /// All of the standard, with the letter of another coordinate system behind the number, and those that VizieR and
+    /// STILTS write.
+    All,
+}
+
 /// Keywords that belong to a column and end with its number.
 const NUMBERED: [&[u8]; 19] = [
     b"TBCOL", b"TFORM", b"TTYPE", b"TSCAL", b"TUNIT", b"TNULL", b"TZERO", b"TDISP", b"TLMIN", b"TLMAX", b"TDMIN",
     b"TDMAX", b"TCTYP", b"TCRPX", b"TCRVL", b"TCDLT", b"TCROT", b"TCUNI", b"TDIM",
 ];
+/// Those that CFITSIO does not know.
+const MORE: [&[u8]; 7] = [b"TCRDE", b"TCSYE", b"TCNAM", b"TRPOS", b"TCOMM", b"TUCD", b"TUTYP"];
+
+/// The beginning of this keyword, the number of its column, and the letter behind that.
+fn parts_of(name: &[u8], about: About) -> Option<(&[u8], i64, &[u8])> {
+    let more = if about == About::All { &MORE[..] } else { &[] };
+    let root = NUMBERED.iter().chain(more).find(|root| name.starts_with(root))?;
+    let (root, rest) = name.split_at(root.len());
+    if name.len() > 8 {
+        return None;
+    }
+    let (number, letter) = match rest {
+        [number @ .., b'A'..=b'Z'] if about == About::All => rest.split_at(number.len()),
+        _ => (rest, &[][..]),
+    };
+    Some((root, cards::whole_long(number).ok()?, letter))
+}
 
 /// Remove the keywords of the column `gone`. Those of the columns behind it, of which the last one has the number
 /// `last`, get a number that is one less (`ffkshf`).
-fn renumber(file: &mut File, gone: usize, last: usize) -> Done {
+fn renumber(file: &mut File, gone: usize, last: usize, about: About) -> Done {
     // The first 8 cards are those that every table begins with.
     let mut at = 8;
     while let Some(card) = file.cards().get(at) {
         let name = header::name(card);
-        let root = NUMBERED.iter().find(|root| name.starts_with(root) && name.len() <= 8);
-        let number = root.and_then(|root| cards::whole_long(&name[root.len()..]).ok());
-        let (Some(root), Some(number)) = (root, number) else {
+        let Some((root, number, letter)) = parts_of(name, about) else {
             at += 1;
             continue;
         };
@@ -688,7 +713,7 @@ fn renumber(file: &mut File, gone: usize, last: usize) -> Done {
             let at_name = card.windows(name.len()).position(|part| part == name).unwrap_or(0);
             let place = &mut new[at_name..][..name.len()];
             place.fill(b' ');
-            let name = [root, (number - 1).to_string().as_bytes()].concat();
+            let name = [root, (number - 1).to_string().as_bytes(), letter].concat();
             place[..name.len()].copy_from_slice(&name);
             file.replace(at, &new)?;
         }

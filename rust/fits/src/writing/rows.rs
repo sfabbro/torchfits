@@ -774,12 +774,12 @@ pub fn drop(at: At<'_>, columns: &[String]) -> Result<()> {
             // Whatever is wrong with the header shows before a row changes.
             let mut header = file.header_alone();
             for &number in numbers.iter().rev() {
-                tables::forget_column(&mut header, number)?;
+                tables::forget_column(&mut header, number, tables::About::All)?;
             }
             numbers
                 .iter()
                 .rev()
-                .try_for_each(|&number| tables::delete_column(file, number))
+                .try_for_each(|&number| tables::delete_column(file, number, tables::About::All))
         };
         drop().map_err(|fail| failed("Failed to delete column", fail))
     })
