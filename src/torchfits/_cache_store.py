@@ -2099,19 +2099,21 @@ def copy_between_tiers(
     *,
     check: CancelCheck | None = None,
     make_dir: MakeDir | None = None,
+    has_lock: bool = False,
 ) -> Path:
     """Copy a validated *upstream* entry into *dest* (caller holds dest lock).
 
     Any number of nodes copy it at the same time, without its lock. If one of them
     replaces it meanwhile, the copy begins again, for it could have the bytes of one
-    version and the name of another. The last attempt has the lock.
+    version and the name of another. The last attempt has the lock. *has_lock* says that
+    the caller holds it already.
     """
     from torchfits._sources.fs import copy_file
 
     (make_dir or _mkdir)(dest.parent)
     tmp = partial_path(dest)
     for left in reversed(range(MOST_NEW_ENTRIES)):
-        with nullcontext() if left else entry_lock(upstream):
+        with nullcontext() if left or has_lock else entry_lock(upstream):
             check_lock(dest)  # otherwise another process can be writing to *tmp*
             before = _state_of(upstream)
             try:
@@ -2159,6 +2161,7 @@ def upstream_for(key: str, dest: Path) -> Path | None:
     return entry_path(key, managed[1].root)
 
 
+_MAY_NOT_WRITE = (errno.EACCES, errno.EPERM, errno.EROFS)
 #: Folders of the shared tier in which this user cannot write.
 _unwritable: set[str] = set()
 
@@ -2183,37 +2186,84 @@ def fill(
     """
     upstream = upstream_for(source.cache_key, dest)
     if upstream is not None:
-        # This user may be able to read what is there and no more, so not even to lock it.
-        # (Path.is_file() is an error in a folder that this user cannot look into.)
-        is_there = os.path.isfile(upstream) and entry_is_complete_for(source, upstream)
-        if is_there and not refresh:
-            touch(upstream)
-        else:
+        for left in reversed(range(MOST_NEW_ENTRIES)):
             try:
-                _fill_shared(source, upstream, check, progress, attempt_fn, refresh)
-            except OSError as exc:
-                of_folder = exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS)
-                is_full = isinstance(exc, CacheFullError)
-                if not is_full and (not of_folder or isinstance(exc, TorchFitsError)):
+                # Others can evict it before it has been copied, and with a small budget
+                # they do so again and again. Nobody evicts what is locked.
+                with nullcontext() if left else _lock_if_possible(upstream) as has_lock:
+                    is_shared = _fill_shared(
+                        source,
+                        upstream,
+                        dest,
+                        check=check,
+                        progress=progress,
+                        attempt_fn=attempt_fn,
+                        refresh=refresh,
+                        has_lock=bool(has_lock),
+                    )
+                    if not is_shared:
+                        break
+                    return _copy_if_there_is_room(
+                        source,
+                        upstream,
+                        dest,
+                        check=check,
+                        make_dir=make_dir,
+                        has_lock=bool(has_lock),
+                    )
+            except FileNotFoundError as exc:
+                if not _is_of_entry(exc, upstream):
                     raise
-                is_new = str(upstream.parent) not in _unwritable
-                _unwritable.add(str(upstream.parent))
-                level = logging.WARNING if is_new else logging.DEBUG
-                _log.log(level, "%s: fetching into %s only", exc, dest.parent)
-                upstream = None
-    if upstream is None:
-        return fetch_with_retries(
-            source,
-            dest,
-            check=check,
-            make_dir=make_dir,
-            progress=progress,
-            attempt_fn=attempt_fn,
-        )
+                _log.info("%s was removed before it was copied", upstream)
+    return fetch_with_retries(
+        source,
+        dest,
+        check=check,
+        make_dir=make_dir,
+        progress=progress,
+        attempt_fn=attempt_fn,
+    )
+
+
+def _is_of_entry(exc: FileNotFoundError, entry: Path) -> bool:
+    """Whether *exc* is about one of the files that belong to *entry*."""
+    folder, name = os.path.split(str(exc.filename))
+    return folder == str(entry.parent) and name.startswith(entry.name)
+
+
+@contextmanager
+def _lock_if_possible(entry: Path) -> Iterator[bool]:
+    """:func:`entry_lock`, and whether it could be had: not where this user may only
+    read."""
+    try:
+        held = acquire_entry_lock(entry)
+    except OSError as exc:
+        if exc.errno not in _MAY_NOT_WRITE:
+            raise
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        held.release()
+
+
+def _copy_if_there_is_room(
+    source: Source,
+    upstream: Path,
+    dest: Path,
+    *,
+    check: CancelCheck | None,
+    make_dir: MakeDir | None,
+    has_lock: bool,
+) -> Path:
+    """:func:`copy_between_tiers`, which evicts others from a full disk."""
     times_full = 0
     while True:
         try:
-            return copy_between_tiers(upstream, dest, check=check, make_dir=make_dir)
+            return copy_between_tiers(
+                upstream, dest, check=check, make_dir=make_dir, has_lock=has_lock
+            )
         except OSError as exc:
             if not is_disk_full(exc):
                 raise
@@ -2226,27 +2276,52 @@ def fill(
 def _fill_shared(
     source: Source,
     upstream: Path,
+    dest: Path,
+    *,
     check: CancelCheck | None,
     progress: Progress | None,
     attempt_fn: Callable[[Path], Path] | None,
     refresh: bool,
-) -> None:
-    """Make the entry *upstream* of the shared tier hold *source*."""
-    with entry_lock(upstream):
-        usable = upstream.is_file()
-        if usable and not entry_is_complete_for(source, upstream):
-            remove_entry_locked(upstream)
-            usable = False
-        if not usable or refresh and not revalidate(source, upstream):
-            fetch_with_retries(
-                source,
-                upstream,
-                check=check,
-                progress=progress,
-                attempt_fn=attempt_fn,
-            )
-        else:
-            touch(upstream)
+    has_lock: bool,
+) -> bool:
+    """Make the entry *upstream* of the shared tier hold *source*, before it goes to
+    *dest*. False if this user cannot write there, or if the disk is full."""
+    # This user may be able to read what is there and no more, so not even to lock it.
+    # (Path.is_file() is an error in a folder that this user cannot look into.)
+    if (
+        not refresh
+        and os.path.isfile(upstream)
+        and entry_is_complete_for(source, upstream)
+    ):
+        touch(upstream)
+        return True
+    try:
+        with nullcontext() if has_lock else entry_lock(upstream):
+            usable = upstream.is_file()
+            if usable and not entry_is_complete_for(source, upstream):
+                remove_entry_locked(upstream)
+                usable = False
+            if not usable or refresh and not revalidate(source, upstream):
+                fetch_with_retries(
+                    source,
+                    upstream,
+                    check=check,
+                    progress=progress,
+                    attempt_fn=attempt_fn,
+                )
+            else:
+                touch(upstream)
+    except OSError as exc:
+        of_folder = exc.errno in _MAY_NOT_WRITE
+        is_full = isinstance(exc, CacheFullError)
+        if not is_full and (not of_folder or isinstance(exc, TorchFitsError)):
+            raise
+        is_new = str(upstream.parent) not in _unwritable
+        _unwritable.add(str(upstream.parent))
+        level = logging.WARNING if is_new else logging.DEBUG
+        _log.log(level, "%s: fetching into %s only", exc, dest.parent)
+        return False
+    return True
 
 
 def entry_is_complete_for(source: Source, entry: Path) -> bool:

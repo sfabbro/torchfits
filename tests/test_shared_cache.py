@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import errno
+import json
 import os
 import shutil
 import subprocess
@@ -29,6 +30,7 @@ from torchfits.data import (
     FitsStagedCutoutIterableDataset,
     make_loader,
 )
+from torchfits.data import datasets
 from torchfits.data.remote import resolve_local_path
 
 SIDE = 200  # so a file has 164,160 bytes
@@ -317,6 +319,65 @@ def test_a_disk_of_the_node_that_is_smaller_than_the_shared_one(
         CacheFullError, match="or set TORCHFITS_LOCAL_CACHE to a larger"
     ):
         resolve_local_path(left.pop())
+
+
+@pytest.mark.parametrize("times", [1, 100])
+@pytest.mark.parametrize("kind", ["one", "many", "stage", "workers"])
+def test_the_shared_copy_goes_before_it_has_been_copied(
+    web, shared, tmp_path, monkeypatch, kind, times
+):
+    """As when another computer has a budget for fewer files than both of them read at the
+    same time. After four times in a row, that was the end of a training."""
+    monkeypatch.setenv("TORCHFITS_LOCAL_CACHE", str(tmp_path / "local"))
+    left = dict.fromkeys((f"{n}.fits" for n in range(4)), times)
+    true_copy = fs.copy_file
+
+    def copy_file(source, target):
+        name = json.loads(store.sidecar_path(Path(source)).read_text())["uri"][-6:]
+        left[name] -= 1
+        # Like the eviction of another process, this leaves alone what is locked.
+        if left[name] >= 0:
+            store.remove_entry(Path(source))
+        true_copy(source, target)
+
+    monkeypatch.setattr(fs, "copy_file", copy_file)
+    urls = [web.url(f"{n}.fits") for n in range(4)]
+    if kind == "one":
+        found = [int(torchfits.read(resolve_local_path(url))[0, 0]) for url in urls]
+    elif kind == "stage":
+        found = [int(torchfits.read(path)[0, 0]) for path in torchfits.stage(urls)]
+    else:
+        loader = make_loader(
+            FitsImageIterableDataset(urls), batch_size=2, num_workers=kind == "workers"
+        )
+        batches = (b[0] if isinstance(b, tuple) else b for b in loader)
+        found = [int(x[0, 0, 0]) for b in batches for x in b]
+    assert found == [0, 1, 2, 3]
+    if kind != "workers":
+        assert all(n == (0 if times == 1 else 96) - (times == 1) for n in left.values())
+        assert {web.asked(f"{n}.fits") for n in range(4)} == {min(times, 3) + 1}
+
+
+@pytest.mark.parametrize("reads", [2, 3, 4])
+def test_the_copy_goes_before_it_has_been_read(web, shared, monkeypatch, reads):
+    """The same for an item of a dataset: others can evict it before it is open."""
+    left = dict.fromkeys(range(4), reads)
+    true_read = datasets._read_image
+
+    def read_image(path, *args, **kwargs):
+        name = json.loads(store.sidecar_path(Path(path)).read_text())["uri"][-6:]
+        n = int(name[0])
+        left[n] -= 1
+        if left[n] > 0:
+            os.unlink(path)
+        return true_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(datasets, "_read_image", read_image)
+    urls = [web.url(f"{n}.fits") for n in range(4)]
+    assert [int(x[0, 0, 0]) for x in FitsImageIterableDataset(urls)] == [0, 1, 2, 3]
+    left.update(dict.fromkeys(range(4), reads))
+    data = FitsImageDataset(urls)
+    assert [int(data[n][0][0, 0, 0]) for n in range(4)] == [0, 1, 2, 3]
 
 
 def test_a_shared_disk_without_room(web, shared, tmp_path, monkeypatch):

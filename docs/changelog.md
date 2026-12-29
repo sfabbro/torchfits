@@ -261,6 +261,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A dataset can be larger than the disk of the cache. The files that it fetched ahead took
   the room that was made for the next one, and `CacheFullError` ended the training at a
   random place.
+- Several computers can share a cache whose budget is smaller than what they read at the
+  same time. One could evict a file before the other one had copied it, four times in a
+  row, and a `FileNotFoundError` ended the training.
 - A disk of the node (`TORCHFITS_LOCAL_CACHE`) can be smaller than the dataset, too. It was
   an `OSError` at the first file without room, and nothing was evicted.
 - `stage()` does not evict files that it has just staged when the disk is full. It

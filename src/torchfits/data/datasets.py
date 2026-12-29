@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import glob as _glob
 import hashlib
+import itertools
 import multiprocessing.context
 import operator
 import os
@@ -395,8 +396,8 @@ def _each_file(
             ask = asked_for_items(pads=True)
         if ask is not None and read_some is not None:
             part = indices[i : i + ask.wanted]
-            paths = [local(j)() for j in range(i, i + len(part))]
-            made = _read_paths(read_some, paths, ask if finish is None else None)
+            finds = [local(j) for j in range(i, i + len(part))]
+            made = _read_paths(read_some, finds, ask if finish is None else None)
             if made is None:
                 alone = i + len(part)
             else:
@@ -576,10 +577,13 @@ def _fetch_batch(dataset: Any, sources: Sequence[str]) -> None:
 
 
 _R = TypeVar("_R")
+#: How often an item is read whose cached copy vanishes. Where the cache has room for a few
+#: files only, other processes can evict it again before it is open.
+MOST_READS = 4
 
 
 def _read_item(dataset: Any, idx: int, load: Callable[[str], _R]) -> _R:
-    """``load(local path of item idx)``, resolving a remote item once more if
+    """``load(local path of item idx)``, resolving a remote item again if
     its cached copy vanished in between (evicted or removed by another
     process) or was cut short in place.
 
@@ -588,23 +592,24 @@ def _read_item(dataset: Any, idx: int, load: Callable[[str], _R]) -> _R:
     keeps its directory's signature. The resolve that follows checks the
     copy again, so a cut one is fetched again instead of failing every
     later read (GitHub #298)."""
-    path = _item_read_path(dataset, idx, quiet=True)
-    try:
-        return load(path)
-    except Exception as exc:
-        source = dataset.files[idx]
-        if not _is_gone(exc, source, path):
-            raise
-    _store_forget(path)
-    # What was fetched ahead of this item can be gone as well, so that this begins
-    # anew, and with few files.
-    dataset.__dict__.pop("_order", None)
-    path = _item_read_path(dataset, idx)
-    try:
-        return load(path)
-    except Exception as exc:
-        _is_gone(exc, source, path)
-        raise
+    for times in itertools.count(1):
+        path = _item_read_path(dataset, idx, quiet=times == 1)
+        try:
+            return load(path)
+        except Exception as exc:
+            is_gone = _is_gone(exc, dataset.files[idx], path)
+            if not is_gone or times >= _most_reads(exc):
+                raise
+        _store_forget(path)
+        # What was fetched ahead of this item can be gone as well, so that this begins
+        # anew, and with few files.
+        dataset.__dict__.pop("_order", None)
+    raise AssertionError("unreachable")
+
+
+def _most_reads(exc: Exception) -> int:
+    """A file that is cut short again is so on its server."""
+    return 2 if isinstance(exc, TruncatedFITSError) else MOST_READS
 
 
 def _is_gone(exc: Exception, source: str, path: str | None) -> bool:
@@ -623,7 +628,7 @@ def _read_again(
     find_again: Callable[[], Callable[[], str]] | None = None,
 ) -> _R:
     """``read(find)``, where ``find()`` gives the local path of ``source``, as
-    :func:`_read_item` does it: once more if the cached copy that it found vanished
+    :func:`_read_item` does it: again if the cached copy that it found vanished
     or was cut short. ``find_again()`` is for a ``find`` that keeps its answer."""
     # What a file was decoded from can be found, and vanish, before anybody asks.
     path: str | None = ""
@@ -634,20 +639,17 @@ def _read_again(
         path = find()
         return path
 
-    try:
-        return read(found)
-    except Exception as exc:
-        if not _is_gone(exc, source, path):
-            raise
-    if path:
-        _store_forget(path)
-    if find_again is not None:
-        find = find_again()
-    try:
-        return read(found)
-    except Exception as exc:
-        _is_gone(exc, source, path)
-        raise
+    for times in itertools.count(1):
+        try:
+            return read(found)
+        except Exception as exc:
+            if not _is_gone(exc, source, path) or times >= _most_reads(exc):
+                raise
+        if path:
+            _store_forget(path)
+        if find_again is not None:
+            find = find_again()
+    raise AssertionError("unreachable")
 
 
 def _label_tensor(value: Any) -> torch.Tensor:
@@ -1595,12 +1597,15 @@ def _read_payloads(
 
 
 def _read_paths(
-    read_some: Callable[[list[str], Ask | None], Any], paths: list[str], ask: Ask | None
+    read_some: Callable[[list[str], Ask | None], Any],
+    finds: Sequence[Callable[[], str]],
+    ask: Ask | None,
 ) -> Any | None:
-    """``read_some(paths, ask)``, or ``None`` if one of the files is not there or is
-    cut short: whoever reads them one by one can fetch it again."""
+    """``read_some(paths, ask)`` of the paths that ``finds`` give, or ``None`` if one of
+    the files is not there or is cut short: whoever reads them one by one can fetch it
+    again."""
     try:
-        return read_some(paths, ask)
+        return read_some([find() for find in finds], ask)
     except (FileNotFoundError, TruncatedFITSError):
         return None
 
@@ -1616,11 +1621,10 @@ def _items_at_once(
     together. For an *ask*, they are one :class:`MadeBatch` in place of each."""
     if not indices or (ask is None and len(indices) < 2):
         return None
-    if _are_all_local(dataset):
-        paths = [dataset.files[i] for i in indices]
-    else:
-        paths = [_item_read_path(dataset, i, quiet=True) for i in indices]
-    made = _read_paths(read_some, paths, ask)
+    find: Callable[[int], str] = dataset.files.__getitem__
+    if not _are_all_local(dataset):
+        find = functools.partial(_item_read_path, dataset, quiet=True)
+    made = _read_paths(read_some, [functools.partial(find, i) for i in indices], ask)
     if made is None:
         return None
     if ask is not None:
