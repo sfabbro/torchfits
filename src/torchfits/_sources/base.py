@@ -24,7 +24,6 @@ import re
 import shutil
 import socket
 import stat as stat_module
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -547,8 +546,30 @@ def check_cache_dir(path: str | os.PathLike[str]) -> None:
 # through a forked child.
 
 _LOCK_POLL_MAX = 0.05
-_held_flocks: set[int] = set()
-_held_flocks_guard = threading.Lock()
+#: The files of locks that this process has open, whether it has the lock or waits for it.
+#: No fork begins while one is opened or closed, and so the child knows all of them.
+_lock_files: set[int] = set()
+_no_fork = _posix.NoFork()
+
+
+def open_lock_file(path: str | os.PathLike[str], flags: int, mode: int) -> int:
+    with _no_fork:
+        fd = _posix.open(path, flags, mode)
+        _lock_files.add(fd)
+    return fd
+
+
+def close_lock_file(fcntl_mod: Any, fd: int) -> None:
+    """Close what :func:`open_lock_file` has opened, and free its lock."""
+    with _no_fork:
+        _lock_files.discard(fd)
+        try:
+            # Another program that has got a copy of the file would keep the lock.
+            fcntl_mod.flock(fd, fcntl_mod.LOCK_UN)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
 
 
 def lock_timeout() -> float:
@@ -565,7 +586,8 @@ def lock_timeout() -> float:
 
 
 def flock_exclusive(fcntl_mod: Any, fd: int, path: str | os.PathLike[str]) -> bool:
-    """Take an exclusive ``flock`` on *fd* (the lock file *path*).
+    """Take an exclusive ``flock`` on *fd* (the lock file *path*, from
+    :func:`open_lock_file`).
 
     Returns ``False`` when the filesystem does not support ``flock`` (see
     :func:`flock_unsupported`; the caller degrades). Waits at most
@@ -586,8 +608,6 @@ def flock_exclusive(fcntl_mod: Any, fd: int, path: str | os.PathLike[str]) -> bo
             if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):
                 raise
         else:
-            with _held_flocks_guard:
-                _held_flocks.add(fd)
             return True
         timeout = lock_timeout()
         now = time.monotonic()
@@ -606,27 +626,14 @@ def flock_exclusive(fcntl_mod: Any, fd: int, path: str | os.PathLike[str]) -> bo
         delay = min(delay * 2, _LOCK_POLL_MAX)
 
 
-def flock_noted(fd: int) -> None:
-    """Record *fd* as a held lock taken without :func:`flock_exclusive`."""
-    with _held_flocks_guard:
-        _held_flocks.add(fd)
-
-
-def flock_released(fd: int) -> None:
-    """Forget *fd* as a held lock (call before unlocking/closing it)."""
-    with _held_flocks_guard:
-        _held_flocks.discard(fd)
-
-
 def _drop_inherited_flocks() -> None:
     # A forked child shares the parent's lock file descriptions: if it kept
     # them, a parent killed mid-fetch would leave the lock held for as long
-    # as the child lives. Point the child's copies at /dev/null instead (the
-    # descriptor numbers stay valid for whoever closes them later).
-    global _held_flocks_guard
-    _held_flocks_guard = threading.Lock()
-    fds = list(_held_flocks)
-    _held_flocks.clear()
+    # as the child lives, and the child would wait for itself. Point the child's
+    # copies at /dev/null instead (the descriptor numbers stay valid for whoever
+    # closes them later).
+    fds = list(_lock_files)
+    _lock_files.clear()
     if not fds:
         return
     try:

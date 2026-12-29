@@ -52,6 +52,9 @@ def _clear_env_profile(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(
         _cache_store, "_CANFAR_ARC", tmp_path_factory.getbasetemp() / "no-arc"
     )
+    # Tests fill the cache and clear it, and that must not be the cache of the user.
+    folder = tmp_path_factory.getbasetemp() / "cache-of-the-tests"
+    monkeypatch.setenv("TORCHFITS_CACHE_DIR", str(folder))
     yield
 
 

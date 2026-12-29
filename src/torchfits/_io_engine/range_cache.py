@@ -70,8 +70,9 @@ from torchfits._sources.base import (
     scrub_secrets,
     O_NOFOLLOW,
     check_cache_dir,
+    close_lock_file,
     flock_exclusive,
-    flock_released,
+    open_lock_file,
 )
 
 from .range_fetch import RangeSource, RangeSourceChanged, SourceStat
@@ -345,22 +346,19 @@ def _flock(path: Path) -> Iterator[None]:
         return
     flags = os.O_RDWR | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC
     try:
-        fd = _posix.open(path, flags, 0o600)
+        fd = open_lock_file(path, flags, 0o600)
     except FileNotFoundError:  # somebody has removed the whole folder meanwhile
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd = _posix.open(path, flags, 0o600)
-    locked = False
+        _posix.make_folder(path.parent)
+        fd = open_lock_file(path, flags, 0o600)
     try:
         # False: no flock on this filesystem. Index updates are still atomic
         # renames and data only ever goes from hole to fetched, so the worst
         # case is ranges another process recorded being lost (fetched again
         # later), never wrong bytes.
-        locked = flock_exclusive(_fcntl, fd, path)
+        flock_exclusive(_fcntl, fd, path)
         yield
     finally:
-        if locked:
-            flock_released(fd)
-        os.close(fd)
+        close_lock_file(_fcntl, fd)
 
 
 @contextmanager
@@ -737,9 +735,27 @@ class RangeEntry:
         bytes right after it reads them from the same response instead of
         paying another round trip. :meth:`close_stream` drops it.
         """
-        added = self._with_room(lambda: self._open_once(stream, head_bytes))
+        added = self._with_files(lambda: self._open_once(stream, head_bytes))
         if added:
             self._cache.enforce_budget(keep=self.digest, added=added + BLOCKS)
+
+    def _with_files(self, work: Callable[[], _T]) -> _T:
+        """*work()*, which begins again when somebody removes the files of this entry, or
+        the whole folder, in the meantime."""
+        for _ in range(MOST_NEW_COPIES):
+            try:
+                return self._with_room(work)
+            except FileNotFoundError as exc:
+                is_ours = exc.errno == errno.ENOENT and self.digest in str(exc.filename)
+                if not is_ours:
+                    raise
+                removed = exc
+        raise self._always_removed() from removed
+
+    def _always_removed(self) -> PartialUnsupported:
+        return PartialUnsupported(
+            f"{_shown(self.source)}: somebody removes the local copy again and again"
+        )
 
     def _with_room(self, work: Callable[[], _T]) -> _T:
         """*work()*, once more after other entries have made room on a full disk."""
@@ -776,7 +792,7 @@ class RangeEntry:
                 # request and no index read.
                 self._touch()
                 return 0
-            self._cache.root.mkdir(parents=True, exist_ok=True)
+            _posix.make_folder(self._cache.root)
             check_cache_dir(self._cache.root)
             with _flock(self.lock_path):
                 raw = self._load_index()
@@ -976,7 +992,7 @@ class RangeEntry:
         cached version.
         """
         wanted = list(ranges)
-        return self._with_room(lambda: self._ensure_here(wanted, gap, defer))
+        return self._with_files(lambda: self._ensure_here(wanted, gap, defer))
 
     def _ensure_here(self, wanted: list[Range], gap: int, defer: bool) -> int:
         for _ in range(MOST_NEW_COPIES):
@@ -990,9 +1006,7 @@ class RangeEntry:
         try:
             return self._ensure_once(wanted, gap, defer)
         except _DataFileReplaced as exc:
-            raise PartialUnsupported(
-                f"{_shown(self.source)}: somebody removes the local copy again and again"
-            ) from exc
+            raise self._always_removed() from exc
 
     def _ensure_once(self, wanted: list[Range], gap: int, defer: bool) -> int:
         with self._lock:

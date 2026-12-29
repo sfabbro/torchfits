@@ -253,7 +253,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files, some were evicted before the pin. Without `pin=`, a warning says that not all of
   them fit
 - `stage(refresh=True)` keeps the copy and its pin until the new one is complete, and
-  fetches again what comes from a server that names no version
+  fetches again what comes from a server that names no version. For an object store that
+  gives neither an `ETag` nor a time, it kept the old copy
+- A transfer, a partial read, or a file that is decoded for the cache, begins again when
+  somebody removes the whole folder of the cache in the meantime, up to four times. It
+  ended with a `FileNotFoundError`, or two processes wrote the same entry
+- A child of `os.fork()` can read when another thread of its parent loads a part of
+  torchfits at that moment, reads the certificates for `https://`, or waits for a file
+  of the cache. The child waited for ever, and in the last case the parent, too
+- Edits with `atomic=True` leave a file alone that you may not write, as others do. If you
+  may not make files beside it, the `PermissionError` says so, and does not name a hidden
+  file
 - Partial reads close the files of the cache that they do not need any more, keep to
   `TORCHFITS_RANGE_CACHE_BYTES` also for the first bytes of each file, never remove files
   of others from a `TORCHFITS_RANGE_CACHE` directory, and raise `CacheFullError` for a
@@ -278,7 +288,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed with `TORCHFITS_OFFLINE=1`. From a server without names for its versions they
   transferred them with every call
 - They fetch the new version of a `.fits.gz` file, or of one on a server that does not
-  give parts of files. The first version was used for ever
+  give parts of files. The first version was used for ever. A copy whose version has no
+  name is fetched again once the server names its versions
 - A change of `AWS_ENDPOINT_URL` or of the current folder in a running program counts for
   `stage()` and for datasets with a `cache_layout`, too. They gave the file of the same
   name from the server or folder before

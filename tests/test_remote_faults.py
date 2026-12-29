@@ -655,6 +655,36 @@ def test_a_forked_child_does_not_keep_its_parents_cache_lock(cache):
             pass
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="looks into /proc")
+@pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
+def test_a_forked_child_does_not_share_a_lock_that_its_parent_waits_for(cache):
+    """The parent gets the lock later, and frees it. The child had the same open file,
+    and waited for itself when it wanted the lock."""
+    import fcntl
+
+    entry = cache / ("3" * 32 + ".fits")
+    cache.mkdir(parents=True, exist_ok=True)
+    path = store.lock_path(entry)
+    other = os.open(path, os.O_CREAT | os.O_RDWR)
+    fcntl.flock(other, fcntl.LOCK_EX)
+    waits = threading.Thread(target=lambda: store.acquire_entry_lock(entry).release())
+    waits.start()
+    end = time.monotonic() + 10
+    while not source_base._lock_files and time.monotonic() < end:
+        time.sleep(0.001)
+    child = os.fork()
+    if child == 0:
+        links = [f"/proc/self/fd/{fd}" for fd in os.listdir("/proc/self/fd")]
+        links = [os.readlink(link) for link in links if os.path.lexists(link)]
+        # The one of this test is still there, and no other.
+        os._exit(sum(link == str(path) for link in links))
+    _child, status = os.waitpid(child, 0)
+    os.close(other)
+    waits.join(10)
+    assert os.waitstatus_to_exitcode(status) == 1
+    assert not waits.is_alive() and not source_base._lock_files
+
+
 # ------------------------------------------------------- object-store reads
 
 

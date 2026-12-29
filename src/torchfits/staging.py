@@ -26,6 +26,7 @@ from concurrent.futures import FIRST_COMPLETED, CancelledError, Future, wait
 from pathlib import Path
 from typing import Any, Callable
 
+from . import _posix
 from ._progress import StageProgress
 from ._threads import DaemonPool
 
@@ -349,7 +350,7 @@ def stage(
                 created=[],
             )
     if root is not None and not root.is_dir():
-        root.mkdir(parents=True, exist_ok=True)
+        _posix.make_folder(root)
 
     lock = threading.Lock()
     results: dict[str, str] = {}

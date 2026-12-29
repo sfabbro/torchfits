@@ -432,13 +432,21 @@ def _map_error(exc: BaseException, shown: str) -> OSError:
     return OSError(message)
 
 
+def time_of_change(meta: Any) -> str | None:
+    """When an object was changed last, if the server says so. If not, obstore gives the
+    first second of 1970."""
+    changed = meta.get("last_modified")
+    if changed is None or hasattr(changed, "timestamp") and not changed.timestamp():
+        return None
+    return str(changed)
+
+
 def _version_from_meta(meta: Any) -> SourceVersion:
     size = meta.get("size") if hasattr(meta, "get") else None
     tag = None
     if hasattr(meta, "get"):
         tag = meta.get("e_tag") or meta.get("version")
-        if not tag and meta.get("last_modified") is not None:
-            tag = str(meta.get("last_modified"))
+        tag = tag or time_of_change(meta)
     return SourceVersion(int(size) if size is not None else None, tag)
 
 

@@ -11,6 +11,7 @@ re-validated and re-pinned per hop.
 from __future__ import annotations
 
 from torchfits._errors import TorchFitsError
+from torchfits._posix import hold_over_fork
 import errno
 import http.client
 import ipaddress
@@ -491,6 +492,9 @@ class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 _ssl_contexts: dict[tuple[str, str], Any] = {}
+# OpenSSL has locks of its own while it reads the certificates, and a child that is
+# forked meanwhile could never do so.
+_ssl_lock = hold_over_fork(threading.Lock())
 
 
 def _default_ssl_context() -> Any:
@@ -504,11 +508,11 @@ def _default_ssl_context() -> Any:
     import ssl
 
     key = (os.environ.get("SSL_CERT_FILE", ""), os.environ.get("SSL_CERT_DIR", ""))
-    ctx = _ssl_contexts.get(key)
-    if ctx is None:
-        ctx = ssl.create_default_context()
-        _ssl_contexts[key] = ctx
-    return ctx
+    with _ssl_lock:
+        ctx = _ssl_contexts.get(key)
+        if ctx is None:
+            ctx = _ssl_contexts[key] = ssl.create_default_context()
+        return ctx
 
 
 def build_http_opener() -> urllib.request.OpenerDirector:

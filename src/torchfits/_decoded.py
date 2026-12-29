@@ -296,13 +296,28 @@ def ensure_derived(
         if pin:
             store.set_pinned(dest, True)
         return dest, False
+    made = store.begin_again_if_removed(
+        dest,
+        lambda: _derive_locked(origin, dest, layout, values, pin=pin, refresh=refresh),
+    )
+    if not made:
+        return dest, False
+    store.count("decoded_derivations")
+    store.enforce_budget(dest)
+    return dest, True
+
+
+def _derive_locked(
+    origin: Origin, dest: Path, layout: str, values: str, *, pin: bool, refresh: bool
+) -> bool:
+    """Whether the entry *dest* was made now; it is there in any case."""
     with store.entry_lock(dest):
         if not refresh and is_current(dest, origin, layout, values):
             store.touch(dest)
             store.count("decoded_hits")
             if pin:
                 store.set_pinned_locked(dest, True)
-            return dest, False
+            return False
         if origin.local is None or not origin.local.is_file():
             raise FileNotFoundError(
                 errno.ENOENT,
@@ -340,9 +355,7 @@ def ensure_derived(
                 "pinned": bool(pin),
             },
         )
-    store.count("decoded_derivations")
-    store.enforce_budget(dest)
-    return dest, True
+    return True
 
 
 def _derive_with_eviction(origin: Origin, dest: Path, layout: str, values: str) -> None:
@@ -352,13 +365,14 @@ def _derive_with_eviction(origin: Origin, dest: Path, layout: str, values: str) 
     while True:
         tmp = store.partial_path(dest)
         try:
-            dest.parent.mkdir(parents=True, exist_ok=True)
+            _posix.make_folder(dest.parent)
             if layout == "fits":
                 write_fits_layout(origin.local, tmp)
             else:
                 write_blocks_layout(
                     origin.local, tmp, values=values, key=origin.key, token=origin.token
                 )
+            store.check_lock(dest)
             tmp.replace(dest)
             _log.info(
                 "derived %s cache entry %s from %s in %.2fs",

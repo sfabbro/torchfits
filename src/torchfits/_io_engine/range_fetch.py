@@ -48,6 +48,7 @@ from torchfits.http_util import (
     http_timeout,
 )
 from torchfits.http_util import close_connection_pools as close_connection_pools
+from torchfits._sources.objstore import time_of_change
 from torchfits._sources.base import (
     transport_error,
     _TRANSIENT_HTTP,
@@ -462,13 +463,10 @@ def _object_stat(meta: Any) -> SourceStat:
     if size is None:
         raise HttpRangeNotSatisfied("object store did not report the object size")
     etag = meta.get("e_tag") or None
-    modified = meta.get("last_modified")
-    if modified is not None and hasattr(modified, "isoformat"):
-        modified = modified.isoformat()
     return SourceStat(
         size=int(size),
         etag=str(etag) if etag else None,
-        last_modified=str(modified) if modified else None,
+        last_modified=time_of_change(meta),
     )
 
 

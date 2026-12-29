@@ -205,9 +205,7 @@ def _is_another_version(source: Any, copy: Path) -> bool:
         )
         return False
     then = SourceVersion.from_json(store.read_sidecar(copy).get("version"))
-    if then is None:
-        return True
-    if now.tag is None or then.tag is None:
+    if then is not None and now.tag is None:
         # Only the size is left, which one of them can lack, too.
         return None not in (now.size, then.size) and now.size != then.size
     return not now.matches(then)

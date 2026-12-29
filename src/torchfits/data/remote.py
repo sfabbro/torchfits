@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from torchfits import _cache_store as _store
+from torchfits import _posix
 
 # Re-exported for callers and tests of the pre-store layout.
 from torchfits._cache_store import (  # noqa: F401
@@ -158,12 +159,12 @@ class PrefetchScope:
     def make_dir(self, directory: Path) -> None:
         with self._lock:
             self.check()
-            directory.mkdir(parents=True, exist_ok=True)
+            _posix.make_folder(directory)
 
 
 def _make_dir(directory: Path, scope: PrefetchScope | None) -> None:
     if scope is None:
-        directory.mkdir(parents=True, exist_ok=True)
+        _posix.make_folder(directory)
     else:
         scope.make_dir(directory)
 
@@ -400,12 +401,16 @@ def _download_once(
         lock = _download_locks.setdefault(_state_key(cache_key, dest), threading.Lock())
     if scope is not None:
         scope.check()
-    with lock, _cross_process_download_lock(dest, scope):
-        if scope is not None:
-            scope.check()
-        if dest.is_file():
-            return dest
-        return _download(url, dest, scope=scope, source=source)
+
+    def download() -> Path:
+        with lock, _cross_process_download_lock(dest, scope):
+            if scope is not None:
+                scope.check()
+            if dest.is_file():
+                return dest
+            return _download(url, dest, scope=scope, source=source)
+
+    return _store.begin_again_if_removed(dest, download)
 
 
 def _cleanup_state(key: _StateKey) -> None:

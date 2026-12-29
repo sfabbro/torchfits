@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import threading
 
 import pytest
 
@@ -85,3 +86,196 @@ def test_a_child_can_read_and_write(tmp_path, what):
         timeout=120,
     )
     assert done.returncode == 0, done.stderr
+
+
+IMPORTS = textwrap.dedent(
+    """
+    import os, signal, sys, threading, warnings
+    import torchfits
+
+    warnings.simplefilter("ignore")
+    folder, what = sys.argv[1:]
+    started = threading.Event()
+    sys.modules["started"] = started
+    sys.path.insert(0, folder)
+    # The name says that it belongs to torchfits.
+    with open(os.path.join(folder, "torchfits_slow.py"), "w") as file:
+        file.write("import sys, time; sys.modules['started'].set(); time.sleep(0.5)")
+
+    def load():
+        import torchfits_slow
+
+    def first_use():
+        started.set()
+        torchfits.table
+
+    def fork():
+        pid = os.fork()
+        if pid == 0:
+            signal.alarm(10)
+            load()
+            torchfits.read, torchfits.table.read
+            os._exit(0)
+        return os.waitpid(pid, 0)[1]
+
+    work = load if what == "module" else first_use
+    if what == "itself":  # the thread that forks may be the one that loads it
+        with open(os.path.join(folder, "torchfits_forks.py"), "w") as file:
+            file.write("import sys; failed = sys.modules['__main__'].fork()")
+        import time
+        before = time.monotonic()
+        from torchfits_forks import failed
+        assert time.monotonic() - before < 5
+        sys.exit(failed)
+    thread = threading.Thread(target=work)
+    thread.start()
+    started.wait()
+    failed = fork()
+    thread.join()
+    sys.exit(f"the child ended with status {failed}" if failed else 0)
+    """
+)
+
+
+@pytest.mark.parametrize("what", ["module", "first use", "itself"])
+def test_a_child_can_load_what_another_thread_was_loading(tmp_path, what):
+    script = tmp_path / "script.py"
+    script.write_text(IMPORTS)
+    done = subprocess.run(
+        [sys.executable, str(script), str(tmp_path), what],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+
+
+SERVERS = textwrap.dedent(
+    """
+    import faulthandler, os, random, signal, sys, threading, time, warnings
+    from _web import image, serve
+    import torchfits
+    from torchfits import cache
+
+    warnings.simplefilter("ignore")
+    schemes = sys.argv[1].split()
+
+    def value(url):
+        # Few pixels, because torch cannot use its own threads in a child.
+        return set(torchfits.read(url)[:2, :9].flatten().tolist())
+
+    with serve() as web:
+        os.environ.update(
+            AWS_ENDPOINT_URL=web.base, AWS_SKIP_SIGNATURE="true",
+            AWS_ALLOW_HTTP="true", AWS_REGION="here",
+        )
+        for number in range(20):
+            web.files[f"sky/{number}.fits"] = image(number, side=200)
+        stop = threading.Event()
+
+        def url_of(number, scheme):
+            name = f"sky/{number}.fits"
+            return f"s3://{name}" if scheme == "s3" else web.url(name)
+
+        def loop(seed):
+            chance = random.Random(seed)
+            while not stop.is_set():
+                url = url_of(chance.randrange(20), chance.choice(schemes))
+                kind = chance.randrange(4)
+                if kind == 0:
+                    torchfits.stage(url, refresh=chance.random() < 0.5)
+                elif kind == 1:
+                    torchfits.read_subset(url, 0, 0, 0, 5, 5)
+                elif kind == 2:
+                    torchfits.read(url)
+                else:
+                    torchfits.read_header(url)
+                if chance.random() < 0.05:
+                    cache.clear_cache(disk=True)
+
+        def child(number, scheme):
+            faulthandler.register(signal.SIGALRM, chain=True)
+            signal.alarm(20)
+            url = url_of(number, scheme)
+            assert value(url) == {number}
+            torchfits.stage(url, refresh=True)
+
+        threads = [threading.Thread(target=loop, args=(k,)) for k in range(3)]
+        for thread in threads:
+            thread.start()
+        failed = []
+        for i in range(60):
+            pid = os.fork()
+            if pid == 0:
+                code = 1
+                try:
+                    child(i % 20, schemes[i % len(schemes)])
+                    code = 0
+                finally:
+                    os._exit(code)
+            failed.append(os.waitpid(pid, 0)[1])
+            if failed[-1]:
+                break
+        stop.set()
+        for thread in threads:
+            thread.join()
+    sys.exit(f"a child ended with status {failed}" if any(failed) else 0)
+    """
+)
+
+
+@pytest.mark.parametrize("schemes", ["http", "s3 http"])
+def test_a_child_can_read_from_servers(tmp_path, schemes):
+    if "s3" in schemes:
+        pytest.importorskip("obstore")
+    environment = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join([os.path.dirname(__file__), *sys.path]),
+        "TORCHFITS_CACHE_DIR": str(tmp_path / "cache"),
+        "TORCHFITS_ALLOW_PRIVATE_HOSTS": "1",
+    }
+    done = subprocess.run(
+        [sys.executable, "-P", "-c", SERVERS, schemes],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=environment,
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="looks into /proc")
+@pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
+def test_a_child_has_no_lock_file_of_its_parent(tmp_path):
+    """Whatever its threads open and close at the moment of the fork."""
+    import fcntl
+
+    from torchfits._sources import base
+
+    stop = threading.Event()
+
+    def take_locks(name):
+        while not stop.is_set():
+            fd = base.open_lock_file(tmp_path / name, os.O_CREAT | os.O_RDWR, 0o600)
+            base.flock_exclusive(fcntl, fd, tmp_path / name)
+            base.close_lock_file(fcntl, fd)
+
+    def count_lock_files():
+        links = [f"/proc/self/fd/{fd}" for fd in os.listdir("/proc/self/fd")]
+        links = [os.readlink(link) for link in links if os.path.lexists(link)]
+        return sum(link.startswith(str(tmp_path)) for link in links)
+
+    threads = [threading.Thread(target=take_locks, args=(str(i),)) for i in range(4)]
+    for thread in threads:
+        thread.start()
+    try:
+        for _ in range(100):
+            child = os.fork()
+            if child == 0:
+                os._exit(count_lock_files())
+            assert os.waitpid(child, 0)[1] == 0
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join()
+    assert not base._lock_files

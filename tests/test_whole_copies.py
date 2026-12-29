@@ -130,6 +130,17 @@ def test_another_version_of_what_is_only_read_whole(
         assert web.log == [(name, 200, 0)]  # only the question for the version
 
 
+def test_a_server_that_begins_to_name_its_versions(web: Web, monkeypatch):
+    """Nobody knows whether the copy from before is the one that has a name now."""
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "0")
+    web.has_etag = False
+    web.files["a.fits"] = image(1)
+    there = web.url("a.fits")
+    torchfits.stage(there)
+    web.files["a.fits"], web.has_etag = image(2), True
+    assert torchfits.read(there).unique().tolist() == [2]
+
+
 def test_a_copy_of_an_unknown_version(web: Web):
     """What has been put into the cache by hand, for example."""
     web.files["a.fits"] = image(1)

@@ -57,7 +57,7 @@ import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, TypeVar
 
 try:
     import fcntl as _fcntl
@@ -66,7 +66,7 @@ except ImportError:  # e.g. Windows: isolation comes from unique temp names
 
 from torchfits import _posix
 from torchfits._compression import WRAPPER_MAGIC, open_wrapped, wrapper_of
-from torchfits._errors import FITSFormatError, TruncatedFITSError
+from torchfits._errors import FITSFormatError, TorchFitsError, TruncatedFITSError
 from torchfits._fits_structure import FITS_BLOCK, FITS_CARD
 from torchfits._fits_structure import FitsStructureError as _FitsStructureError
 from torchfits._fits_structure import hdu_data_size as _hdu_data_size
@@ -485,12 +485,18 @@ def _lockless(entry: Path) -> bool:
     return _fcntl is None or str(entry.parent) in _lockless_dirs
 
 
+_T = TypeVar("_T")
+
 _LOCK_FLAGS = os.O_CREAT | os.O_RDWR | _base.O_NOFOLLOW | _base.O_CLOEXEC
 _NEW_FILE_FLAGS = (
     os.O_WRONLY | os.O_CREAT | os.O_EXCL | _base.O_NOFOLLOW | _base.O_CLOEXEC
 )
 _thread_locks: dict[str, threading.Lock] = {}
 _thread_locks_guard = threading.Lock()
+#: The file of each lock that this process holds, by the path of its entry.
+_held: dict[str, int] = {}
+#: How often an entry is begun again that somebody removes while it is filled.
+MOST_NEW_ENTRIES = 4
 
 
 class HeldLock:
@@ -501,24 +507,34 @@ class HeldLock:
     it (:func:`promote_small`).
     """
 
-    __slots__ = ("_lock", "_fd")
+    __slots__ = ("_lock", "_fd", "_entry")
 
-    def __init__(self, lock: threading.Lock, fd: int | None) -> None:
+    def __init__(self, lock: threading.Lock, fd: int | None, entry: str) -> None:
         self._lock: threading.Lock | None = lock
         self._fd = fd
+        self._entry = entry
+        if fd is not None:
+            _held[entry] = fd
 
     def release(self) -> None:
         fd, self._fd = self._fd, None
-        if fd is not None and _fcntl is not None:
-            _base.flock_released(fd)
-            try:
-                _fcntl.flock(fd, _fcntl.LOCK_UN)
-            except OSError:
-                pass
-            os.close(fd)
+        if fd is not None:
+            _held.pop(self._entry, None)
+            _base.close_lock_file(_fcntl, fd)
         lock, self._lock = self._lock, None
         if lock is not None:
             lock.release()
+
+
+def _is_removed(fd: int, path: Path) -> bool:
+    """Whether the open file *fd* does not have its name *path* any more."""
+    opened = os.fstat(fd)
+    if opened.st_nlink:
+        return False
+    try:  # some file systems do not count the names of a file
+        return not os.path.samestat(opened, os.stat(path))
+    except FileNotFoundError:
+        return True
 
 
 def acquire_entry_lock(entry: Path, make_dir: MakeDir | None = None) -> HeldLock:
@@ -527,21 +543,24 @@ def acquire_entry_lock(entry: Path, make_dir: MakeDir | None = None) -> HeldLock
         lock = _thread_locks.setdefault(str(entry), threading.Lock())
     lock.acquire()
     try:
-        if _lockless(entry):
-            return HeldLock(lock, None)
-        _ensure_dir(entry.parent, make_dir)
-        path = lock_path(entry)
-        fd = _posix.open(path, _LOCK_FLAGS, 0o644)
-        try:
-            locked = _base.flock_exclusive(_fcntl, fd, path)
-        except BaseException:
-            os.close(fd)
-            raise
-        if not locked:
-            os.close(fd)
-            _lockless_dirs.add(str(entry.parent))
-            return HeldLock(lock, None)
-        return HeldLock(lock, fd)
+        while not _lockless(entry):
+            _ensure_dir(entry.parent, make_dir)
+            path = lock_path(entry)
+            fd = _base.open_lock_file(path, _LOCK_FLAGS, 0o644)
+            try:
+                locked = _base.flock_exclusive(_fcntl, fd, path)
+                # The file can go away while this process waits for the lock. The next
+                # process makes a new one, whose lock is free.
+                is_there = not _is_removed(fd, path)
+            except BaseException:
+                _base.close_lock_file(_fcntl, fd)
+                raise
+            if locked and is_there:
+                return HeldLock(lock, fd, str(entry))
+            _base.close_lock_file(_fcntl, fd)
+            if not locked:
+                _lockless_dirs.add(str(entry.parent))
+        return HeldLock(lock, None, str(entry))
     except BaseException:
         lock.release()
         raise
@@ -563,6 +582,34 @@ def entry_lock(entry: Path, make_dir: MakeDir | None = None) -> Iterator[None]:
         held.release()
 
 
+class EntryRemoved(FileNotFoundError, TorchFitsError):
+    """Somebody has removed the files of an entry while it was filled."""
+
+
+def begin_again_if_removed(entry: Path, fill_it: Callable[[], _T]) -> _T:
+    """``fill_it()``, which takes the lock of *entry* and fills it. Once more, if somebody
+    removes its files or the whole folder in the meantime: the lock goes with them."""
+    for left in reversed(range(MOST_NEW_ENTRIES)):
+        try:
+            return fill_it()
+        except FileNotFoundError as exc:
+            is_of_entry = isinstance(exc, EntryRemoved) or (
+                exc.errno == errno.ENOENT and entry.name in str(exc.filename)
+            )
+            if not left or not is_of_entry:
+                raise
+            _log.info("%s was removed while it was filled", entry)
+    raise AssertionError("unreachable")
+
+
+def check_lock(entry: Path) -> None:
+    """Raise :class:`EntryRemoved` if the file of the lock is gone that this process holds
+    for *entry*. Another process can hold a new one then, and write the same files."""
+    fd = _held.get(str(entry))
+    if fd is not None and _is_removed(fd, lock_path(entry)):
+        raise EntryRemoved(errno.ENOENT, "removed while it was filled", str(entry))
+
+
 def _reset_thread_locks_in_child() -> None:
     # A forked child (a DataLoader worker) inherits these locks in whatever
     # state the parent's threads held them, e.g. mid-prefetch: a held one
@@ -571,6 +618,7 @@ def _reset_thread_locks_in_child() -> None:
     global _thread_locks_guard, _stats_lock, _verified_lock
     _thread_locks_guard = threading.Lock()
     _thread_locks.clear()
+    _held.clear()
     _stats_lock = threading.Lock()
     _verified_lock = threading.Lock()
 
@@ -584,34 +632,27 @@ def _try_entry_lock(entry: Path) -> int | None:
     if _lockless(entry):
         return -1
     try:
-        fd = _posix.open(lock_path(entry), _LOCK_FLAGS, 0o644)
+        fd = _base.open_lock_file(lock_path(entry), _LOCK_FLAGS, 0o644)
     except OSError:
         return None
     try:
         _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
     except OSError as exc:
-        os.close(fd)
+        _base.close_lock_file(_fcntl, fd)
         if _base.flock_unsupported(exc, entry.parent):
             _lockless_dirs.add(str(entry.parent))
             return -1
         return None
-    _base.flock_noted(fd)
     return fd
 
 
 def _release(fd: int | None) -> None:
-    if fd is None or fd < 0:
-        return
-    try:
-        _base.flock_released(fd)
-        if _fcntl is not None:
-            _fcntl.flock(fd, _fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
+    if fd is not None and fd >= 0:
+        _base.close_lock_file(_fcntl, fd)
 
 
 def _mkdir(directory: Path) -> None:
-    directory.mkdir(parents=True, exist_ok=True)
+    _posix.make_folder(directory)
 
 
 def _ensure_dir(directory: Path, make_dir: MakeDir | None) -> None:
@@ -1315,7 +1356,8 @@ def _validate_payload(
         # there: the bytes on disk are the ones it just wrote.
         handle: Any = io.BytesIO(payload) if payload is not None else open(tmp, "rb")
     except FileNotFoundError:
-        raise OSError(f"{shown}: download produced no file") from None
+        what = f"{shown}: the file was removed while it arrived"
+        raise EntryRemoved(errno.ENOENT, what, str(tmp)) from None
     with handle:
         head = handle.read(9)
         magic = head.startswith(FITS_PAYLOAD_MAGIC)
@@ -1402,6 +1444,7 @@ def fetch_once(
         if check is not None:
             check()
         pinned = is_pinned(dest)
+        check_lock(dest)
         os.replace(tmp, dest)
         if result.resume_state:
             _unlink(str(tmp) + ".meta")
@@ -2011,6 +2054,20 @@ def ensure(
         touch(dest)
         count("remote_hits")
         return dest, False
+    return begin_again_if_removed(
+        dest,
+        lambda: _ensure_locked(source, dest, check, make_dir, progress, refresh),
+    )
+
+
+def _ensure_locked(
+    source: Source,
+    dest: Path,
+    check: CancelCheck | None,
+    make_dir: MakeDir | None,
+    progress: Progress | None,
+    refresh: bool,
+) -> tuple[Path, bool]:
     with entry_lock(dest, make_dir):
         if dest.is_file():
             if not entry_is_complete_for(source, dest):

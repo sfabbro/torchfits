@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import contextlib
+import email.utils
 import hashlib
 import http.server
 import tempfile
@@ -37,6 +38,9 @@ class Web:
         self.log: list[tuple[str, int, int]] = []
         #: Whether an answer says which version of the file it is from.
         self.has_etag = True
+        #: Whether it says when the file has changed, as many servers do.
+        self.has_times = False
+        self._changes: dict[tuple[str, str], int] = {}
         self.has_ranges = True
         #: Whether it knows If-Range, which asks for the rest of the same version only.
         self.has_conditions = True
@@ -63,6 +67,12 @@ class Web:
     def asked(self, path: str) -> int:
         """The number of answers for this path."""
         return sum(path == other for other, _status, _first in self.log)
+
+    def time_of(self, path: str, etag: str) -> str:
+        """When this version of the file has come, as in ``Last-Modified``."""
+        with self._lock:
+            number = self._changes.setdefault((path, etag), len(self._changes))
+        return email.utils.formatdate(1_700_000_000 + 10 * number, usegmt=True)
 
     @contextlib.contextmanager
     def _one_more(self) -> Iterator[None]:
@@ -110,7 +120,9 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
             asked = self.headers.get("Range", "") if web.has_ranges else ""
             condition = self.headers.get("If-Range") if web.has_conditions else None
             status = 200
-            if asked.startswith("bytes=") and condition in (None, etag):
+            time_of_change = web.time_of(path, etag) if web.has_times else None
+            known = (None, etag, time_of_change)
+            if asked.startswith("bytes=") and condition in known:
                 begin, _, end = asked[6:].partition("-")
                 first = int(begin)
                 last = min(int(end) + 1, size) if end else size
@@ -119,6 +131,8 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
             self.send_response(status)
             if web.has_etag:
                 self.send_header("ETag", etag)
+            if time_of_change is not None:
+                self.send_header("Last-Modified", time_of_change)
             if web.has_ranges:
                 self.send_header("Accept-Ranges", "bytes")
             if status == 416:

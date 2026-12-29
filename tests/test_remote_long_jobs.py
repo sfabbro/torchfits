@@ -143,6 +143,7 @@ def test_removed_files_take_no_room(web, tmp_path, monkeypatch, folder):
     def removed() -> list[str]:
         fds = Path("/proc/self/fd").iterdir()
         names = [os.readlink(fd) for fd in fds if os.path.islink(fd)]
+        names = [name for name in names if name.startswith(str(tmp_path))]
         return [name for name in names if "ranges" in name and "(deleted)" in name]
 
     ranges = tmp_path / "cache" / "ranges"

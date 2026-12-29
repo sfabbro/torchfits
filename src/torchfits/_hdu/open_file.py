@@ -10,7 +10,7 @@ from typing import Any, TypeVar
 from torchfits import _native
 
 from .._core_api import read_headers
-from .._errors import FileChangedError
+from .._errors import FileChangedError, FITSFileNotFoundError
 from .._io_engine.one_version import Watch, until_same
 
 _T = TypeVar("_T")
@@ -81,7 +81,14 @@ class OpenFile:
     def _read_again(self, hdu: int, work: Callable[[], _T]) -> _T:
         watch = Watch(self._path)
         with watch:
-            headers = read_headers(self._path)
+            try:
+                headers = read_headers(self._path)
+            except RuntimeError as error:
+                if "(os error 2)" not in str(error):
+                    raise
+                raise FITSFileNotFoundError(
+                    f"{self._path} is gone since it was opened; open it again"
+                ) from error
             if hdu >= len(headers) or headers[hdu][1]._cards != self._cards[hdu]:
                 raise FileChangedError.for_path(
                     self._path,

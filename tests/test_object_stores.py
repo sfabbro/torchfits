@@ -3,7 +3,9 @@ that are forked. A small web server is the store, which obstore asks without a k
 
 from __future__ import annotations
 
+import faulthandler
 import os
+import signal
 import sys
 import threading
 
@@ -239,6 +241,21 @@ def test_an_object_without_an_etag(sky, monkeypatch):
         assert file.read() == image(7)
 
 
+@pytest.mark.parametrize("has_times", [False, True])
+def test_fetch_an_object_without_an_etag_again(sky, has_times):
+    """``refresh`` keeps a copy only if the store says that it is the newest version, by
+    an ETag or a time."""
+    sky.has_etag, sky.has_times = False, has_times
+    url = "s3://sky/a.fits"
+    for value in (1, 2):
+        sky.files["sky/a.fits"] = image(value)
+        report = torchfits.stage(url, refresh=True)
+        assert len(report.fetched) == 1
+        assert value_of(report.paths[0]) == [value]
+    assert len(torchfits.stage(url, refresh=True).fetched) == (not has_times)
+    assert not torchfits.stage(url).fetched
+
+
 def test_an_object_that_changes_while_its_transfer_breaks(sky, monkeypatch):
     """The rest of the old version does not come, and the new one is fetched."""
     monkeypatch.setattr("torchfits._sources.base.sleep", lambda seconds: None)
@@ -297,16 +314,23 @@ def in_a_child(work):
     child = os.fork()
     if child == 0:
         done = 1
+        faulthandler.register(signal.SIGUSR1)
         try:
             done = 0 if work() else 1
         except BaseException as error:  # noqa: BLE001 - the parent shows it
             print(type(error).__name__, error, file=sys.stderr, flush=True)
         finally:
             os._exit(done)
-    timer = threading.Timer(30, os.kill, (child, 9))
-    timer.start()
+    # If it hangs, it says where before it is killed.
+    timers = [
+        threading.Timer(15 + 5 * i, os.kill, (child, what))
+        for i, what in enumerate((signal.SIGUSR1, signal.SIGKILL))
+    ]
+    for timer in timers:
+        timer.start()
     _child, status = os.waitpid(child, 0)
-    timer.cancel()
+    for timer in timers:
+        timer.cancel()
     return os.waitstatus_to_exitcode(status) == 0
 
 
