@@ -490,6 +490,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that holds them, and `uint8` bytes for one with several texts in each cell
 - `append_rows()` and `insert_rows()` take a table of pandas without rows
 - Masked texts are blank in a new table. They were written as they were
+- Tables in ASCII: `drop_columns()` leaves the bytes of all other columns alone, whatever
+  order `TBCOLn` has and also where two columns share bytes. It could cut into the next
+  column. `append_rows()` and `insert_rows()` work for such tables too, and nulls go into
+  fields of one and two characters
+- An `Ew.d` field of an ASCII table is `float64`. Numbers beyond 3.4e38 in narrow ones were
+  infinite. An `Fw.d` field that is read as `float32` and holds such a number is an error
+- `LONPn`, `RADEn`, `EQUIn`, `MJDOBn` and the other cards for the frame of a column follow it
+  when a table gets others or loses some, and so do those of images in columns from 100 on,
+  in their short forms (`1CTY100A`)
+- Text columns of any length stay text when a table without rows is written again, or a
+  stream begins with a batch without rows. They are also text in tables that are read with
+  `shape_cells=True`, `read_astropy()` and others when another column has a `TDIMn`
+- `TableHDU.append_rows()` takes lists and other tensors for `bfloat16`, and refuses NumPy
+  arrays with masked values. The numbers under the mask became rows
+- pandas: an index with large integers and nulls stays the index, with all digits
+- `torchfits convert` compares the frame of single columns, the axes of images and spectra
+  in cells, and `HJD` with `BJD`. The time for thousands of inputs does not grow with the
+  square of their number any more
+- An open file goes on with its HDUs, or says that they have changed, when another program
+  and this one have changed it one after the other, or when it was replaced twice. It could
+  give the pixels of another HDU
+- `stage(refresh=True)` asks a busy server again
+- `torchfits cache prune` leaves the lock files of processes that are at work, is quick with
+  thousands of files as well, and makes no files with `--dry-run`
 - `Header.update()` keeps all blank cards of the other header
 - An HDU without data (`NAXIS = 0`) stays one when an `HDUList` is written, compressed or
   not

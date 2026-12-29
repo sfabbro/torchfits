@@ -256,6 +256,9 @@ _DATE_IN_UNIT = re.compile(
     r"^([BHM]?)JD\s*-\s*(\d+(?:\.\d+)?)\s*(?:,?\s*d(?:ays?)?)?$", re.IGNORECASE
 )
 
+#: Where such times are measured, if the date says it: not a card but its first letter.
+_PLACE_OF_DATE = {"B": "BARYCENTER", "H": "HELIOCENTER"}
+
 
 def _unit_and_reference(
     header: Mapping[str, Any], index: int | None, column: str
@@ -368,6 +371,8 @@ def time_axis(header: Mapping[str, Any], name: str) -> TimeAxis | None:
     scale = (scale or _text(header.get("TIMESYS")) or "UTC").upper()
     scale = {**_UTC_SCALES, **_NAIVE_SCALES}.get(scale, scale)
     place = _text(header.get(f"TRPOS{index}")) or _text(header.get("TREFPOS"))
+    if place is None and (date := _DATE_IN_UNIT.match(unit or "")) is not None:
+        place = _PLACE_OF_DATE.get(date[1].upper())
     place = place.upper() if place else None
     if fits_schema.parse_tform(str(header.get(f"TFORM{index}", ""))).code == "A":
         return TimeAxis(scale, None, None, place)

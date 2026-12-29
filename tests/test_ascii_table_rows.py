@@ -124,7 +124,7 @@ def test_every_ascii_number_format_reads_as_fits_read_col_reads_it(tmp_path):
         ("LONG", "I8", 8),  # TLONG
         ("F", "F8.3", 8),  # TFLOAT, explicit and implied decimals
         ("FD", "F12.4", 12),  # TDOUBLE (F wider than 7)
-        ("E", "E10.3", 10),  # TFLOAT with exponents
+        ("E", "E10.3", 10),  # with exponents: float64
         ("D", "D14.6", 14),  # TDOUBLE with D exponents
         ("NAME", "A6", 6),
     ]
@@ -151,7 +151,7 @@ def test_every_ascii_number_format_reads_as_fits_read_col_reads_it(tmp_path):
     # A field without a decimal point takes the TFORM's implied decimals.
     assert new["FD"][0].item() == pytest.approx(1234.5678)
     assert new["F"][5].item() == pytest.approx(1.5)
-    assert new["E"][5].item() == pytest.approx(0.125)
+    assert new["E"][5].item() == 0.125 and new["E"].dtype == torch.float64
 
 
 def test_scaled_and_windowed_ascii_reads_match(tmp_path):
@@ -260,7 +260,7 @@ def test_ascii_schema_types_agree_with_the_read(tmp_path):
         "I4": "int16",
         "I6": "int32",
         "I10": "int64",
-        "E10": "float",
+        "E10": "double",
         "E15": "double",
         "D25": "double",
     }

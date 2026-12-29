@@ -80,7 +80,8 @@ and `get_num_threads()`, and `transforms.ivar_from()` and `sigma_from()`.
 
 - ASCII table fields are typed by their width, as CFITSIO types them. `Iw` is
   `int16` up to 4 digits, `int32` up to 9 and `int64` beyond. `Fw.d` and
-  `Ew.d` fields too wide for `float32` are `float64`. `table.schema`, empty
+  `Ew.d` fields too wide for `float32` are `float64` (in 2.0, all `Ew.d`
+  fields are). `table.schema`, empty
   reads and full reads now agree. `I10` and wider fields, read as `int32` in
   1.4.0 (which refused values past it), read exactly as `int64`.
 - `TSCAL` and `TZERO` on an ASCII field are a plain linear map, never an

@@ -1351,6 +1351,8 @@ class _StreamTableWriter(TableWriter):
         if len(lengths) != 1:
             raise ValueError("batch columns have different lengths")
         nrows = lengths.pop()
+        if not nrows:
+            self._text_formats = None  # the first batch with rows says it
         if self._quantize is not None and nrows:
             cols = self._quantize_columns(cols)
         if self._native is None:

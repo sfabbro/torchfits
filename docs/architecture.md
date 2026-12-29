@@ -147,6 +147,10 @@ smallest number of the type in one of integers, which `table.read` and `where=`
 turn into nulls. Writing takes the same rule back: a null
 cell gets the `TNULLn` text.
 
+`TBCOLn` can put the fields into any order, with bytes between them, and even two fields
+into the same bytes. So a column that is dropped takes only the bytes with it that no
+other column has, and new rows get blanks where no field is.
+
 ### Filtered reads (`where=`)
 
 `torchfits.where` parses the predicate, and native code evaluates it: piece by piece on the
@@ -215,11 +219,12 @@ version. So a change by another program is seen at the next read, and a write in
 process closes the file besides.
 
 A file stays open only if it did not change for three seconds before, because a file
-system with coarse time stamps could give two versions the same ones. On FUSE and FAT,
+system with coarse time stamps could give two versions the same ones. On servers (NFS,
+Ceph and others), where another computer may give a file its times, that is a minute. On FUSE and FAT,
 which have no true ctime, and after the clock went backwards, no file stays open. Not
 covered: a clock that went backwards before the process started, on a file system with
 coarse time stamps; a server whose clock is far behind; and a single `write()` that is
-still going on after three seconds.
+still going on after that time.
 
 Each call returns one version of a file as a whole, also when another program replaces
 the file at that moment or writes into it: an image with its header, a list of HDUs,
@@ -253,7 +258,10 @@ HDUs of an open file stay the same ones if others in front of them are inserted 
 deleted. One that is deleted or replaced raises `FileChangedError` when more of it is
 read, and so do all of them if the whole file is written again. So
 `hdul.write(path, overwrite=True)` can put the HDUs in another order into their own file,
-and reads all of them first.
+and reads all of them first. A second open file of the same name goes on with the HDUs
+that were written again as they are. A change by torchfits does not hide one that another
+program has made before or after it. A child after a fork notices what its parent changes,
+as if it was another program.
 
 The times of the file tell what has changed, and two ways of writing do not always
 show there, so nobody can notice them:

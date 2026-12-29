@@ -194,6 +194,10 @@ an `hdu`:
 - A name in the file always belongs to its own column. Where the first column has no
   name and the second one is called `COL1`, they are `COL1_1` and `COL1`. 1.4 called
   them `COL1` and `COL2`.
+- An `Ew.d` field of an ASCII table is always read as `float64`, as Astropy reads it: an
+  `E12.4` field has room for `1.0000E+300`. In 1.4 it was `float32` if it was narrow, and
+  numbers beyond 3.4e38 were infinite. An `Fw.d` field of up to 7 characters is still
+  `float32`, and a number that has no room there is an error.
 - A number that would be infinite in a column of `float32`, such as 1e300, is an error
   that names the column and the row. 1.4 wrote infinity. So is a text with a newline or
   another control character, which `append_rows()` and `update_rows()` accepted.

@@ -989,3 +989,58 @@ def test_fresh_sidecar_ignores_a_record_of_an_older_copy(tmp_path):
     entry.unlink()
     entry.write_bytes(b"b" * 20)  # fetched again, elsewhere
     assert store.fresh_sidecar(entry) is None
+
+
+def test_cli_prune_leaves_the_new_lock_of_another_process(shared, monkeypatch):
+    """An old lock without an entry went, and with it the one that another process had
+    made and taken in the same moment. Then a third one got it as well."""
+    shared.mkdir(parents=True, exist_ok=True)
+    entry = shared / "0123456789abcdef0123456789abcdef.fits"
+    lock = store.lock_path(entry)
+    lock.touch()
+    old = time.time() - 2 * 86400
+    os.utime(lock, (old, old))
+    held, unlink = [], Path.unlink
+
+    def then_another_one(path, missing_ok=False):
+        unlink(path, missing_ok=missing_ok)
+        if path == lock and not held:
+            held.append(store._try_entry_lock(entry))
+
+    monkeypatch.setattr(Path, "unlink", then_another_one)
+    assert _cli("cache", "prune") == 0
+    assert held and held[0] is not None and lock.exists()
+    assert store._try_entry_lock(entry) is None
+    store._release(held[0])
+
+
+def test_cli_prune_dry_run_makes_no_file(shared):
+    shared.mkdir(parents=True, exist_ok=True)
+    partial = shared / "0123456789abcdef0123456789abcdef.fits.partial"
+    partial.write_bytes(b"x")
+    old = time.time() - 2 * 86400
+    os.utime(partial, (old, old))
+    before = {item.name for item in shared.iterdir()}
+    assert _cli("cache", "prune", "--dry-run") == 0
+    assert {item.name for item in shared.iterdir()} == before
+    assert _cli("cache", "prune") == 0
+    assert (
+        not partial.exists() and not store.lock_path(partial.with_suffix("")).exists()
+    )
+
+
+def test_cli_prune_of_many_old_locks_takes_no_quadratic_time(shared):
+    """Each one was compared with the names of all others: 8,000 took 6 seconds."""
+
+    def seconds(count: int) -> float:
+        for n in range(count):
+            lock = shared / f".{n:032x}.fits.lock"
+            lock.touch()
+            os.utime(lock, (0, 0))
+        begin = time.perf_counter()
+        assert _cli("cache", "prune") == 0
+        assert not any(shared.iterdir())
+        return time.perf_counter() - begin
+
+    shared.mkdir(parents=True, exist_ok=True)
+    assert min(seconds(4000) for _ in range(2)) < 8 * min(seconds(1000) for _ in "ab")

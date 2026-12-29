@@ -2078,6 +2078,30 @@ def fill_small_file(
     return True
 
 
+def _stat_with_retries(source: Source) -> SourceVersion:
+    """``source.stat()``, again after a failure that can pass, as often as a transfer."""
+    retries = _base.fetch_retries()
+    for attempt in range(retries):
+        try:
+            return source.stat()
+        except Exception as exc:
+            if not is_transient(exc):
+                raise
+            count("remote_retries")
+            delay = _base.backoff_delay(attempt, _base.retry_after_of(exc))
+            _log.warning(
+                "transient failure asking for the version of %s (%s); retry %d/%d in "
+                "%.1fs",
+                source.display,
+                _base.scrub_secrets(str(exc)),
+                attempt + 1,
+                retries,
+                delay,
+            )
+            _base.sleep(delay)
+    return source.stat()
+
+
 def revalidate(source: Source, entry: Path) -> bool:
     """True when *entry* still holds the source's current version."""
     from torchfits._sources.fs import FileSource
@@ -2090,7 +2114,7 @@ def revalidate(source: Source, entry: Path) -> bool:
 def compare(source: Source, entry: Path) -> bool | None:
     """Ask *source* for its version, and whether *entry* has that one. ``None`` if nobody
     knows, for lack of a name that both have."""
-    now = source.asked = source.stat()
+    now = source.asked = _stat_with_retries(source)
     meta = read_sidecar(entry)
     known = (SourceVersion.from_json(meta.get(name)) for name in ("version", "asked"))
     answers = {now.same_as(version) for version in known}

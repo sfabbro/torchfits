@@ -376,6 +376,17 @@ def _register_open_file(path: str, handle: Any) -> None:
         _open_hdulist_registry.setdefault(real, []).append(weakref.ref(handle))
 
 
+def _open_files_in_child() -> None:
+    for entry in [entry for some in _open_hdulist_registry.values() for entry in some]:
+        file = entry()
+        if file is not None:
+            file.in_child()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_open_files_in_child)
+
+
 def _prune_dead_hdulists_locked() -> None:
     """Drop entries whose handle nobody has any more, neither a list nor one of its
     HDUs, so an empty registry lets writes skip the path lookup in

@@ -130,3 +130,22 @@ def test_written_and_read_again(table: str, tmp_path) -> None:
     frame = T.to_pandas(T.scan(table, hdu=1, batch_size=2))[["ID", "SMALL"]]
     torchfits.table.write(path, frame)
     assert of(path) == [1, None, LARGE, LARGE + 2]
+
+
+def test_an_index_stays_an_index(tmp_path) -> None:
+    """One with large integers and nulls became a column as well, and was rounded."""
+    pa = pytest.importorskip("pyarrow")
+    large = pd.array([2**62 + 1, None, 5], dtype="Int64")
+    unsigned = pd.array([2**64 - 1, None, 5], dtype="UInt64")
+    letters = pd.MultiIndex.from_arrays([large, list("uvw"), unsigned], names=[*"klm"])
+    for index in (pd.Index(large, name="k"), pd.Index(large), letters):
+        frame = pd.DataFrame({"X": [1, 2, 3], "ID": unsigned}, index=index)
+        back = torchfits.table.to_pandas(pa.Table.from_pandas(frame))
+        assert list(back.columns) == ["X", "ID"]
+        assert back.index.names == index.names
+        for level in range(index.nlevels):
+            found = back.index.get_level_values(level)
+            expected = index.get_level_values(level)
+            assert found.isna().tolist() == expected.isna().tolist()
+            assert found.dropna().tolist() == expected.dropna().tolist()
+        assert list(map(plain, back["ID"])) == [2**64 - 1, None, 5]

@@ -339,3 +339,88 @@ def test_planes_that_are_the_same_in_other_words(tmp_path):
     # Of places in the galaxy, the frame says nothing.
     galaxy = SKY | {"TCTYP1": "GLON-TAN", "TCTYP2": "GLAT-TAN"}
     assert three(tmp_path, galaxy | {"RADESYS": "FK4"}, galaxy | fk5[0], **rows) == 0
+
+
+def places(**cards: Any) -> dict[str, Any]:
+    plane = {"TCTYP1": "RA---TAN", "TCTYP2": "DEC--TAN", "TCRVL1": 10.0, "TCRVL2": 5.0}
+    return {**plane, "TCDLT1": -0.1, "TCDLT2": 0.1, **cards}
+
+
+@pytest.mark.parametrize(
+    ("header", "other", "said"),
+    [
+        ({"RADE1": "FK4"}, {"RADE1": "FK5"}, "places in FK4 1950.0"),
+        ({"RADE1": "FK5"}, {"RADESYS": "FK4"}, "places in FK5 2000.0"),
+        ({"RADE1": "FK5", "EQUI1": 1975.0}, {"RADE1": "FK5"}, "places in FK5 1975.0"),
+        ({"LONP1": 90.0}, {"LONP1": 180.0}, "LONP1 = 90.0, but LONP1 = 180.0"),
+    ],
+)
+def test_frames_of_columns(tmp_path, capsys, header, other, said):
+    rows = {"X": np.arange(3.0), "Y": np.arange(3.0)}
+    table(tmp_path / "a.fits", places(**other), unit=None, **rows)
+    table(tmp_path / "b.fits", places(**header), unit=None, **rows)
+    assert join(tmp_path, "fits") == 2
+    assert said in capsys.readouterr().err
+    table(tmp_path / "a.fits", places(**header), unit=None, **rows)
+    assert join(tmp_path, "fits") == 0
+
+
+def test_spectra_with_other_wavelengths(tmp_path, capsys):
+    """The wavelength of each number in a cell is in cards for the whole column."""
+    rows = {"S": np.arange(12.0).reshape(3, 4), "N": np.arange(3.0)}
+    cards = {"1CTYP1": "WAVE", "1CRVL1": 400.0, "1CDLT1": 0.5, "1CRPX1": 1.0}
+    table(tmp_path / "a.fits", cards, **rows)
+    table(tmp_path / "b.fits", {**cards, "1CRVL1": 500.0}, **rows)
+    assert join(tmp_path, "fits") == 2
+    assert "1CRVLn = 500.0, but with 1CRVLn = 400.0" in capsys.readouterr().err
+    assert join(tmp_path, "fits", "-c", "N") == 0
+    table(tmp_path / "b.fits", cards, **rows)
+    assert join(tmp_path, "fits") == 0
+
+
+def test_days_at_the_sun_and_at_the_barycenter(tmp_path, capsys):
+    """HJD and BJD differ by up to four seconds."""
+    rows = {"TIME": np.arange(3.0)}
+    table(tmp_path / "a.fits", {}, unit="BJD - 2457000, days", **rows)
+    table(tmp_path / "b.fits", {}, unit="HJD - 2457000, days", **rows)
+    assert join(tmp_path, "fits") == 2
+    assert "in HJD - 2457000, days, but in BJD - 2457000" in capsys.readouterr().err
+    # A unit in days and the place in a card of its own say the same.
+    there = {"TREFPOS": "BARYCENTER", "MJDREFI": 56999, "MJDREFF": 0.5}
+    table(tmp_path / "b.fits", {**there, "TREFPOS": "HELIOCENTER"}, unit="d", **rows)
+    assert join(tmp_path, "fits") == 2
+    table(tmp_path / "b.fits", there, unit="d", **rows)
+    assert join(tmp_path, "fits") == 0
+
+
+def test_the_same_places_with_other_columns_in_between(tmp_path):
+    """``TPC1_2`` and ``TPC1_3`` are the same if the second column has the same name."""
+    from torchfits._table.same_meaning import Meanings
+
+    plane = places(TPC1_1=0.8, TPC1_2=-0.6, TPC2_1=0.6, TPC2_2=0.8, TDMIN1=1)
+    rows = {"X": np.arange(3.0), "Y": np.arange(3.0)}
+    first = table(tmp_path / "a.fits", plane, unit=None, **rows)
+    second = table(tmp_path / "b.fits", {**plane, "TDMIN1": 2}, unit=None, **rows)
+    torchfits.table.insert_column(second, "N", np.arange(3), index=1)
+    assert torchfits.read_header(second, 1)["TPC1_3"] == -0.6
+    one, other = (Meanings(torchfits.read_header(path, 1)) for path in (first, second))
+    # Limits say nothing of what the numbers are, and nor does the place of a column.
+    assert one.of("X") == other.of("X") and one.of("Y") == other.of("Y")
+    third = table(tmp_path / "c.fits", {**plane, "TPC1_2": 0.6}, unit=None, **rows)
+    assert Meanings(torchfits.read_header(third, 1)).of("X") != one.of("X")
+
+
+def test_many_tables_are_compared_once_for_each_meaning(tmp_path, monkeypatch):
+    """Each was compared with every other one that differed in any card."""
+    from torchfits._table import same_meaning
+
+    calls, difference = [], same_meaning.difference
+    monkeypatch.setattr(
+        same_meaning, "difference", lambda *of: calls.append(of) or difference(*of)
+    )
+    paths = [
+        table(tmp_path / f"{n}.fits", {"TDMIN1": n, "TDMAX1": n + 5, "TUNIT2": "s"})
+        for n in range(12)
+    ]
+    assert main(["convert", *paths, str(tmp_path / "out.fits")]) == 0
+    assert not calls

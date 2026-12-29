@@ -199,3 +199,32 @@ def test_a_read_goes_on_if_nobody_can_say_the_version(web, both, monkeypatch):
     monkeypatch.setattr("torchfits._sources.base.sleep", lambda seconds: None)
     web.status = lambda path: 503 if web.asked(path) < 2 else None
     assert torchfits.read_num_hdus(there) == 4
+
+
+def test_a_busy_server_is_asked_again_for_the_version(web, both, monkeypatch):
+    """One 503 made ``stage(refresh=True)`` give up."""
+    from torchfits import TransientFetchError
+    from torchfits._sources import base
+
+    there, waits = both[1], []
+    torchfits.stage(there)
+    monkeypatch.setattr("torchfits._sources.base.sleep", waits.append)
+    before = web.asked("a.fits")
+    tries = base.fetch_retries()
+    web.status = lambda path: 503 if web.asked(path) - before < tries else None
+    torchfits.stage(there, refresh=True)
+    assert len(waits) == tries
+    web.files["a.fits"] = web.files["a.fits"].replace(b"CUBE", b"CUBO")
+    torchfits.stage(there, refresh=True)
+    assert torchfits.read_header(there, 1)["EXTNAME"] == "CUBO"
+    # Not for ever, and not after an answer that stays the same.
+    waits.clear()
+    web.status = lambda path: 503
+    with pytest.raises(TransientFetchError):
+        torchfits.stage(there, refresh=True)
+    assert len(waits) == tries
+    waits.clear()
+    web.status = lambda path: 404
+    with pytest.raises(OSError):
+        torchfits.stage(there, refresh=True)
+    assert not waits

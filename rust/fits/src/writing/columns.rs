@@ -965,9 +965,21 @@ impl Put<'_> {
         }
         let (count, mut room) = (from.count(), Vec::new());
         (0..count).step_by(AT_ONCE).find_map(|first| {
-            let numbers = in_order(*from, first, AT_ONCE.min(count - first), &mut room);
-            let (index, value) = change.find_wrong(&numbers)?;
-            Some(((first + index) / each, value))
+            let these = first..count.min(first + AT_ONCE);
+            let numbers = in_order(*from, first, these.len(), &mut room);
+            let missing = &self.missing.0;
+            if missing.partition_point(|&row| row < first) == missing.partition_point(|&row| row < these.end) {
+                let (index, value) = change.find_wrong(&numbers)?;
+                return Some(((first + index) / each, value));
+            }
+            // Something else is written for those that are missing, one in each row.
+            let there: Vec<_> = these.filter(|index| missing.binary_search(index).is_err()).collect();
+            let size = from.dtype().size();
+            let numbers = there
+                .iter()
+                .flat_map(|index| &numbers[(index - first) * size..][..size]);
+            let (index, value) = change.find_wrong(&numbers.copied().collect::<Vec<_>>())?;
+            Some((there[index], value))
         })
     }
 }

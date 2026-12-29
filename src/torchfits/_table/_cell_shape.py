@@ -182,6 +182,10 @@ def shape_batch(
                 )
             if text.decodes:
                 column = decode(pa, column, text, field.name)
+        elif pa.types.is_binary(field.type) or pa.types.is_large_binary(field.type):
+            shape = ()  # texts of any length (``PA``)
+            if text.decodes:
+                column = decode(pa, column, text, field.name)
         elif (
             pa.types.is_fixed_size_list(field.type)
             and field.type.list_size == math.prod(shape)

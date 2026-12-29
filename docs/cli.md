@@ -484,11 +484,13 @@ error (exit `2`) naming the file and column; project common columns with
 nobody could tell which rows are in which unit. So it is also a usage error if a column
 has another `TUNITn` than in one of the inputs before (`Msun` and `solMass` are the same),
 or, for `X` and `Y` of an event list, other places on the sky (`TCRPXn`, `TCRVLn`,
-`TCDLTn`, `TCROTn`, `TPn_k`, `TCn_k`, and `RADESYS` and `EQUINOX`). A
-card that one of the inputs lacks is no contradiction. Times (columns named `TIME`, `MJD`
+`TCDLTn`, `TCROTn`, `TPn_k`, `TCn_k`, `LONPn`, `LATPn`, and the frame of `RADEn` and
+`EQUIn` or `RADESYS` and `EQUINOX`), or, for images and spectra in its cells, other axes
+(`1CRVLn` and its relatives). A card that one of the inputs lacks is no contradiction. Times (columns named `TIME`, `MJD`
 or `JD`, those with a time scale as `TCTYPn`, and the `START` and `STOP` of intervals)
 need the same scale (`TIMESYS`), unit, reference (`MJDREF`, `TIMEZERO`, ...) and place
-(`TREFPOS`), however the header spells them; without `TIMESYS` they are in UTC. The
+(`TREFPOS`, or the `BJD` or `HJD` of a unit), however the header spells them; without
+`TIMESYS` they are in UTC. The
 message names the file, the column and both meanings. Bring the tables to the same first,
 or leave the column out with `--columns`.
 

@@ -248,3 +248,108 @@ def test_an_event_list_that_is_turned_stays_where_it_is(tmp_path):
     table.drop_columns(other, ["T"])
     table.insert_column(other, "NEW", np.arange(4), index=0)
     np.testing.assert_allclose(place(other), expected, rtol=1e-12)
+
+
+# Table 22 names these without a T or an axis in front.
+FRAME = {
+    **{"LONP2": 90.0, "LATP2A": 45.0, "RADE2": "FK4", "EQUI2": 1950.0, "WCAX2A": 2},
+    **{"WCSN2": "a name", "SPEC2B": "BARYCENT", "SSYS2": "LSRK", "SOBS2": "TOPOCENT"},
+    **{"SSRC2": "LSRK", "VSYS2A": 1.5, "ZSOU2": 0.5, "VANG2": 10.0, "RFRQ2": 1.42e9},
+    **{"RWAV2": 0.21, "MJDOB2": 51544.0, "MJDA2": 51544.5, "DAVG2": "2000-01-01"},
+    **{"DOBS2": "2000-01-02", "OBSGX2": 1.0, "OBSGY2": 2.0, "OBSGZ2": 3.0},
+}
+
+
+@pytest.mark.parametrize(
+    "axis", ["1CTYP2", "TCRVL2", "1CRV2A", "2CRPX2", "TCTY2B", None]
+)
+def test_the_frame_of_a_column_goes_with_its_axes(tmp_path, axis):
+    path, out = str(tmp_path / "t.fits"), str(tmp_path / "out.fits")
+    rows = {name: np.arange(4.0) for name in "ABC"}
+    other = {"RADE7": "ICRS", "SPEC5": "a spectrum", "EQUIP2": "x", "LONP22": 1.0}
+    axes = {} if axis is None else {axis: "RA---TAN" if "CT" in axis else 1.0}
+    table.write(path, rows, header={**axes, **FRAME, **other})
+
+    def check(path: str, number: int | None) -> None:
+        header = torchfits.read_header(path, 1)
+        to = 2 if axis is None else number
+        expected = (
+            {}
+            if to is None
+            else {key.replace("2", str(to)): value for key, value in FRAME.items()}
+        )
+        assert {key: header.get(key) for key in expected} == expected
+        assert {key: header.get(key) for key in other} == other
+        assert to == 2 or not FRAME.keys() & set(header)
+
+    check(path, 2)
+    table.insert_column(path, "NEW", np.arange(4), index=0)
+    check(path, 3)
+    table.drop_columns(path, ["NEW"])
+    check(path, 2)
+    table.drop_columns(path, ["A"])
+    check(path, 1)
+    with torchfits.open(path) as file:
+        file[1].select(["C", "B"]).materialize().to_fits(out)
+    names = torchfits.read_header(out, 1)
+    check(out, 1 if names["TTYPE1"] == "B" else 2)
+    table.drop_columns(path, ["B"])
+    check(path, None)
+
+
+def test_the_frame_of_images_after_a_change(tmp_path):
+    """Astropy says where a pixel is. The image lost its pole and its equinox."""
+    from astropy.wcs import WCS
+
+    path = str(tmp_path / "t.fits")
+    cards = {
+        **{"1CTYP2": "RA---TAN", "2CTYP2": "DEC--TAN", "1CRVL2": 10.0, "2CRVL2": 20.0},
+        **{"1CRPX2": 2.0, "2CRPX2": 2.0, "1CDLT2": -0.1, "2CDLT2": 0.1},
+        **{"1CUNI2": "deg", "2CUNI2": "deg"},
+        **{"LONP2": 90.0, "RADE2": "FK4", "EQUI2": 1950.0},
+    }
+    images = np.arange(24.0).reshape(2, 3, 4)
+    table.write(path, {"A": [1, 2], "I": images}, header={**cards, "TDIM2": "(4,3)"})
+
+    def places(number: int) -> tuple[str, np.ndarray]:
+        header = fits.getheader(path, 1)
+        image = fits.Header()
+        image["NAXIS"] = 2
+        long = {"CTYP": "CTYPE", "CRVL": "CRVAL", "CRPX": "CRPIX", "CDLT": "CDELT"}
+        for key, name in {**long, "CUNI": "CUNIT"}.items():
+            for axis in "12":
+                image[f"{name}{axis}"] = header[f"{axis}{key}{number}"]
+        for key, name in ("LONP", "LONPOLE"), ("RADE", "RADESYS"), ("EQUI", "EQUINOX"):
+            image[name] = header[f"{key}{number}"]
+        wcs = WCS(image)
+        return wcs.wcs.radesys, wcs.all_pix2world([[5, 1]], 1)
+
+    frame, before = places(2)
+    table.drop_columns(path, ["A"])
+    assert places(1)[0] == frame == "FK4"
+    np.testing.assert_array_equal(places(1)[1], before)
+
+
+def test_cards_of_images_that_get_too_long(tmp_path):
+    """They became ``HIERARCH 1CTYP100A``, in which nobody looks for coordinates."""
+    path = str(tmp_path / "t.fits")
+    rows = {f"C{n}": np.arange(2) for n in range(1, 100)}
+    cards = {
+        **{"1CTYP99A": "RA---TAN", "1CUNI99A": "deg", "2CRPX99A": 1.5},
+        **{"1CRVL99A": 10.0, "2CDLT99A": 0.5, "1PV99_12": 2.0, "2PS99_12": "text"},
+        **{"TCNAM99A": "name", "TCRDE99A": 0.25, "TCSYE99A": 0.125},
+    }
+    table.write(path, rows, header=cards)
+    table.insert_column(path, "NEW", np.arange(2), index=0)
+    short = {
+        **{"1CTY100A": "RA---TAN", "1CUN100A": "deg", "2CRP100A": 1.5},
+        **{"1CRV100A": 10.0, "2CDE100A": 0.5, "1V100_12": 2.0, "2S100_12": "text"},
+        **{"TCNA100A": "name", "TCRD100A": 0.25, "TCSY100A": 0.125},
+    }
+    header = fits.getheader(path, 1)
+    assert {key: header.get(key) for key in short} == short
+    assert not any("HIERARCH" in str(card) for card in header.cards)
+    table.drop_columns(path, ["NEW"])
+    header = torchfits.read_header(path, 1)
+    expected = {key.replace("100", "99"): value for key, value in short.items()}
+    assert {key: header.get(key) for key in expected} == expected

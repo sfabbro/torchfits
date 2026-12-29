@@ -873,6 +873,33 @@ def _fills_as_undefined(tform: str, tnull: Any) -> bool:
     return info.code in CODE_RANGE and tnull is not None
 
 
+def ascii_fields(header_map: dict[str, Any], columns: list[str]) -> dict[str, range]:
+    """Where the columns of an ASCII table are in a row, counted from 1."""
+    found = {}
+    for number, name in enumerate(columns, 1):
+        width = re.match(r"\s*[A-Za-z](\d+)", str(header_map.get(f"TFORM{number}")))
+        start = str(header_map.get(f"TBCOL{number}")).strip()
+        if width is not None and start.isdecimal():
+            found[name] = range(int(start), int(start) + int(width[1]))
+    return found
+
+
+def _with_bytes_of_their_own(names: list[str], fields: dict[str, range]) -> list[str]:
+    """Which of the columns *names*, which a new row says nothing about, can get a
+    default. Columns of an ASCII table can have the same bytes, such as a date and its
+    month: the default of the one would go over the value of the other."""
+    taken = [field for name, field in fields.items() if name not in names]
+    own = set()
+    for name in sorted(names, key=lambda name: -len(fields.get(name, ()))):
+        field = fields.get(name, range(0))
+        if not any(
+            max(field.start, it.start) < min(field.stop, it.stop) for it in taken
+        ):
+            own.add(name)
+            taken.append(field)
+    return [name for name in names if name in own]
+
+
 def _normalize_mutation_rows(
     rows: dict[str, Any],
     columns: list[str],
@@ -883,8 +910,11 @@ def _normalize_mutation_rows(
     unsigned_dtypes: Optional[dict[str, str]] = None,
     scaling: Optional[dict[str, tuple[float, float]]] = None,
     binary_table: bool = False,
+    fields: Optional[dict[str, range]] = None,
 ) -> tuple[dict[str, Any], int, list[str]]:
     """Coerce an ``append_rows`` / ``insert_rows`` payload to the table.
+
+    ``fields`` are the bytes of each column of an ASCII table (``ascii_fields``).
 
     Returns ``(normalized, expected_rows, stored)``: ``stored`` names the
     columns replaced by exact stored codes, which the writer must store
@@ -1037,6 +1067,8 @@ def _normalize_mutation_rows(
     if expected_rows <= 0:
         return {}, 0, []
 
+    if fields:
+        deferred_defaults = _with_bytes_of_their_own(deferred_defaults, fields)
     for col_name in deferred_defaults:
         tform = tform_map.get(col_name, "")
         if binary_table and _fills_as_undefined(tform, tnull_map.get(col_name)):

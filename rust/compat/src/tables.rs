@@ -554,7 +554,7 @@ pub fn delete_column(file: &mut File, number: c_int, about: About) -> Done {
     }
     column(file, number)?;
     get_ready(file)?;
-    let (at, width) = cells(file, number)?;
+    let (at, width) = cells(file, number, about)?;
     let layout = &file.layout;
     let bytes = width * layout.numrows;
     let end = layout.heapstart.saturating_add(layout.heapsize);
@@ -571,7 +571,11 @@ pub fn delete_column(file: &mut File, number: c_int, about: About) -> Done {
 }
 
 /// Where the cells of a column begin in the rows, and how many bytes of each row go away with it.
-fn cells(file: &mut File, number: c_int) -> Done<(i64, i64)> {
+fn cells(file: &mut File, number: c_int, about: About) -> Done<(i64, i64)> {
+    column(file, number)?;
+    if about == About::All && file.layout.hdutype == ASCII_TBL {
+        return Ok(fields(&file.columns, number as usize - 1, file.layout.rowlength));
+    }
     let (mut at, mut width) = {
         let column = column(file, number)?;
         (column.tbcol, column.twidth)
@@ -594,9 +598,33 @@ fn cells(file: &mut File, number: c_int) -> Done<(i64, i64)> {
     Ok((at, width))
 }
 
+/// The same for an ASCII table. Its columns can be in any order there, with or without a blank between them, and several
+/// can have the same bytes, such as a date and its month. CFITSIO takes the next column for the neighbor. So it takes a
+/// byte away from another column here and there.
+fn fields(columns: &[Column], index: usize, row: i64) -> (i64, i64) {
+    let end = |column: &Column| column.tbcol.saturating_add(column.twidth);
+    let (start, behind) = (columns[index].tbcol, end(&columns[index]));
+    // Whether another column has one of these bytes.
+    let is_shared = |from: i64, to: i64| {
+        let mut others = columns.iter().enumerate().filter(|&(other, _)| other != index);
+        others.any(|(_, other)| other.tbcol < to && from < end(other))
+    };
+    if start < 0 || behind > row || is_shared(start, behind) {
+        return (start.clamp(0, row), 0);
+    }
+    // The blank between two columns goes away with the first of them, or with the last one of the row.
+    if columns.iter().any(|other| other.tbcol >= behind) {
+        return (start, behind - start + i64::from(!is_shared(behind, behind + 1)));
+    }
+    if start > 0 && !is_shared(start - 1, start) {
+        return (start - 1, behind - start + 1);
+    }
+    (start, behind - start)
+}
+
 /// Take a column out of the header, with everything that says so. This is the last step of [`delete_column`].
 pub fn forget_column(file: &mut File, number: c_int, about: About) -> Done {
-    let ((at, width), count) = (cells(file, number)?, file.columns.len());
+    let ((at, width), count) = (cells(file, number, about)?, file.columns.len());
     let row = file.layout.rowlength - width;
     move_heap(file, -width * file.layout.numrows);
     move_starts(file, at, width)?;
@@ -686,6 +714,15 @@ const PARAMETERS: [&[u8]; 4] = [b"PV", b"V", b"PS", b"S"];
 /// About two columns, which are the axes of a plane.
 const PAIRS: [&[u8]; 4] = [b"TPC", b"TP", b"TCD", b"TC"];
 
+/// The frame, the times and the place of the observer. Other programs may have cards of these names for something else,
+/// because they begin with neither a `T` nor the number of an axis. They are about a column that has axes of its own.
+const FRAMES: [&[u8]; 22] = [
+    b"LONP", b"LATP", b"WCAX", b"WCSN", b"RADE", b"EQUI", b"SPEC", b"SSYS", b"SOBS", b"SSRC", b"VSYS", b"ZSOU",
+    b"VANG", b"RFRQ", b"RWAV", b"MJDOB", b"MJDA", b"DAVG", b"DOBS", b"OBSGX", b"OBSGY", b"OBSGZ",
+];
+/// What says that a column has axes, behind a `T` or the number of one.
+const AXES: [&[u8]; 6] = [b"CTYP", b"CTY", b"CRVL", b"CRV", b"CRPX", b"CRP"];
+
 /// The name of a card that is about a column.
 struct Parts<'a> {
     root: &'a [u8],
@@ -742,6 +779,24 @@ impl<'a> Parts<'a> {
         })
     }
 
+    /// The same for a card about the frame of a column, which is one of those `with_axes`.
+    fn of_frame(name: &'a [u8], with_axes: &[i64]) -> Option<Self> {
+        let letter = usize::from(name.last()?.is_ascii_uppercase());
+        let (root, digits, rest) = split_number(name, letter).filter(|_| name.len() <= 8)?;
+        let number = cards::whole_long(digits).ok()?;
+        (FRAMES.contains(&root) && with_axes.contains(&number)).then_some(Self {
+            root,
+            number,
+            other: None,
+            rest,
+        })
+    }
+
+    /// Whether it says that its column has axes.
+    fn is_about_axes(&self) -> bool {
+        self.other.is_none() && split_axis(self.root).is_some_and(|(_, kind)| AXES.contains(&kind))
+    }
+
     /// Its name without the column `gone`, or none if it is about this one. The last column has the number `last`.
     fn without(&self, gone: i64, last: i64) -> Option<Vec<u8>> {
         let new = |number: i64| (number != gone).then_some(number - i64::from((gone..=last).contains(&number)));
@@ -775,11 +830,22 @@ fn split_axis(root: &[u8]) -> Option<(&[u8], &[u8])> {
 /// Remove the keywords of the column `gone`. Those of the columns behind it, of which the last one has the number
 /// `last`, get a number that is one less (`ffkshf`).
 fn renumber(file: &mut File, gone: usize, last: usize, about: About) -> Done {
+    let with_axes: Vec<i64> = match about {
+        About::Cfitsio => Vec::new(),
+        _ => {
+            let parts = file
+                .cards()
+                .iter()
+                .filter_map(|card| Parts::of(header::name(card), about));
+            parts.filter(Parts::is_about_axes).map(|parts| parts.number).collect()
+        }
+    };
     // The first 8 cards are those that every table begins with.
     let mut at = 8;
     while let Some(card) = file.cards().get(at) {
         let name = header::name(card);
-        let Some(parts) = Parts::of(name, about) else {
+        let parts = Parts::of(name, about).or_else(|| Parts::of_frame(name, &with_axes));
+        let Some(parts) = parts else {
             at += 1;
             continue;
         };

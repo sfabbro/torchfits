@@ -477,6 +477,19 @@ def _large_integers_with_nulls(table: Any) -> list[str]:
     return found
 
 
+def _set_index_level(frame: Any, level: int, values: Any) -> None:
+    """Give one level of the index of a frame these values."""
+    import pandas as pd
+
+    index = frame.index
+    if index.nlevels == 1:
+        frame.index = pd.Index(values.array, name=index.name)
+        return
+    levels = [index.get_level_values(at) for at in range(index.nlevels)]
+    levels[level] = values.array
+    frame.index = pd.MultiIndex.from_arrays(levels, names=index.names)
+
+
 def _pandas_with_time_scales(table: Any, pandas_kwargs: dict[str, Any]) -> Any:
     """``table.to_pandas()``; converted time columns' scales (which pandas
     drops with the Arrow field metadata) go to ``DataFrame.attrs``. Large integers
@@ -498,9 +511,14 @@ def _pandas_with_time_scales(table: Any, pandas_kwargs: dict[str, Any]) -> Any:
             else:
                 columns[name] = column.to_pandas(integer_object_nulls=True)
     frame = table.to_pandas(**pandas_kwargs)
+    in_index = (table.schema.pandas_metadata or {}).get("index_columns") or []
     for name, column in columns.items():
-        column.index = frame.index
-        frame[name] = column
+        if name in in_index:
+            _set_index_level(frame, in_index.index(name), column)
+    for name, column in columns.items():
+        if name not in in_index:
+            column.index = frame.index
+            frame[name] = column
     if scales:
         frame.attrs["fits_time_scales"] = scales
     return frame

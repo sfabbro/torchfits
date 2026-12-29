@@ -63,6 +63,11 @@ def _that_fit(name: str, values: Any, kind: str) -> Any:
     type cannot hold one of them. Floating-point numbers are rounded."""
     from .._table._mutation_coerce import _exact_int_list
 
+    if isinstance(values, np.ma.MaskedArray) and np.ma.getmaskarray(values).any():
+        raise TypeError(
+            f"Column '{name}' holds {kind}; got a masked array, in which a value is "
+            "missing"
+        )
     # NumPy alone makes float64 of [2**63, 1].
     given = np.asarray(_exact_int_list(values))
     if given.dtype.name == kind:
@@ -521,9 +526,10 @@ class TableHDU:
     @staticmethod
     def _append_column_values(name: str, old_value: Any, new_value: Any) -> Any:
         if isinstance(old_value, torch.Tensor):
+            kind = str(old_value.dtype).removeprefix("torch.")
             if isinstance(new_value, torch.Tensor):
-                if new_value.dtype == torch.bfloat16:
-                    new_value = new_value.float()
+                if new_value.dtype == torch.bfloat16 != old_value.dtype:
+                    new_value = new_value.float()  # NumPy does not know the type
             elif old_value.dtype == torch.uint8 and old_value.dim() == 2:
                 new_value = _characters(name, new_value, old_value.shape[1])
             if not isinstance(new_value, torch.Tensor) or (
@@ -531,7 +537,8 @@ class TableHDU:
             ):
                 if isinstance(new_value, torch.Tensor):
                     new_value = tensor_array(new_value.detach().cpu())
-                kind = str(old_value.dtype).removeprefix("torch.")
+                if kind == "bfloat16":
+                    kind = "float32"
                 new_value = array_tensor(_that_fit(name, new_value, kind))
             if old_value.device.type != new_value.device.type:
                 new_value = new_value.to(old_value.device)

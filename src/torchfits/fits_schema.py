@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 import functools
 import itertools
@@ -469,11 +469,28 @@ _COLUMN_CARD_RE = re.compile(
     )\Z"""
 )
 _PAIR_STEMS = frozenset(("TP", "TPC", "TC", "TCD"))
-# The other names of table 22, for column numbers that leave no room for these.
-_SHORTER_STEMS = {
-    **{"TCTYP": "TCTY", "TCUNI": "TCUN", "TCRPX": "TCRP", "TCRVL": "TCRV"},
-    **{"TCDLT": "TCDE", "TPC": "TP", "TCD": "TC", "TPV": "TV", "TPS": "TS"},
+# The other names of table 22, for column numbers that leave no room for these: behind
+# the T or the number of an axis, and whole ones.
+_SHORTER_ENDS = {
+    **{"CTYP": "CTY", "CUNI": "CUN", "CRPX": "CRP", "CRVL": "CRV", "CDLT": "CDE"},
+    **{"PV": "V", "PS": "S"},
 }
+_SHORTER_STEMS = {
+    **{
+        f"{axis}{end}": f"{axis}{short}"
+        for axis in ("T", *map(str, range(1, 100)))
+        for end, short in _SHORTER_ENDS.items()
+    },
+    **{"TPC": "TP", "TCD": "TC", "TCNAM": "TCNA", "TCRDE": "TCRD", "TCSYE": "TCSY"},
+}
+# The frame, the times and the place of the observer. These names of table 22 begin
+# with neither a T nor the number of an axis, so other programs may have cards of the
+# same name for something else. They are about a column if this has axes of its own.
+_FRAME_CARD_RE = re.compile(
+    r"(?=.{1,8}\Z)(LONP|LATP|WCAX|WCSN|RADE|EQUI|SPEC|SSYS|SOBS|SSRC|VSYS|ZSOU|VANG"
+    r"|RFRQ|RWAV|MJDOB|MJDA|DAVG|DOBS|OBSG[XYZ])([0-9]{1,3})([A-Z]?)\Z"
+)
+_AXIS_STEM_RE = re.compile(r"(?:T|[1-9][0-9]?)(?:CTYP?|CRVL?|CRPX?)\Z")
 
 
 class ColumnCard(NamedTuple):
@@ -503,12 +520,29 @@ class ColumnCard(NamedTuple):
         return name
 
 
+def columns_with_axes(keys: Iterable[Any]) -> frozenset[int]:
+    """The columns that have cards about their axes, among cards with these keys."""
+    keys = list(map(str, keys))
+    text = "\n".join(keys).upper()
+    if not ("CTY" in text or "CRV" in text or "CRP" in text):
+        return frozenset()
+    cards = (column_card(written_key_name(key)) for key in keys)
+    abouts = [about for about in cards if about is not None]
+    return frozenset(it.column for it in abouts if _AXIS_STEM_RE.match(it.stem))
+
+
 @functools.lru_cache(maxsize=4096)
-def column_card(name: str) -> ColumnCard | None:
+def column_card(
+    name: str, with_axes: frozenset[int] = frozenset()
+) -> ColumnCard | None:
     """The parts of the name of a card, as the writers write it, if it is about a
-    column, so that it goes with this column."""
+    column, so that it goes with this column. *with_axes* has the
+    :func:`columns_with_axes` of the table."""
     match = _COLUMN_CARD_RE.match(name)
     if match is None:
+        frame = _FRAME_CARD_RE.match(name) if with_axes else None
+        if frame is not None and int(frame[2]) in with_axes:
+            return ColumnCard(frame[1], int(frame[2]), frame[3])
         return None
     stem, column, rest = (part for part in match.groups() if part is not None)
     return ColumnCard(stem, int(column), rest)
@@ -533,12 +567,13 @@ def remap_table_column_cards(
     out: list[Any] = []
     keys = [str(card[0]) for card in cards]
     name_of = _same_name if _spelled_as_written(keys) else written_key_name
+    with_axes = columns_with_axes(keys)
     for card in cards:
         key, value, comment = card[0], card[1], card[2]
         # Matched by the keyword the writers write: a padded or HIERARCH
         # spelling is that column's card too, and a key that is not printable
         # ASCII is none ("tunıt1".upper() is "TUNIT1"); the writers refuse it.
-        about = column_card(name_of(key))
+        about = column_card(name_of(key), with_axes)
         if about is None:
             out.append(card)
             continue

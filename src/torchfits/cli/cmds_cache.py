@@ -9,6 +9,7 @@ import shutil
 import re
 import sys
 import time
+from bisect import bisect_left
 from pathlib import Path
 from typing import Any
 
@@ -435,6 +436,11 @@ def _clean_leftovers(root: Path, dry_run: bool) -> int:
     except OSError:
         return 0
     names = {item.name for item in items}
+    in_order = sorted(names)
+
+    def is_part_of(entry: str) -> bool:
+        at = bisect_left(in_order, entry)
+        return at < len(in_order) and in_order[at].startswith(entry)
 
     def is_old(item: os.DirEntry[str]) -> bool:
         try:
@@ -470,8 +476,10 @@ def _clean_leftovers(root: Path, dry_run: bool) -> int:
             continue
         if (lock or sidecar) and entry.name in names:
             continue
-        if lock and any(other.startswith(entry.name) for other in names):
+        if lock and is_part_of(entry.name):
             continue  # it goes with the part of a transfer, when that is old
+        lock_file = store.lock_path(entry)
+        is_new = lock_file.name not in names and not os.path.lexists(lock_file)
         fd = store._try_entry_lock(entry)
         if fd is None:
             continue
@@ -489,10 +497,12 @@ def _clean_leftovers(root: Path, dry_run: bool) -> int:
                 Path(item.path).unlink(missing_ok=True)
             if partial:
                 Path(item.path + ".meta").unlink(missing_ok=True)
-            if not has_entry:
+            if not has_entry and not lock:
                 # Who waits for the lock notices that its file is gone, and makes another.
-                store.lock_path(entry).unlink(missing_ok=True)
+                lock_file.unlink(missing_ok=True)
         finally:
+            if dry_run and is_new:
+                lock_file.unlink(missing_ok=True)
             store._release(fd)
     return removed
 

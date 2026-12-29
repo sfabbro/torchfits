@@ -452,9 +452,11 @@ fn text_column(name: &str, stored: &structure::Column) -> Result<Column> {
     let width = usize::try_from(format.width).map_err(|_| failed())?;
     let start = usize::try_from(stored.tbcol).map_err(|_| failed())?;
     let end = start.checked_add(width).filter(|_| width > 0).ok_or_else(failed)?;
-    // Integers of 10 digits and more need 8 bytes.
+    // Integers of 10 digits and more need 8 bytes. Numbers with an exponent can be larger than 32 bits have room for,
+    // and with 7 digits more exact. CFITSIO gives them 32 bits if they have up to 6 decimals.
     let element = match format.code {
         TLONG if width >= 10 => Element::Number(DType::Int64),
+        TFLOAT if stored.format().trim_ascii_start().starts_with(b"E") => Element::Number(DType::Float64),
         code => Element::from_code(code).ok_or_else(failed)?,
     };
     Ok(Column {

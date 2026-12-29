@@ -3,8 +3,9 @@ the table writers give every float back.
 
 An ``Fw.d``, ``Ew.d`` or ``Dw.d`` field holds a decimal number (FITS 4.0 sec.
 7.2.5). torchfits reads it as the float nearest that number: float32 for an
-``Fw.d`` field up to 7 characters wide or an ``Ew.d`` field with up to 6
-decimals, float64 for the others, as CFITSIO and astropy type them. The
+``Fw.d`` field up to 7 characters wide, float64 for the others. CFITSIO types
+an ``Ew.d`` field with up to 6 decimals as float32, whatever its exponent, and
+so did 1.4: 1E+45 read as inf, 1E-47 as 0, and 2455197.12345 as 2455197. The
 text is the one CFITSIO takes: blanks anywhere, a ``.`` or ``,`` decimal
 point (without one, the TFORM's ``d`` last digits are the decimals) and an
 ``E`` or ``D`` exponent. 1.4.0 read through CFITSIO's converters, which sum
@@ -83,15 +84,16 @@ FIELDS = [
     ("F8.2", "   12345", 123.45),
     ("F10.3", "  1 2,5   ", 12.5),
     ("F22.4", "-0.0009".rjust(22), -0.0009),
-    # float32: one rounding, to the nearest float32. Through a double, this
-    # number (just past halfway between 1 and the next float32) rounded to
-    # the halfway point and then to 1.0.
-    (
-        "E31.6",
-        " 1.000000059604644775390626E+00",
-        float(np.nextafter(np.float32(1), np.float32(2))),
-    ),
-    ("E15.2", "       2.22E+00", float(np.float32(2.22))),
+    # An exponent can lead out of float32, and the decimals of the format say
+    # nothing of how many digits there are.
+    ("E31.6", " 1.000000059604644775390626E+00", 1.0000000596046448),
+    ("E15.2", "       2.22E+00", 2.22),
+    ("E9.3", "1.234E+45", 1.234e45),
+    ("E9.3", "5.678E-47", 5.678e-47),
+    ("E13.5", "2455197.12345", 2455197.12345),
+    # float32
+    ("F7.2", "   2.22", float(np.float32(2.22))),
+    ("F7.0", "1.5E+38", float(np.float32(1.5e38))),
 ]
 
 
@@ -257,24 +259,20 @@ def _near_midpoints(bits, digits):
 
 @pytest.mark.parametrize(
     ("code", "bits", "digits"),
-    [("D", 53, 19), ("D", 53, 20), ("E", 24, 15), ("E", 24, 16)],
+    [("D", 53, 19), ("D", 53, 20), ("E", 53, 19), ("E", 24, 15)],
 )
 def test_fields_beside_a_midpoint_read_as_the_nearest_float(
     tmp_path, code, bits, digits
 ):
-    # A double field of up to 19 digits is scaled in an x87 long double, a
-    # float32 one of up to 15 in a double, then rounded again: right unless
-    # the first rounding fell exactly on a midpoint between two floats of the
-    # field's type, which such a field is read in full for. These texts sit
+    # A double field of up to 19 digits is scaled in an x87 long double, then
+    # rounded again: right unless the first rounding fell exactly on a midpoint
+    # between two floats, which such a field is read in full for. These texts sit
     # at and beside midpoints (rounded twice, 1 in 25 of them read wrong).
     texts = _near_midpoints(bits, digits)
     width = max(map(len, texts))
     texts = [t.rjust(width) for t in texts]
     path = _ascii_table(tmp_path / "mid.fits", f"{code}{width}.0", width, texts)
-    if bits == 53:
-        want = [float(t) for t in texts]
-    else:
-        want = [_nearest_float32(t) for t in texts]
+    want = [float(t) for t in texts]
     arrow, tensor = _read_both(path)
     wrong = [(t, got, w) for t, got, w in zip(texts, arrow, want) if got != w]
     assert not wrong, (len(wrong), wrong[:3])
@@ -284,16 +282,17 @@ def test_fields_beside_a_midpoint_read_as_the_nearest_float(
 def test_float32_fields_read_as_the_nearest_float32(tmp_path):
     rng = np.random.default_rng(20261215)
     texts = []
-    for _ in range(3000):
-        digits = int(rng.integers(7, 18))
-        mantissa = str(rng.integers(1, 10)) + "".join(
-            map(str, rng.integers(0, 10, digits - 1))
-        )
-        exponent = int(rng.integers(-30, 31))
-        texts.append(f"{mantissa[0]}.{mantissa[1:]}E{exponent:+03d}")
-    width = max(map(len, texts))
-    texts = [t.rjust(width) for t in texts]
-    path = _ascii_table(tmp_path / "e.fits", f"E{width}.6", width, texts)
+    for kind in rng.integers(0, 3, 6000):
+        number = str(rng.integers(0, 10 ** (7 - kind)))
+        if kind:  # a sign or a point, or both
+            at = int(rng.integers(0, len(number) + 1))
+            number = f"{number[:at]}.{number[at:]}"
+            number = number if number != "." else "0."
+        if kind == 2:
+            number = "-" + number
+        texts.append(number.rjust(7))
+    texts += ["1.17E-9", "3.40E38", "-3.3E38", "1.2E-38"]
+    path = _ascii_table(tmp_path / "e.fits", "F7.0", 7, texts)
     arrow, tensor = _read_both(path)
     assert str(tensor.dtype) == "torch.float32"
     want = [_nearest_float32(t) for t in texts]
@@ -307,8 +306,10 @@ def test_float32_fields_read_as_the_nearest_float32(tmp_path):
         ("D12.1", "    1.0D+400", math.inf),
         ("D12.1", "   -1.0D+400", -math.inf),
         ("D12.1", "    1.0D-400", 0.0),
-        ("E12.1", "    1.0E+039", math.inf),
-        ("E12.1", "    1.0E-050", 0.0),
+        ("E12.1", "    1.0E+039", 1e39),
+        ("E12.1", "    1.0E-050", 1e-50),
+        ("E12.1", "    1.0E+400", math.inf),
+        ("F7.1", "1.0E-50", 0.0),
         ("D11.1", "   4.9D-324", 5e-324),
     ],
 )
@@ -318,3 +319,26 @@ def test_a_field_past_its_types_range_reads_as_strtod_reads_it(
     path = _ascii_table(tmp_path / "r.fits", tform, len(field), [field])
     arrow, tensor = _read_both(path)
     assert arrow == [value] and tensor.tolist() == [value]
+
+
+def test_a_number_with_no_room_in_a_narrow_field_is_an_error(tmp_path):
+    """It read as infinite, without a word."""
+    path = _ascii_table(tmp_path / "f.fits", "F7.0", 7, ["  1.5  ", "-3.5E38"])
+    for read in (table.read, table.read_torch):
+        with pytest.raises(RuntimeError, match="-3.5E38 is too large for float32"):
+            read(path, hdu=1)
+        assert len(read(path, hdu=1, row_slice=slice(0, 1))["v"]) == 1
+    with pytest.raises(RuntimeError, match="too large for float32"):
+        table.read(path, hdu=1, where="v > 0")
+
+
+def test_what_the_writers_put_into_narrow_fields_comes_back(tmp_path):
+    path = str(tmp_path / "w.fits")
+    values = [1e45, -2.5e-300, 0.0, 1.0]
+    schema = {"L": {"format": "E10.2"}}
+    table.write(path, {"L": values}, schema=schema, table_type="ascii")
+    assert table.read(path)["L"].to_pylist() == values
+    assert table.read(path, where="L > 1e40")["L"].to_pylist() == [1e45]
+    assert table.read(path, where="L < 1e50").num_rows == 4
+    table.append_rows(path, {"L": [3e200]})
+    assert table.read(path)["L"].to_pylist() == [*values, 3e200]

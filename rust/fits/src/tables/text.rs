@@ -140,6 +140,8 @@ trait Number: numbers::Number + PartialEq {
     fn usual(field: &[u8], decimals: i32, room: &mut Vec<u8>) -> Option<Self>;
     fn read(field: &[u8], decimals: i32, room: &mut Vec<u8>) -> Option<Self>;
     fn is(self, null: i64) -> bool;
+    /// Whether a number became infinite for want of room in 32 bits.
+    fn is_too_large(self, field: &[u8]) -> bool;
 }
 
 macro_rules! integers {
@@ -177,6 +179,11 @@ macro_rules! integers {
             fn is(self, null: i64) -> bool {
                 i64::from(self) == null
             }
+
+            #[inline(always)]
+            fn is_too_large(self, _field: &[u8]) -> bool {
+                false
+            }
         }
     )*};
 }
@@ -204,6 +211,11 @@ macro_rules! reals {
 
             fn is(self, _null: i64) -> bool {
                 false
+            }
+
+            #[inline(always)]
+            fn is_too_large(self, field: &[u8]) -> bool {
+                size_of::<$type>() == 4 && self.is_infinite() && field.iter().any(u8::is_ascii_digit)
             }
         }
     )*};
@@ -314,6 +326,10 @@ impl Field {
             let number = T::usual(field, self.decimals, &mut room)
                 .or_else(|| T::read(field, self.decimals, &mut room).filter(|_| ends(field)));
             let number = number.ok_or_else(|| why_not(field))?;
+            if number.is_too_large(field) {
+                let field = String::from_utf8_lossy(trimmed(field));
+                return Err(format!("the number {field} is too large for float32"));
+            }
             Ok::<_, String>((number, matches!(self.null, Null::Number(null) if number.is(null))))
         };
         let fields = cells.bytes.chunks(cells.stride).map(|row| &row[..width]);

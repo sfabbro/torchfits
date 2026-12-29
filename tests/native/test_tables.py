@@ -476,7 +476,9 @@ def test_random_tables_of_text(tmp_path):
         at = 1
         for i in range(random.integers(1, 6)):
             letter, width = str(random.choice(list("IFEDA"))), int(random.integers(10, 26))
-            digits, cards = int(random.integers(0, width - 8)), {"TBCOL": at}
+            if letter == "F" and random.random() < 0.5:
+                width = int(random.integers(6, 9))
+            digits, cards = int(random.integers(0, max(width - 8, 1))), {"TBCOL": at}
             if letter == "A":
                 texts = ["".join(random.choice(list("abc .1"), width)) for _ in range(rows)]
                 values = np.array([list(text.encode()) for text in texts], "u1")
@@ -495,7 +497,7 @@ def test_random_tables_of_text(tmp_path):
                 values = np.array([float(text) for text in texts])
                 if letter == "D":
                     texts = [text.replace("E", "D").replace("e", "d") for text in texts]
-            is_single = letter == "E" and digits <= 6 or letter == "F" and width <= 7
+            is_single = letter == "F" and width <= 7
             if letter != "A" and random.random() < 0.4:
                 scale, zero = float(random.choice([2.0, 0.1])), float(random.choice([0.0, 1.5]))
                 cards |= {"TSCAL": scale, "TZERO": zero}

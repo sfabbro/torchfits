@@ -178,3 +178,21 @@ assert texts.append_rows({"S": ["c"]}).get_string_column("S") == ["ab", "c"]
         [sys.executable, "-c", program], capture_output=True, text=True
     )
     assert done.returncode == 0, done.stderr[-2000:]
+
+
+def test_more_bfloat16() -> None:
+    half = torch.tensor([1.0, 2.0], dtype=torch.bfloat16)
+    for new in (half, [3.0, 4.0], torch.tensor([3, 4]), np.array([3.0, 4.0])):
+        out = TableHDU({"A": half}).append_rows({"A": new})["A"]
+        assert out.dtype == torch.bfloat16 and out[:2].tolist() == [1, 2]
+        assert out[2:].tolist() == [float(value) for value in new]
+
+
+@pytest.mark.parametrize("numpy", [False, True])
+def test_a_masked_value_is_missing(numpy: bool) -> None:
+    """The number under the mask, such as -999, became a row."""
+    for old in ("int32", "float32"):
+        with pytest.raises(TypeError, match="Column 'A' .* missing"):
+            appended(old, np.ma.array([5, -999], mask=[False, True]), numpy=numpy)
+        new = np.ma.array([5, 6], mask=[False, False])
+        assert appended(old, new, numpy=numpy) == [5, 6]

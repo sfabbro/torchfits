@@ -43,10 +43,15 @@ def no_change_of(path: Any) -> contextlib.AbstractContextManager[str]:
     return _no_change_of(os.path.realpath(path))
 
 
+def is_changing(path: Any) -> bool:
+    """Whether this thread changes the file. Only inside of :func:`no_change_of`."""
+    return bool(_files_in_change[os.path.realpath(path)][2])
+
+
 @contextlib.contextmanager
 def _no_change_of(name: str) -> Iterator[str]:
     with _files_lock:
-        entry = _files_in_change.setdefault(name, [threading.RLock(), 0])
+        entry = _files_in_change.setdefault(name, [threading.RLock(), 0, 0])
         entry[1] += 1
     try:
         with entry[0]:
@@ -56,6 +61,25 @@ def _no_change_of(name: str) -> Iterator[str]:
             entry[1] -= 1
             if entry[1] == 0:
                 del _files_in_change[name]
+
+
+@contextlib.contextmanager
+def _our_change_of(name: str) -> Iterator[None]:
+    """A change of this file, or a part of one. Open lists of its HDUs look at the file
+    before and after it, so that they know a change of another program from this one."""
+    with _no_change_of(name):
+        entry = _files_in_change[name]
+        if entry[2] == 0:
+            for file in open_files_of(name):
+                file.before_our_change()
+        entry[2] += 1
+        try:
+            yield
+        finally:
+            entry[2] -= 1
+            if entry[2] == 0:
+                for file in open_files_of(name):
+                    file.after_our_change()
 
 
 def hdus_moved(path: str, to: Callable[[int], Optional[int]]) -> None:
@@ -72,7 +96,7 @@ def another_file(path: str) -> Iterator[None]:
     if not open_files_of(path):
         yield
         return
-    with no_change_of(path):
+    with _our_change_of(os.path.realpath(path)):
         yield
         hdus_moved(path, lambda hdu: None)
 
@@ -92,13 +116,24 @@ def hdus_written_again(path: str, hdus: Any) -> Iterator[None]:
     if not places:
         yield
         return
-    with no_change_of(path):
+    with _our_change_of(os.path.realpath(path)):
+        # Another list has the same HDUs by their places in the old file.
+        before = [file.places() for file in files]
+        moved = {
+            was[hdu]: at
+            for file, was in zip(files, before)
+            for hdu, at in places.get(id(file), {}).items()
+        }
         yield
         # An empty primary HDU can have come in front.
         more = _native.read_num_hdus(path) - len(hdus)
-        for file in files:
-            now = places.get(id(file), {})
-            file.put({hdu: at + more for hdu, at in now.items()})
+        for file, was in zip(files, before):
+            now = places.get(id(file))
+            if now is None:
+                new = [None if at is None else moved.get(at) for at in was]
+                file.put_as_it_was([None if at is None else at + more for at in new])
+            else:
+                file.put({hdu: at + more for hdu, at in now.items()})
 
 
 def one_change_at_a_time(change: _Change, *, moves_rows: bool = False) -> _Change:
@@ -119,7 +154,7 @@ def one_change_at_a_time(change: _Change, *, moves_rows: bool = False) -> _Chang
             name = os.path.realpath(path)
         except (TypeError, ValueError):
             return change(path, *args, **kwargs)  # which says what is wrong
-        with _no_change_of(name):
+        with _our_change_of(name):
             before = before_own_change(name)
             try:
                 made = change(path, *args, **kwargs)

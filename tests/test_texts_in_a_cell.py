@@ -317,3 +317,22 @@ def test_a_batch_that_does_not_fit_the_layout_is_refused(
     path = str(tmp_path / "batches.fits")
     with pytest.raises(ValueError, match=message):
         _write_batches(path, first, second)
+
+
+@pytest.mark.parametrize("form", ["PA", "QA"])
+def test_texts_of_any_length_beside_shaped_cells(tmp_path, form):
+    """They came back as bytes if any column had a ``TDIM``."""
+    path = str(tmp_path / "t.fits")
+    texts = ["abc", "", "de"]
+    schema = {"v": {"format": form}, "i": {"format": "6J", "tdim": "(3,2)"}}
+    numbers = np.arange(18, dtype="i4").reshape(3, 2, 3)
+    table.write(path, {"v": texts, "i": numbers}, schema=schema)
+    assert torchfits.read_header(path, 1)["TDIM2"].replace(" ", "") == "(3,2)"
+    read = table.read(path, shape_cells=True)
+    assert read["i"].to_pylist() == numbers.tolist()
+    frames = [read, *table.scan(path, shape_cells=True, batch_size=2)]
+    assert [text for part in frames for text in part["v"].to_pylist()] == texts * 2
+    raw = table.read(path, shape_cells=True, decode_bytes=False)
+    assert raw["v"].to_pylist() == [text.encode() for text in texts]
+    astropy = table.read_astropy(path)
+    assert [str(text) for text in astropy["v"]] == texts

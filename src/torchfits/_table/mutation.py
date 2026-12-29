@@ -55,6 +55,7 @@ from ._mutation_coerce import (
     _check_tnull_column,
     _column_null_cells,
     _column_maps,
+    ascii_fields,
     _coerce_rows_from_arrow,
     _exact_int_list,
     nulls_of_format,
@@ -571,6 +572,7 @@ def append_rows(
     check_units(units, header_map, "append_rows")
     rows = with_joined_texts(rows, header_map)
     tnull_map, unsigned, scaling = _column_maps(header_map)
+    is_binary = _is_binary_table(header_map)
     normalized, expected_rows, stored = _normalize_mutation_rows(
         rows,
         columns,
@@ -579,7 +581,8 @@ def append_rows(
         allow_partial=True,
         unsigned_dtypes=unsigned,
         scaling=scaling,
-        binary_table=_is_binary_table(header_map),
+        binary_table=is_binary,
+        fields=None if is_binary else ascii_fields(header_map, columns),
     )
     if expected_rows <= 0:
         return
@@ -631,6 +634,7 @@ def insert_rows(
     check_units(units, header_map, "insert_rows")
     rows = with_joined_texts(rows, header_map)
     tnull_map, unsigned, scaling = _column_maps(header_map)
+    is_binary = _is_binary_table(header_map)
     normalized, expected_rows, stored = _normalize_mutation_rows(
         rows,
         columns,
@@ -639,7 +643,8 @@ def insert_rows(
         allow_partial=True,
         unsigned_dtypes=unsigned,
         scaling=scaling,
-        binary_table=_is_binary_table(header_map),
+        binary_table=is_binary,
+        fields=None if is_binary else ascii_fields(header_map, columns),
     )
     if expected_rows <= 0:
         return

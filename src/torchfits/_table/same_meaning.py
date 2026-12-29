@@ -8,9 +8,10 @@ one a meaning (UTC, seconds, MJD 0), and that a plane without a matrix is not ro
 
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
-from ..fits_schema import column_card
+from ..fits_schema import ColumnCard, column_card, columns_with_axes
 from .described import _is_same_unit, unit_text
 from .time_columns import TimeAxis, columns_by_name, time_axis
 
@@ -19,8 +20,17 @@ _PLACES = ("TCTYP", "TCUNI", "TCRPX", "TCRVL")
 # The size of a pixel and the matrix, which columns share. The first two are one
 # matrix with another name, and the size of the pixels is a factor of it.
 _TURNS, _DELTAS = ("TP", "TPC"), ("TC", "TCD")
+# A frame for this column alone, and the pole of its projection.
+_OF_FRAME, _POLES = ("RADE", "EQUI"), ("LONP", "LATP")
+# The same as the first ones for the axes of images or spectra in the cells.
+_OF_CELLS = re.compile(
+    r"[1-9][0-9]?(?:CTYP?|CUNI?|CRPX?|CRVL?|CDLT|CDE|CROT|PC|CD|PV|V)\Z"
+)
 # What says how the numbers of a time column count.
 _TIMES = ("TUNIT", "TCTYP", "TRPOS")
+_ALL_STEMS = frozenset(
+    (*_PLACES, *_TURNS, *_DELTAS, *_OF_FRAME, *_POLES, *_TIMES, "TCDLT", "TCROT")
+)
 _ALL_TIMES = (
     *("TIMESYS", "TREFPOS", "TIMEUNIT", "TIMEZERO", "TIMEOFFS", "MJDREF", "MJDREFI"),
     *("MJDREFF", "JDREF", "JDREFI", "JDREFF", "DATEREF"),
@@ -39,12 +49,16 @@ class Meanings:
     def __init__(self, header: Mapping[str, Any]) -> None:
         self.header = header
         self.columns = columns_by_name(header)
-        self._cards: dict[int, dict[str, Any]] = {}
+        self._cards: dict[int, dict[ColumnCard, Any]] = {}
+        with_axes = columns_with_axes(header)
         for key in header:
-            about = column_card(str(key).upper())
-            if about is not None:
+            about = column_card(str(key).upper(), with_axes)
+            if about is None or about.rest[-1:].isalpha():
+                continue  # another description of the same places has a letter
+            if about.stem in _ALL_STEMS or _OF_CELLS.match(about.stem):
                 for column in about.columns:
-                    self._cards.setdefault(column, {})[key] = header[key]
+                    self._cards.setdefault(column, {})[about] = header[key]
+        self._names = {n: name for name, n in self.columns.items()}
         keys = (*_ALL_TIMES, *_FRAMES)
         self._all = tuple(repr(header.get(key)) for key in keys)
 
@@ -54,7 +68,17 @@ class Meanings:
         column = self.columns.get(name)
         if column is None:
             return None
-        return column, self._all, repr(sorted(self._cards.get(column, {}).items()))
+        said = [
+            (
+                about.stem,
+                # The number of a second column says which one, as its name does.
+                about.rest if len(about.columns) == 1 else "",
+                *map(self._names.get, about.columns),
+                repr(value),
+            )
+            for about, value in self._cards.get(column, {}).items()
+        ]
+        return self._all, repr(sorted(said, key=repr))
 
     def card(self, stem: str, name: str) -> Any:
         return self.header.get(f"{stem}{self.columns[name]}")
@@ -64,19 +88,15 @@ class Meanings:
         if this is no axis of a plane, or its cards are no numbers."""
         if self.card("TCRVL", name) is None:
             return None
-        column, names = (
-            self.columns[name],
-            {n: name for name, n in self.columns.items()},
-        )
+        column, names = self.columns[name], self._names
         size = self.card("TCDLT", name)
         turns: dict[str, Any] = {name: 1.0}
         deltas: dict[str, Any] = {}
-        for key, value in self._cards[column].items():
-            about = column_card(str(key).upper())
-            if about is None or about.stem not in _TURNS + _DELTAS:
+        for about, value in self._cards[column].items():
+            if about.stem not in _TURNS + _DELTAS:
                 continue
             row, other = about.columns
-            if row == column and about.rest[-1].isdigit() and other in names:
+            if row == column and other in names:
                 into = turns if about.stem in _TURNS else deltas
                 into[names[other]] = value
         try:
@@ -87,10 +107,20 @@ class Meanings:
         except (TypeError, ValueError):
             return None
 
-    def frame(self) -> tuple[str, float | None] | None:
+    def cells(self, name: str) -> dict[str, Any]:
+        """What places the pixels have that a cell of this column holds."""
+        cards = self._cards.get(self.columns[name], {})
+        return {
+            f"{about.stem}n{about.rest}": value
+            for about, value in cards.items()
+            if value is not None and _OF_CELLS.match(about.stem)
+        }
+
+    def frame(self, column: str) -> tuple[str, float | None] | None:
         """The frame of places on the sky, and its equinox. None if nothing says it."""
         get = self.header.get
-        name, equinox = get("RADESYS") or get("RADECSYS"), get("EQUINOX")
+        name = self.card("RADE", column) or get("RADESYS") or get("RADECSYS")
+        equinox = self.card("EQUI", column) or get("EQUINOX")
         try:
             year = None if equinox is None else float(equinox)
         except (TypeError, ValueError):
@@ -149,7 +179,8 @@ def _other_places(here: Meanings, there: Meanings, name: str) -> str | None:
     matrices = here.matrix(name), there.matrix(name)
     # Without a matrix, the angle says how the plane is turned: 0 if nothing does.
     is_plane = None not in matrices
-    for stem in (*_PLACES, *(("TCROT",) if is_plane else ("TCDLT", "TCROT"))):
+    turned = ("TCROT",) if is_plane else ("TCDLT", "TCROT")
+    for stem in (*_PLACES, *turned, *_POLES):
         value, value_there = here.card(stem, name), there.card(stem, name)
         if stem == "TCROT" and is_plane and value is not value_there:
             value, value_there = value or 0.0, value_there or 0.0
@@ -162,9 +193,18 @@ def _other_places(here: Meanings, there: Meanings, name: str) -> str | None:
             for matrix in matrices
         )
         return f"has pixels of the size {told}, but {told_there}"
-    kind = str(here.card("TCTYP", name) or "").strip().upper()
-    frame, frame_there = here.frame(), there.frame()
-    if kind.startswith(_IN_A_FRAME) and None not in (frame, frame_there):
+    cells, cells_there = here.cells(name), there.cells(name)
+    for key in cells.keys() & cells_there.keys():
+        if not _is_same(cells[key], cells_there[key]):
+            told = f"{key} = {cells[key]!r}"
+            return f"has cells with {told}, but with {key} = {cells_there[key]!r}"
+    kinds = [here.card("TCTYP", name)]
+    kinds += [value for key, value in cells.items() if "CTY" in key]
+    in_a_frame = any(
+        str(kind or "").strip().upper().startswith(_IN_A_FRAME) for kind in kinds
+    )
+    frame, frame_there = here.frame(name), there.frame(name)
+    if in_a_frame and None not in (frame, frame_there):
         if frame != frame_there:
             told, told_there = (
                 " ".join(str(part) for part in one or () if part)
