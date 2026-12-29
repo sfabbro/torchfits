@@ -142,6 +142,43 @@ def test_another_program_before_our_change(path: str, ours: Any):
     assert float(torchfits.open(path)[1].to_tensor()[0, 0]) == 70
 
 
+@pytest.mark.parametrize("change", [insert, None])
+def test_another_program_right_after_our_change(path, monkeypatch, change):
+    """Nobody can tell what is new in the file if it changes while this process looks at
+    what it has done, so it looks at the headers once more."""
+    from torchfits._hdu import open_file
+
+    kept, looks, read_headers = torchfits.open(path), [], open_file.read_headers
+
+    def and_another_program(name: str) -> Any:
+        looks.append(read_headers(name))
+        if len(looks) == 1:
+            by_astropy(path, change or (lambda hdus: None))
+        return looks[-1]
+
+    monkeypatch.setattr(open_file, "read_headers", and_another_program)
+    torchfits.update_header(path, {"X": 1}, hdu=0)
+    check(kept, set() if change is None else {1, 2, 3})
+    assert len(looks) > 1
+
+
+def test_a_file_that_is_gone_after_our_change(path, monkeypatch):
+    """Another program puts a file with other HDUs into its place later."""
+    from torchfits._hdu import open_file
+
+    kept, read_headers = torchfits.open(path), open_file.read_headers
+    monkeypatch.setattr(
+        open_file, "read_headers", lambda name: os.unlink(name) or 1 / 0
+    )
+    torchfits.update_header(path, {"X": 1}, hdu=0)
+    monkeypatch.setattr(open_file, "read_headers", read_headers)
+    with pytest.raises(FileNotFoundError):
+        kept[1].to_tensor()
+    torchfits.write(path + ".new", HDUList([image(0), image(5), image(2)]))
+    os.rename(path + ".new", path)
+    check(kept, {1, 3})
+
+
 def test_a_file_that_is_replaced_twice(path: str, tmp_path: Path):
     """The second time, the list still read the file of the first time."""
     kept = torchfits.open(path)

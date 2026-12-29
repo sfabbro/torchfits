@@ -512,6 +512,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and this one have changed it one after the other, or when it was replaced twice. It could
   give the pixels of another HDU
 - `stage(refresh=True)` asks a busy server again
+- An error of an object store is what its status says. The ids and times in its text could
+  look like another status, so that a busy server was not asked again
 - `torchfits cache prune` leaves the lock files of processes that are at work, is quick with
   thousands of files as well, and makes no files with `--dry-run`
 - `Header.update()` keeps all blank cards of the other header

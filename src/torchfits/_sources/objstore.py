@@ -345,12 +345,17 @@ _AUTH_STATUSES = ("401", "403")
 _TRANSIENT_STATUSES = ("429", "500", "502", "503", "504")
 
 
+# "status code: 404", "HTTP status client error (404 Not Found)" and "code": 404.
+_STATUS = re.compile(
+    r"(?i)\b(?:status|http|code)\b[^0-9<\n]{0,40}([1-5][0-9]{2})(?![0-9])"
+)
+
+
 def _has_status(text: str, codes: tuple[str, ...]) -> bool:
-    """*text* names one of the HTTP status *codes* as a number of its own:
-    "offset 4012" or "got 1500 bytes" name none."""
-    return any(
-        re.search(rf"(?<![0-9]){code}(?![0-9])", text) is not None for code in codes
-    )
+    """*text* names one of the HTTP status *codes* where it speaks of the status. The
+    same digits can be in the time that a request took ("in 403.2ms"), and in the ids
+    that servers give to it."""
+    return not set(codes).isdisjoint(_STATUS.findall(text))
 
 
 def _without_names(text: str) -> str:

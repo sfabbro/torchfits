@@ -227,6 +227,31 @@ def test_a_status_in_the_name_of_an_object_is_none():
     assert kind(416) is HttpRangeNotSatisfied
 
 
+def test_a_status_in_an_id_or_a_time_is_none():
+    """About one of 450 ids of 64 hexadecimal digits has a 416 between two letters. So a
+    busy server or a missing file was taken for the end of an object now and then."""
+
+    def kind(status, digits):
+        return type(
+            _map_error(
+                RuntimeError(
+                    f"Generic S3 error: Error performing GET http://here/sky/a.fits in "
+                    f"{digits}.25ms - Server returned non-2xx status code: {status} : "
+                    f'<?xml version="1.0"?>\n<Error><Code>Any</Code><RequestId>18A'
+                    f"{digits}F</RequestId><HostId>dd{digits}bab4ad{digits}+/=</HostId>"
+                    f"</Error>\n\nDebug source:\nGeneric {{ elapsed: {digits}.25ms }}"
+                ),
+                "s3://sky/a.fits",
+            )
+        )
+
+    for digits in (401, 403, 416, 429, 500, 503):
+        assert kind(400, digits) is OSError
+        assert kind(403, digits) is SourceAuthError
+        assert kind(503, digits) is TransientFetchError
+        assert kind(416, digits) is HttpRangeNotSatisfied
+
+
 def test_an_object_without_an_etag(sky, monkeypatch):
     """Its parts cannot be asked for by ``If-Match``, and are read without it."""
     from torchfits._sources import objstore

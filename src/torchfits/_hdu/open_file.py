@@ -35,6 +35,8 @@ class OpenFile:
         self._watch_of_handle: Watch | None = None
         # None while this process changes the file.
         self._watch: Watch | None = watch
+        # Whether the cards are not those from before a change by this process.
+        self._has_looked = True
         # By HDU, for those that still had their header after a change.
         self._later: dict[int, Watch] = {}
         # The cards as they are in the file, whatever somebody does to the headers.
@@ -77,6 +79,7 @@ class OpenFile:
         with self._lock:
             self.has_first_version = False
             self._watch = self._watch_of_handle = None
+            self._has_looked = False
             self._changes += 1
             self._close_handle()
 
@@ -85,10 +88,11 @@ class OpenFile:
         the change of this process, nobody could tell."""
         with self._lock:
             if self._watch is not None and self._watch.has_changed():
-                headers = self._headers_now()
-                known = range(len(self._cards))
-                changed = {hdu for hdu in known if not self._is_in(headers, hdu)}
-                self._foreign |= changed
+                self._look_for_foreign(self._headers_now())
+
+    def _look_for_foreign(self, headers: Sequence[Any]) -> None:
+        known = range(len(self._cards))
+        self._foreign.update(hdu for hdu in known if not self._is_in(headers, hdu))
 
     def _headers_now(self) -> Sequence[Any]:
         try:
@@ -109,6 +113,8 @@ class OpenFile:
             self._begin_again()
         except Exception:
             pass  # it is gone, or changes again: whoever reads it hears of that
+        finally:
+            self._has_looked = True
 
     def _begin_again(self) -> None:
         with self._lock:
@@ -116,10 +122,14 @@ class OpenFile:
                 return  # nothing has changed
             with Watch(self._path) as watch:
                 headers = self._headers()
-            for hdu, place in enumerate(self._places):
-                if place is not None and place < len(headers):
-                    self._cards[hdu] = headers[place][1]._cards
-            self._count = len(headers)
+                if self._has_looked:  # so another program was here since then
+                    self._look_for_foreign(headers)
+                for hdu, place in enumerate(self._places):
+                    if place is not None and hdu not in self._foreign:
+                        if place < len(headers):
+                            self._cards[hdu] = headers[place][1]._cards
+                self._count = len(headers)
+                self._has_looked = True
             self._later.clear()
             self._watch = watch
 
