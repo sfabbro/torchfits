@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import re
 import sys
 import time
@@ -422,7 +423,9 @@ def _parse_duration(text: str) -> float:
 
 
 def _clean_leftovers(root: Path, dry_run: bool) -> int:
-    """Stale partials (> 1 day, unlocked) and sidecars without an entry."""
+    """What transfers that were cut short have left (after a day, if nobody has its
+    lock), and sidecars and locks without an entry. Other files are not ours: the
+    folder can be one of the user (``stage --to``)."""
     from torchfits import _cache_store as store
 
     removed = 0
@@ -432,41 +435,65 @@ def _clean_leftovers(root: Path, dry_run: bool) -> int:
     except OSError:
         return 0
     names = {item.name for item in items}
+
+    def is_old(item: os.DirEntry[str]) -> bool:
+        try:
+            return item.stat(follow_symlinks=False).st_mtime < cutoff
+        except OSError:  # another process has removed it
+            return False
+
     for item in items:
         name = item.name
-        stale_partial = (
-            ".partial" in name
-            and not name.startswith(".")
-            and item.stat(follow_symlinks=False).st_mtime < cutoff
-        )
-        orphan_sidecar = (
-            name.startswith(".") and name.endswith(".json") and name[1:-5] not in names
-        )
-        # A sidecar write cut short (full disk, kill) leaves its temp file.
-        stale_sidecar_tmp = (
-            name.startswith(".")
-            and ".json." in name
-            and name.endswith(".tmp")
-            and item.stat(follow_symlinks=False).st_mtime < cutoff
-        )
-        if not (stale_partial or orphan_sidecar or stale_sidecar_tmp):
+        hidden = name.startswith(".")
+        if not store.begins_like_an_entry(name[hidden:]):
             continue
-        if stale_partial:
-            parts = name.split(".")
+        # A transfer from VOSpace has a folder as well, ``.<entry>.partial.work``.
+        work = hidden and name.endswith(".partial.work")
+        partial = work or (not hidden and ".partial" in name)
+        lock = hidden and name.endswith(".lock")
+        sidecar = hidden and name.endswith(".json")
+        # A sidecar write cut short (full disk, kill) leaves its temp file.
+        sidecar_tmp = hidden and ".json." in name and name.endswith(".tmp")
+        if partial:
+            parts = name[hidden:].split(".")
             # <digest>.<suffix>[.<host>].partial; decoded entries carry a
             # two-part suffix (.decoded.fits, .phys.tfblocks).
             keep = 3 if parts[1] in ("decoded", "phys", "stored") else 2
             entry = root / ".".join(parts[:keep])
-            fd = store._try_entry_lock(entry)
-            if fd is None:
+        elif sidecar_tmp:
+            entry = root / name[1 : name.index(".json.")]
+        elif lock or sidecar:
+            entry = root / name[1:-5]
+        else:
+            continue
+        if not (sidecar or is_old(item)):
+            continue
+        if (lock or sidecar) and entry.name in names:
+            continue
+        if lock and any(other.startswith(entry.name) for other in names):
+            continue  # it goes with the part of a transfer, when that is old
+        fd = store._try_entry_lock(entry)
+        if fd is None:
+            continue
+        try:
+            has_entry = os.path.lexists(entry)
+            if (lock or sidecar) and has_entry:  # come in the meantime
                 continue
-            store._release(fd)
-        removed += 1
-        print(f"{'would remove' if dry_run else 'removed'} {item.path}")
-        if not dry_run:
-            Path(item.path).unlink(missing_ok=True)
-            if stale_partial:
+            print(f"{'would remove' if dry_run else 'removed'} {item.path}")
+            removed += 1
+            if dry_run:
+                continue
+            if work:
+                shutil.rmtree(item.path, ignore_errors=True)
+            else:
+                Path(item.path).unlink(missing_ok=True)
+            if partial:
                 Path(item.path + ".meta").unlink(missing_ok=True)
+            if not has_entry:
+                # Who waits for the lock notices that its file is gone, and makes another.
+                store.lock_path(entry).unlink(missing_ok=True)
+        finally:
+            store._release(fd)
     return removed
 
 

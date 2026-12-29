@@ -464,13 +464,14 @@ def partial_path(entry: Path) -> Path:
     return entry.with_suffix(entry.suffix + f".{token}.partial")
 
 
+def begins_like_an_entry(name: str) -> bool:
+    """As the names of entries, of their parts and of what stands beside them do."""
+    digits, dot = name[:32], name[32:33]
+    return dot == "." and len(name) > 33 and not set(digits) - set("0123456789abcdef")
+
+
 def is_entry_name(name: str) -> bool:
-    if name.startswith(".") or len(name) < 34:
-        return False
-    head, dot = name[:32], name[32:33]
-    if dot != "." or any(c not in "0123456789abcdef" for c in head):
-        return False
-    return not (name.endswith(".partial") or name.endswith(".meta"))
+    return begins_like_an_entry(name) and not name.endswith((".partial", ".meta"))
 
 
 # --------------------------------------------------------------------------
