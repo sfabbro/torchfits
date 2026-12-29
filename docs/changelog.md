@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DataLoader` that are started with `spawn`, as on macOS. That was a `TypeError`. A table
   of the list went there without the version of its file; now it raises
   `FileChangedError` if the table is another one meanwhile.
+- `device=` takes every device that PyTorch knows, such as `"xpu"` for the GPUs of Intel,
+  in the functions for images too, and `"cpu:0"`. They refused all but `"cpu"`, `"cuda"`
+  and `"mps"`.
 - Programs that change the same file at the same time wait for each other, for up to ten
   seconds, so that no change is lost.
 - **Breaking:** Read and write all files with bolide, without CFITSIO

@@ -201,7 +201,7 @@ torchfits.read(
 |---|---|---|---|
 | `path` | `str`, `PathLike`, or sequence | *(required)* | One FITS path or a list/tuple of paths; a sequence returns one result per path |
 | `hdu` | `int`, `str`, `(str, int)`, list, or `None` | `None` | [Which HDU](#which-hdu), or a list of them from one path. `None` or `"auto"` is the first one with an image that has pixels, or else the first table; with `mode="table"` or options for rows, it is the first table |
-| `device` | `str` | `"cpu"` | `"cpu"`, `"cuda"`, `"mps"` |
+| `device` | `str` or `torch.device` | `"cpu"` | `"cpu"`, `"cuda"`, `"cuda:1"`, `"mps"`, `"xpu"`, or any other device of PyTorch |
 | `mmap` | `bool` or `str` | `"auto"` | Has no effect any more |
 | `mode` | `str` | `"auto"` | `"auto"`, `"image"`, or `"table"` |
 | `return_header` | `bool` | `False` | Return `(data, Header)` tuple |
@@ -364,7 +364,7 @@ torchfits.read_tensor(
 |---|---|---|---|
 | `path` | `str` | *(required)* | FITS file path |
 | `hdu` | `int`, `str` or `(str, int)` | `0` | [Which HDU](#which-hdu) |
-| `device` | `str` | `"cpu"` | `"cpu"`, `"cuda"`, `"mps"` |
+| `device` | `str` or `torch.device` | `"cpu"` | `"cpu"`, `"cuda"`, `"cuda:1"`, `"mps"`, `"xpu"`, or any other device of PyTorch |
 | `mmap` | `bool` | `True` | Has no effect any more. A string such as `"auto"` raises `ValueError` |
 | `fp16` | `bool` | `False` | Read as float16 |
 | `bf16` | `bool` | `False` | Read as bfloat16 |

@@ -21,9 +21,8 @@ _MPS_C128_WARNING = (
 
 
 def validate_device(device: str | torch.device) -> str:
-    """Validate and normalize a device identifier.
-
-    Accepts 'cpu', 'cuda', 'cuda:N', 'mps', 'mps:N', or torch.device instances.
+    """The name of a device that PyTorch knows: 'cpu', 'cuda', 'cuda:1', 'mps', 'xpu'..,
+    or a ``torch.device``. 'cpu:0' is 'cpu'.
     """
     dev_str = str(device)
     if dev_str in ("cpu", "cuda", "mps"):
@@ -32,7 +31,16 @@ def validate_device(device: str | torch.device) -> str:
         index = dev_str.split(":", 1)[1]
         if index.isascii() and index.isdigit():
             return dev_str
-    raise ValueError("device must be 'cpu', 'cuda', 'cuda:N', 'mps' or 'mps:N'")
+    import torch
+
+    try:
+        found = torch.device(dev_str)
+    except RuntimeError:
+        raise ValueError(
+            "device must be 'cpu', 'cuda', 'cuda:N', 'mps' or another device that "
+            f"PyTorch knows, not {device!r}"
+        ) from None
+    return "cpu" if found.type == "cpu" else str(found)
 
 
 def to_device(

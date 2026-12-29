@@ -918,7 +918,7 @@ for images, labels in batches:
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `loader` | iterable | *(required)* | Source of host batches (tensor, dict, tuple, list or `Payload` trees) |
-| `device` | `str` or `torch.device` | *(required)* | `"cuda"`, `"cuda:N"`, `"mps"`, `"mps:N"` or `"cpu"` |
+| `device` | `str` or `torch.device` | *(required)* | `"cuda"`, `"cuda:N"`, `"mps"`, `"cpu"`, or any other device of PyTorch |
 | `transform` | `callable` or `None` | `None` | Keyword-only. Applied to each batch on the device, on the consuming stream; gets the payload of a `(payload, label)` batch |
 | `non_blocking` | `bool` | `True` | Keyword-only. Asynchronous copies |
 | `pin_memory` | `bool` or `None` | `None` | Keyword-only. Pin host tensors the loader did not pin (e.g. `Payload` fields) before a CUDA copy |
