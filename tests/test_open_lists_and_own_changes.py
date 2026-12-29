@@ -13,6 +13,7 @@ from astropy.io import fits
 
 import torchfits
 from torchfits import FileChangedError, HDUList, TableHDU, TensorHDU
+from torchfits._hdu.open_file import OpenFile
 from torchfits._io_engine import caches
 
 NAMES = ["", "SCI", "ERR", "CAT", "NEXT"]
@@ -198,6 +199,49 @@ def test_only_lists_that_somebody_has_are_known(path: str):
     gc.collect()
     assert not caches.open_files_of(path)
     assert not caches._open_hdulist_registry
+
+
+@pytest.mark.parametrize("change", ["insert", "delete", "write", "another list"])
+def test_a_read_in_the_moment_in_which_the_places_change(path, change, monkeypatch):
+    """It looked for the new place of an HDU in the old file, or said that this program
+    had removed it."""
+    kept, wrong, threads = torchfits.open(path), [], []
+    follow = OpenFile.follow
+
+    def pixel(n: int) -> float:  # from the file that is open
+        return float(kept[n].data[1:2, 1:2])
+
+    assert [pixel(n) for n in (0, 1, 2)] == [0, 1, 2]
+
+    def read(n: int) -> None:
+        try:
+            found = pixel(n)
+        except Exception as error:
+            found = error
+        if found != n:
+            wrong.append((n, found))
+
+    def and_read(file: OpenFile) -> None:
+        for step in (lambda: None, lambda: follow(file)):
+            step()
+            new = [threading.Thread(target=read, args=(n,)) for n in (0, 1, 2)]
+            threads.extend(new)
+            for thread in new:
+                thread.start()
+            for thread in new:
+                thread.join(0.05)  # it may have to wait for the end of the change
+
+    monkeypatch.setattr(OpenFile, "follow", and_read)
+    if change == "insert":
+        torchfits.insert_hdu(path, torch.full((3, 4), 9.0), index=1)
+    elif change == "delete":
+        torchfits.delete_hdu(path, 3)
+    else:
+        source = kept if change == "write" else torchfits.open(path)
+        HDUList([source[n] for n in (0, 4, 2, 3, 1)]).write(path, overwrite=True)
+    for thread in threads:
+        thread.join()
+    assert threads and not wrong
 
 
 def test_threads_that_read_while_another_one_moves_the_hdus(path: str):

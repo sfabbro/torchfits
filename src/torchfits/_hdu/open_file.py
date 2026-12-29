@@ -127,7 +127,10 @@ class OpenFile:
             self._close_handle()
 
     def follow(self) -> None:
-        """Go on with the file as this process is about to change it, or has done so."""
+        """Go on with the file as this process is about to change it, or has done so.
+
+        This comes before any change of the places. A thread that reads would find an HDU
+        at its new place in the old file otherwise, and nothing would tell it so."""
         with self._lock:
             self.has_first_version = False
             self._watch = self._watch_of_handle = None
@@ -232,24 +235,24 @@ class OpenFile:
     def move(self, to: Callable[[int], int | None]) -> None:
         """The HDUs have other places now: *to* gives the new one for the last one, or
         None. Nobody can change the file during this call (``no_change_of``)."""
-        self._places = [None if at is None else to(at) for at in self._places]
         self.follow()
+        self._places = [None if at is None else to(at) for at in self._places]
 
     def put(self, places: dict[int, int]) -> None:
         """This process has written these HDUs into the file again, at these places."""
+        self.follow()
         self._places = [places.get(at) for at in range(len(self._places))]
         self._foreign.difference_update(places)
-        self.follow()
 
     def put_as_it_was(self, places: list[int | None]) -> None:
         """This process has written HDUs of another list into the file, and those of this
         one have these places now, as far as they still have the same header."""
+        self.follow()
         headers = self._headers_now()
         self._places, self._count = places, len(headers)
         for hdu in range(len(places)):
             if not self._is_in(headers, hdu):
                 self._places[hdu] = None
-        self.follow()
 
     def places(self) -> list[int | None]:
         """Where all HDUs are now, None for each that is gone."""
