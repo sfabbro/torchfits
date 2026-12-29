@@ -1306,6 +1306,17 @@ def set_pinned_locked(entry: Path, pinned: bool) -> None:
 # Fetch, validate, promote.
 
 
+def name_version(entry: Path, version: SourceVersion) -> None:
+    """Note that *entry* has this version, or a later one, if its transfer brought no
+    name: some servers name the version of a file only when they are asked for it."""
+    with entry_lock(entry):
+        meta = read_sidecar(entry)
+        known = SourceVersion.from_json(meta.get("version"))
+        if entry.is_file() and (known is None or known.tag is None):
+            meta["version"] = version.to_json()
+            write_sidecar(entry, meta)
+
+
 def forget_missing(entry: Path) -> None:
     """Remove the sidecar of an *entry* that is not there."""
     with entry_lock(entry):
@@ -1440,6 +1451,7 @@ def fetch_once(
             result = prefetched
         else:
             result = source.download(tmp, check=check, progress=progress)
+        check_lock(dest)  # otherwise this may be what another process has begun
         size, datasum = _validate_payload(source, tmp, result)
         if check is not None:
             check()
@@ -1547,6 +1559,21 @@ def fetch_small_locked(
     small fetch -- runs *fallback* (the regular locked transfer, with
     retries) right here.
     """
+
+    def fetch() -> SmallFetch:
+        source.release()  # an answer that a transfer before this one has begun to read
+        return _fetch_small_locked(source, dest, limit, fallback, make_dir)
+
+    return begin_again_if_removed(dest, fetch)
+
+
+def _fetch_small_locked(
+    source: Source,
+    dest: Path,
+    limit: int,
+    fallback: Callable[[], Path],
+    make_dir: MakeDir | None,
+) -> SmallFetch:
     if dest.is_file() and entry_is_complete_for(source, dest):
         touch(dest)
         count("remote_hits")
@@ -1746,6 +1773,7 @@ def _fetch_attempts(
                 delay,
             )
             _base.sleep(delay)
+            check_lock(dest)
 
 
 def copy_between_tiers(

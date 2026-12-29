@@ -36,8 +36,12 @@ class Web:
         self.files: dict[str, bytes] = {}
         #: Path, status and first byte of each answer.
         self.log: list[tuple[str, int, int]] = []
+        #: Path and status of each answer with data, so not of those to HEAD.
+        self.sent: list[tuple[str, int]] = []
         #: Whether an answer says which version of the file it is from.
         self.has_etag = True
+        #: Whether it says so with the file, and not only when it is asked for the version.
+        self.has_names_in_get = True
         #: Whether it says when the file has changed, as many servers do.
         self.has_times = False
         self._changes: dict[tuple[str, str], int] = {}
@@ -120,7 +124,9 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
             asked = self.headers.get("Range", "") if web.has_ranges else ""
             condition = self.headers.get("If-Range") if web.has_conditions else None
             status = 200
-            time_of_change = web.time_of(path, etag) if web.has_times else None
+            is_named = web.has_names_in_get or self.command == "HEAD"
+            has_time = web.has_times and is_named
+            time_of_change = web.time_of(path, etag) if has_time else None
             known = (None, etag, time_of_change)
             if asked.startswith("bytes=") and condition in known:
                 begin, _, end = asked[6:].partition("-")
@@ -129,7 +135,7 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
                 status = 206 if first < last else 416
             web.log.append((path, status, first))
             self.send_response(status)
-            if web.has_etag:
+            if web.has_etag and is_named:
                 self.send_header("ETag", etag)
             if time_of_change is not None:
                 self.send_header("Last-Modified", time_of_change)
@@ -141,6 +147,8 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
             elif status == 206:
                 self.send_header("Content-Range", f"bytes {first}-{last - 1}/{size}")
             body, cut = data[first:last], web.cut(path)
+            if with_body:
+                web.sent.append((path, status))
             if web.is_chunked:
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()

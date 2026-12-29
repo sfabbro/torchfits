@@ -75,6 +75,51 @@ def test_the_folder_goes_during_a_transfer(web: Web, cache: Path, read: str):
     assert len(asked) >= 2
 
 
+@pytest.mark.parametrize("when", [1, 2, 4])
+@pytest.mark.parametrize("read", ["stage", "prefetch", "dataset"])
+def test_the_folder_goes_during_one_of_many_transfers(
+    web: Web, cache: Path, read: str, when: int
+):
+    """Files that are too large to be kept in memory until they are promoted."""
+    assert 750 * 750 * 4 > remote.SMALL_OBJECT_BYTES
+    names = [f"{number}.fits" for number in range(4)]
+    web.files.update({name: image(int(name[0]), side=750) for name in names})
+    asked: list[str] = []
+
+    def cut(path: str) -> None:
+        asked.append(path)
+        if len(asked) == when:
+            shutil.rmtree(cache, ignore_errors=True)
+
+    web.cut = cut
+    urls = [web.url(name) for name in names]
+    if read == "stage":
+        # An entry that was there before the folder went is gone with it.
+        assert len(torchfits.stage(urls).paths) == 4
+        return
+    if read == "dataset":
+        images = FitsImageDataset(urls, hdu=0, return_label=False)
+        found = [images[number].unique().tolist() for number in range(4)]
+    else:
+        remote.prefetch_urls(urls)
+        found = [_resolve(url) for url in urls]
+    assert found == [[0], [1], [2], [3]]
+
+
+def test_what_another_process_has_begun_is_not_looked_at(web, cache, monkeypatch):
+    """After the folder has gone, the new partial file of an entry can be of anybody."""
+    web.files["a.fits"] = image(5)
+    asked = _remove_during(web, cache, 1)
+    validate, looked = store._validate_payload, []
+    monkeypatch.setattr(
+        store,
+        "_validate_payload",
+        lambda *args: (looked.append(len(asked)), validate(*args))[1],
+    )
+    assert _stage(web.url("a.fits")) == [5]
+    assert looked == [2]
+
+
 def test_the_folder_goes_again_and_again(web: Web, cache: Path):
     """There is an end, with an error that says it."""
     web.files["a.fits"] = image(5)

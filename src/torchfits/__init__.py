@@ -22,7 +22,7 @@ import threading
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
-from ._posix import hold_imports_over_fork as _hold_imports_over_fork
+from . import _posix
 
 __version__ = "2.0.0a0"
 
@@ -205,7 +205,7 @@ __all__ = tuple(
 _RUNTIME_INITIALIZED = False
 # RLock: loading a namespace (e.g. table) may re-enter __getattr__ via
 # ``from torchfits import fits_schema`` / similar relative imports.
-_ATTR_LOCK = _hold_imports_over_fork(threading.RLock())
+_ATTR_LOCK = _posix.hold_over_fork(threading.RLock())
 
 
 def _ensure_runtime_init() -> None:
@@ -227,6 +227,7 @@ def __getattr__(name: str) -> Any:
         if known is not None:
             return known
 
+        _posix.come_before_logging()
         if name in _NAMESPACES:
             value: Any = import_module(_NAMESPACES[name])
         elif name in _ROOT_FUNCTIONS:

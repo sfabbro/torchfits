@@ -25,7 +25,8 @@ def run(tmp_path, monkeypatch):
     monkeypatch.setenv("OMP_NUM_THREADS", "1")  # Threads of PyTorch wait long for each other on a busy machine.
 
     def run(*command, fails=False, folder=tmp_path):
-        done = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=300)
+        limit = 1800 if command[0] == "cargo" else 300  # a first build on a busy machine
+        done = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=limit)
         assert (done.returncode != 0) == fails, done.stdout + done.stderr
         return done.stderr if fails else done.stdout
 

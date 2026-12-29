@@ -19,6 +19,10 @@ import os
 import sys
 import threading
 import time
+import weakref
+from collections import deque
+from itertools import takewhile
+from operator import methodcaller
 from typing import TYPE_CHECKING, Any, Sequence
 
 if TYPE_CHECKING:
@@ -115,97 +119,153 @@ def pwrite_all(fd: int, data: Any, offset: int) -> None:
         offset += n
 
 
-def hold_over_fork(lock: Any) -> Any:
-    """Let every fork wait for *lock*, and return it.
+class _Forks:
+    """What a fork waits for, all in one pair of hooks.
 
-    A child process has only the thread that forked. If another thread held the
-    lock at that moment, nobody could ever release it in the child.
+    A child process has only the thread that forked. A lock that another thread held at
+    that moment stays locked there for ever, and so does a module that another thread was
+    loading: Python has a lock for each, and does not free it in a child.
+
+    Python runs every hook that is there *after* a fork, also those that were registered
+    while the hooks *before* it ran. With a pair for each lock, such a fork would release
+    what it never took. This one notes what each fork has taken.
     """
-    if hasattr(os, "register_at_fork"):
-        os.register_at_fork(
-            before=lock.acquire,
-            after_in_parent=lock.release,
-            after_in_child=lock.release,
-        )
-    return lock
+
+    def __init__(self) -> None:
+        self.locks: list[Any] = []
+        self.gates: list[NoFork] = []
+        self._taken: dict[int, list[Any]] = {}
+        self._is_before_logging = False
+        # Twice: a Ctrl-C during the fork ends the first hook before it has begun.
+        self._register()
+        self._register()
+
+    def _register(self) -> None:
+        """Any number of times: the first hook that Python calls does the work."""
+        if hasattr(os, "register_at_fork"):
+            os.register_at_fork(
+                before=self._take_all,
+                after_in_parent=self._free_all,
+                after_in_child=self._begin_in_child,
+            )
+
+    def come_before_logging(self) -> None:
+        """Wait for other threads before ``logging`` takes its lock for the fork.
+
+        Hooks run in the reverse order of their registration, and the thread that a fork
+        waits for may need that lock: ``import torch`` does."""
+        if not self._is_before_logging:
+            import logging  # noqa: F401 - registers its hooks
+
+            self._register()
+            self._is_before_logging = True
+
+    def _threads(self) -> list[Any]:
+        return [lock for gate in self.gates for lock in gate.locks()]
+
+    def _take_all(self) -> None:
+        me = threading.get_ident()
+        if me in self._taken:
+            return
+        taken = self._taken[me] = []
+        end = time.monotonic() + _MOST_WAIT_S
+        while True:
+            # All or none: a thread that has one of them may wait for the next.
+            locks = list(self.locks)
+            _take(locks, 0.001, taken)
+            if len(taken) == len(locks) and not _is_loading():
+                threads = self._threads()
+                _take(threads, max(end - time.monotonic(), 0.0), taken)
+                if len(taken) == len(locks) + len(threads) and not _is_loading():
+                    return
+            if time.monotonic() >= end:
+                return
+            _free(taken)
+            time.sleep(0.001)
+
+    def _free_all(self) -> None:
+        me = threading.get_ident()
+        taken = self._taken.get(me)
+        if taken is not None:
+            _free(taken)
+            del self._taken[me]
+
+    def _begin_in_child(self) -> None:
+        taken = self._taken.get(threading.get_ident())
+        if taken is not None:
+            left = [lock for lock in self.locks + self._threads() if lock not in taken]
+            _free(taken)
+            for lock in left:  # after the longest wait: their threads are not here
+                lock._at_fork_reinit()
+            self._taken.clear()
+
+
+def _take(locks: list[Any], wait_s: float, taken: list[Any]) -> None:
+    """Take *locks* up to the first one that is not free within *wait_s* seconds.
+
+    One call into C takes a lock and notes it, so that a Ctrl-C cannot come between."""
+    taken.extend(takewhile(methodcaller("acquire", True, wait_s), locks))
+
+
+def _free(taken: list[Any]) -> None:
+    """Free these locks and forget them, also in one call into C."""
+    try:
+        deque(map(methodcaller("release"), iter(taken.pop, None)), 0)
+    except IndexError:
+        pass  # that was the last one
 
 
 class NoFork:
-    """``with gate:`` lets a fork wait for the end of the block, and the block for a fork.
+    """``with gate():`` lets a fork wait for the end of the block, and the block for a fork.
 
-    Any number of threads can be in such a block at the same time."""
+    Any number of threads can be in such a block at the same time, since each has a lock
+    of its own for it. Nothing inside may wait for another thread."""
 
     def __init__(self) -> None:
-        self._begin()
-        if hasattr(os, "register_at_fork"):
-            os.register_at_fork(
-                before=self._stop,
-                after_in_parent=self._go_on,
-                after_in_child=self._begin,
-            )
+        self._mine = threading.local()
+        self._known: list[Any] = []
+        self._is_new = hold_over_fork(threading.RLock())
+        _forks.gates.append(self)
 
-    def _begin(self) -> None:
-        self._change = threading.Condition(threading.Lock())
-        self._inside = 0
-        self._forks = 0
+    def __call__(self) -> Any:
+        lock = getattr(self._mine, "lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            with self._is_new:
+                self._known = [known for known in self._known if known() is not None]
+                self._known.append(weakref.ref(lock))
+                self._mine.lock = lock
+        return lock
 
-    def _stop(self) -> None:
-        with self._change:
-            self._forks += 1
-            self._change.wait_for(lambda: not self._inside, _MOST_WAIT_S)
-
-    def _go_on(self) -> None:
-        with self._change:
-            self._forks -= 1
-            self._change.notify_all()
-
-    def __enter__(self) -> None:
-        with self._change:
-            self._change.wait_for(lambda: not self._forks)
-            self._inside += 1
-
-    def __exit__(self, *_error: Any) -> None:
-        with self._change:
-            self._inside -= 1
-            if not self._inside:
-                self._change.notify_all()
+    def locks(self) -> list[Any]:
+        """The lock of each thread that has been here and still runs."""
+        return [lock for known in self._known if (lock := known()) is not None]
 
 
 #: What this package loads when it is used for the first time, in any thread.
-_LOADED_LATE = ("torchfits", "torch", "numpy", "pyarrow", "obstore")
-_MOST_WAIT_S = 10.0
+_LOADED_LATE = frozenset(("torchfits", "torch", "numpy", "pyarrow", "obstore"))
+#: Loading PyTorch from a slow network drive can take this long.
+_MOST_WAIT_S = 60.0
 
 
 def _is_loading() -> bool:
     """Whether another thread is loading a module of one of these packages."""
     locks = getattr(getattr(importlib, "_bootstrap", None), "_module_locks", {})
     for name, known in list(locks.items()):
-        if name.startswith(_LOADED_LATE):
+        if name.partition(".")[0] in _LOADED_LATE:
             owner = getattr(known(), "owner", None)
             if owner is not None and owner != threading.get_ident():
                 return True
     return False
 
 
-def hold_imports_over_fork(lock: Any) -> Any:
-    """:func:`hold_over_fork`, and no fork while another thread loads a module.
+_forks = _Forks()
+come_before_logging = _forks.come_before_logging
 
-    Python has a lock for each module that is being loaded, and does not free it in a
-    child. The first use of the module there would wait for ever.
-    """
 
-    def wait() -> None:
-        end = time.monotonic() + _MOST_WAIT_S
-        lock.acquire()
-        while _is_loading() and time.monotonic() < end:
-            lock.release()
-            time.sleep(0.001)
-            lock.acquire()
-
-    if hasattr(os, "register_at_fork"):
-        os.register_at_fork(
-            before=wait, after_in_parent=lock.release, after_in_child=lock.release
-        )
+def hold_over_fork(lock: Any) -> Any:
+    """Let every fork wait for *lock* (for a minute at most), and return it."""
+    _forks.locks.append(lock)
     return lock
 
 
@@ -232,7 +292,7 @@ def owned_by_other_user(st: os.stat_result) -> bool:
 __all__ = [
     "NoFork",
     "O_BINARY",
-    "hold_imports_over_fork",
+    "come_before_logging",
     "hold_over_fork",
     "make_folder",
     "open",

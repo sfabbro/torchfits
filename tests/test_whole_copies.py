@@ -32,7 +32,7 @@ def a_new_process(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("torchfits._sources.base.sleep", lambda seconds: None)
     monkeypatch.setattr(remote_partial, "_compared", {})
-    monkeypatch.setattr(remote_partial, "_outdated", set())
+    monkeypatch.setattr(remote_partial, "_outdated", {})
 
 
 def _nobody_knows_the_host(monkeypatch) -> None:
@@ -138,6 +138,21 @@ def test_a_server_that_begins_to_name_its_versions(web: Web, monkeypatch):
     there = web.url("a.fits")
     torchfits.stage(there)
     web.files["a.fits"], web.has_etag = image(2), True
+    assert torchfits.read(there).unique().tolist() == [2]
+
+
+def test_a_server_that_names_its_versions_only_when_asked(web: Web, monkeypatch):
+    """The answer to HEAD has an ETag, and the one with the file has none."""
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "0")
+    web.has_names_in_get = False
+    packed = [gzip.compress(image(value)) for value in (1, 2)]
+    web.files["a.fits.gz"] = packed[0]
+    there = web.url("a.fits.gz")
+    for _ in range(5):
+        assert torchfits.read(there).unique().tolist() == [1]
+    # The first copy has no name, so it is fetched once more, and not each time.
+    assert web.sent.count(("a.fits.gz", 200)) == 2
+    web.files["a.fits.gz"] = packed[1]
     assert torchfits.read(there).unique().tolist() == [2]
 
 

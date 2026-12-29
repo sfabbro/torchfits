@@ -55,7 +55,12 @@ from torchfits._fits_structure import (
     HduExtent,
     iter_fits_hdus,
 )
-from torchfits._sources.base import redact_uri, scrub_secrets
+from torchfits._sources.base import (
+    SourceVersion,
+    is_no_answer,
+    redact_uri,
+    scrub_secrets,
+)
 from torchfits.http_util import HttpBlockedError, HttpRangeNotSatisfied
 
 from .range_cache import (
@@ -123,8 +128,8 @@ def reads_parts(url: Any) -> bool:
 
 # When a whole copy was last compared with its source, by its path.
 _compared: dict[str, float] = {}
-# Whole copies of which the server has another version now.
-_outdated: set[str] = set()
+# Whole copies of which the server has another version now, and which one.
+_outdated: dict[str, SourceVersion] = {}
 
 
 def _has_whole_copy(url: str) -> bool:
@@ -149,10 +154,11 @@ def _has_whole_copy(url: str) -> bool:
             before = _compared.get(str(copy))
             if before is not None and now - before < range_cache_ttl():
                 return True
-            if _is_another_version(source, copy):
-                _outdated.add(str(copy))
+            other = _other_version(source, copy)
+            if other is not None:
+                _outdated[str(copy)] = other
                 return False
-            _outdated.discard(str(copy))
+            _outdated.pop(str(copy), None)
             _note_comparison(copy, now)
             return True
     except OSError as exc:
@@ -179,19 +185,23 @@ def _replace_outdated(url: str) -> None:
     source = open_source(url)
     try:
         copies = [store.entry_path(source.cache_key, t.root) for t in store.tiers()]
-        known = _outdated.intersection(map(str, copies))
+        known = {
+            name: _outdated[name] for name in map(str, copies) if name in _outdated
+        }
         if known:
             now = time.monotonic()
             copy, _ = store.ensure(source, refresh=True)
+            store.name_version(copy, next(iter(known.values())))
             _note_comparison(copy, now)
-            _outdated.difference_update(known)
+            for name in known:
+                _outdated.pop(name, None)
     finally:
         source.release()
 
 
-def _is_another_version(source: Any, copy: Path) -> bool:
+def _other_version(source: Any, copy: Path) -> SourceVersion | None:
+    """What the server has now, if that is another version than *copy*."""
     from torchfits import _cache_store as store
-    from torchfits._sources.base import SourceVersion, is_no_answer
 
     try:
         now = source.stat()
@@ -203,12 +213,14 @@ def _is_another_version(source: Any, copy: Path) -> bool:
             source.display,
             scrub_secrets(str(exc)),
         )
-        return False
+        return None
     then = SourceVersion.from_json(store.read_sidecar(copy).get("version"))
     if then is not None and now.tag is None:
         # Only the size is left, which one of them can lack, too.
-        return None not in (now.size, then.size) and now.size != then.size
-    return not now.matches(then)
+        is_same = None in (now.size, then.size) or now.size == then.size
+    else:
+        is_same = now.matches(then)
+    return None if is_same else now
 
 
 def whole_file(url: str) -> str:

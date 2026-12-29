@@ -256,7 +256,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fetches again what comes from a server that names no version. For an object store that
   gives neither an `ETag` nor a time, it kept the old copy
 - A transfer, a partial read, or a file that is decoded for the cache, begins again when
-  somebody removes the whole folder of the cache in the meantime, up to four times. It
+  somebody removes the whole folder of the cache in the meantime, up to three times. It
   ended with a `FileNotFoundError`, or two processes wrote the same entry
 - A child of `os.fork()` can read when another thread of its parent loads a part of
   torchfits at that moment, reads the certificates for `https://`, or waits for a file

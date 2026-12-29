@@ -553,7 +553,7 @@ _no_fork = _posix.NoFork()
 
 
 def open_lock_file(path: str | os.PathLike[str], flags: int, mode: int) -> int:
-    with _no_fork:
+    with _no_fork():
         fd = _posix.open(path, flags, mode)
         _lock_files.add(fd)
     return fd
@@ -561,7 +561,7 @@ def open_lock_file(path: str | os.PathLike[str], flags: int, mode: int) -> int:
 
 def close_lock_file(fcntl_mod: Any, fd: int) -> None:
     """Close what :func:`open_lock_file` has opened, and free its lock."""
-    with _no_fork:
+    with _no_fork():
         _lock_files.discard(fd)
         try:
             # Another program that has got a copy of the file would keep the lock.

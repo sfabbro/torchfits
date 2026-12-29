@@ -281,17 +281,19 @@ at the same time. Processes that change one file wait for each other, too: whoev
 changes it locks it, and so does whoever makes a copy that takes its place
 (`_file_ops.locked`).
 
-**Forks.** A child has only the thread that forked, and a lock that another
-thread held at that moment would stay locked in it for ever. So every lock of the
-library can be opened by a child that finds it locked (`lock` in `bolide-base`,
-`_posix.hold_over_fork` in Python), and a child can read and write
-whatever the other threads did. It begins without open images and with a pool of its own.
-A fork also waits until no other thread loads a module of torchfits, PyTorch, NumPy,
-Arrow or obstore, because Python never frees the lock of a half-loaded module in a child
-(`_posix.hold_imports_over_fork`). Lock files of the cache that are open at that moment
-do not stay open in the child (`_sources/base.py`).
-Only an object that another thread was just using (a `SubsetReader`, an open
-`HDUList`) is of no use in the child: open the file again there.
+**Forks.** A child has only the thread that forked, and a lock that another thread held
+at that moment would stay locked in it for ever. So every lock of the library can be
+opened by a child that finds it locked (`lock` in `bolide-base`), or the fork waits
+until the other thread has released it (`_posix.hold_over_fork` in Python), and a child
+can read and write whatever the other threads did. It begins without open images and
+with a pool of its own. A fork also waits until no other thread loads a module of
+torchfits, PyTorch, NumPy, Arrow or obstore, because Python never frees the lock of a
+half-loaded module in a child. It waits for a minute at the most, and then goes on
+without that. Lock files of the cache that are open at that moment do not stay open in
+the child (`_sources/base.py`). All of this is one pair of hooks (`_posix._Forks`),
+because Python runs a hook that is registered while a fork waits only after that fork.
+Only an object that another thread was just using (a `SubsetReader`, an open `HDUList`)
+is of no use in the child: open the file again there.
 
 **One number of threads.** One pool of threads (`pool` in `bolide-base`) works on
 images, tables, batches of files, and whatever else is split. PyTorch's pool is not

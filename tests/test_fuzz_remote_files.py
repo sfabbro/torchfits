@@ -166,7 +166,8 @@ class Story:
     def change_the_server(self) -> str:
         web = self.web
         what = self.chance.choice(
-            ["has_etag", "has_times", "has_ranges", "has_conditions", "chunk"]
+            ["has_etag", "has_times", "has_names_in_get"]
+            + ["has_ranges", "has_conditions", "chunk"]
         )
         if what == "chunk":
             web.is_chunked = not web.is_chunked
@@ -310,7 +311,7 @@ def test_a_file_on_a_server(web: Web, versions, tmp_path, monkeypatch, seed):
     monkeypatch.setenv("AWS_REGION", "here")
     monkeypatch.setattr("torchfits._sources.base.sleep", lambda seconds: None)
     monkeypatch.setattr(remote_partial, "_compared", {})
-    monkeypatch.setattr(remote_partial, "_outdated", set())
+    monkeypatch.setattr(remote_partial, "_outdated", {})
     story = Story(web, versions, tmp_path / "cache", monkeypatch, seed)
     for _step in range(30):
         story.go_on()

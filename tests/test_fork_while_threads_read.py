@@ -98,12 +98,12 @@ IMPORTS = textwrap.dedent(
     started = threading.Event()
     sys.modules["started"] = started
     sys.path.insert(0, folder)
-    # The name says that it belongs to torchfits.
-    with open(os.path.join(folder, "torchfits_slow.py"), "w") as file:
+    torchfits.__path__.append(folder)
+    with open(os.path.join(folder, "slow.py"), "w") as file:
         file.write("import sys, time; sys.modules['started'].set(); time.sleep(0.5)")
 
     def load():
-        import torchfits_slow
+        import torchfits.slow
 
     def first_use():
         started.set()
@@ -120,11 +120,11 @@ IMPORTS = textwrap.dedent(
 
     work = load if what == "module" else first_use
     if what == "itself":  # the thread that forks may be the one that loads it
-        with open(os.path.join(folder, "torchfits_forks.py"), "w") as file:
+        with open(os.path.join(folder, "forks.py"), "w") as file:
             file.write("import sys; failed = sys.modules['__main__'].fork()")
         import time
         before = time.monotonic()
-        from torchfits_forks import failed
+        from torchfits.forks import failed
         assert time.monotonic() - before < 5
         sys.exit(failed)
     thread = threading.Thread(target=work)
@@ -148,6 +148,162 @@ def test_a_child_can_load_what_another_thread_was_loading(tmp_path, what):
         timeout=120,
     )
     assert done.returncode == 0, done.stderr
+
+
+MOMENTS = textwrap.dedent(
+    """
+    import os, random, signal, sys, threading, time, warnings
+    import torchfits
+    from torchfits import _posix
+
+    assert "logging" not in sys.modules
+    import logging
+
+    warnings.simplefilter("ignore")
+    folder = sys.argv[1]
+    torchfits.__path__.append(folder)
+    started = threading.Event()
+    sys.modules["started"] = started
+    wrong = []
+
+    def module(name, text):
+        with open(os.path.join(folder, name + ".py"), "w") as file:
+            file.write(textwrap.dedent(text))
+
+    def fork(in_child=lambda: None):
+        before = time.monotonic()
+        pid = os.fork()
+        if pid == 0:
+            signal.alarm(10)
+            in_child()
+            os._exit(0)
+        assert os.waitpid(pid, 0)[1] == 0
+        return time.monotonic() - before
+
+    def in_thread(work):
+        def run():
+            try:
+                work()
+            except BaseException as exc:
+                wrong.append(exc)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        started.wait()
+        return thread
+    """
+)
+
+NEW_LOCK = """
+module("slow", '''
+    import sys, threading, time
+    from torchfits import _posix
+
+    sys.modules["started"].set()
+    time.sleep(0.3)
+    lock = _posix.hold_over_fork(threading.Lock())
+    gate = _posix.NoFork()
+''')
+
+def use(seconds=0.0):
+    from torchfits import slow
+    for _ in range(3):
+        with slow.lock, slow.gate():
+            time.sleep(seconds)
+
+thread = in_thread(lambda: use(0.1))
+fork(use)
+fork(use)
+thread.join()
+use()
+assert not sys.modules["torchfits.slow"].lock.locked()
+"""
+
+LOGGING = """
+module("slow", '''
+    import logging, sys, time
+
+    sys.modules["started"].set()
+    time.sleep(0.3)
+    logging.getLogger("somebody")
+''')
+torchfits._NAMESPACES["slow"] = "torchfits.slow"
+thread = in_thread(lambda: torchfits.slow)
+assert fork(lambda: torchfits.slow) < 5
+thread.join()
+"""
+
+OTHER_MODULE = """
+module("torch_experiment", '''
+    import sys, time
+
+    sys.modules["started"].set()
+    time.sleep(3)
+''')
+sys.path.insert(0, folder)
+thread = in_thread(lambda: __import__("torch_experiment"))
+assert fork() < 2
+thread.join()
+"""
+
+INTERRUPTS = """
+class Stop(Exception):
+    pass
+
+def stop(*_):
+    global is_armed
+    if is_armed:
+        is_armed = False
+        raise Stop
+
+is_armed = False
+signal.signal(signal.SIGALRM, stop)
+sys.unraisablehook = lambda _: None  # Python shows an exception in a hook this way
+lock, gate = _posix.hold_over_fork(threading.Lock()), _posix.NoFork()
+
+def work():
+    global is_armed
+    is_armed = True
+    signal.setitimer(signal.ITIMER_REAL, random.uniform(5e-5, 5e-3))
+    while is_armed:  # Python goes on after an exception in a hook
+        for _ in range(100):
+            with gate():
+                pass
+        pid = os.fork()
+        if pid == 0:
+            os._exit(0)
+        os.waitpid(pid, 0)
+
+end = time.monotonic() + 4
+while time.monotonic() < end:
+    try:
+        work()
+    except Stop:
+        pass
+is_armed = False
+assert not lock.locked()
+assert not gate()._is_owned()
+assert not torchfits._ATTR_LOCK._is_owned()
+assert not _posix._forks._taken
+"""
+
+
+@pytest.mark.parametrize(
+    "script",
+    [NEW_LOCK, LOGGING, OTHER_MODULE, INTERRUPTS],
+    ids=["a new lock", "logging", "another module", "interrupts"],
+)
+def test_a_fork_at_a_bad_moment(tmp_path, script):
+    path = tmp_path / "script.py"
+    end = 'sys.exit(f"the thread: {wrong}" if wrong else 0)'
+    path.write_text("\n".join(["import textwrap", MOMENTS, script, end]))
+    done = subprocess.run(
+        [sys.executable, str(path), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=100,
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
 
 
 SERVERS = textwrap.dedent(
