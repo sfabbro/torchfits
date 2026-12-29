@@ -6,6 +6,7 @@ import functools
 import math
 import os
 import re
+import sys
 
 from typing import Any, NamedTuple, Optional
 
@@ -30,7 +31,7 @@ from .._native_arrays import dtype_name
 from .._io_engine._ragged import VLA_DTYPES, Ragged, expand, joined_arrow, ragged
 from .._io_engine.caches import invalidate_path_caches
 from .._table._cell_shape import numbers_in_cells
-from .._table.utils import _arrow_column_to_python
+from .._table.utils import _arrow_column_to_python, arrow_lists
 from ..fits_schema import parse_tform
 from ._scaled_int import count_outside_int64, exact_stored_codes
 from ._int_checks import (
@@ -346,7 +347,7 @@ def column_write_cells(name: str, value: Any) -> Any:
         return value
     import pyarrow as pa
 
-    from .utils import _masked_arrow_cells
+    from .utils import _masked_arrow_cells, arrow_rows
 
     value = in_one_piece(value)
     if not isinstance(value, pa.Array):
@@ -367,6 +368,8 @@ def column_write_cells(name: str, value: Any) -> Any:
 
         # A null row has no values, and a list with a null in it the same as elsewhere.
         return _arrow_column_values(pa.chunked_array([value]))
+    if (rows := arrow_rows(pa, value)) is not None:
+        return rows
     if value.null_count:
         cells = _masked_arrow_cells(pa, value)
         if cells is None:
@@ -1347,6 +1350,30 @@ def _read_table_for_rewrite(path: str, hdu: int, columns: list[str]) -> dict[str
     return out
 
 
+def _lists_of(rows: dict[str, Any]) -> dict[str, Any]:
+    """Those of these columns that are lists of Arrow, pandas or polars, as the rows of
+    an Arrow table. Lists of numbers without a null stay a column of Arrow."""
+    found = {}
+    for name, value in rows.items():
+        column = arrow_lists(value)
+        if column is None:
+            continue
+        pa = sys.modules["pyarrow"]
+        column = in_one_piece(column)
+        is_plain = (
+            (pa.types.is_list(column.type) or pa.types.is_large_list(column.type))
+            and (
+                pa.types.is_integer(column.type.value_type)
+                or pa.types.is_floating(column.type.value_type)
+            )
+            and not column.null_count + column.flatten().null_count
+        )
+        found[name] = (
+            column if is_plain else _arrow_column_to_python(pa, column, str(name))
+        )
+    return found
+
+
 def _coerce_rows_from_arrow(rows: Any) -> Any:
     """Row-mutation *rows* as a dict of columns: an Arrow table or batch
     through :func:`_arrow_column_to_python`, a pandas / polars DataFrame or
@@ -1362,7 +1389,8 @@ def _coerce_rows_from_arrow(rows: Any) -> Any:
             for name, value in rows.items()
             if is_series_of_nulls(value)
         }
-        return {**rows, **nulls} if nulls else rows
+        found = {**_lists_of(rows), **nulls}
+        return {**rows, **found} if found else rows
     if type(rows).__module__.startswith(("pandas", "polars", "astropy")) or getattr(
         getattr(rows, "dtype", None), "names", None
     ):
@@ -1370,6 +1398,7 @@ def _coerce_rows_from_arrow(rows: Any) -> Any:
 
         columns = _normalize_table_input(rows)
         if isinstance(columns, dict):
+            columns = {**columns, **_lists_of({name: rows[name] for name in columns})}
             return {
                 str(name): [None] * len(value)
                 if is_series_of_nulls(rows[name])
@@ -1853,8 +1882,8 @@ def _scaled_vla_codes(
         values = arr.astype(np.float64)
         if not np.isfinite(values).all():
             raise ValueError(
-                f"{where}: a non-finite value cannot be stored in its integer "
-                "variable-length cells; nothing was written"
+                f"{where}: a missing number (null or NaN) or an infinity cannot be "
+                "stored in its integer variable-length cells; nothing was written"
             )
         if scale == 0.0 and values.size:
             raise ValueError(

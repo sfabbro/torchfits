@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Sequence
 from typing import Any, Optional
 
@@ -108,6 +109,42 @@ def _masked_arrow_cells(pa: Any, column: Any) -> Any:
     return np.ma.MaskedArray(data.reshape(shape), mask=mask.reshape(shape))
 
 
+def arrow_lists(value: Any) -> Any:
+    """A column of lists of Arrow, pandas or polars as one of Arrow, else None."""
+    from .._io_engine._write_helpers import _LISTS_OF_FRAMES
+
+    module = type(value).__module__.partition(".")[0]
+    if module not in ("pyarrow", "pandas", "polars"):
+        return None
+    kind = getattr(value, "type", None) or getattr(value, "dtype", None)
+    if not str(kind).startswith(_LISTS_OF_FRAMES):
+        return None
+    if module == "pyarrow":
+        return value
+    import pyarrow as pa
+
+    return value.to_arrow() if hasattr(value, "to_arrow") else pa.array(value)
+
+
+def arrow_rows(pa: Any, column: Any) -> list[Any] | None:
+    """The rows of an Arrow column whose cells have a fixed number of numbers, with None
+    for each that is missing: a column of variable length has an empty cell for it. None
+    for any other column, and for one without such a row."""
+    if not pa.types.is_fixed_size_list(column.type) or not column.null_count:
+        return None
+    column = in_one_piece(column)
+    masked = _masked_arrow_cells(pa, column)
+    if masked is None:
+        return None
+    is_missing = arrow_array(column.is_null()).tolist()
+    has_gaps = np.ma.getmaskarray(masked).reshape(len(column), -1).any(1).tolist()
+    numbers = masked.data
+    return [
+        None if missing else masked[row] if has_gap else numbers[row]
+        for row, (missing, has_gap) in enumerate(zip(is_missing, has_gaps))
+    ]
+
+
 def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
     from ._cell_shape import (
         _has_nulls,
@@ -148,8 +185,19 @@ def _arrow_column_to_python(pa: Any, column: Any, name: str) -> Any:
     # of numbers and booleans come back as a masked array, the null cells
     # the row writers store as the column's null.
     is_list = pa.types.is_list(typ) or pa.types.is_large_list(typ)
+    if is_list and typ.value_type == of:
+        # In the type of the column: NumPy makes float64 of 2**64 - 1 beside 3.
+        numbers = arrow_array(column.flatten())
+        lengths = column.value_lengths().to_pylist()
+        ends = itertools.accumulate(length or 0 for length in lengths)
+        return [
+            None if length is None else numbers[end - length : end]
+            for length, end in zip(lengths, ends)
+        ]
     if is_list and column.null_count:
         return column.to_pylist()
+    if (rows := arrow_rows(pa, column)) is not None:
+        return rows
     if _has_nulls(pa, column):
         masked = _masked_arrow_cells(pa, column)
         if masked is None:

@@ -273,8 +273,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ETag` can be read
 - A connection that a server has closed in the meantime does not cost a retry
 - Every function that reads a URL uses the copy that `stage()` or a dataset has fetched,
-  also without a network. `read()`, `read_subset()`, the header readers and the readers of
-  tables transferred the same bytes once more, and failed with `TORCHFITS_OFFLINE=1`
+  also without a network, or when the server does not answer. `read()`, `read_subset()`,
+  the header readers and the readers of tables transferred the same bytes once more, and
+  failed with `TORCHFITS_OFFLINE=1`. From a server without names for its versions they
+  transferred them with every call
+- They fetch the new version of a `.fits.gz` file, or of one on a server that does not
+  give parts of files. The first version was used for ever
+- A change of `AWS_ENDPOINT_URL` or of the current folder in a running program counts for
+  `stage()` and for datasets with a `cache_layout`, too. They gave the file of the same
+  name from the server or folder before
+- `stage()` fetches the new version of an object that changes while its transfer breaks
 - Datasets, `stage()` and `make_loader(stage=...)` take a URL that ends with an extension,
   such as `https://.../a.fits[SCI]`, and fetch the file once for all of its extensions.
   They asked the server for a file with the brackets in its name
@@ -292,6 +300,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unsigned integers and `int8` under a floating-point `format` are written as the numbers
   that they are. They were stored less the offset of their type, so that small `uint64`
   and `uint32` numbers beside it lost all of their digits: 3 was read as 0
+- `uint16` numbers under `J`, `uint32` ones under `K`, and their like in any integer
+  `format` that is not the one for their type are written as they are, too. With the
+  offset of their type, Astropy could not read the column, and torchfits read `float64`
 - Floating-point numbers beside a NaN go into columns of unsigned integers as they are.
   `append_rows()`, `insert_rows()` and `update_rows()` stored 9.0 as 0 or 16
 - A fraction that `table.write()` drops for an integer `format` is warned about beside a
@@ -304,8 +315,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A column of polars or pandas in which all lists are missing goes into a column with
   cells of a fixed length. That was a `RuntimeError`
 - `table.writer()` keeps every digit of the integers that follow a first batch in which
-  all cells of a variable-length column are empty, and refuses 64-bit integers that a
-  `float64` column does not hold. They were rounded
+  all cells of a variable-length column are empty, and refuses integers that a column of
+  floating-point numbers does not hold, also in lists. They were rounded
+- The keywords of a column that `drop_columns()` and `insert_column()` left with the next
+  one go with it: `TCNAMn`, `TCRDEn`, `TCSYEn`, `TRPOSn`, those with the letter of another
+  coordinate system, such as `TCTYP2A`, and what VizieR and STILTS write, `TUCDn`,
+  `TCOMMn` and `TUTYPn`
+- `table.writer()` takes batches of lists of Python, Arrow, pandas and polars one after the
+  other, and integers with nulls for a column of floating-point vectors
+- Lists of booleans of Arrow, pandas or polars go into a column with a fixed number of
+  them. `append_rows()` and its relatives took them for integers
+- A mask of a row that is a masked array is kept in every function that writes rows or
+  columns. The values under it were written
 - A variable-length column without a single number has the type that Arrow, polars or an
   empty array says, in every function that writes rows or columns
 - Missing cells and numbers in variable-length and complex columns are taken in every form,
@@ -336,8 +357,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rounded
 - `None` in a list of numbers is a null wherever the column has cells of a fixed length:
   in every function that writes rows or columns, and also for whole lists and for nested
-  ones. `insert_column()` and `replace_column()` take the vector and N-D columns of Arrow
-  and polars with nulls
+  ones, whether they are lists of Python or a column of Arrow, pandas or polars.
+  `insert_column()` and `replace_column()` take the vector and N-D columns of Arrow and
+  polars with nulls. A row that is missing in them is an empty cell in a column of
+  variable length
 - The value for the nulls of a vector column fits the integer `format` of `schema=`. It
   was one for the integers in memory, and the write failed
 - A later batch of a `table.writer()` can have lists of numbers for a column of any type

@@ -440,13 +440,25 @@ def _parts_of(cell: Any) -> list[Any]:
     return list(itertools.chain.from_iterable(map(_parts_of, cell)))
 
 
-def cells_for_format(name: str, value: Any, format: Any) -> Any:
+def cells_for_format(
+    name: str, value: Any, format: Any, *, keeps_integers: bool = False
+) -> Any:
     """*value* as one array if its cells are lists of texts, or lists of numbers for a
     column whose *format* gives every cell the same length. Without a format, lists of
     numbers of which some are missing make a column of variable length, unless they are
-    nested, for which only a fixed one can be meant."""
+    nested, for which only a fixed one can be meant.
+
+    Integers become floating point numbers if the format is one for these, unless the
+    caller *keeps_integers* to look at them first."""
     info = None if format is None else fits_schema.parse_tform(str(format))
     is_vla = info is not None and info.vla
+    if is_vla and _has_fixed_lists(value):
+        import pyarrow as pa
+
+        from .utils import arrow_lists, arrow_rows
+
+        rows = arrow_rows(pa, arrow_lists(value))
+        return value if rows is None else rows
     if not is_vla and info is not None and is_series_of_nulls(value):
         value = [None] * len(value)
     if not is_vla:
@@ -470,7 +482,7 @@ def cells_for_format(name: str, value: Any, format: Any) -> Any:
         return value
     if info is not None and info.repeat == 1 and value.shape[1:] == (1,):
         value = value.reshape(len(value))  # one value in each row, in brackets
-    if code not in ("E", "D", "C", "M"):
+    if keeps_integers or code not in ("E", "D", "C", "M"):
         return value
     if value.dtype.kind == "f" and not isinstance(value, np.ma.MaskedArray):
         return value
@@ -512,22 +524,33 @@ def _cells_of_arrow(name: str, value: Any) -> Any:
     return _arrow_column_values(column, name=name)
 
 
-def nan_in_lists(column: Any) -> Any:
+def nan_in_lists(column: Any, *, of_integers: bool = False) -> Any:
     """An Arrow column with NaN for each missing number of its lists, if they have
-    floating point numbers. Any other column stays what it is."""
+    floating point numbers, or if the caller wants the same *of_integers* and float64
+    holds them. Any other column stays what it is."""
     import pyarrow as pa
 
     typ = column.type
-    if not (pa.types.is_list(typ) or pa.types.is_large_list(typ)):
+    if not (pa.types.is_list(typ) or pa.types.is_large_list(typ)) or not len(column):
         return column
-    if not pa.types.is_floating(typ.value_type) or not len(column):
+    is_integer = of_integers and pa.types.is_integer(typ.value_type)
+    if not (is_integer or pa.types.is_floating(typ.value_type)):
         return column
     column = in_one_piece(column)
-    if not column.flatten().null_count:
+    parts = column.flatten()
+    if not parts.null_count:
         return column
+    if is_integer:
+        there = arrow_array(parts.drop_null())
+        if there.size and (int(there.max()) > 2**53 or int(there.min()) < -(2**53)):
+            return column
     column = column.take(pa.array(np.arange(len(column))))  # (starts at its first row)
     kind = pa.ListArray if pa.types.is_list(typ) else pa.LargeListArray
-    numbers = column.values.fill_null(float("nan"))
+    numbers = column.values
+    if is_integer:
+        # What a null row has instead of numbers can be anything.
+        numbers = numbers.cast(pa.float64(), safe=False)
+    numbers = numbers.fill_null(float("nan"))
     mask = column.is_null() if column.null_count else None
     return kind.from_arrays(column.offsets, numbers, mask=mask)
 
@@ -563,7 +586,7 @@ def cells_of_schema(data: Any, schema: Any) -> dict[str, Any]:
     for name in names:
         meta = schema.get(name)
         format = isinstance(meta, dict) and meta.get("format", meta.get("tform"))
-        if format and _are_cells(data[name]):
+        if format and (_are_cells(data[name]) or _has_fixed_lists(data[name])):
             given = data[name]
             value = cells_for_format(name, given, format)
             if value is not given:
@@ -588,6 +611,15 @@ def without_columns(data: Any, names: Any) -> Any:
     return pa.table(arrays, schema=pa.schema(fields, metadata=data.schema.metadata))
 
 
+def _has_fixed_lists(value: Any) -> bool:
+    """Whether this is a column of Arrow, pandas or polars whose type says how many
+    numbers each cell has."""
+    if type(value).__module__.partition(".")[0] not in ("pyarrow", "pandas", "polars"):
+        return False
+    kind = getattr(value, "type", None) or getattr(value, "dtype", None)
+    return str(kind).startswith(("fixed_size_list<", "Array("))
+
+
 def _are_cells(value: Any) -> bool:
     """Whether *value* can hold a list in each row, and has a first row."""
     kind = getattr(value, "type", None) or getattr(value, "dtype", None)
@@ -600,39 +632,41 @@ def _are_cells(value: Any) -> bool:
 
 def numbers_in_cells(value: Any, *, are_logical: bool | None = False) -> Any:
     """Lists of numbers or booleans, all of the same shape, as an array with a mask for
-    those that are missing (``None``), or NaN for complex ones. Anything else comes back
-    as it is. *are_logical*
+    those that are missing (``None``, or masked in a cell that is a masked array), or
+    NaN for complex ones. Anything else comes back as it is. *are_logical*
     is what the column has to be, None for a new one: others have no place for booleans
     that are missing, and without a single value a new one has no type."""
     if not _are_cells(value):
         return value
-    if type(value).__name__ == "Series":
-        value = value.to_list()
-    is_objects = isinstance(value, np.ndarray)
-    first = next((cell for cell in value if cell is not None), None)
-    if not _is_nest(first):
-        return value
     from .._io_engine._write_helpers import _is_null
     from ._mutation_coerce import _exact_int_list
 
+    given = value
+    if type(value).__name__ == "Series":
+        given = value = value.to_list()
+    value = [None if _is_null(cell) else cell for cell in value]
+    there = [cell for cell in value if cell is not None]
+    if not there or not _is_nest(there[0]):
+        return given
     typed = [tensor_array(cell) if is_tensor(cell) else cell for cell in value]
-    if all(isinstance(cell, np.ndarray) for cell in typed):
-        kinds = {(cell.shape, cell.dtype) for cell in typed}
-        if len(kinds) == 1 and typed[0].dtype.kind in "biufc":
-            return np.stack(typed)
-    elif not is_objects:
-        try:
-            numbers = np.asarray(value)
-            if numbers.dtype.kind in "biu":  # nothing is missing
-                return numbers
-        except ValueError:  # cells of different shapes, or a missing one
-            pass
+    stacked = _stacked_arrays(typed)
+    if stacked is None:
+        stacked = _array_of_lists(there)
+        if stacked is not None:
+            stacked = _with_missing_rows(stacked, False, value)
+    if stacked is not None:
+        mask = np.ma.getmaskarray(stacked)
+        if stacked.dtype.kind == "c":
+            stacked[mask] = complex(math.nan, math.nan)
+        elif mask.any():
+            return given if stacked.dtype.kind == "b" and not are_logical else stacked
+        return np.asarray(stacked)
 
-    cells = [cell.tolist() if hasattr(cell, "tolist") else cell for cell in value]
+    cells = [cell.tolist() if hasattr(cell, "tolist") else cell for cell in typed]
     shapes = {_shape_of(cell) for cell in cells if cell is not None}
     shape = shapes.pop()
     if shapes or shape is None:
-        return value
+        return given
     missing = [None] * math.prod(shape)
     flat = list(
         itertools.chain.from_iterable(
@@ -643,21 +677,71 @@ def numbers_in_cells(value: Any, *, are_logical: bool | None = False) -> Any:
     gaps = [_is_null(one) and not isinstance(one, float) for one in flat]
     there = [one for one, gap in zip(flat, gaps) if not gap]
     if are_logical is None and not there:
-        return value
+        return given
     is_logical = isinstance(there[0], bool) if there else are_logical
     fill: Any = False if is_logical else 0
     filled = [fill if gap else one for one, gap in zip(flat, gaps)]
     numbers = np.asarray(_exact_int_list(filled))
     if numbers.dtype.kind not in "biufc":
-        return value
+        return given
     if numbers.dtype.kind == "c":
         numbers[np.array(gaps, dtype=bool)] = complex(math.nan, math.nan)
     numbers = numbers.reshape(len(cells), *shape)
     if not any(gaps) or numbers.dtype.kind == "c":
         return numbers
     if numbers.dtype.kind == "b" and are_logical is False:
-        return value
+        return given
     return np.ma.MaskedArray(numbers, mask=np.array(gaps).reshape(numbers.shape))
+
+
+def _stacked_arrays(cells: list[Any]) -> Any:
+    """Arrays of the same shape and type as a masked array with a row for each of them.
+    All of a row is masked for a cell that is None. None if these are other cells."""
+    there = [cell for cell in cells if cell is not None]
+    if not all(isinstance(cell, np.ndarray) for cell in there):
+        return None
+    kinds = {(cell.shape, cell.dtype) for cell in there}
+    if len(kinds) != 1 or there[0].dtype.kind not in "biufc":
+        return None
+    numbers = np.stack([np.ma.getdata(cell) for cell in there])
+    are_masked = any(isinstance(cell, np.ma.MaskedArray) for cell in there)
+    mask: Any = False
+    if are_masked:
+        mask = np.stack([np.ma.getmaskarray(cell) for cell in there])
+    return _with_missing_rows(numbers, mask, cells)
+
+
+def _array_of_lists(cells: list[Any]) -> Any:
+    """Lists of the same shape as an array, if there is a number everywhere and NumPy
+    does not change any."""
+    parts = cells
+    while (types := set(map(type, parts))) and types <= {list, tuple}:
+        parts = list(itertools.chain.from_iterable(parts))
+    if not all(issubclass(kind, (int, float, complex, np.number)) for kind in types):
+        return None
+    try:
+        numbers = np.asarray(cells)
+    except (ValueError, OverflowError):  # e.g. cells of different shapes
+        return None
+    if numbers.dtype.kind in "biuc":
+        return numbers
+    # It takes large integers for floating point numbers at times.
+    is_exact = numbers.dtype.kind == "f" and not np.any(np.abs(numbers) >= 2.0**53)
+    return numbers if is_exact else None
+
+
+def _with_missing_rows(numbers: Any, mask: Any, cells: list[Any]) -> Any:
+    """*numbers* and *mask* have a row for each of these *cells* that is not None. This
+    is a masked array with a row for each of all."""
+    if len(numbers) == len(cells):
+        return np.ma.MaskedArray(numbers, mask=mask)
+    is_there = np.array([cell is not None for cell in cells])
+    shape = (len(cells), *numbers.shape[1:])
+    all_numbers = np.zeros(shape, dtype=numbers.dtype)
+    all_numbers[is_there] = numbers
+    whole = np.ones(shape, dtype=bool)
+    whole[is_there] = mask
+    return np.ma.MaskedArray(all_numbers, mask=whole)
 
 
 def _nested_list(value: Any) -> list[Any] | None:

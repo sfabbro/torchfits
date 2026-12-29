@@ -154,9 +154,10 @@ def test_an_offset_the_format_cannot_hold_is_named(
         match=rf"Its {np.dtype(dtype).name} values are stored as value - {offset} "
         r".*give bzero=0 to store them as they are",
     ):
-        WRITERS[writer](path, values, {"format": tform})
-    WRITERS[writer](path, values, {"format": tform, "bzero": 0})
-    assert table.read(path).to_pydict()["a"] == [5, 7]
+        WRITERS[writer](path, values, {"format": tform, "bzero": offset})
+    for meta in ({"format": tform, "bzero": 0}, {"format": tform}):
+        WRITERS[writer](path, values, meta)
+        assert table.read(path).to_pydict()["a"] == [5, 7]
 
 
 @pytest.mark.parametrize("writer", list(WRITERS))

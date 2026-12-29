@@ -43,6 +43,7 @@ from .._numpy import (
     tensor_array,
     to_arrow,
 )
+from .utils import arrow_lists, arrow_rows
 
 __all__ = ["TableWriter", "is_batch_stream", "write_batches"]
 
@@ -828,6 +829,65 @@ class _StreamTableWriter(TableWriter):
             np.zeros(shape, dtype), mask=np.ones(shape, dtype=bool)
         )
 
+    def _floating_dtype(self, name: str) -> Any:
+        """The type for the numbers of a column of floating point or complex ones. None
+        for any other column, and for one of which nobody has said so yet."""
+        from .._io_engine._write_helpers import float_format_code
+
+        kind, *types = self._kinds.get(name, (None,))
+        dtype = self._floating.get(name, types[0] if kind == "num" else None)
+        if dtype is None and kind is None:
+            code = float_format_code((self._schema or {}).get(name))
+            dtype = None if code is None else "c16" if code in ("C", "M") else "f8"
+        found = None if dtype is None else np.dtype(dtype)
+        return found if found is not None and found.kind in "fc" else None
+
+    def _floats_for_nulls(self, name: str, col: Any) -> Any:
+        """An Arrow column of integers with nulls as an array with NaN for these (in
+        both parts of a complex number), as ``table.write`` stores them, if they are for
+        a column of floating point numbers: only one of integers has a TNULL. None for
+        any other column."""
+        import pyarrow as pa
+
+        from .._io_engine._write_helpers import null_float
+        from ._cell_shape import _has_nulls, flat_slots
+
+        shape = [len(col)]
+        inner = col.type
+        while pa.types.is_fixed_size_list(inner):
+            shape.append(inner.list_size)
+            inner = inner.value_type
+        if self._ascii or not pa.types.is_integer(inner) or not _has_nulls(pa, col):
+            return None
+        dtype = self._floating_dtype(name)
+        if dtype is None:
+            return None
+        values, missing = flat_slots(pa, in_one_piece(col))
+        numbers = np.asarray(arrow_array(values.fill_null(0)))
+        missing = np.asarray(missing, dtype=bool)
+        there = numbers[~missing]
+        if name in self._kinds and name not in self._floating:
+            if not self._holds(name, there, dtype):
+                raise self._loss(name, there.dtype, dtype)
+        self._float_integers.add(name)
+        made = numbers.astype(dtype)
+        made[missing] = null_float(dtype)
+        return made.reshape(shape)
+
+    def _holds(self, name: str, numbers: Any, dtype: Any) -> bool:
+        """Whether a column of this type can have these numbers as they are."""
+        # (The numbers of an ASCII table are texts.)
+        is_untyped = name in self._untyped or self._ascii
+        return _keeps_digits(numbers.dtype, dtype, [numbers]) or (
+            is_untyped and _fits(numbers, dtype)
+        )
+
+    def _loss(self, name: str, dtype: Any, wanted: Any) -> TypeError:
+        return TypeError(
+            f"column {name!r}: dtype {dtype} cannot be stored in the column's {wanted} "
+            "(fixed by the first batch or schema) without loss"
+        )
+
     def _fill_vector_nulls(self, name: str, col: Any) -> Any:
         """A vector / N-D numeric column's nulls, stored as ``table.write`` does:
         NaN for floats, a TNULL for integers -- the schema's, or the one this
@@ -988,18 +1048,11 @@ class _StreamTableWriter(TableWriter):
     def _columns_of_arrow_batch(self, batch: Any) -> dict[str, Any]:
         """Lists for a column of fixed cells go the way of lists of Python: their type
         does not say that they are all as long."""
-        import pyarrow as pa
-
-        from ..fits_schema import parse_tform
-
         names = [str(name) for name in batch.column_names]
         lists = {}
         for at, name in enumerate(names):
-            typ = batch.column(at).type
-            if pa.types.is_list(typ) or pa.types.is_large_list(typ):
-                format = self._format_of(name)
-                if format is not None and not parse_tform(str(format)).vla:
-                    lists[name] = batch.column(at).to_pylist()
+            if self._has_lists_for_fixed_cells(name, batch.column(at).type):
+                lists[name] = batch.column(at).to_pylist()
         if not lists or len(set(names)) != len(names):
             return self._arrow_columns(batch)
         found = self._raw_batch_columns(lists)
@@ -1007,6 +1060,18 @@ class _StreamTableWriter(TableWriter):
         if others:
             found |= self._arrow_columns(batch.select(others), names)
         return {name: found[name] for name in names}
+
+    def _has_lists_for_fixed_cells(self, name: str, typ: Any) -> bool:
+        """Whether this is a type of Arrow for lists of any length, and the cells of the
+        column all have the same one."""
+        import pyarrow as pa
+
+        from ..fits_schema import parse_tform
+
+        if not (pa.types.is_list(typ) or pa.types.is_large_list(typ)):
+            return False
+        format = self._format_of(name)
+        return format is not None and not parse_tform(str(format)).vla
 
     def _raw_batch_columns(self, batch: Any) -> dict[str, Any]:
         self._untyped = set()
@@ -1026,6 +1091,9 @@ class _StreamTableWriter(TableWriter):
                     f"got {type(batch).__name__}"
                 )
             cols = {str(k): v for k, v in given.items()}
+            if type(batch).__module__.startswith(("pandas", "polars")):
+                lists = {str(k): arrow_lists(batch[k]) for k in given}
+                cols |= {k: v for k, v in lists.items() if v is not None}
         names = list(cols)
         out: dict[str, Any] = {}
         self._untyped = {name for name, value in cols.items() if _is_untyped(value)}
@@ -1048,7 +1116,9 @@ class _StreamTableWriter(TableWriter):
             if joined is not None:
                 out[name] = joined
                 continue
-            if self._is_vla_column(name):
+            if (lists := arrow_lists(value)) is not None:
+                value = lists
+            elif self._is_vla_column(name):
                 cells = _vla_batch_cells(name, value)
                 if cells is not None:
                     out[name] = cells
@@ -1058,6 +1128,10 @@ class _StreamTableWriter(TableWriter):
                 nulls = self._column_nulls(name, rows)
                 value = value if nulls is None else nulls
             arrow = _arrow_of_frame_column(value)
+            if arrow is not None and self._has_lists_for_fixed_cells(name, arrow.type):
+                # Their type does not say that they are all as long.
+                self._untyped.add(name)
+                value, arrow = arrow.to_pylist(), None
             if arrow is not None:
                 # An Arrow array or a pandas / polars Series goes the way an
                 # Arrow batch's column goes. Converted to numpy, an integer
@@ -1072,7 +1146,8 @@ class _StreamTableWriter(TableWriter):
                 # takes a dict's Series, its nulls masked.
                 value = _frame_column(value)
             # Cells of which some, or some parts, can be missing.
-            value = cells_for_format(name, value, self._format_of(name))
+            format = self._format_of(name)
+            value = cells_for_format(name, value, format, keeps_integers=True)
             marked = null_marked_column(value, name)
             if isinstance(marked, np.ma.MaskedArray) and marked.dtype.kind == "c":
                 # Arrow has no complex type: the nulls are filled here, NaN
@@ -1106,12 +1181,9 @@ class _StreamTableWriter(TableWriter):
         import pyarrow as pa
         import pyarrow.compute as pc
 
-        from .._io_engine._write_helpers import (
-            _arrow_column_values,
-            float_format_code,
-            null_float,
-        )
+        from .._io_engine._write_helpers import _arrow_column_values
         from ..fits_schema import _ASCII_INTEGER_TNULL_RE
+        from ._cell_shape import nan_in_lists
 
         names = [str(n) for n in batch.column_names]
         if len(set(names)) != len(names):
@@ -1121,7 +1193,7 @@ class _StreamTableWriter(TableWriter):
         header_names = all_names if all_names is not None else names
         out: dict[str, Any] = {}
         for i, name in enumerate(names):
-            col = batch.column(i)
+            col = nan_in_lists(batch.column(i))
             typ = col.type
             joined = self._ragged(name, col)
             if joined is not None:
@@ -1152,31 +1224,16 @@ class _StreamTableWriter(TableWriter):
                         continue
                 else:
                     col, typ = arrow, arrow.type
+            if self._is_vla_column(name) and (rows := arrow_rows(pa, col)) is not None:
+                out[name] = _canonical_column(rows, name)
+                continue
+            widened = self._floats_for_nulls(name, col)
+            if widened is not None:
+                out[name] = widened
+                continue
             if pa.types.is_fixed_size_list(typ):
                 self._check_auto_tnull(name, col)
                 col = self._fill_vector_nulls(name, col)
-            elif (
-                pa.types.is_integer(typ)
-                and col.null_count
-                and not self._ascii
-                and (code := float_format_code((self._schema or {}).get(name)))
-                is not None
-            ):
-                # Under a floating-point or complex format the nulls are NaN
-                # (NaN in both parts), as table.write stores them: a picked
-                # TNULL, an integer column's only, failed the batch.
-                self._float_integers.add(name)
-                widened = np.asarray(
-                    pc.cast(col, pa.float64(), safe=False).to_numpy(
-                        zero_copy_only=False
-                    )
-                )
-                if code in ("C", "M"):
-                    nulls = np.isnan(widened)
-                    widened = widened.astype(np.complex128)
-                    widened[nulls] = null_float(widened.dtype)
-                out[name] = _canonical_column(widened, name)
-                continue
             elif pa.types.is_integer(typ):
                 self._check_auto_tnull(name, col)
                 header_tnull = None
@@ -1590,16 +1647,8 @@ class _StreamTableWriter(TableWriter):
                     if held is not None and np.can_cast(got[1], held, "safe"):
                         cols[name] = _of_type(value, held)
                         continue
-                    fits = _keeps_digits(got[1], want[1], [value]) or (
-                        # (the numbers of an ASCII table are texts)
-                        (name in self._untyped or self._ascii) and _fits(value, want[1])
-                    )
-                    if not fits:
-                        raise TypeError(
-                            f"column {name!r}: dtype {got[1]} cannot be stored "
-                            f"in the column's {want[1]} (fixed by the first "
-                            "batch or schema) without loss"
-                        )
+                    if not self._holds(name, value, want[1]):
+                        raise self._loss(name, got[1], want[1])
                     cols[name] = _of_type(value, want[1])
             elif got[0] != want[0] and not (
                 want[0] == "vla" and _column_len(value) == 0
@@ -1630,6 +1679,13 @@ class _StreamTableWriter(TableWriter):
                         if held is not None and np.can_cast(dtype, held, "safe"):
                             continue
                         if not _keeps_digits(dtype, want[1], arrays):
+                            if np.dtype(want[1]).kind in "iu" and not all(
+                                array.dtype.kind != "f" or np.isfinite(array).all()
+                                for array in arrays
+                            ):
+                                from ._int_checks import not_finite_error
+
+                                raise not_finite_error(name, want[1])
                             raise TypeError(
                                 f"column {name!r}: variable-length cells of "
                                 f"dtype {dtype} cannot be stored in the "

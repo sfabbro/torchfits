@@ -1333,7 +1333,7 @@ def _arrow_column_values(
                     np.asarray(missing, dtype=bool).reshape(shape),
                 )
                 return arrow_metadata_cells(encoded, field)
-        column = nan_in_lists(column)
+        column = nan_in_lists(column, of_integers=True)
         if (lists := lists_with_gaps(column)) is not None:
             return lists
         cells = arrow_cell_values(pa, column, field)
@@ -2453,9 +2453,9 @@ def _decode_col_string(x: Any) -> str:
 
 
 def _is_null(value: Any) -> bool:
-    """A null cell or element: ``None``, ``pandas.NA``, or a float NaN (how
-    pandas marks a missing value in an object column)."""
-    if value is None or type(value).__name__ == "NAType":
+    """A null cell or element: ``None``, ``pandas.NA``, ``numpy.ma.masked``, or a
+    float NaN (how pandas marks a missing value in an object column)."""
+    if value is None or type(value).__name__ in ("NAType", "MaskedConstant"):
         return True
     return isinstance(value, float) and value != value  # np.float64 too
 
@@ -5013,6 +5013,25 @@ def _floating_storage(
     return _Storage(stored[0], stored[1], zero)
 
 
+def _wider_storage(name: str, value: Any, tform: Any) -> Optional[_Storage]:
+    """Numbers of int8, uint16, uint32 or uint64 under the format of another integer
+    type: the numbers themselves, which have to fit. Only one format has an offset for
+    each of these types, and with it in a wider one Astropy cannot read the column, and
+    others have floating point numbers. None for any other column."""
+    code = parse_tform(str(tform)).code
+    if code not in CODE_RANGE:
+        return None
+    values = value.values if is_ragged(value) else value
+    cells = convention_cells(values)
+    own = cells[1] if cells else dtype_convention(getattr(values, "dtype", None))
+    if own is None or own[0] == code:
+        return None
+    found = scaled_storage(name, values, tform)
+    if found is None:
+        return None
+    return _Storage(value.with_values(found[0]) if is_ragged(value) else found[0])
+
+
 def _column_storage(
     name: str,
     value: Any,
@@ -5073,6 +5092,10 @@ def _column_storage(
         return _Storage(stored, infer_format=_unsigned_table_tform(value, code))
     if tform is not None and parse_tform(str(tform)).code in ("E", "D"):
         return _floating_storage(name, value, tform, zero if is_offset else None)
+    if zero is None and tform is not None:
+        as_they_are = _wider_storage(name, value, tform)
+        if as_they_are is not None:
+            return as_they_are
     if zero is not None:
         caller = caller_offset_storage(name, value, tform, zero)
         if caller is not None:

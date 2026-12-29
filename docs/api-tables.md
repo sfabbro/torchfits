@@ -170,9 +170,9 @@ variable-length `W` cells as `uint64`. A fixed-width `W` column is refused.
 `append_rows`, `insert_rows` and `update_rows` write the values that a read
 returns to `S`, `U` and `V` columns.
 
-An unsigned or `int8` column under another integer `format` in `schema=` keeps the offset
-of its type (`uint16` under `J` is stored less 32768); `"bzero": 0` leaves it out. Under
-`E` and `D` its numbers are stored as they are.
+FITS has an offset for each unsigned type and for `int8`, which belongs to one format:
+`uint16` under `I`, for example, is stored less 32768. Under any other `format` in
+`schema=` the numbers are stored as they are, so that `uint16` under `J` reads as `int32`.
 
 **Complex columns.** Arrow has no complex type: a `C` or `M` column makes
 `table.read` and the other Arrow readers (`scan`, `reader`, `schema`,
@@ -731,8 +731,7 @@ raises `ValueError` naming the column, before anything is written, as in
 the row mutations; so does a value of variable-length cells (`1PJ`). The
 values are the stored integers, under `bscale` / `bzero` too, except `int8`
 and unsigned data stored under its offset convention, and the error says
-so: `uint32` `[5, 7]` under `format="I"` is stored as `value - 2**31`,
-which `I` cannot hold (`bzero=0` stores the values as they are). A fraction
+so. A fraction
 the format drops warns (`RuntimeWarning`): a binary column truncates it
 toward zero, and an ASCII `Iw` field rounds it (CFITSIO prints the value
 with no decimals, ties to even: `1.5` and `2.5` as `2`). `table.writer`
@@ -774,7 +773,8 @@ in which integers beside a null become `float64`, and those that `float64` does 
 raise `ValueError`; nested lists of one shape make an N-D column with nulls. A list of values of several
 kinds is of the kind NumPy makes of it: text with anything is text
 (`[1, "a"]` under `4A` is `"1"` and `"a"`), complex values with real ones
-complex, booleans with numbers numbers. Values of another kind raise
+complex, booleans with numbers numbers, and integers with a floating-point number
+`float64`, which rounds those above `2**53` (`[2**60 + 1, 1.0]`). Values of another kind raise
 `TypeError` naming the column, what it holds and its format, before
 anything is written: `Column 'x' holds booleans, which its FITS format '1E'
 cannot store (booleans are written only to a logical (L) or bit (X)

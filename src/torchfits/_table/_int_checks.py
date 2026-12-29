@@ -145,6 +145,13 @@ def _check_numeric_coercion(
     return None
 
 
+def not_finite_error(name: str, dtype: Any) -> ValueError:
+    return ValueError(
+        f"column {name!r}: a missing number (null or NaN) or an infinity cannot be "
+        f"stored in {dtype} variable-length cells; nothing was written"
+    )
+
+
 def _check_vla_integers(name: str, cells: list[Any], dtype: Any) -> None:
     """Refuse a cell value that *dtype*, an integer cell dtype, cannot hold,
     and warn when a fraction is dropped (truncated toward zero), as for a
@@ -155,10 +162,7 @@ def _check_vla_integers(name: str, cells: list[Any], dtype: Any) -> None:
         if not cell.size or cell.dtype.kind not in "iuf":
             continue
         if cell.dtype.kind == "f" and not np.isfinite(cell).all():
-            raise ValueError(
-                f"column {name!r}: a non-finite value cannot be stored in "
-                f"{dtype} variable-length cells; nothing was written"
-            )
+            raise not_finite_error(name, dtype)
         if cell.dtype.kind == "f":
             low, high = float(cell.min()), float(cell.max())
             fits = info.min - 1 < low and high < info.max + 1

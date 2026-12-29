@@ -158,11 +158,11 @@ def test_a_null_element_under_an_integer_format_is_refused(tmp_path, kind, value
             schema={"v": {"format": "1PJ"}},
             overwrite=True,
         )
-        with pytest.raises(ValueError, match="non-finite value"):
+        with pytest.raises(ValueError, match="a missing number"):
             table.append_rows(str(path), {"v": value()})
         assert _cells(path) == [[9]]
     else:
-        with pytest.raises(ValueError, match="non-finite value"):
+        with pytest.raises(ValueError, match="a missing number"):
             table.write(
                 str(path),
                 {"v": value()},

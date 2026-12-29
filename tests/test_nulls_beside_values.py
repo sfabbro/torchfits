@@ -1,6 +1,7 @@
 """A null changes neither the values beside it nor becomes a value itself."""
 
 import numpy as np
+import pyarrow as pa
 import pytest
 
 import torchfits
@@ -93,7 +94,7 @@ def test_masked_values_in_a_later_batch(tmp_path):
         out.write({"v": rows})
     cells = table.read(path)["v"].to_pylist()
     assert cells[2][0] == 1 and np.isnan(cells[2][1]) and cells[3] == [3, 4]
-    with pytest.raises(TypeError, match="cannot be stored"):
+    with pytest.raises(ValueError, match="a missing number .* cannot be stored"):
         with table.writer(path, overwrite=True) as out:
             out.write({"v": [[1], [2, 3]]})
             out.write({"v": rows})
@@ -107,6 +108,28 @@ def test_polars_booleans_that_are_all_missing(tmp_path):
     for write in (table.write, torchfits.write):
         write(path, pl.DataFrame({"v": cells}), overwrite=True)
         assert torchfits.read_header(path, 1)["TFORM1"] == "2L"
+
+
+@pytest.mark.parametrize("format", ["2L", "PL"])
+@pytest.mark.parametrize(
+    "kind", [pa.list_(pa.bool_()), pa.large_list(pa.bool_()), pa.list_(pa.bool_(), 2)]
+)
+def test_arrow_lists_of_booleans(tmp_path, kind, format):
+    """Those with a fixed length wanted to be integers."""
+    path = str(tmp_path / "t.fits")
+    old = [np.array([True, True])] * 2
+    schema = {"v": {"format": format}}
+    table.write(path, {"v": old if format == "PL" else np.stack(old)}, schema=schema)
+    rows = pa.array([[True, False]], kind)
+    polars = pytest.importorskip("polars")
+    whole = pa.table({"v": rows})
+    forms = [{"v": rows}, whole, polars.from_arrow(whole)]
+    for number, form in enumerate(forms, 3):
+        table.append_rows(path, form)
+        table.insert_rows(path, form, row=0)
+        table.update_rows(path, form, slice(1, 2))
+        cells = table.read(path)["v"].to_pylist()
+        assert len(cells) == 2 * (number - 1) and [True, False] == cells[1] == cells[-1]
 
 
 @pytest.mark.parametrize("how", ["append", "insert", "update", "replace"])
