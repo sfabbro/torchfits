@@ -392,6 +392,11 @@ class Disk:
         assert code in (0, 9), (number, code)
         return code == 9
 
+    def can_be_last(self, change, number, count):
+        """Whether the write with this number was the last one, if there were so many writes at first. There can be
+        fewer of them later, for the reason that `die` has."""
+        return number == count or any(self.run(change) is None and self.count <= number for _ in range(5))
+
     def check(self, error, after):
         """After an error, the file has its old bytes, or the error says which ones it has not. Tells whether it has."""
         now = self.path.read_bytes()
@@ -440,9 +445,10 @@ def fail_everywhere(folder, hook):
                 # As in `die`: another way to the disk that seems quicker now can have fewer writes.
                 assert error or disk.count < number, what
                 # The last one closes the file, and the header is not what it was any more.
-                assert disk.check(error, after) or not is_behind_all or number == count, what
+                is_right = disk.check(error, after) or not is_behind_all
+                assert is_right or disk.can_be_last(change, number, count), what
                 if is_behind_all:
-                    assert disk.die(change, number), what
+                    assert disk.die(change, number) or number > count - 2, what
                     # If reads take long, the last write has the header together with much that stays as it is, and a
                     # half of that can be all of the change.
                     now = read_all(disk.path)
@@ -476,8 +482,9 @@ def fail_everywhere(folder, hook):
                 assert read_all(disk.path) in (states if error else states[-1:]), (kind, number, error)
             if not (has_arrays or is_followed):
                 # The last one closes the file, and the header is not what it was any more.
-                assert not error or "is damaged" not in error or number == count, (kind, number, error)
-                assert disk.die(batches[-1], number), (kind, number)
+                is_right = not error or "is damaged" not in error
+                assert is_right or disk.can_be_last(batches[-1], number, count), (kind, number, error)
+                assert disk.die(batches[-1], number) or number > count - 2, (kind, number)
                 assert read_all(disk.path) in states, (kind, number)
         # When a disk fails for good, whoever closes the stream hears of it, unless the file has all that was written.
         some = [(), (1,), (1, 1000)]

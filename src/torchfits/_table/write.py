@@ -509,13 +509,11 @@ def _check_table_compression(compress: Any, tile_rows: Any, table_type: str) -> 
 
 def _plain_temp_path(path: str) -> str:
     """An unused temp file name next to ``path`` (the uncompressed stage)."""
-    directory = os.path.dirname(os.path.abspath(path))
-    fd, plain = tempfile.mkstemp(
-        prefix=".torchfits-plain-", suffix=".fits", dir=directory
-    )
-    os.close(fd)
-    os.unlink(plain)
-    return plain
+    from .._io_engine._file_ops import _require_writable_parent, _sibling_temp_path
+
+    target = os.path.realpath(path)
+    _require_writable_parent(path, target)
+    return _sibling_temp_path(target)
 
 
 def _publish_compressed(

@@ -29,7 +29,6 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Callable, NoReturn, Optional, Self
 
-from .._errors import FITSPermissionError
 from .._int_codes import number_array
 from .._io_engine._ragged import VLA_DTYPES, is_ragged, ragged
 from .._native_arrays import dtype_name, is_tensor
@@ -475,7 +474,11 @@ class _StreamTableWriter(TableWriter):
         quantize: Any = None,
         append: bool = False,
     ) -> None:
-        from .._io_engine._file_ops import _sibling_temp_path, atomic_write_target
+        from .._io_engine._file_ops import (
+            _sibling_temp_path,
+            atomic_write_target,
+            require_editable,
+        )
         from .._io_engine._write_helpers import _write_boundary_header
         from .._io_engine.paths import edit_path, guard_edit_path, guard_write_path
 
@@ -513,8 +516,8 @@ class _StreamTableWriter(TableWriter):
                 parse_table_quantize_spec(quantize, [])  # type errors now
         # Appending to a file that does not exist yet creates it.
         append = bool(append) and os.path.exists(path)
-        if append and not os.access(path, os.W_OK):
-            raise FITSPermissionError(f"Cannot append to read-only FITS file: {path}")
+        if append:
+            require_editable(path)
         if not overwrite and not append and os.path.exists(path):
             raise FileExistsError(
                 f"File '{path}' already exists. Use overwrite=True to overwrite."

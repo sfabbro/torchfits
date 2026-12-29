@@ -134,14 +134,12 @@ def edit_header_safely(
     from ._file_ops import (
         _atomic_replace_target,
         _invalidate_written_target,
-        _require_writable_parent,
         locked,
     )
     from .caches import invalidate_path_caches
 
     # An edit, not a new file: atomic_write_target would refuse a leading
     # '!', which an edit opens as part of the name.
-    _require_writable_parent(path, None)
     with locked(path), _atomic_replace_target(path, gzip_gz=False) as temp_path:
         # Another program may have changed the file before the lock was there. The edit
         # pads one that ends within a block, and refuses missing data.

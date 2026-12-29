@@ -170,6 +170,9 @@ def _atomic_replace_target(
     good: a rejected, failed or crashed write leaves any existing file
     byte-identical, and no reader ever observes a partial file at ``path``.
 
+    An edit needs the permission to write ``path``, as one in its place does, and to
+    make files beside it. Another one needs the latter only.
+
     ``path`` must already exist -- otherwise there is nothing to protect, and a
     caller that may be creating a new file should yield ``path`` directly. The
     temp file is created in the realpath's directory and renamed onto the
@@ -195,6 +198,8 @@ def _atomic_replace_target(
     target = os.path.realpath(path) if target is None else target
     target_stat = os.stat(target)
     _require_regular_target(target_stat.st_mode, path)
+    if keep_gzip_body:
+        require_editable(path, target)
     original_mode = stat.S_IMODE(target_stat.st_mode)
     wrapper = _body_wrapper(target) if gzip_gz and keep_gzip_body else None
     temp_path = _sibling_temp_path(target)
@@ -436,6 +441,22 @@ def _require_writable_parent(path: str, target: Optional[str]) -> None:
         raise FITSPermissionError(
             f"Cannot write {path}: permission denied on directory {parent}; "
             "write somewhere you can create files"
+        )
+
+
+def require_editable(path: str, target: Optional[str] = None) -> None:
+    """Raise :class:`FITSPermissionError` unless the user may write ``path``, and make
+    the new file beside it that takes its place."""
+    from .._errors import FITSPermissionError
+
+    target = os.path.realpath(path) if target is None else target
+    if not os.access(target, os.W_OK):
+        raise FITSPermissionError(f"Cannot edit read-only FITS file: {path}")
+    parent = os.path.dirname(target) or os.curdir
+    if not os.access(parent, os.W_OK | os.X_OK):
+        raise FITSPermissionError(
+            f"Cannot edit {path}: this change makes a new file beside it, and you have "
+            f"no permission to do that in {parent}"
         )
 
 
