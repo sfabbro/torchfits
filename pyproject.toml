@@ -93,6 +93,8 @@ strip = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The folder of a test that has passed goes at once. One file of tests left 4 GB.
+tmp_path_retention_policy = "failed"
 markers = [
     "performance: performance-oriented benchmark or stress tests",
     "integration: integration tests across multiple modules",
