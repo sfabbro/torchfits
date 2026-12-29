@@ -114,6 +114,36 @@ def test_every_reader_gives_the_same_rows(url, local, wanted):
     assert not _own_files()
 
 
+@pytest.mark.parametrize("kind", ["parquet", "csv", "arrow", "vot"])
+@pytest.mark.parametrize("stream", [False, True])
+def test_into_a_file_of_another_kind(url, local, tmp_path, monkeypatch, kind, stream):
+    write = {
+        "parquet": table.write_parquet,
+        "csv": table.write_csv,
+        "arrow": table.write_ipc,
+        "vot": table.write_votable,
+    }[kind]
+    if kind == "vot":
+        pytest.importorskip("astropy")
+    columns = ["N", "X", "NAME"] + (["CELL", "LIST"] if kind != "csv" else [])
+    most, make_room = [], remote_partial.RemoteScan._make_room
+
+    def look(self, *args):
+        made = make_room(self, *args)
+        most.append(_on_disk())
+        return made
+
+    monkeypatch.setattr(remote_partial.RemoteScan, "_make_room", look)
+    out = [str(tmp_path / f"{name}.{kind}") for name in ("got", "want")]
+    for path, source in zip(out, (url, str(local))):
+        write(path, source, hdu=2, columns=columns, where="X > 0.5", stream=stream)
+    got, want = (Path(path).read_bytes() for path in out)
+    if kind == "vot":
+        got, want = got.replace(url.encode(), b""), want.replace(out[1].encode(), b"")
+    assert got == want
+    assert most and max(most) < 700 * KB and not _own_files()
+
+
 def test_the_other_readers(url, local):
     here = str(local)
     data, header = table.read_torch(url, 2, columns=["N", "LIST"], return_header=True)

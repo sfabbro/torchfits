@@ -8,13 +8,17 @@ import os
 import signal
 import sys
 import threading
+from pathlib import Path
 
+import pyarrow as pa
 import pytest
+import torch
 
 import torchfits
 from _web import image, serve
 from torchfits import table
 from torchfits._cache_store import entry_name
+from torchfits._io_engine import range_cache, range_fetch, remote_partial
 from torchfits._sources import ObjectStoreSource, open_source, redact_uri
 from torchfits._sources.base import SourceAuthError, TransientFetchError
 from torchfits._sources.objstore import _SERVER_ENV, _map_error
@@ -411,3 +415,27 @@ def test_a_child_that_cannot_load_a_copy_says_what_to_do(sky, monkeypatch, has_m
         return False
 
     assert in_a_child(child)
+
+
+@pytest.mark.parametrize("changes", [False, True])
+def test_a_table_that_is_larger_than_the_disk(sky, tmp_path, monkeypatch, changes):
+    """It goes through in parts, and all of them are of one version."""
+    monkeypatch.setattr(remote_partial, "SCAN_WINDOW_BYTES", 40_000)
+    monkeypatch.setattr(range_cache.RangeCache, "room_for", lambda *_: 100_000)
+    here = str(tmp_path / "t.fits")
+    numbers = torch.arange(30_000, dtype=torch.int32)
+    table.write(here, {"N": numbers, "X": torch.randn(len(numbers), 7)})
+    sky.files["sky/t.fits"] = Path(here).read_bytes()
+    batches = table.scan("s3://sky/t.fits", 1, where="N >= 7", batch_size=500)
+    got = [next(batches)]
+    if changes:
+        table.append_rows(here, {"N": numbers[:3], "X": torch.zeros(3, 7)}, hdu=1)
+        sky.files["sky/t.fits"] = Path(here).read_bytes()
+        with pytest.raises(range_fetch.RangeSourceChanged, match="changed"):
+            got.extend(batches)
+        return
+    got.extend(batches)
+    want = table.read(here, 1, where="N >= 7")
+    assert pa.Table.from_batches(got).equals(want.replace_schema_metadata())
+    assert range_cache.default_range_cache()._usage()[0]
+    assert sum(range_cache.default_range_cache()._usage()[0].values()) < 200_000
