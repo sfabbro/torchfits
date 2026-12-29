@@ -217,6 +217,14 @@ def _stats_upcast(x: torch.Tensor) -> torch.Tensor:
     return x.float() if x.dtype != torch.int64 else x.double()
 
 
+def _as_float(x: torch.Tensor) -> torch.Tensor:
+    """Integers as ``float32``, ``int64`` as ``float64``; anything else unchanged."""
+    if x.dtype.is_floating_point or x.dtype.is_complex:
+        return x
+    is_wide = x.dtype == torch.int64 and x.device.type != "mps"
+    return x.to(torch.float64 if is_wide else torch.float32)
+
+
 def _half_up(x: torch.Tensor) -> torch.Tensor:
     """float16/bfloat16 -> float32 for the arithmetic (returned in the input
     dtype by ``PayloadView.replace``); anything else unchanged."""

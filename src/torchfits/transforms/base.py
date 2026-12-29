@@ -13,6 +13,7 @@ from torchfits import _native
 
 from .helpers import (
     _all_finite,
+    _as_float,
     _broadcast_shape,
     _by_pixel,
     _finite,
@@ -763,7 +764,9 @@ class FITSTransform:
         op: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
     ) -> torch.Tensor:
         """``op(ivar, factor**2)`` squared and applied in float64 (float32 on
-        MPS), then narrowed back: float16 256 * 256 overflows to inf."""
+        MPS), then narrowed back: float16 256 * 256 overflows to inf. Integers become
+        floating-point numbers, as those of the flux do."""
+        ivar = _as_float(ivar)
         wide = cls._wide_dtype(ivar)
 
         def scaled(ivar: torch.Tensor, f: torch.Tensor) -> torch.Tensor:
@@ -813,6 +816,7 @@ class FITSTransform:
         """
         if ivar is None:
             return None
+        ivar = _as_float(ivar)
         s = cls._as_factor(ivar, slope, dtype=cls._wide_dtype(ivar))
         good = torch.isfinite(s) & (s > 0)
         safe = torch.where(good, s, torch.ones_like(s))

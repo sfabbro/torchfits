@@ -208,7 +208,8 @@ Dtypes:
 | `float16`, `bfloat16` | the same; statistics and arithmetic run in `float32`, and a `float16` result too large for `float16` saturates at ±65504 instead of becoming `inf` |
 | integer | `float` (never truncated): `float32`; `int64` through a statistics transform gives `float64` |
 
-A floating `ivar` companion keeps its own dtype the same way.
+A floating `ivar` companion keeps its own dtype the same way. One of integers becomes
+`float32` (`int64` becomes `float64`) wherever a transform changes its values.
 
 ### Accuracy of the robust statistics
 
