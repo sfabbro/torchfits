@@ -70,6 +70,10 @@ The examples, and the gallery images made from them, use these data sets:
   (Early Release Observations), through the CDS hips2fits service.
 - **HST WFC3/UVIS, Jupiter** (`example_rgb_sky.py`): OPAL programme, GO 16266
   (PI A. Simon), from MAST.
+- **Euclid Quick Release Q1** (`example_archive_in_parts.py`): a VIS mosaic and its
+  catalog, ESA/Euclid/Euclid Consortium/NASA, from IRSA's bucket on S3.
+- **DESI Data Release 1** (`example_archive_in_parts.py`): the redshift catalog of the
+  DESI Collaboration, from NERSC.
 
 ---
 
@@ -258,6 +262,12 @@ files that it makes itself, and with yours as arguments.
 | [`example_staged_cutouts.py`](published-examples/example_staged_cutouts.py) | `FitsStagedCutoutIterableDataset`: random cutouts streamed from mosaics with `open_subset_reader`, mixed across files, into a `DataLoader` (background prefetch and scratch staging apply to remote URLs; the demo uses local files) |
 | [`example_streaming_cubes_spectra.py`](published-examples/example_streaming_cubes_spectra.py) | `FitsCubeIterableDataset` and `FitsSpectrumIterableDataset`: IFU cubes (one channel kept per cube) and multi-arm spectra, streamed one file at a time |
 | [`example_lazy_table_dataset.py`](published-examples/example_lazy_table_dataset.py) | `FitsTableDataset(lazy=True)`: block-cached random access to a catalog that need not fit in memory, shuffled across `DataLoader` workers |
+
+### Files on Servers
+
+| Script | Purpose & Key APIs |
+|---|---|
+| [`example_archive_in_parts.py`](published-examples/example_archive_in_parts.py) | 32 galaxies from a Euclid mosaic of 1.5 GB and 1,000 redshifts from a DESI table of 22 GB, without a download of either: `table.read_torch(url, where=)`, `read_cutouts(url, ...)`, `row_slice=` |
 
 ### Machine Learning & Preprocessing
 

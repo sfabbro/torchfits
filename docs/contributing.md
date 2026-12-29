@@ -153,8 +153,8 @@ against astropy and fitsio is `pixi run test` in torchfits-harness.
 
 `examples/test_examples.py` runs every `examples/*.py` script (not the
 `_`-prefixed helpers) in a subprocess and fails on a non-zero exit;
-`example_ml_galaxyzoo_legacy.py` is optional and may decline with a line
-starting `SKIP:` or time out. `tests/test_examples_runner.py` runs it in the
+`example_ml_galaxyzoo_legacy.py` and `example_archive_in_parts.py` are optional and may
+decline with a line starting `SKIP:` or time out. `tests/test_examples_runner.py` runs it in the
 full suite and in `release-gate` with `TORCHFITS_EXAMPLE_FAST=1`: no network,
 cached samples only, an example whose sample is missing prints `SKIP:` and
 exits 0, and the training examples run a few steps. The runner also sets it

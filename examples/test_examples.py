@@ -27,6 +27,8 @@ OPTIONAL = {
     # service (legacysurvey.org). Its availability depends on that service and on
     # the network, not on anything here, so a network problem must not fail CI.
     "example_ml_galaxyzoo_legacy.py",
+    # Reads parts of files of Euclid and DESI from the servers of their archives.
+    "example_archive_in_parts.py",
 }
 
 # Markers an optional example prints when it *declines to run*. Matched only at
