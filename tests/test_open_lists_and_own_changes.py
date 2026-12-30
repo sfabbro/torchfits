@@ -272,3 +272,35 @@ def test_threads_that_read_while_another_one_moves_the_hdus(path: str):
         for thread in threads:
             thread.join()
     assert not wrong
+
+
+@pytest.mark.parametrize("ask", ["the open file", "the name", "a path"])
+def test_changes_that_come_one_after_the_other_wait_for_a_read(path: str, ask: str):
+    """A read of a large image began again after each of them, and never ended."""
+    from torchfits._io_engine.one_version import of_one_version
+
+    kept, threads = torchfits.open(path), []
+    opened = kept._lazy_handle
+
+    def change() -> None:
+        torchfits.update_header(path, {"NOTE": len(threads)}, hdu=2)
+
+    def pixels() -> float:
+        if len(threads) < 20:
+            threads.append(threading.Thread(target=change))
+            threads[-1].start()
+            threads[-1].join(0.3)  # it is over long before, unless it has to wait
+        if ask == "the open file":
+            return float(kept[1].data[1:2, 1:2])
+        return float(torchfits.read_tensor(path, "SCI")[1, 1])
+
+    if ask == "a path":
+        assert of_one_version(path, pixels) == 1
+    else:
+        assert opened.read(1, pixels, by_name=ask == "the name") == 1
+    for thread in threads:
+        thread.join(30)
+        assert not thread.is_alive()
+    assert 2 <= len(threads) <= 5
+    assert torchfits.read_header(path, 2)["NOTE"] >= 1
+    assert value_of(kept[1]) == 1 and value_of(kept[2]) == 2

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from collections.abc import Callable, Sequence
 from functools import partial
@@ -301,21 +302,26 @@ class OpenFile:
     def _read_again(self, hdu: int, work: Callable[[], _T]) -> _T:
         from .._io_engine._file_ops import is_changing, no_change_of
 
+        # Changes of this process that come one after the other could end each read of
+        # a large HDU. They have to wait for the second one.
+        wait: contextlib.AbstractContextManager[Any] = contextlib.nullcontext()
         while True:
-            is_ours = False
-            if self._watch is None:
-                with no_change_of(self._path):
-                    # The change itself may read the file.
-                    is_ours = is_changing(self._path)
-                    if not is_ours:
-                        self._begin_again()
-            changes = self._changes
-            try:
-                return work() if is_ours else self._read_with_header(hdu, work)
-            except Exception:
-                with no_change_of(self._path), self._lock:
-                    if changes == self._changes:
-                        raise
+            with wait:
+                is_ours = False
+                if self._watch is None:
+                    with no_change_of(self._path):
+                        # The change itself may read the file.
+                        is_ours = is_changing(self._path)
+                        if not is_ours:
+                            self._begin_again()
+                changes = self._changes
+                try:
+                    return work() if is_ours else self._read_with_header(hdu, work)
+                except Exception:
+                    with no_change_of(self._path), self._lock:
+                        if changes == self._changes:
+                            raise
+            wait = no_change_of(self._path)
 
     def _read_with_header(self, hdu: int, work: Callable[[], _T]) -> _T:
         with Watch(self._path) as watch:

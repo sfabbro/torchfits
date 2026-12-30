@@ -10,6 +10,7 @@ Torch-free: metadata-only commands use this too.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import time
 from collections.abc import Callable, Sequence
@@ -153,9 +154,13 @@ def until_same(path: str, work: Callable[[], _T]) -> _T:
         pass
     begin = time.monotonic()
     tries = 1
+    # Mostly the file has changed only once. Otherwise, threads of this process have to
+    # wait before they change it again.
+    wait: contextlib.AbstractContextManager[Any] = contextlib.nullcontext()
     while True:
         try:
-            return work()
+            with wait:
+                return work()
         except Changed as changed:
             tries += 1
             spent = time.monotonic() - begin
@@ -165,8 +170,10 @@ def until_same(path: str, work: Callable[[], _T]) -> _T:
                     "another program changes the file all the time, so nobody can say "
                     "what is in it",
                 ) from changed.__cause__
-        # Mostly the file has changed only once.
         if tries >= _TRIES_AT_ONCE:
+            from ._file_ops import no_change_of
+
+            wait = no_change_of(path)
             # Any time, so that this does not go in step with the other program.
             time.sleep(time.monotonic_ns() % 1009 / 1009 * min(spent / 4, 0.05))
 
