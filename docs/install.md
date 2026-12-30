@@ -89,12 +89,7 @@ pip install -e .
 After a change in `rust/`, run the last line again. Changes in `src/` count at once.
 
 Cargo, the build tool of Rust, fetches [bolide](https://github.com/astroai/bolide) from
-its repository, which holds what is not about FITS. **This repository is still private.**
-Until it is public, git needs an account that can read it, and Cargo has to use that git:
-
-```bash
-export CARGO_NET_GIT_FETCH_WITH_CLI=true
-```
+its repository, which holds what is not about FITS.
 
 Windows is unsupported; use WSL2.
 

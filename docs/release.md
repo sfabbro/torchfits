@@ -10,13 +10,6 @@ raised unless a fix needs it.
 1.4.0 is the last feature release of 1.x: 1.4.x releases are patch releases,
 and new features wait for 2.0 (direct-to-GPU reads). There is no 1.5.
 
-**bolide.** The wheels contain it, but Cargo fetches it from its repository, which is
-still private. A release needs it to be public, because nobody else could build torchfits
-from source otherwise, and `build_wheels.yml` has no key for it. Then:
-
-- take the key out of `.github/actions/wheel` and the workflows, and delete the secret;
-- take out what `docs/install.md` and `docs/contributing.md` say about the time before.
-
 ## 0. Supported PyTorch range
 
 torchfits links no libtorch (results reach PyTorch as DLPack capsules), so one

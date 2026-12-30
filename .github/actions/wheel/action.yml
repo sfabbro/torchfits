@@ -1,36 +1,19 @@
 # The wheel of this commit, which each job of the tests installs. The first job on a
 # platform builds it, and the others find it in the cache. It writes
 # .wheel/requirements.txt: the wheel, and what else torchfits needs, apart from PyTorch.
-# The core that Cargo fetches has a private repository. docs/contributing.md says how to
-# make the key for it.
 name: wheel
 description: Get a wheel of this commit
-inputs:
-  key:
-    description: The private half of a deploy key of astroai/bolide
-    required: true
 runs:
   using: composite
   steps:
     - id: image
       shell: bash
       run: echo "name=$ImageOS" >> "$GITHUB_OUTPUT"
-    - id: cache
-      uses: actions/cache@v6
+    - uses: actions/cache@v6
       with:
         path: .wheel-cache
         key: >-
           wheel-${{ runner.arch }}-${{ steps.image.outputs.name }}-${{
           hashFiles('pyproject.toml', 'README.md', 'LICENSE*', 'rust/**', 'src/**') }}
-    - if: steps.cache.outputs.cache-hit != 'true'
-      uses: actions/checkout@v7
-      with:
-        repository: astroai/bolide
-        ssh-key: ${{ inputs.key }}
-        persist-credentials: false
-        fetch-depth: 0
-        path: .wheel/bolide
     - shell: bash
-      env:
-        KEY: ${{ inputs.key }}
       run: bash "$GITHUB_ACTION_PATH/wheel.sh"

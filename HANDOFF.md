@@ -20,8 +20,7 @@ Nothing is released. The version is `2.0.0a0`. `main` is not touched, and there 
 
 ## Build and test
 
-It needs Rust 1.89, a C compiler, and access to the private repository `astroai/bolide`
-(`CARGO_NET_GIT_FETCH_WITH_CLI=true` uses the login of git).
+It needs Rust 1.89 and a C compiler.
 
     pip install maturin && maturin develop --release
     pytest -n 4 tests                 # some 21,000 tests, 15 minutes on 4 cores
@@ -44,9 +43,8 @@ on a shared network disk, and with an H100.
 ## Open
 
 1. **Tests on a Mac** of this state, and on ARM without an emulator. The Mac ran an earlier version on 25 December.
-2. **CI.** The workflows run by hand, for tags and for pull requests. They need access to bolide.
-3. **bolide is private.** As long as it is, only people with access to it can build this branch.
-4. **float32 images to a GPU** arrive at 13 GB/s, where int16 has 24.5 and the bus 25.5. The reason is not measured.
+2. **CI.** The workflows run by hand, for tags and for pull requests. They need no key, since bolide is public.
+3. **float32 images to a GPU** arrive at 13 GB/s, where int16 has 24.5 and the bus 25.5. The reason is not measured.
 
 ## Known limits
 

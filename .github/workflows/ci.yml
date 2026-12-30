@@ -56,8 +56,6 @@ jobs:
         with:
           python-version: "3.13"
       - uses: ./.github/actions/wheel
-        with:
-          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
 
   test:
     name: Test (${{ matrix.os }}, py${{ matrix.python-version }}, torch ${{ matrix.torch }})
@@ -103,8 +101,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/wheel
-        with:
-          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
@@ -139,8 +135,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/wheel
-        with:
-          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -172,19 +166,8 @@ jobs:
     needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: astroai/bolide
-          ssh-key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
-          persist-credentials: false
-          fetch-depth: 0
-          path: .wheel/bolide
-      - name: Take the core from this copy
-        run: git config --global url."file://$PWD/.wheel/bolide".insteadOf https://github.com/astroai/bolide
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - run: cargo fmt --manifest-path rust/Cargo.toml --all --check
       - run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
@@ -200,8 +183,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/wheel
-        with:
-          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -246,15 +227,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/wheel
-        with:
-          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Resolve supported torch range
         run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
       - name: Wheel contents contract
-        run: python scripts/check_wheel_contents.py .wheel/wheels/*.whl
+        run: python scripts/check_wheel_contents.py .wheel-cache/torchfits-*.whl
       - name: Install the wheel into a clean environment
         run: |
           python -m venv /tmp/smoke
@@ -277,8 +256,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/wheel
-        with:
-          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -309,8 +286,6 @@ jobs:
           # clone has no tags and the check would pass vacuously.
           fetch-depth: 0
       - uses: ./.github/actions/wheel
-        with:
-          key: ${{ secrets.BOLIDE_DEPLOY_KEY }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"

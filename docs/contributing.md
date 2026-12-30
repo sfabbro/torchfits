@@ -115,26 +115,8 @@ cargo --config ../local.toml test --manifest-path rust/Cargo.toml --workspace
 Make and test the change in bolide first. After it is there, put its commit into
 `rust/Cargo.toml`. Do not commit the `rust/Cargo.lock` that your own copy has led to.
 
-The repository of bolide is private. git on your computer needs an account that can read
-it, and `CARGO_NET_GIT_FETCH_WITH_CLI=true` lets Cargo use that git. The CI needs a deploy
-key, which can read this one repository and nothing else. The owner of both makes it once,
-for each repository in which the workflows run:
-
-```bash
-ssh-keygen -t ed25519 -N "" -C "CI of torchfits" -f bolide-key
-gh repo deploy-key add bolide-key.pub --repo astroai/bolide --title "CI of torchfits"
-gh secret set BOLIDE_DEPLOY_KEY --repo OWNER/torchfits < bolide-key
-rm bolide-key bolide-key.pub
-```
-
 The CI builds one wheel of torchfits for each platform, which all jobs install, and keeps
-it in the cache for as long as nothing changes that is in it. It is encrypted there, because
-everybody can read the cache of a public repository. The log is public too, and shows some
-lines of bolide if its build fails.
-
-GitHub gives no secrets to a pull request from a fork, so its CI cannot build torchfits.
-Start the CI by hand in the fork instead, once the tests have passed elsewhere:
-`gh workflow run ci.yml --repo OWNER/torchfits --ref BRANCH`.
+it in the cache for as long as nothing changes that is in it.
 
 ## Testing
 
