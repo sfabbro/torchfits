@@ -255,6 +255,19 @@ class _Answers(threading.local):
 _answers = _Answers()
 
 
+def _was_fetched(copy: str, begin: float) -> bool:
+    """Whether *copy* has come from its server since *begin*."""
+    from torchfits import _cache_store as store
+
+    try:
+        # Its sidecar says so, but takes longer to read than a small image.
+        if os.stat(copy).st_mtime < begin - 1:
+            return False
+    except OSError:
+        return False
+    return bool(store.read_sidecar(Path(copy)).get("fetched", 0) >= begin)
+
+
 def whole_file(url: str) -> str:
     """The local copy of *url*, for a read that partial reads cannot serve.
 
@@ -262,7 +275,6 @@ def whole_file(url: str) -> str:
     integrity checks). An extension or a section (``url[1][1:10,1:10]``)
     selects from the copy.
     """
-    from torchfits import _cache_store as store
     from torchfits.data.remote import resolve_local_path
 
     from .paths import cfitsio_base_path
@@ -271,7 +283,7 @@ def whole_file(url: str) -> str:
     _replace_outdated(base)
     begin, now = time.time(), time.monotonic()
     path = resolve_local_path(base, answer=_answers.take(base))
-    if path != base and store.read_sidecar(Path(path)).get("fetched", 0) >= begin:
+    if path != base and _was_fetched(path, begin):
         # Nobody has to ask the server right away whether that is the current version.
         _note_comparison(Path(path), now)
     copy = FetchedCopy(path + url[len(base) :])
@@ -326,7 +338,8 @@ def card_int(cards: dict[str, bytes], key: str, default: int | None = None) -> i
 
 @dataclass(frozen=True)
 class Hdu:
-    """One HDU of a remote file: where it is and the cards planning needs."""
+    """One HDU of a remote file: where it is and the cards planning needs. What they say
+    is kept, as a table can have hundreds of columns, and each read asks for them."""
 
     extent: HduExtent
 
@@ -346,31 +359,35 @@ class Hdu:
     def data_end(self) -> int:
         return self.extent.data_start + self.extent.data_size
 
-    @property
+    @functools.cached_property
     def xtension(self) -> str:
         if self.index == 0:
             return "PRIMARY"
         return (card_text(self.cards.get("XTENSION")) or "").strip().upper()
 
-    @property
+    @functools.cached_property
     def is_compressed_image(self) -> bool:
         return self.xtension in BINARY_TABLE_XTENSIONS and (
             (card_text(self.cards.get("ZIMAGE")) or "").upper() == "T"
         )
 
-    @property
+    @functools.cached_property
     def is_compressed_table(self) -> bool:
         return self.xtension == "BINTABLE" and (
             (card_text(self.cards.get("ZTABLE")) or "").upper() == "T"
         )
 
-    @property
+    @functools.cached_property
     def is_table(self) -> bool:
         # A tile-compressed table (ZTABLE) is not a table here: its rows are
         # tiles (see ensure_ztable_rows), unpacked here.
         return (
             self.xtension == "TABLE" or self.xtension in BINARY_TABLE_XTENSIONS
         ) and not (self.is_compressed_image or self.is_compressed_table)
+
+    @functools.cached_property
+    def columns(self) -> list[Column]:
+        return _binary_columns(self)
 
     def int(self, key: str, default: int | None = None) -> int:
         return card_int(self.cards, key, default)
@@ -545,8 +562,12 @@ def _field_bytes(repeat: int, code: str) -> int:
     return repeat * _ELEM_BYTES[code]
 
 
-def binary_columns(hdu: Hdu) -> list[Column]:
+def binary_columns(hdu: Hdu) -> Sequence[Column]:
     """Byte layout of a BINTABLE row (raises PartialUnsupported if odd)."""
+    return hdu.columns
+
+
+def _binary_columns(hdu: Hdu) -> list[Column]:
     nfields = hdu.int("TFIELDS", 0)
     columns: list[Column] = []
     offset = 0
@@ -1180,6 +1201,8 @@ def refuse_large(
     h = local.get(index)
     if not h.is_table or h.is_compressed_table:
         return
+    if local.entry.room_for(h.extent.data_size) is None:
+        return  # not even all of the table is too much
     nrows = h.int("NAXIS2", 0)
     for first, stop in row_ranges or [(0, nrows)]:
         stop = min(nrows, stop)

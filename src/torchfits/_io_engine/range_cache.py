@@ -159,20 +159,35 @@ def _env_number(name: str, default: float, *, minimum: float = 0.0) -> float:
     return value
 
 
+#: What :func:`range_cache_root` goes by, the folder that it has found, and until when
+#: nobody has to look again whether this user can keep files there.
+_usable: tuple[tuple[object, ...], Path, float] | None = None
+
+
 def range_cache_root() -> Path:
     """Directory of the byte-range cache (``TORCHFITS_RANGE_CACHE``)."""
+    global _usable
     override = os.environ.get("TORCHFITS_RANGE_CACHE", "").strip()
+    # Each read of a URL asks for this several times.
+    names = ("TORCHFITS_CACHE_DIR", "XDG_CACHE_HOME", "HOME")
+    user_id = os.geteuid() if hasattr(os, "geteuid") else 0
+    basis = (override, *map(os.environ.get, names), user_id)
+    known, now = _usable, time.monotonic()
+    if known is not None and known[0] == basis and now < known[2]:
+        return known[1]
     if override:
         folder = Path(override).expanduser()
     else:
         from torchfits.cache import cache_root
 
         folder = cache_root() / "ranges"
-    try:
+    is_there = is_of_other = False
+    with contextlib.suppress(OSError):
         is_of_other = _posix.owned_by_other_user(os.stat(folder))
-    except OSError:
-        is_of_other = False
+        is_there = True
     if not is_of_other and _can_write(folder):
+        if is_there:
+            _usable = (basis, folder, now + 1.0)
         return folder
     # A shared cache of someone else. The files here change all the time, so they are for
     # the one who has made them.

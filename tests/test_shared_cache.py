@@ -492,6 +492,9 @@ def test_parts_of_files_have_a_folder_for_each_user(web, shared, monkeypatch):
     assert folder.name == "ranges"
     folder.mkdir(parents=True)
     assert range_cache.range_cache_root() == folder
+    # A folder that this user can use is one for a second.
+    assert range_cache._usable is not None and range_cache._usable[1] == folder
+    monkeypatch.setattr(range_cache, "_usable", None)
     monkeypatch.setattr(_posix, "owned_by_other_user", lambda st: True)
     user = str(os.getuid())
     assert range_cache.range_cache_root() == folder / user

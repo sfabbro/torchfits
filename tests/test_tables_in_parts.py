@@ -21,7 +21,7 @@ import torch
 
 import torchfits
 from _web import Web, image
-from torchfits import table
+from torchfits import _posix, table
 from torchfits._fits_structure import iter_fits_hdus
 from torchfits._io_engine import one_version, range_cache, range_fetch, remote_partial
 
@@ -470,3 +470,24 @@ def test_names_of_files_that_have_gone_are_forgotten(tmp_path, monkeypatch):
     for number in range(5000):
         one_version.is_growing(str(tmp_path / f"{number}.fits"))
     assert len(one_version._growing) <= 1001 and str(here) in one_version._growing
+
+
+@pytest.mark.parametrize("is_whole", [False, True])
+def test_what_is_known_is_not_read_again(web, local, monkeypatch, is_whole):
+    """Reads of what is here already took half as long again, as each of them read the
+    sidecar of the file, and all the cards of the table."""
+    web.files["t.fits"] = local.read_bytes()
+    url = web.url("t.fits")
+    if is_whole:
+        (copy,) = torchfits.stage([url])
+        os.utime(copy, (1e9, 1e9))
+    want = table.read_torch(url, 2, columns=["N"], row_slice=(0, 5))
+    read, asked = [], len(web.log)
+    for module, name in ((remote_partial, "card_text"), (_posix, "open_file")):
+        does = getattr(module, name)
+        monkeypatch.setattr(
+            module, name, lambda what, *more, does=does: read.append(what) or does(what)
+        )
+    _same(table.read_torch(url, 2, columns=["N"], row_slice=(0, 5)), want)
+    assert torchfits.read_header(url, 2)["NAXIS2"] == ROWS
+    assert len(read) <= (0 if is_whole else 4) and len(web.log) == asked, read

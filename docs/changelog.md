@@ -669,6 +669,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Where a name leaves no room for its text at all, that is a `ValueError`
 
 ### Performance
+- Reads of a table on a server whose rows are in the cache already take the cards of its
+  header apart once, and not each time: 100 rows of a table with 207 columns take half as
+  long as before.
 - Partial reads work for servers that give a `Last-Modified` and no `ETag`, if the file is
   older than a minute. The images of WISE at IRSA are such files: a header of an atlas
   image brought all 67 MB in 18 s, and takes 0.8 s now.
