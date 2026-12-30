@@ -555,12 +555,20 @@ def _open_lock(entry: Path) -> int:
     path = lock_path(entry)
     try:
         return _base.open_lock_file(path, _LOCK_FLAGS, 0o666)
-    except PermissionError:
+    except PermissionError as error:
         flags = os.O_RDONLY | _base.O_NOFOLLOW | _base.O_CLOEXEC
         try:
-            return _base.open_lock_file(path, flags, 0)
+            fd = _base.open_lock_file(path, flags, 0)
         except OSError:
             pass
+        else:
+            try:
+                _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+            except OSError as exc:
+                if exc.errno == errno.EBADF:  # NFS wants one that is open for writing
+                    _base.close_lock_file(_fcntl, fd)
+                    raise error from exc
+            return fd  # which the caller locks, or waits for
         raise
 
 
