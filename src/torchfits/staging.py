@@ -31,6 +31,7 @@ from . import _posix
 from ._progress import StageProgress
 from ._sources.base import CacheFullError
 from ._threads import DaemonPool
+from ._worker_threads import ranks_here
 
 __all__ = ["StageProgress", "StageResult", "stage"]
 
@@ -242,13 +243,7 @@ def _rotate_for_rank(items: list[str]) -> list[str]:
     rank = _local_rank()
     if rank == 0 or len(items) < 2:
         return items
-    local_world = 0
-    for name in ("LOCAL_WORLD_SIZE", "SLURM_NTASKS_PER_NODE"):
-        raw = os.environ.get(name, "").split("(")[0]
-        if raw.isdigit():
-            local_world = int(raw)
-            break
-    step = len(items) // max(local_world, rank + 1)
+    step = len(items) // max(ranks_here(), rank + 1)
     offset = (rank * max(step, 1)) % len(items)
     return items[offset:] + items[:offset]
 

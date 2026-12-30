@@ -80,6 +80,30 @@ def get_num_threads() -> int:
     return _native.threads()
 
 
+def _worker_info() -> Any:
+    """What the DataLoader says in one of its workers, None elsewhere. torch is not
+    imported here: a process that has not loaded the DataLoader's worker module is not a
+    worker."""
+    worker = sys.modules.get("torch.utils.data._utils.worker")
+    return None if worker is None else worker.get_worker_info()
+
+
+def number_of_workers() -> int:
+    """How many processes read for the DataLoader of this one."""
+    info = _worker_info()
+    return 1 if info is None else max(1, info.num_workers)
+
+
+def ranks_here() -> int:
+    """How many processes of a distributed job run on this computer, if whoever has
+    started them says so."""
+    for name in ("LOCAL_WORLD_SIZE", "SLURM_NTASKS_PER_NODE"):
+        number = os.environ.get(name, "").split("(")[0]
+        if number.isascii() and number.isdigit():
+            return max(1, int(number))
+    return 1
+
+
 def share_cpus_in_worker() -> None:
     """In a DataLoader worker, cap torchfits' native threads at this worker's
     share of the CPUs (at least one), unless ``TORCHFITS_NUM_THREADS`` is set
@@ -93,17 +117,12 @@ def share_cpus_in_worker() -> None:
     session, each calling ``torchfits.read()`` from a plain ``Dataset``, read
     RICE frames at 0.58x of fitsio's rate.
 
-    Every public read calls this, not only torchfits' datasets. torch is not
-    imported here: a process that has not loaded the DataLoader's worker
-    module is not a worker.
+    Every public read calls this, not only torchfits' datasets.
     """
     global _SHARED_FOR
     if _EXPLICIT:
         return
-    worker = sys.modules.get("torch.utils.data._utils.worker")
-    if worker is None:
-        return
-    info = worker.get_worker_info()
+    info = _worker_info()
     if info is None or info is _SHARED_FOR:
         return
     _SHARED_FOR = info

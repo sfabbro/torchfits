@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import operator
 from collections.abc import Sequence
 from typing import Any, Optional
 
@@ -249,6 +250,9 @@ def _normalize_row_slice(
 
     if step != 1:
         raise ValueError("row_slice step must be 1 for FITS row streaming")
+    # A tensor or an array with one number is one that whoever has it may change.
+    start = operator.index(start)
+    stop = None if stop is None else operator.index(stop)
     if start < 0:
         raise ValueError("row_slice start must be >= 0")
     if stop is not None and stop < 0:

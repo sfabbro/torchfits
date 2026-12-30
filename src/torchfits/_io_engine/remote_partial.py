@@ -1182,13 +1182,23 @@ def _bytes_of_row(
     return max(1, width)
 
 
-def _room_for_rows(local: Localized, hdu: Hdu, first: int, stop: int, each: int) -> Any:
+def _room_for_rows(
+    local: Localized,
+    hdu: Hdu,
+    first: int,
+    stop: int,
+    each: Callable[[], int],
+    readers: int = 1,
+) -> int | None:
     """How many bytes of these rows may be on the disk at the same time, None if all of
-    them. ``each`` of them has so many. What is there already may stay."""
+    them. ``each()`` of them has so many. What is there already may stay. There are
+    *readers* with as many rows."""
     rowbytes = max(1, hdu.int("NAXIS1", 1))
     begin, end = (hdu.data_start + row * rowbytes for row in (first, stop))
     missing = total_bytes(local.entry.missing([(begin, end)]))
-    return local.entry.room_for(missing * each // rowbytes)
+    if not missing:
+        return None
+    return local.entry.room_for(missing * each() // rowbytes, readers)
 
 
 def refuse_large(
@@ -1202,15 +1212,18 @@ def refuse_large(
     h = local.get(index)
     if not h.is_table or h.is_compressed_table:
         return
-    if local.entry.room_for(h.extent.data_size) is None:
-        return  # not even all of the table is too much
     nrows = h.int("NAXIS2", 0)
     for first, stop in row_ranges or [(0, nrows)]:
         stop = min(nrows, stop)
         if stop - first > 1:
-            each = _bytes_of_row(h, columns, where)
-            if _room_for_rows(local, h, first, stop, each) is not None:
-                raise TooLarge(index, max(1, SCAN_WINDOW_BYTES // each))
+
+            def each() -> int:
+                return _bytes_of_row(h, columns, where)
+
+            room = _room_for_rows(local, h, first, stop, each)
+            if room is not None:
+                part = min(SCAN_WINDOW_BYTES, room // 2)
+                raise TooLarge(index, max(1, part // each()))
 
 
 def localize_table(
@@ -1391,6 +1404,8 @@ class RemoteScan:
     where: Optional[str] = None
     # The bytes of rows that may be on the disk, None if all of them may stay there.
     room: int | None = None
+    # Begins the scan again, with the version that the server has then.
+    again: Callable[[], Any] = lambda: None
     # The bytes of rows that it has let go so far.
     _let_go: int = 0
     # Whether the local copy is for this scan alone.
@@ -1556,24 +1571,28 @@ class RemoteScan:
             _log.debug("prefetch of rows [%d, %d) failed", a, b, exc_info=True)
 
 
-def _ask_for_all(url: str) -> tuple[Any, int | None]:
-    """The unread answer to a request for all of a file, and its size, if the server says
-    that it is a small one. Then nobody has to ask for a part of it first."""
+def _ask_for_all(url: str) -> Any:
+    """The unread answer to a request for all of a file, if that is what a dataset needs
+    anyway: the file is small, or its server does not give parts of it. None otherwise."""
+    from torchfits import _cache_store as store
     from torchfits.http_util import http_open
 
     if not url.lower().startswith(("http://", "https://")):
-        return None, None
+        return None
     if default_range_cache().entry(range_source_for(url)).index_path.exists():
-        return None, None  # its headers may be here
+        return None  # its headers may be here
     try:
-        answer = http_open(url)
+        answer = http_open(url, headers={"Range": "bytes=0-"})
     except (OSError, http.client.HTTPException):
-        return None, None  # whoever comes next asks again, and says what is wrong
-    size = str(answer.headers.get("Content-Length", ""))
+        return None  # whoever comes next asks again, and says what is wrong
+    if (getattr(answer, "status", None) or answer.getcode()) == 200:
+        return answer
+    size = str(answer.headers.get("Content-Range", "")).rpartition("/")[2]
     if size.isdigit() and int(size) <= SCAN_WINDOW_BYTES:
-        return answer, int(size)
+        if store.has_room_for(int(size)):
+            return answer
     answer.close()
-    return None, None
+    return None
 
 
 def whole_file_of_dataset(
@@ -1593,6 +1612,7 @@ def whole_file_of_dataset(
     read only once.
     """
     from torchfits import _cache_store as store
+    from torchfits._sources import open_source
     from torchfits._table.rows import window_in
     from torchfits.data.remote import resolve_local_path
 
@@ -1611,11 +1631,12 @@ def whole_file_of_dataset(
         return 2 * nbytes <= size and (is_once or nbytes <= range_cache_budget())
 
     answer = None
-    if reads_parts(url):
-        answer, size = _ask_for_all(url)
-        if size is None or not store.has_room_for(size):
-            if answer is not None:
-                answer.close()
+    key = open_source(url).cache_key
+    # A dataset does not ask whether the copy that is here is the last version.
+    is_here = any(store.entry_path(key, tier.root).is_file() for tier in store.tiers())
+    if not is_here and reads_parts(url):
+        answer = _ask_for_all(url)
+        if answer is None:
             if _run(url, in_parts):
                 return None
             answer = _answers.take(url)
@@ -1630,8 +1651,10 @@ def remote_scan(
     row_slice: Any,
     batch_size: int,
     where: Optional[str] = None,
+    readers: int = 1,
 ) -> RemoteScan | None:
-    """A :class:`RemoteScan` of a table HDU of *url*; ``None`` = fall back."""
+    """A :class:`RemoteScan` of a table HDU of *url*; ``None`` = fall back. There are
+    *readers* at the same time, each with as many other rows."""
     if not reads_parts(url):
         return None
     from torchfits._table.rows import window_in
@@ -1658,13 +1681,13 @@ def remote_scan(
         first, stop = window_of(h.int("NAXIS2", 0))
         first = min(first, stop)
         each = _bytes_of_row(h, columns, where)
-        room = _room_for_rows(local, h, first, stop, each)
+        room = _room_for_rows(local, h, first, stop, lambda: each, readers)
         most = MOST_WINDOW_BYTES if room is None else min(MOST_WINDOW_BYTES, room // 2)
 
         def rows(nbytes: int) -> int:
             return max(1, nbytes // (each * batch_size)) * batch_size
 
-        window = rows(SCAN_WINDOW_BYTES)
+        window = rows(min(SCAN_WINDOW_BYTES, most))
         return RemoteScan(
             local, path, index, columns, first, stop, window, rows(most), where, room
         )

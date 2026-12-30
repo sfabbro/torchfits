@@ -310,8 +310,8 @@ local tier).
   A pin holds until `torchfits cache unpin`, also when the file is fetched again.
   `stage()` without `pin=` warns when the files that it staged do not all fit the
   budget. Datasets then fetch a file again when they want it. Pinned entries count in
-  the budget: if they alone are over it, every other entry goes within seconds after the
-  next one has arrived.
+  the budget: if they alone are over it, every other entry goes when the next one has
+  arrived.
 - **Versions.** Datasets, `open()` and the other functions that need the whole file
   trust an entry until `stage(refresh=True)` or `torchfits cache prune` replaces or
   removes it. Partial reads ask the server for the version again after
@@ -539,11 +539,13 @@ rows = table.read_torch(redshifts, columns=["TARGETID", "Z"], row_slice=slice(0,
   columns unless the others take more than 256 KiB in each row. `where=` has to look at
   every row, so it reads the whole table, or all rows of a `row_slice=`.
 - A table can be larger than the disk. If its rows take more than the budget of partial
-  reads (`TORCHFITS_RANGE_CACHE_BYTES`, 256 MiB) and more than a tenth of what is free on
-  the disk, they come in parts, and each part goes when the next ones need its room.
-  `table.scan(url, where=...)` needs little memory for it as well. The rows are gone
-  afterwards, so `stage()` the file if you read it again and again. If the file changes on
-  the server before the last row is here, that is a `RangeSourceChanged`.
+  reads (`TORCHFITS_RANGE_CACHE_BYTES`, 256 MiB) or half of the room on the disk, they
+  come in parts, and each part goes when the next ones need its room. If you have set
+  neither this budget nor `TORCHFITS_CACHE_MAX_BYTES`, more rows may stay, up to a tenth of
+  what is free on the disk. `table.scan(url, where=...)` needs little memory as well. The
+  rows are gone afterwards, so `stage()` the file if you read it again and again. If the
+  file changes on the server between the first rows and the last ones, that is a
+  `RangeSourceChanged`.
 - Ask for a small part first, such as `read_header(url, hdu)` or `torchfits probe URL`:
   neither brings the data.
 
@@ -568,7 +570,8 @@ data = FitsTableIterableDataset(
 ```
 
 A file that is whole in the cache is read from there, so `stage()` it to have it for all
-rows. With `lazy=True`, `cache_layout=`, and for tile-compressed tables, the whole file
+rows. As for every dataset, that is the version that was staged, until
+`stage(refresh=True)`. With `lazy=True`, `cache_layout=`, and for tile-compressed tables, the whole file
 always comes. If the file changes on the server during an epoch, that is a
 `RangeSourceChanged`; the next epoch reads the new version.
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import bz2
 import gzip
+import itertools
 import json
 import subprocess
 import sys
@@ -322,6 +323,34 @@ def test_probe_reads_on_until_the_end_of_the_header(
         capsys.readouterr().err
     )
     assert len(web.log) == 1
+
+
+@pytest.mark.parametrize("pack", [gzip.compress, bz2.compress])
+@pytest.mark.parametrize("pieces", [1, 2, 3, 7, 100_000])
+def test_a_packed_member_ends_anywhere_in_an_answer(pack, pieces) -> None:
+    """The next member was taken for a part of the header if an answer had only a byte or
+    two of it, and bzip2 failed if the answer ended with the member."""
+    header = _long_header(100)
+    data = b"".join(pack(header[at : at + 3000]) for at in range(0, len(header), 3000))
+    if pieces < 100:
+        sizes = itertools.chain([10], itertools.repeat(pieces))
+    else:
+        sizes = iter([len(pack(header[:3000])), len(data)])
+    file = BytesIO(data)
+    found = probe_module._read_header(lambda _: file.read(next(sizes)), 1 << 24)
+    assert found.rstrip() == header.rstrip()
+    # Zeros and other things may stand behind the last member.
+    file = BytesIO(pack(header[:2880]) + bytes(100) + data)
+    assert probe_module._read_header(file.read, 1 << 24) == header[:2880]
+
+
+@pytest.mark.parametrize("has_ranges", [True, False])
+def test_probe_says_that_the_connection_broke(web, has_ranges) -> None:
+    """It said that the header is truncated."""
+    web.files["a.fits"], web.has_ranges = _long_header(1000), has_ranges
+    web.cut = lambda path: 10_000
+    with pytest.raises(probe_module.IoError, match="the connection broke off"):
+        _probe_http_now(web.url("a.fits"), header_bytes=1 << 24, timeout=10)
 
 
 @pytest.mark.parametrize("has_etag", [True, False])

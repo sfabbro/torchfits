@@ -120,9 +120,12 @@ def _begin_scan(
         local, index, remote = _localize_remote_scan(path, hdu, **wanted)
         return local, (index, remote)
 
-    return read_fetched(
+    scan, remote = read_fetched(
         fetch, lambda local, found: (Scan(local, found[0], prepare), found[1])
     )
+    if remote is not None:
+        remote.again = lambda: _begin_scan(path, hdu, prepare, **wanted)
+    return scan, remote
 
 
 def _localize_remote_scan(
@@ -133,6 +136,7 @@ def _localize_remote_scan(
     row_slice: Any,
     where: Optional[str],
     batch_size: int,
+    readers: int = 1,
 ) -> tuple[str, Any, RemoteScan | None]:
     """``(path, hdu, windows)`` for a scan of a table on a server.
 
@@ -151,6 +155,7 @@ def _localize_remote_scan(
         row_slice=row_slice,
         batch_size=batch_size,
         where=where,
+        readers=readers,
     )
     if found is None:
         from .._io_engine.remote_partial import whole_file
@@ -327,10 +332,32 @@ def _scan(
 def _parts_of(
     scan: Scan, remote: RemoteScan | None, row_slice: Any, batch_size: int
 ) -> Iterator[Any]:
-    """The parts of a scan, which :func:`_begin_scan` has begun."""
+    """The parts of a scan, which :func:`_begin_scan` has begun. It begins once more if
+    the file changes on its server before somebody has a part."""
     if remote is None:
-        return scan.parts(window_in(row_slice), batch_size)
+        yield from scan.parts(window_in(row_slice), batch_size)
+        return
+    from .._io_engine.range_fetch import RangeSourceChanged
 
+    parts = _remote_parts(scan, remote, row_slice, batch_size)
+    try:
+        first = next(parts, None)
+    except RangeSourceChanged:
+        scan, again = remote.again()
+        if again is None:
+            parts = scan.parts(window_in(row_slice), batch_size)
+        else:
+            parts = _remote_parts(scan, again, row_slice, batch_size)
+    else:
+        if first is not None:
+            yield first
+        del first
+    yield from parts
+
+
+def _remote_parts(
+    scan: Scan, remote: RemoteScan, row_slice: Any, batch_size: int
+) -> Iterator[Any]:
     def run(rows: Any) -> Iterator[tuple[Any, int]]:
         return scan.numbered(window_in(rows), batch_size)
 
@@ -522,15 +549,22 @@ def read_torch(
             return data, table.header()
 
     def in_parts(rows: int) -> Any:
-        prepare = tensor_reader(
+        header = None
+        reader = tensor_reader(
             columns, where=where, shape_cells=shape_cells, device=device
         )
+
+        def prepare(table: OpenTable) -> Any:
+            nonlocal header
+            header = table.header() if return_header else None
+            return reader(table)
+
         wanted = {"columns": columns, "row_slice": window, "where": where}
         scan, remote = _begin_scan(path, hdu, prepare, batch_size=rows, **wanted)
         data = _joined_tensors(list(_parts_of(scan, remote, window, rows)))
         if data is None:
             data = read_torch(path, hdu, columns, 1, 0, device, shape_cells=shape_cells)
-        return (data, scan.header()) if return_header else data
+        return (data, header) if return_header else data
 
     return _of_local_table(
         read_data, in_parts, path, hdu, columns=columns, row_slice=window, where=where

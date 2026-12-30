@@ -1539,6 +1539,8 @@ class _Known:
         self.until = 0.0
         # Whether what has to stay, such as pinned files, is too much for the budget.
         self.is_stuck = False
+        # The last entry of this process, which goes when the next one comes then.
+        self.last: Path | None = None
 
 
 _known_tiers: dict[str, _Known] = {}
@@ -1560,9 +1562,16 @@ def enforce_budget(entry: Path) -> None:
         with suppress(OSError):
             known.used += os.stat(entry).st_size
         begin = time.monotonic()
-        fits = known.used <= tier.max_bytes or known.is_stuck
-        if fits and begin < known.until:
-            return
+        last, known.last = known.last, entry
+        if begin < known.until:
+            if known.used <= tier.max_bytes:
+                return
+            if known.is_stuck:
+                # Another look would find that everything else has to go.
+                if last not in (None, entry) and can_refill(last):
+                    if remove_entry(last, unless_pinned=True):
+                        count("remote_evictions")
+                return
         known.used, known.is_stuck = tier_usage(tier), False
         if known.used > tier.max_bytes:
             known.is_stuck = _evict(tier, tier.max_bytes, 0, (entry,))[1]
@@ -2147,8 +2156,11 @@ def has_room_for(nbytes: int) -> bool:
         while not folder.exists() and folder != folder.parent:
             folder = folder.parent
         free = shutil.disk_usage(folder).free
-        if nbytes > free and nbytes > free + tier_usage(tier):
-            return False
+        if nbytes > free:
+            for path, size in _least_recently_used(tier):
+                free += 0 if is_pinned(path) or not can_refill(path) else size
+            if nbytes > free:
+                return False
     return True
 
 

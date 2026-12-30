@@ -95,25 +95,20 @@ _VOS_MISSING = (
 def _read_header(read: Callable[[int], bytes], most: int) -> bytes:
     """What ``read(size)`` gives until the header has its end, or *most* bytes have come,
     or nothing more does. A file that is all gzip or bzip2 is unpacked."""
-    chunk, unpack, came = b"", None, 0
+    chunk, came = b"", 0
+    packed: _Packed | None = None
     while _end_of_header(chunk) is None and max(came, len(chunk)) < most:
         more = read(min(4 * came or _FIRST_HEADER_BYTES, most - came))
         if not more:
             break
-        if not came:
-            unpack = _unpacker(more)
+        if not came and _unpacker(more) is not None:
+            packed = _Packed()
         came += len(more)
-        while more and unpack is not None and len(chunk) < most:
-            chunk += unpack.decompress(more, most - len(chunk))
-            if not unpack.eof:
-                break
-            # What bgzip and pbzip2 have packed is one such part behind the other.
-            more = unpack.unused_data
-            unpack = _unpacker(more) if more else unpack
-        if unpack is None:
-            chunk += more
-        if chunk and not chunk.startswith(b"SIMPLE"):
+        chunk += more if packed is None else packed.unpack(more, most - len(chunk))
+        if chunk[:6] != b"SIMPLE"[: len(chunk)]:
             raise OSError(f"this is not a FITS file, for it begins with {chunk[:16]!r}")
+        if packed is not None and packed.is_over:
+            break
     return chunk
 
 
@@ -123,6 +118,33 @@ def _unpacker(begin: bytes) -> Any:
     if begin.startswith(b"BZh"):
         return bz2.BZ2Decompressor()
     return None
+
+
+class _Packed:
+    """A gzip or bzip2 file that arrives piece by piece. What bgzip and pbzip2 have packed
+    is one member behind the other, and a member can end anywhere in a piece."""
+
+    def __init__(self) -> None:
+        self.is_over = False
+        self._member: Any = None
+        self._rest = b""
+
+    def unpack(self, more: bytes, most: int) -> bytes:
+        self._rest += more
+        done = b""
+        while self._rest and len(done) < most:
+            if self._member is None:
+                if len(self._rest) < 3:
+                    break  # too little to know what it is
+                self._member = _unpacker(self._rest)
+                if self._member is None:
+                    self.is_over = True  # zeros, or something else
+                    break
+            done += self._member.decompress(self._rest, most - len(done))
+            self._rest = self._member.unused_data
+            if self._member.eof:
+                self._member = None
+        return done
 
 
 def _probe_vos_now(path: str, *, header_bytes: int) -> dict[str, Any]:
@@ -328,6 +350,8 @@ class _HttpBody:
                 raise _OtherVersion(f"{self._url}: the file has changed on its server")
             self._version = version
         more: bytes = self._whole.read(size)
+        if len(more) < size and getattr(self._whole, "length", None):
+            raise OSError("the connection broke off")
         if getattr(self._whole, "status", 206) == 206:
             self.close()
         self._at += len(more)

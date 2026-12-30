@@ -125,6 +125,7 @@ MOST_ENTRIES = 1024
 BLOCKS = 8192
 # A read of more than the budget may leave this part of what is free on the disk there.
 PART_OF_DISK = 10
+_BUDGETS = ("TORCHFITS_RANGE_CACHE_BYTES", "TORCHFITS_CACHE_MAX_BYTES")
 # The errors of a disk without room, and of a user who may not have more of it.
 _NO_ROOM = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 _INDEX_VERSION = 1  # bump when the index layout changes
@@ -858,8 +859,10 @@ class RangeEntry:
                 return 0
             _posix.make_folder(self._cache.root)
             check_cache_dir(self._cache.root)
-            with _flock(self.lock_path):
-                raw = self._load_index()
+            # A URL that does not exist shall not leave the file of a lock.
+            is_known = self.index_path.exists()
+            with _flock(self.lock_path) if is_known else contextlib.nullcontext():
+                raw = self._load_index() if is_known else None
                 if raw is not None:
                     self._adopt(raw)
                     fresh = _offline() or (
@@ -1023,8 +1026,8 @@ class RangeEntry:
         own.begin_with(parts, of=self)
         return own
 
-    def room_for(self, nbytes: int) -> int | None:
-        return self._cache.room_for(nbytes)
+    def room_for(self, nbytes: int, readers: int = 1) -> int | None:
+        return self._cache.room_for(nbytes, readers)
 
     def end(self) -> None:
         """Remove the files of an entry that one reader has had alone."""
@@ -1090,17 +1093,21 @@ class RangeEntry:
                     hit = any(s < hi and lo < e for s, e in spans)
                     (staged if hit else keep).append(piece)
                 self._staged = keep
-            if not staged or self.stat is None or self.data_path is None:
-                return
-            try:
-                fd = self._open_fd()
-                for offset, data in staged:
-                    _posix.pwrite_all(fd, data, offset)
-                self._record([(o, o + len(b)) for o, b in staged])
-            except _DataFileReplaced:
-                # Prefetched into a file that is gone: drop them (the read
-                # fetches what it still needs).
-                self._resync()
+            if staged:
+                self._with_room(lambda: self._write_staged(staged))
+
+    def _write_staged(self, staged: list[tuple[int, bytes]]) -> None:
+        if self.stat is None or self.data_path is None:
+            return
+        try:
+            fd = self._open_fd()
+            for offset, data in staged:
+                _posix.pwrite_all(fd, data, offset)
+            self._record([(o, o + len(b)) for o, b in staged])
+        except _DataFileReplaced:
+            # Prefetched into a file that is gone: drop them (the read
+            # fetches what it still needs).
+            self._resync()
 
     def ensure(
         self,
@@ -1452,20 +1459,27 @@ class RangeCache:
                 del self._entries[next(iter(self._entries))]
             return found
 
-    def room_for(self, nbytes: int) -> int | None:
+    def room_for(self, nbytes: int, readers: int = 1) -> int | None:
         """How many of so many bytes may be here at the same time, for a reader who does
         not need all of them together. None: all of them may stay.
 
-        They may if they fit in the budget, or do not take much of what is free on the
-        disk, so that whoever reads them again need not fetch them again.
+        They may if they fit in the budget and into half of the room on the disk, so
+        that whoever reads them again need not fetch them again. If nobody has set a
+        budget, they may also if they do not take much of what is free. Each of
+        *readers* has so many bytes, at the same time.
         """
-        budget = self.budget
-        if nbytes <= budget:
+        nbytes *= readers
+        if not nbytes:
             return None
-        free = shutil.disk_usage(self.root).free
-        if nbytes <= free // PART_OF_DISK:
+        budget, free = self.budget, shutil.disk_usage(self.root).free
+        if nbytes > free // 2:
+            free += sum(self._usage()[0].values())  # that goes when a disk is full
+        if nbytes <= min(budget, free // 2):
             return None
-        return min(budget, free // PART_OF_DISK) // 2
+        is_set = self._budget is not None or any(map(os.environ.get, _BUDGETS))
+        if nbytes <= free // PART_OF_DISK and not is_set:
+            return None
+        return min(budget, free // PART_OF_DISK) // (2 * readers)
 
     def opened(self, entry: RangeEntry) -> None:
         """Remember that ``entry`` has opened its file. A process may only have so many

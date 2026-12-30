@@ -713,6 +713,8 @@ def test_pins_over_the_budget_do_not_cost_a_look_each_time(
     for url in urls[3:]:
         resolve_local_path(url)
     assert 0 < len(looks) <= 3
+    # What came within the next seconds stayed for good, for nobody looked any more.
+    assert len(list(shared.glob("*.fits"))) == 4
 
 
 def test_a_damaged_entry_that_another_process_has_replaced(web, shared, monkeypatch):

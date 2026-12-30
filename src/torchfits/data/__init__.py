@@ -26,7 +26,7 @@ import platform
 import random
 from collections.abc import MutableSequence
 from pathlib import Path
-from typing import Any, Callable, Iterator, Sequence
+from typing import Any, Callable, Iterator, Sequence, TypeVar
 
 import torch
 from torchfits import _native
@@ -63,10 +63,11 @@ from .datasets import (
     _Passes,
     discover_bands,
 )
+from .._sources.base import redact_uri
 from .._table.read import _begin_scan, _parts_of, read_torch, tensor_reader
 from .._table.utils import Columns, column_list
 from .._table.rows import OpenTable, Scan, matching_rows, open_table, take_rows
-from .._worker_threads import share_cpus_in_worker
+from .._worker_threads import number_of_workers, ranks_here, share_cpus_in_worker
 from .collate import ShapeBucketBatchSampler, ShuffledSampler, fits_collate_fn
 from ._made import MadeBatch, asked_for_batch, asked_for_items
 from ._packed import PackingCollate
@@ -75,6 +76,7 @@ from .prefetch import DevicePrefetcher
 from .remote import resolve_local_path
 
 _log = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 # ---------------------------------------------------------------------------
 # FitsTableDataset — row-indexable table catalog
@@ -104,8 +106,20 @@ class _LazyLocalPath:
     def path(self, value: str) -> None:
         self._path = value
 
+    def _read_local(self, read: Callable[[str], _T]) -> _T:
+        """``read(path)``, which begins again with another copy if somebody removes this
+        one before it is open."""
+        if self.path == self._source:
+            return read(self.path)
+        from .._io_engine.remote_partial import read_fetched
+
+        return read_fetched(lambda: (self.path, None), lambda path, _: read(path))
+
+    def _open_local(self, hdu: Any) -> OpenTable:
+        return self._read_local(lambda path: open_table(path, hdu))
+
     def _shown_path(self) -> str:
-        return self._path if self._path is not None else self._source
+        return self._path if self._path is not None else redact_uri(self._source)
 
 
 def _blocks_table_meta(entry: str | None, hdu: Any) -> tuple[int, int, Any] | None:
@@ -259,8 +273,7 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
         if loaded is not None:
             self._keep(loaded, (0, 0))
         elif blocks is None or not self._load_blocks(blocks, meta):
-            path = self.path
-            until_same(path, lambda: self._load(path))
+            self._read_local(lambda path: until_same(path, lambda: self._load(path)))
         self._init_labels(labels)
 
     def _load(self, path: str) -> None:
@@ -276,7 +289,7 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
     def _load_blocks(self, blocks: str, meta: tuple[int, int, Any] | None) -> bool:
         """The same from a decoded cache entry, or False if that is gone meanwhile."""
         if meta is None:
-            table = open_table(self.path, self.hdu)
+            table = self._open_local(self.hdu)
             meta = table.hdu, table.num_rows, table.header()
         hdu, count, header = meta
         window = _table_row_window(self.row_slice, count)
@@ -616,7 +629,7 @@ class _TableBlockCache(_LazyLocalPath):
             self.hdu = meta[0]
             count(meta[1])
         else:
-            until_same(self.path, count_in_file)
+            self._read_local(lambda path: until_same(path, count_in_file))
         # A program can have thousands of these, too many for all of them to be open.
         self._open: OpenTable | None = None
         if self._watch is not None:
@@ -674,13 +687,13 @@ class _TableBlockCache(_LazyLocalPath):
         """The table, which stays open. A child process opens it again."""
         if self._open is None:
             try:
-                table = open_table(self.path, self.hdu)
+                table = self._open_local(self.hdu)
             except (HDUNotFoundError, HDUTypeError) as exc:
                 if self.total_rows < 0:
                     raise
                 raise self._changed() from exc
             if self._watch is None:
-                watch = ScanWatch(self.path, table.version)
+                watch = ScanWatch(table.path, table.version)
                 if not self._is_counted(table, watch.version):
                     raise self._changed()
                 self._watch = watch
@@ -1203,7 +1216,6 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         if self.batch_size <= 0:
             raise ValueError("batch_size must be > 0")
         in_parts = self.__dict__.get("_in_parts", False)
-        path = self._source if in_parts else self.path
         # where= only selects rows: each chunk's window is read once and has just its
         # matching rows, in the exact representation of an unfiltered scan.
         reader = tensor_reader(
@@ -1215,7 +1227,7 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
 
         def prepare(table: OpenTable) -> Callable[[int, int], Any]:
             read = reader(table)
-            skipped = self._skipped_columns(table.header() if in_parts else None)
+            skipped = self._skipped_columns(table)
             require_open(table.path, table.version())
 
             def chunk(first: int, last: int) -> tuple[dict[str, Any], int] | None:
@@ -1227,16 +1239,17 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
             return chunk
 
         if not in_parts:
-            scan = Scan(path, self.hdu, prepare)
+            scan = self._read_local(lambda path: Scan(path, self.hdu, prepare))
             return scan.parts(self._row_window, self.batch_size)
         scan, remote = _begin_scan(
-            path,
+            self._source,
             self.hdu,
             prepare,
             columns=self.columns,
             row_slice=self._row_window,
             where=self.where,
             batch_size=self.batch_size,
+            readers=number_of_workers() * min(ranks_here(), self._part()[1]),
         )
         return _parts_of(scan, remote, self._row_window, self.batch_size)
 
@@ -1248,8 +1261,10 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
                 return len(column)
         return asked
 
-    def _skipped_columns(self, header: Any = None) -> set[str]:
-        return self._non_numeric_columns(header) if self.as_batches else set()
+    def _skipped_columns(self, table: OpenTable | None = None) -> set[str]:
+        if not self.as_batches:
+            return set()
+        return self._non_numeric_columns(None if table is None else table.header())
 
     def _generate(
         self, chunks: Iterator[tuple[dict[str, Any], int]] | None = None
@@ -1298,7 +1313,7 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         chunk), or ``None`` to scan the file."""
         meta = self.__dict__.get("_blocks_meta")
         if meta is None:
-            table = open_table(self.path, self.hdu)
+            table = self._open_local(self.hdu)
             meta = table.hdu, table.num_rows, table.header()
         # A ZTABLE's predicate columns are decoded with the stored table's
         # TFORMs, not the compressed HDU's descriptors.
