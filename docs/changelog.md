@@ -247,6 +247,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- `HCOMPRESS_1` takes images of any height by default. It took none with 241 rows, or 257,
+  or 513, whose tiles of 16 rows leave less than 4 for the last one.
+- `image.writer()` takes blocks of 16 rows, or of what `tile_shape=` says, where the tiles of
+  a file with `HCOMPRESS_1` are longer.
+- An image with one axis and more than 268,435,456 pixels can be read after it was written
+  with `compress=`. All its pixels were one tile, which torchfits refused.
+- A `tile_shape=` for `HCOMPRESS_1` whose tiles get longer than a side can be for integers of
+  16 bits is a `ValueError` before there is a file.
+- A masked array of NumPy that became a list keeps its integers. `[masked, 2**60 + 1]`
+  was stored as `[0, 2**60]`, also by `append_rows()` and `update_rows()`.
+- Compressed images with four or five axes can be written.
+- Floating-point images that Astropy has compressed with `quantize_level=0` and `RICE_1`,
+  `HCOMPRESS_1` or `PLIO_1` are read. Their tiles hold integers without a scale.
+- Pixels that are exactly 0 in tiles with `SUBTRACTIVE_DITHER_2` have the `BZERO` of the image,
+  as its other pixels do.
+- A read of a large image ends while other threads of the program change its file all the
+  time. An HDU of `torchfits.open()` was read again and again, without an end.
+- The file of a lock in a shared cache that belongs to another user gives a `PermissionError`
+  with its name on NFS, which wants to write to it. It was a `Bad file descriptor`.
 - `torchfits probe URL` reads the header to its end. It gave up after two blocks, and the
   headers of most archives are longer. It also takes `.fits.gz` and `.fits.bz2`, and says
   what a page begins with that is not a FITS file. `--header-bytes` is only a limit now.

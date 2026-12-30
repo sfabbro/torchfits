@@ -168,8 +168,8 @@ an `hdu`:
   takes windows that reach over the edges of an image.
 - `torchfits cutout in.fits.fz out.fits --box 0,0,64,64` takes the first image of the
   file unless `-e` names an HDU. It took HDU 0, and failed when that was empty.
-- Compressed images with more than three axes are read whole. 1.4 read them only
-  with `read_subset()`.
+- Compressed images with more than three axes are read whole, and written with up to
+  five. 1.4.1 read them only with `read_subset()`.
 - A section with steps backwards through a compressed image, such as
   `img.fits.fz[1][13:4:2,*]`, begins with pixel 13, as in an image that is not
   compressed. 1.4 began with pixel 12 here.
