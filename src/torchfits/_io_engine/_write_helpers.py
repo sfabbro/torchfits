@@ -1790,7 +1790,10 @@ def _dict_column(value: Any, name: Any = None, *, ragged: bool = False) -> Any:
     native writer ("Unsupported table dtype"). Texts become an array of bytes at
     once (:func:`_joined_texts`)."""
     if type(value) in (list, np.ndarray):
-        return _joined_texts(plain_objects(value))
+        value = plain_objects(value)
+        if type(value) is list:
+            value = _without_masked_constants(value)
+        return _joined_texts(value)
     package = type(value).__module__.split(".")[0]
     if package == "pyarrow" and not hasattr(value, "column_names"):
         import pyarrow as pa
@@ -3894,6 +3897,8 @@ def null_marked_column(value: Any, name: Optional[str] = None) -> Any:
         items = list(value)
     else:
         return value
+    if (rest := _without_masked_constants(items)) is not items:
+        items = value = rest
     if not _may_mark_nulls(items) or _has_array_cells(items):
         return value
     text = _null_marked_text(items)
@@ -3923,6 +3928,14 @@ def null_marked_column(value: Any, name: Optional[str] = None) -> Any:
     if data.dtype.kind not in "iufc":
         return value
     return np.ma.MaskedArray(data, mask=np.asarray(nulls, dtype=bool))
+
+
+def _without_masked_constants(items: list[Any]) -> list[Any]:
+    """*items* with None for each ``numpy.ma.masked``, which ``list()`` of a
+    masked array has: NumPy makes NaN of it, and rounds the integers beside it."""
+    if not any(t.__name__ == "MaskedConstant" for t in set(map(type, items))):
+        return items
+    return [None if x is np.ma.masked else x for x in items]
 
 
 def _may_mark_nulls(items: list[Any]) -> bool:
