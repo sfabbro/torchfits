@@ -23,6 +23,7 @@ import torchfits
 from _web import Web, image
 from torchfits import _posix, table
 from torchfits._fits_structure import iter_fits_hdus
+from torchfits.data import FitsTableDataset, FitsTableIterableDataset
 from torchfits._io_engine import one_version, range_cache, range_fetch, remote_partial
 
 ROWS = 5000
@@ -491,3 +492,173 @@ def test_what_is_known_is_not_read_again(web, local, monkeypatch, is_whole):
     _same(table.read_torch(url, 2, columns=["N"], row_slice=(0, 5)), want)
     assert torchfits.read_header(url, 2)["NAXIS2"] == ROWS
     assert len(read) <= (0 if is_whole else 4) and len(web.log) == asked, read
+
+
+# --- datasets --------------------------------------------------------------------------
+
+
+def _numbers(batches: Any) -> list[int]:
+    return [int(n) for batch in batches for n in batch["N"]]
+
+
+def _came_in_parts(web: Web) -> bool:
+    """And no more than that, but for one answer that was left when it had said how large
+    the file is."""
+    statuses = [status for _, status in web.sent]
+    copies = Path(os.environ["TORCHFITS_CACHE_DIR"], "remote").glob("*.fits")
+    return 206 in statuses and statuses.count(200) <= 1 and not list(copies)
+
+
+@pytest.fixture
+def large(web, local, monkeypatch) -> str:
+    """The table on a server, for somebody to whom that is a large one."""
+    web.files["t.fits"] = local.read_bytes()
+    monkeypatch.setattr(remote_partial, "SCAN_WINDOW_BYTES", 1000 * KB)
+    return web.url("t.fits")
+
+
+@pytest.mark.parametrize("hdu", [2, "Table", None])
+def test_a_dataset_of_some_rows_fetches_only_these(large, web, local, hdu):
+    """It fetched the whole file: 22 GB for a thousand rows of a catalog."""
+    url, before = large, _fetched()
+    options = {"columns": ["N", "X", "LIST"], "row_slice": (1000, 1300)}
+    data = FitsTableIterableDataset(url, hdu, batch_size=70, **options)
+    want = FitsTableIterableDataset(str(local), hdu, batch_size=70, **options)
+    for _ in range(2):
+        got = list(data)
+        assert len(got) == 300
+        for one, other in zip(got, want, strict=True):
+            _same(one, other)
+        asked = len(web.log)
+    assert len(web.log) == asked  # the second time, all of it is here
+    assert _fetched() - before < len(web.files["t.fits"]) / 3
+    assert _came_in_parts(web)
+
+
+@pytest.mark.parametrize("why", ["budget", "disk"])
+@pytest.mark.parametrize("as_batches", [False, True])
+def test_a_dataset_that_has_no_room_on_the_disk(
+    url, web, local, tmp_path, monkeypatch, as_batches, why
+):
+    """That was a CacheFullError, or more than the budget allows."""
+    if why == "budget":
+        monkeypatch.setenv("TORCHFITS_CACHE_MAX_BYTES", "1000000")
+    else:
+        usage = shutil.disk_usage(tmp_path)._replace(free=1_000_000)
+        monkeypatch.setattr(shutil, "disk_usage", lambda _path: usage)
+    options = {"as_batches": as_batches, "where": "X > 0", "batch_size": 90}
+    data = FitsTableIterableDataset(url, 2, **options)
+    want = FitsTableIterableDataset(str(local), 2, **options)
+    for one, other in zip(data, want, strict=True):
+        _same(one, other)
+    assert _came_in_parts(web) and not _own_files()
+
+
+@pytest.mark.parametrize("where", [None, "N > 4000"])
+def test_a_dataset_in_memory_fetches_only_its_rows(large, web, local, where):
+    options = {"columns": ["N", "NAME", "LIST"], "row_slice": slice(3500, 4200)}
+    data = FitsTableDataset(large, 2, where=where, **options)
+    want = FitsTableDataset(str(local), 2, where=where, **options)
+    assert len(data) == len(want) == (700 if where is None else 199)
+    for number in range(0, len(want), 50):
+        _same(data[number][0], want[number][0])
+    assert _came_in_parts(web)
+
+
+@pytest.mark.parametrize("make", [FitsTableDataset, FitsTableIterableDataset])
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"columns": ["NONE"]},
+        {"where": "NONE > 3"},
+        {"where": "N >"},
+        {"hdu": 0},
+        {"hdu": 9},
+        {"hdu": "NONE"},
+        {"row_slice": (5, 9, 2)},
+        {"row_slice": (-5, 9)},
+        {"row_slice": (9000, 9001)},
+        {"row_slice": (7, 3)},
+    ],
+    ids=str,
+)
+def test_the_same_errors_as_for_a_file_here(large, local, make, wrong):
+    said = []
+    for path in (large, str(local)):
+        try:
+            data = make(path, **{"hdu": 2, "row_slice": (0, 10), **wrong})
+            said.append(
+                [len(data[n][0]) for n in range(len(data))]
+                if make is FitsTableDataset
+                else len(list(data))
+            )
+        except Exception as error:
+            said.append((type(error), str(error).replace(path, "").split("(")[0]))
+    assert said[0] == said[1]
+
+
+@pytest.mark.parametrize("make", [FitsTableDataset, FitsTableIterableDataset])
+def test_a_small_file_comes_whole(web, local, make):
+    """With one request."""
+    web.files["t.fits"] = local.read_bytes()
+    make(web.url("t.fits"), 2, row_slice=(0, 10))
+    assert web.sent == [("t.fits", 200)]
+
+
+@pytest.mark.parametrize("make", [FitsTableDataset, FitsTableIterableDataset])
+def test_a_small_file_without_room_for_it(web, local, make, monkeypatch):
+    web.files["t.fits"] = local.read_bytes()
+    monkeypatch.setenv("TORCHFITS_CACHE_MAX_BYTES", "1M")
+    make(web.url("t.fits"), 2, row_slice=(0, 10))
+    assert _came_in_parts(web)
+
+
+def test_a_dataset_that_has_room_fetches_the_file_once(large, web):
+    data = FitsTableIterableDataset(large, 2, batch_size=500)
+    assert _numbers([{"N": [row["N"]]} for row in data]) == list(range(ROWS))
+    asked = len(web.log)
+    assert len(list(data)) == ROWS and len(web.log) == asked
+    assert not _came_in_parts(web)
+
+
+@pytest.mark.parametrize("start", ["fork", "spawn"])
+def test_workers_share_the_rows_that_come_in_parts(url, monkeypatch, start):
+    monkeypatch.setenv("TORCHFITS_CACHE_MAX_BYTES", "1000000")
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_BYTES", "400000")
+    monkeypatch.setenv("TORCHFITS_ALLOW_PRIVATE_HOSTS", "1")  # in fresh workers
+    data = FitsTableIterableDataset(
+        url, 2, columns=["N", "X"], as_batches=True, batch_size=100, row_slice=(7, 4907)
+    )
+    assert data._in_parts
+    loader = torch.utils.data.DataLoader(
+        data, batch_size=None, num_workers=3, multiprocessing_context=start
+    )
+    for _ in range(2):
+        assert sorted(_numbers(loader)) == list(range(7, 4907))
+    assert not _own_files()
+
+
+def test_a_shuffled_dataset_in_parts(url, local, monkeypatch):
+    monkeypatch.setenv("TORCHFITS_CACHE_MAX_BYTES", "1000000")
+    options = {"columns": ["N"], "shuffle_buffer_size": 500, "seed": 3}
+    got = _numbers(
+        [{"N": [row["N"]]} for row in FitsTableIterableDataset(url, 2, **options)]
+    )
+    want = FitsTableIterableDataset(str(local), 2, **options)
+    assert got == [int(row["N"]) for row in want] and got != sorted(got)
+
+
+def test_a_file_that_changes_during_an_epoch(url, web, local, tmp_path, monkeypatch):
+    monkeypatch.setenv("TORCHFITS_CACHE_MAX_BYTES", "1000000")
+    data = FitsTableIterableDataset(url, 2, columns=["N"], batch_size=50)
+    rows = iter(data)
+    first = [int(next(rows)["N"]) for _ in range(20)]
+    assert first == list(range(20))
+    other = tmp_path / "other.fits"
+    shutil.copy(local, other)
+    table.delete_rows(str(other), slice(0, 10), hdu=2)
+    web.files["t.fits"] = other.read_bytes()
+    with pytest.raises(range_fetch.RangeSourceChanged):
+        list(rows)
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "0")
+    assert [int(row["N"]) for row in data] == list(range(10, ROWS))

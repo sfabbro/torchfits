@@ -2137,6 +2137,21 @@ def fetching_ahead() -> Iterator[None]:
         _ahead.is_on = False
 
 
+def has_room_for(nbytes: int) -> bool:
+    """Whether a file of so many bytes fits into the cache, once all that can go is
+    gone."""
+    for tier in tiers():
+        if tier.max_bytes is not None and nbytes > tier.max_bytes:
+            return False
+        folder = tier.root
+        while not folder.exists() and folder != folder.parent:
+            folder = folder.parent
+        free = shutil.disk_usage(folder).free
+        if nbytes > free and nbytes > free + tier_usage(tier):
+            return False
+    return True
+
+
 def make_room(
     dest: Path, needed: int, times: int = 0, *, keep: Path | None = None
 ) -> bool:

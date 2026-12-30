@@ -130,7 +130,7 @@ def _localize_remote_scan(
     hdu: Any,
     *,
     columns: Optional[list[str]],
-    row_slice: Optional[slice | tuple[int, int]],
+    row_slice: Any,
     where: Optional[str],
     batch_size: int,
 ) -> tuple[str, Any, RemoteScan | None]:

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import codecs
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from torchfits import _native
 
@@ -53,7 +53,10 @@ def row_window(row_slice: Any) -> tuple[int, int | None]:
 
 
 def window_in(row_slice: Any) -> Callable[[int], tuple[int, int]]:
-    """:func:`row_window` for a table with any number of rows."""
+    """:func:`row_window` for a table with any number of rows. A function that does the
+    same is one already."""
+    if callable(row_slice):
+        return cast("Callable[[int], tuple[int, int]]", row_slice)
     start, stop = row_window(row_slice)
     return lambda count: (start, count if stop is None else min(stop, count))
 

@@ -265,6 +265,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `where=`, kept all rows in the range cache until its end, whatever the budget was. Rows
   that would take much of the disk come in parts now: a search through 8 GB takes 160 MB
   of disk and 280 MB of memory.
+- `FitsTableDataset` and `FitsTableIterableDataset` with a few rows (`row_slice=`) of a
+  large table on a server fetch only these rows, and the latter goes through a table that
+  has no room on the disk in parts. They fetched the whole file first: 22 GB for 20,000
+  redshifts of DESI, which take 4 seconds and 16 MB of disk now.
 - A forked child that went on with a scan of its parent of a table on a server could wait
   forever for a lock that a thread of the parent had held.
 - Many rows of a table on a server that are far apart (`rows=`), and arrays of variable

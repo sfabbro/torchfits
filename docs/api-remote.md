@@ -479,7 +479,8 @@ file to a reader, or to a training loop, download it:
 | `read()`, `read_tensor()`, `read_hdus()`, `read_subset()`, `open_subset_reader()`, `read_header()` and the other header readers, `table.read()` / `read_torch()` / `scan()` / `scan_torch()` / `reader()`, `torchfits cutout` | Partial | Partial | Whole, into the cache |
 | `read([url, ...])`, `read_batch([url, ...])` | Partial, per URL | Partial, per URL | Whole, into the cache |
 | `torchfits.open()` (`HDUList`), `verify_checksums()`, `stream_table()` | Whole, into the cache | Whole, into the cache | Whole, into the cache |
-| Datasets, `stage()`, `make_loader(stage=...)`, `torchfits cache stage` | Whole, into the cache | Whole, into the cache | Whole, into the cache |
+| `FitsTableDataset`, `FitsTableIterableDataset` | [Partial for few rows](#rows-of-a-large-table-for-training), otherwise whole | Partial for few rows, otherwise whole | Whole, into the cache |
+| Other datasets, `stage()`, `make_loader(stage=...)`, `torchfits cache stage` | Whole, into the cache | Whole, into the cache | Whole, into the cache |
 
 A file partial reads cannot serve -- gzip-wrapped (`.fits.gz`), from a
 server without `Range` support, from one that does not say which version of the
@@ -491,7 +492,7 @@ next read finds it. What says the version is a strong `ETag`, or, without one, a
 has just changed can change again within the same second. A service that makes a file for
 each request, such as one for cutouts, and does not know `Range` is asked once. The
 functions in the first line of the table above notice a new
-version of such a file as they do for any other one, and download it. For the last two,
+version of such a file as they do for any other one, and download it. For the datasets,
 and for the functions that always need the whole file, the copy stays in use until
 `stage(url, refresh=True)`.
 `torchfits.open()` downloads because an `HDUList` reads every
@@ -545,6 +546,31 @@ rows = table.read_torch(redshifts, columns=["TARGETID", "Z"], row_slice=slice(0,
   the server before the last row is here, that is a `RangeSourceChanged`.
 - Ask for a small part first, such as `read_header(url, hdu)` or `torchfits probe URL`:
   neither brings the data.
+
+#### Rows of a large table for training
+
+A dataset of a table on a server looks at the size of the file first. The whole file
+comes into the cache if there is room for it, and a file of up to 8 MiB always does then.
+From a larger one, only the rows come in these cases:
+
+- `row_slice=` keeps less than half of the file. For `FitsTableIterableDataset` they also
+  have to fit in `TORCHFITS_RANGE_CACHE_BYTES` (256 MiB), so that the next epochs need
+  the server no more.
+- The file does not fit in `TORCHFITS_CACHE_MAX_BYTES` or on the disk. All rows go through
+  in parts then, in each epoch again.
+
+```python
+from torchfits.data import FitsTableIterableDataset
+
+data = FitsTableIterableDataset(
+    redshifts, columns=["TARGETID", "Z"], row_slice=(0, 100_000), as_batches=True
+)
+```
+
+A file that is whole in the cache is read from there, so `stage()` it to have it for all
+rows. With `lazy=True`, `cache_layout=`, and for tile-compressed tables, the whole file
+always comes. If the file changes on the server during an epoch, that is a
+`RangeSourceChanged`; the next epoch reads the new version.
 
 [`example_archive_in_parts.py`](published-examples/example_archive_in_parts.py) finds the
 galaxies of a field in the catalog of Euclid and reads their cutouts.

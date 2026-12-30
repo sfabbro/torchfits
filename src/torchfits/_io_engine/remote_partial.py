@@ -76,6 +76,7 @@ from .range_cache import (
     RangeEntry,
     coalesce,
     default_range_cache,
+    range_cache_budget,
     range_cache_ttl,
     subtract,
     total_bytes,
@@ -1555,6 +1556,72 @@ class RemoteScan:
             _log.debug("prefetch of rows [%d, %d) failed", a, b, exc_info=True)
 
 
+def _ask_for_all(url: str) -> tuple[Any, int | None]:
+    """The unread answer to a request for all of a file, and its size, if the server says
+    that it is a small one. Then nobody has to ask for a part of it first."""
+    from torchfits.http_util import http_open
+
+    if not url.lower().startswith(("http://", "https://")):
+        return None, None
+    if default_range_cache().entry(range_source_for(url)).index_path.exists():
+        return None, None  # its headers may be here
+    try:
+        answer = http_open(url)
+    except (OSError, http.client.HTTPException):
+        return None, None  # whoever comes next asks again, and says what is wrong
+    size = str(answer.headers.get("Content-Length", ""))
+    if size.isdigit() and int(size) <= SCAN_WINDOW_BYTES:
+        return answer, int(size)
+    answer.close()
+    return None, None
+
+
+def whole_file_of_dataset(
+    url: str,
+    hdu: Any,
+    *,
+    columns: Optional[Sequence[str]],
+    row_slice: Any = None,
+    where: Optional[str] = None,
+    is_once: bool = False,
+) -> str | None:
+    """The local copy of the file of a dataset with rows of a table, or None if the rows
+    had better come in parts.
+
+    So it is if there is no room for the file, or if the rows are less than half of a
+    large one, and few enough to stay here in parts for the next epoch, unless they are
+    read only once.
+    """
+    from torchfits import _cache_store as store
+    from torchfits._table.rows import window_in
+    from torchfits.data.remote import resolve_local_path
+
+    def in_parts(local: Localized) -> bool:
+        size = local.entry.size
+        has_room = store.has_room_for(size)
+        if has_room and size <= SCAN_WINDOW_BYTES:
+            return False
+        h = local.get(local.resolve(hdu, of_table=True))
+        if not h.is_table or h.is_compressed_table or not h.int("TFIELDS", 0):
+            return False
+        if not has_room:
+            return True
+        first, stop = window_in(row_slice)(h.int("NAXIS2", 0))
+        nbytes = max(0, stop - first) * _bytes_of_row(h, columns, where)
+        return 2 * nbytes <= size and (is_once or nbytes <= range_cache_budget())
+
+    answer = None
+    if reads_parts(url):
+        answer, size = _ask_for_all(url)
+        if size is None or not store.has_room_for(size):
+            if answer is not None:
+                answer.close()
+            if _run(url, in_parts):
+                return None
+            answer = _answers.take(url)
+    return resolve_local_path(url, answer=answer)
+
+
 def remote_scan(
     url: str,
     hdu: Any,
@@ -1567,9 +1634,9 @@ def remote_scan(
     """A :class:`RemoteScan` of a table HDU of *url*; ``None`` = fall back."""
     if not reads_parts(url):
         return None
-    from torchfits._table.utils import _normalize_row_slice
+    from torchfits._table.rows import window_in
 
-    start_row, num_rows = _normalize_row_slice(row_slice)
+    window_of = window_in(row_slice)
 
     def plan(local: Localized) -> RemoteScan:
         index = local.resolve(hdu, of_table=True)
@@ -1580,7 +1647,7 @@ def remote_scan(
                 local,
                 index,
                 columns=columns,
-                row_ranges=row_ranges_for(start_row=start_row, num_rows=num_rows),
+                row_ranges=[window_of(h.int("ZNAXIS2", 0))],
                 where=where,
             )
             return RemoteScan(local, local.path, index, columns, 0, 0, 1)
@@ -1588,9 +1655,8 @@ def remote_scan(
         if not h.is_table:
             # Not a table: the reader raises its own error from the headers.
             return RemoteScan(local, path, index, columns, 0, 0, 1)
-        nrows = h.int("NAXIS2", 0)
-        first = min(nrows, max(0, start_row - 1))
-        stop = nrows if num_rows < 0 else min(nrows, first + num_rows)
+        first, stop = window_of(h.int("NAXIS2", 0))
+        first = min(first, stop)
         each = _bytes_of_row(h, columns, where)
         room = _room_for_rows(local, h, first, stop, each)
         most = MOST_WINDOW_BYTES if room is None else min(MOST_WINDOW_BYTES, room // 2)

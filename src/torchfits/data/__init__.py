@@ -63,7 +63,7 @@ from .datasets import (
     _Passes,
     discover_bands,
 )
-from .._table.read import tensor_reader
+from .._table.read import _begin_scan, _parts_of, read_torch, tensor_reader
 from .._table.utils import Columns, column_list
 from .._table.rows import OpenTable, Scan, matching_rows, open_table, take_rows
 from .._worker_threads import share_cpus_in_worker
@@ -175,7 +175,8 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
         Serve only these table rows: a 0-based ``slice(start, stop)`` or
         ``(start, stop)`` pair, as in :func:`torchfits.table.read`. The
         window is applied before ``where=``; ``len(ds)`` and ``labels``
-        count the rows it keeps.
+        count the rows it keeps. From a table on a server, a small part comes
+        without the rest of the file, unless ``lazy`` or ``cache_layout`` is set.
     cache_layout : "blocks", "fits" or None
         Read through a decoded cache entry derived on first use: ``"blocks"``
         maps the fixed-width columns and copies out the rows it serves (no
@@ -209,7 +210,16 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
         columns = column_list(columns)
         self.cache_layout = check_layout(cache_layout)
         self._source = coerce_fits_path(path)
-        self._path, blocks = _table_cache_source(self._source, self.cache_layout)
+        rows: dict[str, Any] = dict(columns=columns, row_slice=row_slice, where=where)
+        blocks = loaded = None
+        if self.cache_layout is not None or lazy:
+            self._path, blocks = _table_cache_source(self._source, self.cache_layout)
+        else:
+            self._path = _whole_file(self._source, hdu, is_once=True, **rows)
+            if self._path is None:
+                loaded = read_torch(
+                    self._source, hdu, device=validate_device(device), **rows
+                )
         self.hdu = hdu
         if blocks is not None and not _blocks_cover(blocks, hdu, columns, where):
             blocks = None  # the entry lacks a needed column: read the file
@@ -246,7 +256,9 @@ class FitsTableDataset(_LazyLocalPath, Dataset[Any]):
             return
 
         # Read all data once and index by row.
-        if blocks is None or not self._load_blocks(blocks, meta):
+        if loaded is not None:
+            self._keep(loaded, (0, 0))
+        elif blocks is None or not self._load_blocks(blocks, meta):
             path = self.path
             until_same(path, lambda: self._load(path))
         self._init_labels(labels)
@@ -846,6 +858,18 @@ def _table_cache_source(
     return (entry, None) if layout == "fits" else (None, entry)
 
 
+def _whole_file(source: str, hdu: Any, **wanted: Any) -> str | None:
+    """The local copy of a table dataset's file, or None if the rows that it wants come
+    from their server in parts."""
+    from .._io_engine.paths import is_remote_read_url
+
+    if not is_remote_read_url(source):
+        return resolve_local_path(source)
+    from .._io_engine.remote_partial import whole_file_of_dataset
+
+    return whole_file_of_dataset(source, hdu, **wanted)
+
+
 def _blocks_table_columns(
     entry: str, hdu: int, columns: list[str] | None, where: str | None
 ) -> tuple[dict[str, Any], list[str]] | None:
@@ -1045,6 +1069,10 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
     in :func:`torchfits.table.read`) streams only those table rows; workers
     and ranks share that window the same way. ``cache_layout=`` reads through
     a decoded cache entry, as :class:`FitsTableDataset` does.
+
+    The rows of a table on a server come without the rest of its file if they are
+    few, or if there is no room for the file on the disk. ``docs/api-remote.md`` says
+    when.
     """
 
     def __init__(
@@ -1073,15 +1101,23 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         # (source, local copy): the decoded entry is re-resolved every epoch,
         # so a rewritten source is never served from a stale entry.
         self._cache_source = self._source = coerce_fits_path(path)
-        self._path, self._blocks_entry = _table_cache_source(
-            self._cache_source, self.cache_layout
-        )
-        self._blocks_meta = _blocks_table_meta(self._blocks_entry, hdu)
         self.hdu = hdu
         self.row_slice = row_slice
         self.columns = columns
         self.where = where
         self.batch_size = batch_size
+        self._blocks_entry = None
+        if self.cache_layout is not None:
+            self._path, self._blocks_entry = _table_cache_source(
+                self._cache_source, self.cache_layout
+            )
+        else:
+            self._path = _whole_file(
+                self._source, hdu, columns=columns, row_slice=row_slice, where=where
+            )
+        # Whether the rows come from their server in parts, without the whole file.
+        self._in_parts = self.cache_layout is None and self._path is None
+        self._blocks_meta = _blocks_table_meta(self._blocks_entry, hdu)
         self.transform = transform
         self.device = device
         self.mmap = mmap
@@ -1092,7 +1128,7 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         self.world_size = world_size
         self.as_batches = bool(as_batches)
 
-    def _non_numeric_columns(self) -> set[str]:
+    def _non_numeric_columns(self, header: Any = None) -> set[str]:
         """Character / bit columns that tensor-space batches cannot carry.
 
         ``scan_torch`` hands character columns back as raw ``uint8`` byte
@@ -1101,13 +1137,15 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         them to make ``as_batches=True`` behave the same on both scanner paths.
         """
         meta = self.__dict__.get("_blocks_meta")
+        if header is None and meta is not None:
+            header = meta[2]
         try:
             import torchfits
 
-            if meta is not None:
+            if header is not None:
                 from ..fits_schema import iter_table_columns
 
-                cols = list(iter_table_columns(meta[2]))
+                cols = list(iter_table_columns(header))
                 info = {
                     "colnames": [col.name for col in cols],
                     "tforms": [col.tform for col in cols],
@@ -1164,7 +1202,8 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
         _resolve_table_mmap(self.mmap)
         if self.batch_size <= 0:
             raise ValueError("batch_size must be > 0")
-        path = self.path
+        in_parts = self.__dict__.get("_in_parts", False)
+        path = self._source if in_parts else self.path
         # where= only selects rows: each chunk's window is read once and has just its
         # matching rows, in the exact representation of an unfiltered scan.
         reader = tensor_reader(
@@ -1176,8 +1215,8 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
 
         def prepare(table: OpenTable) -> Callable[[int, int], Any]:
             read = reader(table)
-            skipped = self._skipped_columns()
-            require_open(path, table.version())
+            skipped = self._skipped_columns(table.header() if in_parts else None)
+            require_open(table.path, table.version())
 
             def chunk(first: int, last: int) -> tuple[dict[str, Any], int] | None:
                 rows = read(first, last)
@@ -1187,7 +1226,19 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
 
             return chunk
 
-        return Scan(path, self.hdu, prepare).parts(self._row_window, self.batch_size)
+        if not in_parts:
+            scan = Scan(path, self.hdu, prepare)
+            return scan.parts(self._row_window, self.batch_size)
+        scan, remote = _begin_scan(
+            path,
+            self.hdu,
+            prepare,
+            columns=self.columns,
+            row_slice=self._row_window,
+            where=self.where,
+            batch_size=self.batch_size,
+        )
+        return _parts_of(scan, remote, self._row_window, self.batch_size)
 
     def _count(self, chunk: dict[str, Any], asked: int) -> int:
         """How many rows a chunk has. One without columns (TFIELDS = 0) does not say
@@ -1197,8 +1248,8 @@ class FitsTableIterableDataset(_LazyLocalPath, _EpochStream, IterableDataset[Any
                 return len(column)
         return asked
 
-    def _skipped_columns(self) -> set[str]:
-        return self._non_numeric_columns() if self.as_batches else set()
+    def _skipped_columns(self, header: Any = None) -> set[str]:
+        return self._non_numeric_columns(header) if self.as_batches else set()
 
     def _generate(
         self, chunks: Iterator[tuple[dict[str, Any], int]] | None = None

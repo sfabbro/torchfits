@@ -559,7 +559,7 @@ ds = FitsTableDataset(
 | `lazy` | `bool` | `False` | Keyword-only. Read aligned row blocks on demand instead of loading the table at `__init__` (see below) |
 | `block_rows` | `int` | `256` | Keyword-only. Rows per block in lazy mode |
 | `cache_blocks` | `int` | `64` | Keyword-only. Blocks kept per process in lazy mode (least recently used evicted first) |
-| `row_slice` | `slice`, `(start, stop)` or `None` | `None` | Keyword-only. Serve only this 0-based table row window, as in [`table.read`](api-tables.md); applied before `where=`, and `len(ds)` / `labels` count the rows it keeps |
+| `row_slice` | `slice`, `(start, stop)` or `None` | `None` | Keyword-only. Serve only this 0-based table row window, as in [`table.read`](api-tables.md); applied before `where=`, and `len(ds)` / `labels` count the rows it keeps. From a table on a server, [a small part comes without the rest](api-remote.md#rows-of-a-large-table-for-training) |
 | `cache_layout` | `"blocks"`, `"fits"` or `None` | `None` | Keyword-only. Read through a [decoded cache entry](api-remote.md#decoded-cache-layouts), derived on first use: `"blocks"` maps the table's fixed-width columns and copies out the rows it serves (no tile decode or byte swap), `"fits"` reads an uncompressed FITS copy (a tile-compressed table expanded). Rows are identical; a read needing a column the entry does not hold (a variable-length one) reads the file. The `"blocks"` entry also keeps the table's header, so a read it serves needs no copy of the source: a pruned download is not fetched again, and offline works |
 
 **Returns per item:** `(dict[str, Tensor], torch.Tensor)` — row dict and
@@ -653,7 +653,7 @@ ds = FitsTableIterableDataset(
 | `where` | `str` or `None` | `None` | SQL-like predicate |
 | `batch_size` | `int` | `65536` | Rows per internal scan batch |
 | `as_batches` | `bool` | `False` | Keyword-only. Yield `dict[str, Tensor]` chunks of rows instead of one dict per row; character and bit columns are omitted |
-| `row_slice` | `slice`, `(start, stop)` or `None` | `None` | Keyword-only. Stream only this 0-based table row window (applied before `where=`); workers and ranks shard the window |
+| `row_slice` | `slice`, `(start, stop)` or `None` | `None` | Keyword-only. Stream only this 0-based table row window (applied before `where=`); workers and ranks shard the window. From a table on a server, [a small part comes without the rest](api-remote.md#rows-of-a-large-table-for-training) |
 | `cache_layout` | `"blocks"`, `"fits"` or `None` | `None` | Keyword-only. Read through a decoded cache entry, as in `FitsTableDataset` |
 | `transform` | `callable` or `None` | `None` | Applied to each row dict (or each chunk when `as_batches=True`) |
 | `device` | `str` | `"cpu"` | Torch device |
@@ -687,6 +687,10 @@ no match are skipped.
     engine's `row_slice`, so every row is seen exactly once, no worker decodes
     rows it will discard, and the split stays even even when `batch_size`
     dwarfs the row count.
+
+    A table on a server can be larger than the disk, and
+    [a few rows of it](api-remote.md#rows-of-a-large-table-for-training) come without
+    the rest.
 
 !!! tip "Per-row vs tensor-space"
     Per-row mode (`as_batches=False`, the default) is what you want for

@@ -422,6 +422,7 @@ def test_a_table_that_is_larger_than_the_disk(sky, tmp_path, monkeypatch, change
     """It goes through in parts, and all of them are of one version."""
     monkeypatch.setattr(remote_partial, "SCAN_WINDOW_BYTES", 40_000)
     monkeypatch.setattr(range_cache.RangeCache, "room_for", lambda *_: 100_000)
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE", str(tmp_path / "ranges"))
     here = str(tmp_path / "t.fits")
     numbers = torch.arange(30_000, dtype=torch.int32)
     table.write(here, {"N": numbers, "X": torch.randn(len(numbers), 7)})
