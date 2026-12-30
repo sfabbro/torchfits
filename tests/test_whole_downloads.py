@@ -75,7 +75,8 @@ def test_a_section_of_other_remote_files(tmp_path, monkeypatch, url):
 
     copy = str(tmp_path / "copy.fits")
     torchfits.write(copy, IMAGE)
-    monkeypatch.setattr(remote, "resolve_local_path", {url: copy}.__getitem__)
+    files = {url: copy}
+    monkeypatch.setattr(remote, "resolve_local_path", lambda name, **_: files[name])
     assert torchfits.read_tensor(url + "[2:3,1:2]").tolist() == [[1, 2], [5, 6]]
     assert _open_and_read(url + "[0][2:3,1:2]").tolist() == [[1, 2], [5, 6]]
 
