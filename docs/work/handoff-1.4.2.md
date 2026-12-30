@@ -1,50 +1,40 @@
-# Handoff: torchfits 1.4.2
+# Handoff: torchfits 1.4.2 (released)
 
-Written 2026-12-30. It is on its own branch, `handoff-1.4.2` of `sfabbro/torchfits`, because files in
-`docs/work/` have to be gone before the release candidate. Do not merge this branch.
+1.4.2 was released on 2026-12-30. This branch, `handoff-1.4.2` of `sfabbro/torchfits`, keeps the notes for whoever
+continues. Do not merge it: files in `docs/work/` do not belong in a release.
 
 ## Where things are
 
 | What | Where |
 |---|---|
-| The release | branch `release-1.4.2` of `sfabbro/torchfits`, last commit `221f78706` |
-| Its pull request | <https://github.com/astroai/torchfits/pull/306>, into `main` of `astroai/torchfits` |
-| Version in the tree | `1.4.2rc1`, stamped in the four version files and in `docs/changelog.md` |
+| Package | <https://pypi.org/project/torchfits/1.4.2/>: 6 wheels, for Linux x86_64 and aarch64 and for macOS arm64 |
+| Final version | tag `v1.4.2`, commit `576c0f36`, pull request <https://github.com/astroai/torchfits/pull/308> |
+| Release candidate | tag `v1.4.2rc1`, commit `aab8ac1a`, pull request <https://github.com/astroai/torchfits/pull/306> |
 | CFITSIO | 4.8.0 with 46 local patches (`extern/patches/`, reasons in `UPSTREAM.md`) |
 | The fixes, tried against 1.4.1 | `docs/work/fixes-against-1.4.1.md` on this branch |
 
-1.4.2 is separate from 2.0, which is on `torchfits-2.0` of the same fork and has its own handoff.
+2.0 is separate. It is on `torchfits-2.0` of the same fork and has its own handoff.
 
-## Done
+## How it was tested
 
-- 113 fixes since 1.4.1, with tests and changelog. 109 of them were tried against 1.4.1 from PyPI: 104 are confirmed there.
-- GitHub's checks of `c1058953`: 19 of 21 passed. The two with PyTorch 2.12 failed for one reason: it has no `where` and
-  `gather` for unsigned integers. `1fc4bb8ea` repairs that.
-- After `c1058953` came five commits: three small fixes (`75158b900`, `ca69070b9`, `9d216a7f0`), `1fc4bb8ea`, and the date of
-  the release candidate (`221f78706`).
-- The full test suite passes on Linux with PyTorch 2.12.1 at `1fc4bb8ea` (12,494 passed, 0 failed), and with PyTorch 2.14.1
-  at `c1058953` (12,462 passed, 0 failed). `221f78706` changes only a date.
-- `preflight-push` passes at `221f78706`.
+- GitHub's checks passed for both pull requests, and so did the full checks, the sanitizers and the wheel builds of the
+  candidate.
+- The full suite passes on Linux with PyTorch 2.12.1 and 2.16.0 (12,494 passed, 0 failed, both times).
+- The macOS wheel of the candidate reads CFHT MegaCam and WIRCam, HST and GALAH files like astropy.
+- 109 of the 113 fixes were tried against 1.4.1 from PyPI: 104 are confirmed there.
+- 1.4.2 from PyPI installs in a fresh environment on Linux and passes the release smoke test (42 passed).
 
-## What remains, in this order
+## For the next pull request
 
-Nothing below is done. No release candidate is tagged, nothing is merged, and nothing is on PyPI. Take the exact commands
-from `docs/release.md`.
+The maintainer prefers few pull requests with substance over many small ones. Collect these with other work:
 
-1. Wait for GitHub's checks of `221f78706` on pull request 306 (about 65 minutes). All 21 have to pass. Repair only what
-   fails there.
-2. Merge pull request 306 with a **merge commit**, not a squash or a rebase.
-3. Start `ci.yml` and `sanitizer.yml` by hand on `main` of `astroai/torchfits`. They do not start by themselves, and the
-   stable build asks for their success.
-4. Tag that merge commit `v1.4.2rc1` and push the tag to `astroai/torchfits`. This builds the wheels and a GitHub prerelease.
-5. Install a wheel of the prerelease in a fresh environment and read a few real files.
-6. Make the stable commit: `python scripts/release_lane.py --apply`, `pixi run changelog-release 1.4.2`, then move the notes
-   of the `1.4.2rc1` section into it (`scripts/update_changelog.py --curate`). It may change only the five files that
-   `docs/release.md` names. Check it with `scripts/check_release_rc.py --version 1.4.2`.
-7. Bring it to `main` by a pull request, and tag it `v1.4.2`.
-8. When the wheels are built, publish: `gh workflow run build_wheels.yml -R astroai/torchfits -f tag=v1.4.2 -f publish=true`.
-   A version on PyPI cannot be replaced.
-9. Go through section 8 of `docs/release.md` (installation from PyPI, both sets of docs).
+- Shorter checks. A round takes about 80 minutes, nearly all of it six macOS jobs of about 41 minutes, one of which waits for
+  a free machine. With the oldest and newest Python and the oldest PyTorch only on macOS, it should be about 42. The full
+  matrix can stay for `main` before a release. Tests in two processes per job may save more; nobody has tried it.
+- `AGENTS.md` says "One logical change per PR". Make it one theme per pull request and one logical change per commit.
+- `test_scaled_reads_apply_each_real_bzero_convention_exactly` assumes that no pixel is negative. The CFHT frame 1013351p has
+  negative pixels, so the test fails with it. torchfits reads the frame correctly.
+- `torch_tested` in `scripts/torch_support.json` is 2.15. PyTorch 2.16.0 is out, and the suite passes with it on Linux.
 
 ## Rules that this work follows
 
@@ -54,15 +44,13 @@ from `docs/release.md`.
   with that folder first in `PYTHONPATH`. The extension needs no new build.
 - Run new tests without astropy, pandas, polars, fitsio and duckdb as well: most of GitHub's jobs do not have them.
 - Tests must not touch the cache of the user: set `TORCHFITS_CACHE_DIR`, and on a computer that somebody uses also `HOME`.
-- 1.4.2 is closed for new fixes. A new find counts only if a script shows it in a released version, and goes to a later
-  version. The exception is wrong or lost data in ordinary use, and then the maintainer decides.
+- A new find counts only if a script shows it in a released version.
 - Each `fix` and `docs` commit needs its line in `docs/changelog.md`, or the lint job fails (`changelog-check`).
 
 ## Not tested
 
 - CUDA. No computer of this work has it.
-- Real CFHT files: their tests are skipped everywhere.
-- The full suite on macOS after `33d3ea4eb`. Later versions had only the affected tests there, all of which passed.
+- Real CFHT files on GitHub: their tests are skipped there. They ran once on macOS (above).
 - A cache that two real computers share.
 
 ## Known faults that stay in 1.4.2
