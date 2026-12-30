@@ -94,7 +94,11 @@ an `hdu`:
 ## Changes of files
 
 - A change that ends with an error, such as a full disk or a value that does not fit,
-  leaves the file as it was. In 1.4, a change in place could stop halfway.
+  leaves the file as it was. In 1.4, a change in place could stop halfway. There is
+  one exception: some file systems, such as Btrfs, write changed bytes to a new place, so
+  that a change in place needs room for all that it writes again. If they run out of it, or
+  a quota does, the file can be damaged, and the error says which bytes. `atomic=True` is
+  safe there, too.
 - Every function that changes a file in place takes `atomic=True`, as `write_subset()`
   did: the row and column functions of `torchfits.table`, `update_header()` and
   `write_checksums()`. The change happens in a copy then, so that not even a program that

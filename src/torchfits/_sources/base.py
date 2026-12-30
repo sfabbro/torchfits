@@ -587,6 +587,22 @@ def open_lock_file(path: str | os.PathLike[str], flags: int, mode: int) -> int:
     return fd
 
 
+def lock_file_without_room(path: Path, other: Path, error: OSError) -> None:
+    """Make the file of a lock where *error* says that the disk has no room for one more:
+    a second name of *other*, which whoever wants the lock is about to remove.
+
+    So a quota on the number of files does not keep the cache from evicting some.
+    """
+    if not is_disk_full(error):
+        raise error
+    try:
+        os.link(other, path, follow_symlinks=False)
+    except FileExistsError:
+        pass  # somebody else has done so
+    except (OSError, NotImplementedError):
+        raise error from None
+
+
 def close_lock_file(fcntl_mod: Any, fd: int) -> None:
     """Close what :func:`open_lock_file` has opened, and free its lock."""
     with _no_fork():

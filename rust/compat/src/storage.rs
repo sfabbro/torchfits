@@ -914,12 +914,14 @@ impl Storage {
         match &mut self.place {
             Place::Memory(bytes) => bytes.truncate(size as usize),
             Place::Disk(disk) => {
-                // After a write that failed, the file can be longer than anybody knows.
-                disk.change().set_len(size.min(self.length))?;
+                // After a write that failed, the file can be longer than anybody knows. And Btrfs can have cut some of the
+                // bytes when it says that a quota has no room for that.
+                let done = disk.change().set_len(size.min(self.length));
                 if size < self.old.size {
                     self.old.lose(size..self.old.size);
-                    self.old.size = size;
                 }
+                done?;
+                self.old.size = self.old.size.min(size);
             }
         }
         self.length = self.length.min(size);
@@ -1192,6 +1194,18 @@ mod tests {
 
     /// A long window writes what has changed, from its end to its front, and nothing in between. Here somebody else
     /// changes that meanwhile.
+    /// Btrfs had made zeros of the last bytes of an image, and the error did not say so.
+    #[test]
+    fn a_cut_that_fails_can_have_changed_the_file() {
+        let path = std::env::temp_dir().join(format!("torchfits-storage-cut-{}", std::process::id()));
+        std::fs::write(&path, [1; 100]).unwrap();
+        let mut storage = Storage::disk(File::open(&path).unwrap(), Instant::now()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(storage.truncate(60).is_err()); // nobody may write to it
+        storage.undo();
+        assert_eq!((storage.lost(), storage.size()), (Some(60..100), 100));
+    }
+
     #[test]
     fn a_window_writes_only_what_has_changed() {
         let path = std::env::temp_dir().join(format!("torchfits-storage-parts-{}", std::process::id()));

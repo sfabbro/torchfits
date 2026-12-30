@@ -302,6 +302,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   row, and a `FileNotFoundError` ended the training.
 - A disk of the node (`TORCHFITS_LOCAL_CACHE`) can be smaller than the dataset, too. It was
   an `OSError` at the first file without room, and nothing was evicted.
+- The cache works under a quota that the system does not show, on bytes or on the number
+  of files. Whole files and byte ranges make room for each other, a file can be evicted
+  without room for its lock, a scan of a large table goes on with fewer rows at a time,
+  and a pin that cannot be written is an error.
 - `stage()` does not evict files that it has just staged when the disk is full. It
   returned paths of files that were not there any more. Now it raises `CacheFullError`.
 - A shared cache works for all of its users. Who could not write into it could not even

@@ -356,7 +356,16 @@ def test_the_windows_grow(web, local, monkeypatch):
         web.url("t.fits"), 2, columns=["N"], row_slice=None, batch_size=100
     )
     assert scan is not None and scan.room is None
-    sizes = [last - first for first, last in scan._windows()]
+    windows, batches = [], remote_partial.RemoteScan._batches
+
+    def look(self, run, follow, first, end, later):
+        windows.append((first, end))
+        return batches(self, run, follow, first, end, later)
+
+    monkeypatch.setattr(remote_partial.RemoteScan, "_batches", look)
+    got = table.scan(web.url("t.fits"), 2, columns=["N"], batch_size=100)
+    assert sum(batch.num_rows for batch in got) == ROWS
+    sizes = [last - first for first, last in windows]
     assert sizes[1] == 2 * sizes[0] and max(sizes) <= 5 * sizes[0]
     assert sum(sizes) == ROWS and all(size % 100 == 0 for size in sizes)
     # Arrays of variable length count, too.

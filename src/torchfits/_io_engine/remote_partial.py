@@ -59,6 +59,7 @@ from torchfits._fits_structure import (
     iter_fits_hdus,
 )
 from torchfits._sources.base import (
+    CacheFullError,
     is_no_answer,
     redact_uri,
     scrub_secrets,
@@ -1242,9 +1243,18 @@ def localize_table(
         index = local.resolve(hdu, of_table=True)
         if can_be_in_parts:
             refuse_large(local, index, columns, row_ranges, where)
-        ensure_table_rows(
-            local, index, columns=columns, row_ranges=row_ranges, where=where
-        )
+        try:
+            ensure_table_rows(
+                local, index, columns=columns, row_ranges=row_ranges, where=where
+            )
+        except CacheFullError as exc:
+            # The disk can have less room than it says, as with a quota. Nobody knows how
+            # much, and a scan with small parts still fetches several at a time.
+            h = local.get(index)
+            if not can_be_in_parts or not h.is_table or h.is_compressed_table:
+                raise
+            each = _bytes_of_row(h, columns, where)
+            raise TooLarge(index, max(1, SCAN_WINDOW_BYTES // 8 // each)) from exc
         return local.path, index
 
     return _run(url, plan, stream=row_ranges is None and _reads_from_front(hdu))
@@ -1401,6 +1411,7 @@ class RemoteScan:
     stop: int  # 0-based end row (exclusive)
     window: int  # rows of the first window (a multiple of the batch size)
     most: int = 0  # rows of the largest one
+    batch: int = 1  # rows of a batch
     where: Optional[str] = None
     # The bytes of rows that may be on the disk, None if all of them may stay there.
     room: int | None = None
@@ -1412,14 +1423,8 @@ class RemoteScan:
     _is_own: bool = False
     _process: int = field(default_factory=os.getpid)
 
-    def _windows(self) -> list[Range]:
-        windows: list[Range] = []
-        first, rows = self.first, self.window
-        while first < self.stop:
-            windows.append((first, min(self.stop, first + rows)))
-            first += rows
-            rows = max(rows, min(2 * rows, self.most))
-        return windows
+    def _window(self, first: int) -> Range:
+        return first, min(self.stop, first + self.window)
 
     def _after_fork(self) -> None:
         """Go on in a child with a local copy that it has opened itself: a thread of its
@@ -1449,7 +1454,7 @@ class RemoteScan:
 
         return self.local.into_one_file(fetch)
 
-    def _make_room(self) -> None:
+    def _make_room(self, follow: Callable[[str | None], None]) -> None:
         """Let go of the rows that the scan has read, once they are too many."""
         if self.room is None:
             return
@@ -1458,11 +1463,13 @@ class RemoteScan:
         if self._is_own and total_bytes(entry.ranges) <= self.room:
             return
         self.local._check_version()  # the windows are those of this one
+        follow(None)
         hdus = hdu_index(entry, upto=self.index)[: self.index + 1]
         headers = [(h.extent.header_start, h.data_start) for h in hdus]
         if self._is_own:
             self._let_go += total_bytes(subtract(entry.ranges, headers))
-            if self._let_go > 1.5 * (hdus[-1].data_end - hdus[-1].data_start):
+            size = hdus[-1].data_end - hdus[-1].data_start
+            if self.room and self._let_go > 1.5 * size:
                 # The arrays of one row after the other are all over the heap, and
                 # each part of the rows would fetch most of it again.
                 self.room = None
@@ -1486,7 +1493,7 @@ class RemoteScan:
         self,
         run: Callable[[Any], Iterable[tuple[_T, int]]],
         row_slice: Any,
-        follow: Callable[[str], None],
+        follow: Callable[[str | None], None],
     ) -> Iterator[_T]:
         """The batches of ``run((a, b))`` for each window, while the next one arrives.
 
@@ -1497,45 +1504,66 @@ class RemoteScan:
         Windows are whole multiples of the batch size starting at the scan's
         first row, so the batches are exactly those of a local scan.
         """
-        windows = self._windows()
-        if not windows:
+        first = self.first
+        if first >= self.stop:
             for batch, _ in run(row_slice):
                 yield batch
             return
         try:
-            for number, window in enumerate(windows):
-                self._make_room()
-                yield from self._batches(run, follow, *window, windows[number + 1 :])
+            while first < self.stop:
+                self._make_room(follow)
+                first, end = self._window(first)
+                # The first rows come soon, and a long scan does not ask for few at a time.
+                self.window = max(self.window, min(2 * self.window, self.most))
+                later = self._window(end) if end < self.stop else None
+                try:
+                    for batch, behind in self._batches(run, follow, first, end, later):
+                        yield batch
+                        first = behind
+                    first = end
+                except CacheFullError:
+                    if not self._takes_less(end - first):
+                        raise
         finally:
             self._end()
+
+    def _takes_less(self, rows: int) -> bool:
+        """Go on with fewer rows at a time, and without those that have been read. The disk
+        can have less room than it says, as with a quota."""
+        smaller = rows // 2 // self.batch * self.batch
+        if not smaller and self.room == 0:
+            return False
+        self.window = self.most = smaller or self.batch
+        self.room = 0
+        return True
 
     def _batches(
         self,
         run: Callable[[Any], Iterable[tuple[_T, int]]],
-        follow: Callable[[str], None],
+        follow: Callable[[str | None], None],
         pos: int,
         end: int,
-        later: list[Range],
-    ) -> Iterator[_T]:
-        """The batches of one window."""
+        later: Range | None,
+    ) -> Iterator[tuple[_T, int]]:
+        """The batches of one window, each with the number of the row behind it."""
         races = 0
         while True:
             # Fetched by the previous window's prefetch (waits for it while it
             # runs); an error there is raised here, by the read's own fetch.
             path = self._ensure(pos, end)
-            if later:
+            if later is not None:
                 # Not before this window is here, which would wait for it.
                 threading.Thread(
                     target=self._prefetch,
-                    args=(self.local, *later[0]),
+                    args=(self.local, *later),
                     name="torchfits-scan-prefetch",
                     daemon=True,
                 ).start()
-                later = []
+                later = None
             try:
                 follow(path)
                 for batch, behind in run((pos, end)):
-                    yield batch
+                    yield batch, behind
                     pos = behind
                     races = 0  # progress: the budget is per stall
                 return
@@ -1616,9 +1644,11 @@ def whole_file_of_dataset(
     from torchfits._table.rows import window_in
     from torchfits.data.remote import resolve_local_path
 
+    was_full = False
+
     def in_parts(local: Localized) -> bool:
         size = local.entry.size
-        has_room = store.has_room_for(size)
+        has_room = not was_full and store.has_room_for(size)
         if has_room and size <= SCAN_WINDOW_BYTES:
             return False
         h = local.get(local.resolve(hdu, of_table=True))
@@ -1640,7 +1670,14 @@ def whole_file_of_dataset(
             if _run(url, in_parts):
                 return None
             answer = _answers.take(url)
-    return resolve_local_path(url, answer=answer)
+    try:
+        return resolve_local_path(url, answer=answer)
+    except CacheFullError:
+        # The disk can have less room than it says, as with a quota.
+        was_full = True
+        if is_here or not reads_parts(url) or not _run(url, in_parts):
+            raise
+        return None
 
 
 def remote_scan(
@@ -1689,7 +1726,17 @@ def remote_scan(
 
         window = rows(min(SCAN_WINDOW_BYTES, most))
         return RemoteScan(
-            local, path, index, columns, first, stop, window, rows(most), where, room
+            local,
+            path,
+            index,
+            columns,
+            first,
+            stop,
+            window,
+            rows(most),
+            batch_size,
+            where,
+            room,
         )
 
     return _run(url, plan)

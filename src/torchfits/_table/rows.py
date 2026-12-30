@@ -310,9 +310,15 @@ class Scan:
             self._read = self._prepare(self._table)
         self._is_fresh = True
 
-    def follow(self, path: str) -> None:
-        """Take the next parts from ``path``, another copy of the same file."""
-        if path != self._path:
+    def follow(self, path: str | None) -> None:
+        """Take the next parts from ``path``, another copy of the same file. With None,
+        close the one that is open: a file that is gone keeps its room on the disk for as
+        long as somebody has it open."""
+        if path is None:
+            if self._path:
+                del self._table, self._watch, self._read
+            self._path = ""
+        elif path != self._path:
             self._path = path
             until_same(path, self._begin)
 

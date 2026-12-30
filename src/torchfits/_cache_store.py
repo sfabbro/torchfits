@@ -572,9 +572,13 @@ def acquire_entry_lock(entry: Path, make_dir: MakeDir | None = None) -> HeldLock
     try:
         left = _base.MOST_NEW_LOCKS
         while not _lockless(entry):
-            _ensure_dir(entry.parent, make_dir)
             path = lock_path(entry)
-            fd = _open_lock(entry)
+
+            def open_lock() -> int:
+                _ensure_dir(entry.parent, make_dir)
+                return _open_lock(entry)
+
+            fd = with_room(entry, open_lock)
             try:
                 locked = _base.flock_exclusive(_fcntl, fd, path)
                 # The file can go away while this process waits for the lock. The next
@@ -667,12 +671,19 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_thread_locks_in_child)
 
 
-def _try_entry_lock(entry: Path) -> int | None:
-    """Non-blocking flock for eviction; ``None`` when someone holds it."""
+def _try_entry_lock(entry: Path, *, goes: bool = False) -> int | None:
+    """Non-blocking flock for eviction; ``None`` when someone holds it. *goes* says that
+    the caller removes the entry, and then the file of the lock in any case."""
     if _lockless(entry):
         return -1
     try:
-        fd = _open_lock(entry)
+        try:
+            fd = _open_lock(entry)
+        except OSError as exc:
+            if not goes:
+                raise
+            _base.lock_file_without_room(lock_path(entry), entry, exc)
+            fd = _open_lock(entry)
     except OSError:
         return None
     try:
@@ -1434,22 +1445,22 @@ def remove_entry(
 ) -> bool:
     """Unlink *entry* and its sidecar if nobody holds its lock. With *keep_pin*, the next
     file in its place is pinned if this one was."""
-    fd = _try_entry_lock(entry)
+    fd = _try_entry_lock(entry, goes=True)
     if fd is None:
         return False
     try:
         if unless_pinned and is_pinned(entry):
             return False
         _unlink_entry(entry, keep_pin=keep_pin)
+        return True
+    except OSError:
+        return False
+    finally:
         # Who waits for the lock sees that its file is gone, and makes a new one. Without
         # this, each entry that ever was in the cache left a file for ever.
         if fd >= 0:
             with suppress(OSError):
                 lock_path(entry).unlink()
-        return True
-    except OSError:
-        return False
-    finally:
         _release(fd)
 
 
@@ -1602,10 +1613,20 @@ def set_pinned(entry: Path, pinned: bool) -> None:
 
 
 def set_pinned_locked(entry: Path, pinned: bool) -> None:
-    """:func:`set_pinned` for a caller that holds the lock of *entry*."""
+    """:func:`set_pinned` for a caller that holds the lock of *entry*. A pin that has no
+    room makes some, or is an error, unlike the rest of what a sidecar says."""
     meta = read_sidecar(entry)
-    meta["pinned"] = bool(pinned)
-    write_sidecar(entry, meta)
+    if bool(meta.get("pinned")) != pinned:
+        meta["pinned"] = pinned
+        target = str(sidecar_path(entry))
+        try:
+            with keeping() as entries:
+                entries.add(entry)
+                with_room(entry, lambda: _write_json_atomic(target, meta))
+        except CacheFullError:
+            if pinned:
+                raise
+            _unlink(target)  # all that is there is pinned, and this can go now
 
 
 # --------------------------------------------------------------------------
@@ -2085,7 +2106,7 @@ def _fetch_attempts(
                 if make_room(dest, partial_size * 2, times_full):
                     times_full += 1
                     continue
-                raise _is_full(source, dest, exc) from None
+                raise _is_full(source.display, dest, exc) from None
             if not is_transient(exc) or attempt >= budget:
                 count("remote_errors")
                 raise
@@ -2104,13 +2125,28 @@ def _fetch_attempts(
             check_lock(dest)
 
 
-def _is_full(source: Source, dest: Path, error: BaseException) -> CacheFullError:
+def with_room(dest: Path, work: Callable[[], _T], needed: int = 1) -> _T:
+    """``work()``, which writes *needed* bytes for *dest*. It begins again as long as the
+    eviction of others makes room on a full disk."""
+    times_full = 0
+    while True:
+        try:
+            return work()
+        except OSError as exc:
+            if not is_disk_full(exc) or isinstance(exc, CacheFullError):
+                raise
+            if not make_room(dest, needed, times_full):
+                raise _is_full(dest.name, dest, exc) from None
+            times_full += 1
+
+
+def _is_full(name: str, dest: Path, error: BaseException) -> CacheFullError:
     tier = tier_of(dest)
     variable = {"local": "TORCHFITS_LOCAL_CACHE", "shared": "TORCHFITS_CACHE_DIR"}
     larger = f"set {variable[tier.kind]} to" if tier else "choose a folder on"
     return CacheFullError(
         getattr(error, "errno", None) or errno.ENOSPC,
-        f"{source.display}: cache disk full at {dest.parent}, where nothing is left "
+        f"{name}: cache disk full at {dest.parent}, where nothing is left "
         f"that can be evicted; free space, unpin entries, or {larger} a larger disk",
     )
 
@@ -2187,10 +2223,44 @@ def make_room(
             len(removed),
         )
         return True
+    if _evict_parts_beside(tier.root):
+        return True
     if all(is_quiet(path) for path, _ in _partials(tier)):
         return False
     _base.sleep(min(0.05 * 2**times, 2.0))
     return True
+
+
+def _is_beside(folder: Path, other: Path) -> bool:
+    """Whether two folders are on the same disk. The first need not be there yet."""
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    try:
+        return os.stat(folder).st_dev == os.stat(other).st_dev
+    except OSError:
+        return False
+
+
+def _evict_parts_beside(folder: Path) -> int:
+    """Evict the parts of files on servers from the same disk."""
+    from torchfits._io_engine.range_cache import default_range_cache
+
+    with suppress(OSError):
+        cache = default_range_cache()
+        if _is_beside(folder, cache.root):
+            return cache.evict_all() or cache.evict_all(grace=0)
+    return 0
+
+
+def evict_beside(folder: Path, nbytes: int) -> int:
+    """Evict so many bytes of whole files from the same disk, for *folder*. Returns how
+    many entries are gone."""
+    wanted = set().union(*[entries.copy() for entries in list(_wanted)])
+    for tier in tiers():
+        if _is_beside(folder, tier.root):
+            if removed := evict(tier, free_bytes=nbytes, keep=wanted):
+                return len(removed)
+    return 0
 
 
 def copy_between_tiers(
@@ -2369,7 +2439,7 @@ def _copy_if_there_is_room(
                 raise
             size = os.path.getsize(upstream) if os.path.isfile(upstream) else 0
             if not make_room(dest, size * 2, times_full):
-                raise _is_full(source, dest, exc) from None
+                raise _is_full(source.display, dest, exc) from None
             times_full += 1
 
 

@@ -334,7 +334,12 @@ local tier).
   larger than the disk, if it has room for a few of its files at a time. What a dataset
   fetches ahead evicts nothing. `stage()` evicts older entries, but none of its own call:
   if they do not all fit, it raises `CacheFullError`. Partial reads evict byte ranges that
-  no read in this process uses.
+  no read in this process uses, and then whole files that are not pinned, if both are on
+  one disk. Whole files evict byte ranges, too.
+- **Quotas.** The system often does not say how much is left of a quota, on bytes or on
+  the number of files. So torchfits finds out when a write fails, and makes room as on a
+  full disk. A scan of a large table goes on with fewer rows at a time then, without those
+  that it has read.
 - **A shared cache without room or rights.** If the shared cache is full of what cannot be
   evicted, or this user may not write or even look into it, files go into the node-local
   tier only, with a warning in the log.

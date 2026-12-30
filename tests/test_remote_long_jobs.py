@@ -228,7 +228,7 @@ def test_a_lock_whose_file_goes_while_somebody_waits(tmp_path):
 # --- a full disk ---------------------------------------------------------------------
 
 
-def test_a_full_disk_gets_room_from_what_nobody_uses(web, monkeypatch):
+def test_a_full_disk_gets_room_from_other_parts(web, monkeypatch):
     for number in range(3):
         web.files[f"{number}.fits"] = image(number)
     torchfits.read(web.url("0.fits"))
@@ -236,16 +236,18 @@ def test_a_full_disk_gets_room_from_what_nobody_uses(web, monkeypatch):
     write = _posix.pwrite_all
 
     def full(fd, data, offset):
-        if len(cache._usage()[0]) > 1:  # there is room for one file
+        if len(cache._usage()[0]) > most:
             raise OSError(errno.ENOSPC, "No space left on device")
         return write(fd, data, offset)
 
+    most = 1  # there is room for one file
     monkeypatch.setattr(_posix, "pwrite_all", full)
-    with pytest.raises(CacheFullError, match="TORCHFITS_RANGE_CACHE") as caught:
-        torchfits.read(web.url("1.fits"))  # somebody may be reading the other one
-    assert caught.value.errno == errno.ENOSPC and web.url("1.fits") in str(caught.value)
-    monkeypatch.setattr(range_cache, "EVICT_GRACE_S", -1.0)
+    assert torchfits.read(web.url("1.fits"))[1, 1] == 1
     assert torchfits.read(web.url("2.fits"))[1, 1] == 2
+    most = 0
+    with pytest.raises(CacheFullError, match="TORCHFITS_RANGE_CACHE") as caught:
+        torchfits.read(web.url("0.fits"))
+    assert caught.value.errno == errno.ENOSPC and web.url("0.fits") in str(caught.value)
 
 
 # --- loaders with workers ------------------------------------------------------------

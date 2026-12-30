@@ -336,10 +336,8 @@ def test_nobody_evicts_a_file_that_is_being_filled(web: Web, tmp_path, monkeypat
     reader.start()
     time.sleep(0.4)
     other = range_cache.RangeCache(entries, budget=1)
-    other.make_room()
-    assert entry.exists()
+    assert not list(other.make_room()) and entry.exists()
     reader.join()
     assert len(found) == 1 and entry.exists()
     web.wait = lambda path: 0.0
-    other.make_room()
-    assert not entry.exists()
+    assert list(other.make_room()) and not entry.exists()

@@ -52,6 +52,7 @@ import contextlib
 import errno
 import functools
 import hashlib
+import itertools
 import http.client
 import json
 import logging
@@ -388,7 +389,9 @@ def _pool() -> DaemonPool:
 
 
 @contextmanager
-def _flock(path: Path) -> Iterator[None]:
+def _flock(path: Path, going: Path | None = None) -> Iterator[None]:
+    """The lock of an entry. Its file can be a second name of *going*, which the caller
+    is about to remove, if the disk has no room for one more file."""
     if _fcntl is None:
         yield
         return
@@ -398,6 +401,11 @@ def _flock(path: Path) -> Iterator[None]:
             fd = open_lock_file(path, flags, 0o600)
         except FileNotFoundError:  # somebody has removed the whole folder meanwhile
             _posix.make_folder(path.parent)
+            fd = open_lock_file(path, flags, 0o600)
+        except OSError as exc:
+            if going is None:
+                raise
+            _base.lock_file_without_room(path, going, exc)
             fd = open_lock_file(path, flags, 0o600)
         try:
             # False: no flock on this filesystem. Index updates are still atomic
@@ -823,24 +831,27 @@ class RangeEntry:
         )
 
     def _with_room(self, work: Callable[[], _T]) -> _T:
-        """*work()*, once more after other entries have made room on a full disk."""
-        try:
-            return work()
-        except OSError as exc:
-            if exc.errno not in _NO_ROOM:
+        """*work()*, again as long as others make room on a full disk."""
+        steps = self._cache.make_room(keep=self.digest)
+        for times_full in itertools.count():
+            try:
+                return work()
+            except CacheFullError:
                 raise
-        self._cache.make_room(keep=self.digest)
-        try:
-            return work()
-        except OSError as exc:
-            if exc.errno not in _NO_ROOM:
-                raise
-            raise CacheFullError(
-                exc.errno,
-                f"no room for the parts of {_shown(self.source)} that this read "
-                f"needs in {self._cache.root}, also without what was read before "
-                "(TORCHFITS_RANGE_CACHE names another folder)",
-            ) from exc
+            except OSError as exc:
+                if exc.errno not in _NO_ROOM:
+                    raise
+                if next(steps, None) is None:
+                    raise CacheFullError(
+                        exc.errno,
+                        f"no room for the parts of {_shown(self.source)} that this "
+                        f"read needs in {self._cache.root}, also without what was read "
+                        "before (TORCHFITS_RANGE_CACHE names another folder)",
+                    ) from exc
+                if times_full:
+                    # A file system can count late what has gone, above all for a quota.
+                    _base.sleep(min(0.05 * 2**times_full, 1.0))
+        raise AssertionError("unreachable")
 
     def _open_once(self, stream: bool, head_bytes: int) -> int:
         """How many bytes the cache has got by it."""
@@ -1510,12 +1521,32 @@ class RangeCache:
         with self._lock:
             self._looked = (time.monotonic(), added, total)
 
-    def make_room(self, *, keep: str | None = None) -> None:
-        """Evict all that nobody uses, for a disk that is full."""
+    def make_room(self, *, keep: str | None = None) -> Iterator[int]:
+        """Evict what is needed least, step by step, for a disk that is full. Each step
+        says how many bytes that were.
+
+        What nobody has read for a while goes first, then whole files beside it that
+        nobody has pinned, and at last what others have just read, who fetch it again.
+        """
+        from torchfits import _cache_store as store
+
+        if evicted := self.evict_all(keep=keep):
+            yield evicted
+        needed = 8 << 20
+        while evicted := store.evict_beside(self.root, needed):
+            yield evicted
+            needed *= 2
+        if evicted := self.evict_all(keep=keep, grace=0):
+            yield evicted
+
+    def evict_all(self, *, keep: str | None = None, grace: float | None = None) -> int:
+        """Evict all that nobody is filling or has used for *grace* seconds, and say how
+        many bytes that were."""
         usage, names = self._usage()
-        self._evict_until(0, usage, names, sum(usage.values()), keep)
+        evicted = self._evict_until(0, usage, names, sum(usage.values()), keep, grace)
         with self._lock:
             self._looked = None
+        return evicted
 
     def _usage(self) -> tuple[dict[str, int], dict[str, list[str]]]:
         """The bytes on disk of each entry, by its digest, and the names of its data."""
@@ -1558,10 +1589,11 @@ class RangeCache:
         names: dict[str, list[str]],
         total: int,
         keep: str | None,
+        grace: float | None = None,
     ) -> int:
         """How much was evicted. It is some more than there has to be, so that the next
         fetch need not evict again."""
-        now = time.time()
+        now, grace = time.time(), EVICT_GRACE_S if grace is None else grace
         candidates: list[tuple[float, str]] = []
         for digest in usage:
             if digest == keep:
@@ -1570,7 +1602,7 @@ class RangeCache:
                 used = os.stat(self.root / f"{digest}.json").st_mtime
             except OSError:
                 used = 0.0
-            if now - used < EVICT_GRACE_S:
+            if now - used < grace:
                 continue
             candidates.append((used, digest))
         evicted = 0
@@ -1579,14 +1611,19 @@ class RangeCache:
                 break
             if any(_is_being_filled(self.root / name) for name in names[digest]):
                 continue
-            self._evict(digest, names[digest])
+            try:
+                self._evict(digest, names[digest])
+            except OSError as exc:
+                if exc.errno not in _NO_ROOM:
+                    raise
+                continue  # not even for the file of its lock
             evicted += usage[digest]
         return evicted
 
     def _evict(self, digest: str, names: Iterable[str] = ()) -> None:
         """Remove an entry with these files of data, and the one that has come since."""
         lock, index = self.root / f"{digest}.lock", self.root / f"{digest}.json"
-        with _flock(lock):
+        with _flock(lock, index):
             try:
                 last = json.loads(index.read_text(encoding="utf-8"))["data"]
             except (OSError, ValueError, KeyError, TypeError):
