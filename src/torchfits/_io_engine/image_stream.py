@@ -289,6 +289,8 @@ class ImageWriter:
         # The cards that only an image that is there can get.
         self._later: list[Any] = []
         self._plio_check = False
+        # Rows of a compressed image that do not fill their tiles yet.
+        self._held: Any = None
         # int_to_float on an integer image: each band is converted to float32
         # physical values (fpack -i2f), exactly as write(int_to_float=True).
         self._i2f_cards: Any = None
@@ -569,6 +571,12 @@ class ImageWriter:
             len(later) + 4,
             cards=cards,
         )
+        # Some tiles of HCOMPRESS_1 are longer than asked, so that the last one is not too
+        # short. Bands of the height that was asked for (16 rows by default) are taken, too.
+        self._asked_rows = int(self._native.tile_rows)
+        if algorithm == "HCOMPRESS_1":
+            asked = (compression or {}).get("tile_dims")
+            self._asked_rows = 16 if asked is None else int(asked[-1])
 
     def _band_as_float(self, arr: Any) -> Any:
         """One integer band as float32 physical values (``int_to_float``)."""
@@ -662,7 +670,8 @@ class ImageWriter:
             )
         rows = arr.shape[0]
         tile = int(self._native.tile_rows)
-        if first + rows != self._shape[0] and rows % tile:
+        is_last = first + rows == self._shape[0]
+        if not is_last and rows % tile and rows % self._asked_rows:
             raise ValueError(
                 f"a tile-compressed band must hold whole tile rows: {rows} rows is "
                 f"not a multiple of the tile height {tile} (only the last band "
@@ -683,7 +692,16 @@ class ImageWriter:
                     "PLIO_1 can only store pixel values 0..2**24-1, but this band "
                     f"holds stored values {lo}..{hi}; use RICE_1 or GZIP_1"
                 )
-        self._native.write(arr, first)
+        if self._held is not None:
+            first -= len(self._held)
+            arr = np.concatenate([self._held, arr])
+            self._held = None
+        rest = 0 if is_last else len(arr) % tile
+        if rest:
+            self._held = arr[-rest:].copy()
+            arr = arr[:-rest]
+        if len(arr):
+            self._native.write(arr, first)
 
 
 def writer(

@@ -10,6 +10,7 @@ before anything is written, and resolved per image HDU into the
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence, Tuple
 
@@ -49,6 +50,9 @@ _CODECS = ("RICE_1", "GZIP_1", "GZIP_2", "HCOMPRESS_1", "PLIO_1", "BZIP2_1", "NO
 _HCOMPRESS_MIN_TILE = 4
 # With longer tiles, the sums that CFITSIO makes of small integers do not fit.
 _HCOMPRESS_MOST_PIXELS = {1: 1 << 22, 2: 1 << 15}
+# Readers take no tiles with more pixels than this of the codecs that can store so many
+# equal ones in a few bytes.
+_LARGEST_TILE = 1 << 28
 
 # quantize_method= names -> CFITSIO codes (fits_set_quantize_method).
 QUANTIZE_METHODS = {
@@ -113,15 +117,25 @@ class CompressionOptions:
             )
         from .._native_arrays import is_floating
 
-        if self.algorithm == "HCOMPRESS_1" and self.tile_shape is not None:
-            bytes_of_pixel = data.itemsize
-            most = _HCOMPRESS_MOST_PIXELS.get(bytes_of_pixel, 0)
-            if most and max(out["tile_dims"]) > most:
+        if self.tile_shape is not None and self.algorithm in ("HCOMPRESS_1", "BZIP2_1"):
+            shape = tuple(data.shape)
+            sides = tuple(reversed(out["tile_dims"]))
+            what = (
+                f"tile_shape {self.tile_shape!r} gives {sides} on image HDU {idx} "
+                f"(shape {shape})"
+            )
+            if self.algorithm == "HCOMPRESS_1":
+                sides = tuple(map(_grown_side, sides, shape))
+                most = _HCOMPRESS_MOST_PIXELS.get(data.itemsize, 0)
+                if most and max(sides) > most:
+                    raise ValueError(
+                        f"HCOMPRESS_1 loses integers of {8 * data.itemsize} bits in "
+                        f"tiles with a side of more than {most} pixels; {what}"
+                    )
+            if math.prod(sides) > _LARGEST_TILE:
                 raise ValueError(
-                    f"HCOMPRESS_1 loses integers of {8 * bytes_of_pixel} bits in tiles "
-                    f"with a side of more than {most} pixels; tile_shape "
-                    f"{self.tile_shape!r} gives {tuple(reversed(out['tile_dims']))} on "
-                    f"image HDU {idx} (shape {tuple(data.shape)})"
+                    f"a tile of {self.algorithm} has at most {_LARGEST_TILE} pixels, "
+                    f"because no more can be read; {what}"
                 )
         if is_floating(data):
             # Integer images are always compressed losslessly: CFITSIO ignores
@@ -173,6 +187,16 @@ def _normalize_tile_shape(tile_shape: Any) -> Tuple[int, ...]:
     return tuple(dims)
 
 
+def _grown_side(size: int, axis: int) -> int:
+    """The side of a tile of HCOMPRESS_1 in the file. As in CFITSIO (imcompress.c,
+    imcomp_init_table), it grows once when the last tile along an axis would have less
+    than 4 pixels."""
+    rest = axis % size
+    if size > 1 and 0 < rest < _HCOMPRESS_MIN_TILE:
+        return size + -(-rest // (axis // size))
+    return size
+
+
 def resolve_tile_dims(
     tile_shape: Tuple[int, ...],
     shape: Tuple[int, ...],
@@ -205,21 +229,16 @@ def resolve_tile_dims(
                 f"(shape {tuple(shape)})"
             )
         for size, axis in zip(dims, shape):
-            # As in CFITSIO (imcompress.c, imcomp_init_table), a tile grows once
-            # when the last partial tile along an axis would be under 4 pixels.
-            # Refuse those for which that is not enough.
-            remain = axis % size
-            if size > 1 and 0 < remain < _HCOMPRESS_MIN_TILE:
-                grown = size + -(-remain // (axis // size))
-                if 0 < axis % grown < _HCOMPRESS_MIN_TILE:
-                    raise ValueError(
-                        f"HCOMPRESS_1 tile size {size} leaves a last tile of "
-                        f"{remain} pixels along an axis of {axis} (each tile "
-                        f"needs at least {_HCOMPRESS_MIN_TILE}); tile_shape "
-                        f"{tile_shape!r} on image HDU {idx} (shape "
-                        f"{tuple(shape)}): pick a size that divides {axis} or "
-                        f"leaves {_HCOMPRESS_MIN_TILE} or more pixels over"
-                    )
+            # Refuse those for which it is not enough that a tile grows.
+            if 0 < axis % _grown_side(size, axis) < _HCOMPRESS_MIN_TILE:
+                raise ValueError(
+                    f"HCOMPRESS_1 tile size {size} leaves a last tile of "
+                    f"{axis % size} pixels along an axis of {axis} (each tile "
+                    f"needs at least {_HCOMPRESS_MIN_TILE}); tile_shape "
+                    f"{tile_shape!r} on image HDU {idx} (shape "
+                    f"{tuple(shape)}): pick a size that divides {axis} or "
+                    f"leaves {_HCOMPRESS_MIN_TILE} or more pixels over"
+                )
     return list(reversed(dims))
 
 

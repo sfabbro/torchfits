@@ -321,13 +321,31 @@ impl Grid {
     }
 }
 
+/// The rows of a tile of HCOMPRESS_1 for an image with so many of them, where nobody asks for other ones: 16, as fpack.
+///
+/// CFITSIO makes a tile longer when it leaves less than 4 rows to the last one, but only once, and refuses the image when
+/// that is not enough, as for 241 rows. Then it is the first of the other numbers that CFITSIO tries by itself.
+pub fn rows_of_hcompress(height: usize) -> usize {
+    if height <= 16 {
+        return height;
+    }
+    let is_enough = |rows: &usize| !(1..4).contains(&(height % rows));
+    let grown = |rows: usize| match height % rows {
+        rest @ 1..4 if height >= rows => rows + rest.div_ceil(height / rows),
+        _ => rows,
+    };
+    let known = [16, 24, 20, 30, 28, 26, 22, 18, 14].into_iter().map(grown);
+    // One tile with all rows is always enough.
+    known.chain(17..=height).find(is_enough).unwrap_or(height)
+}
+
 /// The shape of the tiles that CFITSIO uses when `wanted` is asked for. HCOMPRESS_1 has rules of its own: two sides of
 /// at least 4 pixels, also at the far edges. By default a tile is a row, or 16 rows for HCOMPRESS_1.
 pub fn tile_shape(codec: Codec, shape: &[usize], wanted: Option<&[usize]>) -> Result<Vec<usize>> {
     let is_flat = matches!(codec, Codec::Hcompress { .. });
     let usual = |(axis, &side): (usize, &usize)| match shape.len() - axis {
         1 => side,
-        2 if is_flat => side.min(16),
+        2 if is_flat => rows_of_hcompress(side),
         _ => 1,
     };
     let mut tile = wanted.map_or_else(|| shape.iter().enumerate().map(usual).collect(), <[usize]>::to_vec);

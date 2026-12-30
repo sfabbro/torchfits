@@ -28,10 +28,11 @@ const LONGEST_RUN: u64 = 4095;
 /// Unsigned 16-bit integers have BZERO = 32768. CFITSIO adds this number to the stored integers before it compresses
 /// them with PLIO_1, which knows no negative numbers.
 const PLIO_SHIFT: i32 = 32768;
-/// More pixels than this are never decoded at once. HCOMPRESS_1 can store so many equal ones in a few bytes.
-const LARGEST_TILE: u64 = 1 << 28;
+/// More pixels than this are never decoded at once from HCOMPRESS_1 and BZIP2_1, which can store so many equal ones in a
+/// few bytes. The other codecs need more bytes for more pixels.
+pub const LARGEST_TILE: u64 = 1 << 28;
 /// The number of bits of a tile has 32 bits.
-const LONGEST_TILE: u64 = u32::MAX as u64 / 8;
+pub const LONGEST_TILE: u64 = u32::MAX as u64 / 8;
 /// An image with more damaged tiles than this cannot be opened, because an error for each would take a lot of memory.
 const MOST_DAMAGED: usize = 1 << 20;
 /// Pixels in the tiles into which a plain image is cut.
@@ -1092,12 +1093,12 @@ impl Columns {
         Ok(match coding {
             Coding::Rice => self.rice.least_bits(pixels).div_ceil(8),
             Coding::Plain(kind) => pixels * kind.size() as u64,
+            Coding::Gzip { .. } => pixels.div_ceil(MOST_INFLATION),
+            Coding::Plio { .. } => Kind::I16.size() as u64 * pixels.div_ceil(LONGEST_RUN),
             _ if pixels > LARGEST_TILE => {
                 return Err(file_error!("{pixels} pixels are too many for one tile"));
             }
-            Coding::Gzip { .. } => pixels.div_ceil(MOST_INFLATION),
             Coding::Bzip2(_) => pixels.div_ceil(MOST_BZIP2_INFLATION),
-            Coding::Plio { .. } => Kind::I16.size() as u64 * pixels.div_ceil(LONGEST_RUN),
             Coding::Hcompress { .. } => hcompress::LEAST_BYTES,
         })
     }

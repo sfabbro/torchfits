@@ -5,7 +5,9 @@ mod common;
 use std::io::Read;
 
 use common::Random;
-use torchfits_tiles::encode::{Codec, Column, Dither, MOST_AXES, Pixels, Quantize, Settings, Tile, image, tile};
+use torchfits_tiles::encode::{
+    Codec, Column, Dither, MOST_AXES, Pixels, Quantize, Settings, Tile, image, rows_of_hcompress, tile, tile_shape,
+};
 use torchfits_tiles::rice::{Rice, State};
 use torchfits_tiles::{Error, dither, hcompress, plio, rice};
 
@@ -227,6 +229,36 @@ fn floats_close_to_the_largest_one_stay_as_they_are() {
     check(&pixels(1e300), true);
     check(&pixels(1.79e308), false);
     check(&pixels(-1.79e308), false);
+}
+
+/// The last tile has at least 4 rows, or is a whole one. CFITSIO finds no such tiles for 241 rows and others.
+#[test]
+fn an_image_of_any_height_has_tiles_for_hcompress() {
+    let codec = Codec::Hcompress { scale: 0.0 };
+    // None of the numbers that CFITSIO tries is enough for the last one.
+    let heights = (4..200_000).chain([(1 << 31) - 1, 720_720 * 17 * 19 * 23 * 29 * 31 * 15 + 1]);
+    for height in heights {
+        let rows = rows_of_hcompress(height);
+        let rest = height % rows;
+        assert!(rows >= 4 && (rest == 0 || rest >= 4), "{rows} of {height}");
+        let shape = tile_shape(codec, &[height, 9], None).unwrap();
+        assert_eq!(shape, [rows, 9], "{height}");
+    }
+    for (height, rows) in [
+        (4, 4),
+        (16, 16),
+        (17, 17),
+        (20, 16),
+        (33, 17),
+        (35, 18),
+        (241, 25),
+        (257, 24),
+        (513, 24),
+        (2049, 17),
+        (2721, 24),
+    ] {
+        assert_eq!(rows_of_hcompress(height), rows, "{height}");
+    }
 }
 
 #[test]

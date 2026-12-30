@@ -5,6 +5,7 @@
 
 use torchfits_tiles::encode::{self, Codec, Column, Dither, MOST_AXES, Pixels, Quantize, Settings, Tile, quantize};
 use torchfits_tiles::hcompress::most_side;
+use torchfits_tiles::layout::{LARGEST_TILE, LONGEST_TILE};
 use torchfits_tiles::{Error, Result};
 
 use crate::cards;
@@ -173,6 +174,15 @@ pub fn create(file: &mut File, codec: Codec, kind: i32, axes: &[i64]) -> Done {
     if matches!(codec, Codec::Hcompress { .. }) && tile.iter().any(|&side| side > most) {
         let message =
             format!("HCOMPRESS_1 loses integers of {bitpix} bits in tiles with a side of more than {most} pixels");
+        return fail(DATA_COMPRESSION_ERR, message);
+    }
+    let pixels = tile
+        .iter()
+        .fold(1, |pixels: u64, &side| pixels.saturating_mul(side as u64));
+    if matches!(codec, Codec::Hcompress { .. } | Codec::Bzip2) && pixels > LARGEST_TILE {
+        // The reader refuses them.
+        let message =
+            format!("{pixels} pixels are too many for one tile of this codec, which has at most {LARGEST_TILE}");
         return fail(DATA_COMPRESSION_ERR, message);
     }
     let rows = count_tiles(&shape, &tile);
@@ -522,8 +532,14 @@ impl Writer {
             self.has_gzip = true;
             self.move_heap(storage)?;
         }
+        let bytes = tile.data.len();
+        if bytes as u64 > LONGEST_TILE {
+            // The reader refuses it.
+            let message = format!("a compressed tile has {bytes} bytes, more than the {LONGEST_TILE} that can be read");
+            return Err(Error::Argument(format!("{message}: take smaller tiles")));
+        }
         let place = self.length + self.waiting.len() as u64;
-        let length = tile.data.len() / if is_gzip { 1 } else { self.bytes };
+        let length = bytes / if is_gzip { 1 } else { self.bytes };
         let (array, scaled) = (self.cells.array(), self.cells.scaled());
         let mut row = [0; MOST_CELLS];
         let cell = if is_gzip { scaled } else { 0 };
