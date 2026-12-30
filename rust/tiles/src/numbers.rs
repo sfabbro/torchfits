@@ -194,8 +194,15 @@ impl Writer<'_> {
         out: &mut [u8],
         write: impl Fn(&[i32], Option<&[f32]>, bool, &mut [u8]),
     ) {
-        let Some(dither) = self.request.layout.dither else {
+        let layout = self.request.layout;
+        let Some(dither) = layout.dither else {
             return write(stored, None, false, out);
+        };
+        let zero = layout.value_of_zero(self.request.is_raw);
+        let has_zero = dither.exact_zero && zero != 0.0 && self.how.small_blank() != (true, ZERO_CODE);
+        let bytes: &[u8] = match SIZE {
+            4 => &(zero as f32).to_ne_bytes(),
+            _ => &zero.to_ne_bytes(),
         };
         let mut done = 0;
         while done < stored.len() {
@@ -204,6 +211,13 @@ impl Writer<'_> {
             let (stored, numbers) = (&stored[done..end], &numbers[..end - done]);
             let out = &mut out[done * SIZE..end * SIZE];
             write(stored, Some(numbers), dither.exact_zero, out);
+            // BSCALE and BZERO hold for the code of 0, too. Hardly any image of floats has them.
+            if has_zero {
+                let codes = out.chunks_exact_mut(SIZE).zip(stored);
+                codes
+                    .filter(|&(_, &number)| number == ZERO_CODE)
+                    .for_each(|(out, _)| out.copy_from_slice(bytes));
+            }
             done = end;
         }
     }

@@ -18,8 +18,8 @@ use crate::storage::Storage;
 
 /// Compressed bytes wait until there are so many, and are written at once.
 const CHUNK: usize = 1 << 20;
-/// CFITSIO writes no more.
-const MOST_AXES_WRITTEN: usize = 3;
+/// CFITSIO writes images of up to 3 axes, and reads boxes of those that have up to 5.
+const MOST_AXES_WRITTEN: usize = 5;
 /// The most bytes of the cells for one tile.
 const MOST_CELLS: usize = 48;
 
@@ -152,7 +152,10 @@ pub fn create(file: &mut File, codec: Codec, kind: i32, axes: &[i64]) -> Done {
     if axes.len() > MOST_AXES_WRITTEN {
         return fail(
             DATA_COMPRESSION_ERR,
-            "only 1D, 2D, or 3D images are currently supported",
+            format!(
+                "a compressed image can have {MOST_AXES_WRITTEN} axes, and not {}",
+                axes.len()
+            ),
         );
     }
     if bitpix < 0 && request.level.is_none() && !matches!(codec, Codec::Gzip { .. }) {

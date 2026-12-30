@@ -713,6 +713,11 @@ impl Layout {
         self.tiles.len() * size_of::<Tile>() + table
     }
 
+    /// What a pixel is that has 0 in its tile.
+    pub fn value_of_zero(&self, is_raw: bool) -> f64 {
+        if is_raw { 0.0 } else { self.scale.1 }
+    }
+
     /// What turns the stored integers of a tile into values, or into the numbers to which BSCALE and BZERO apply.
     pub fn scaling(&self, tile: usize, is_raw: bool) -> Scaling {
         let how = match &self.scalings {
@@ -1004,7 +1009,8 @@ impl Columns {
         let can_hold = match coding {
             Coding::Gzip { .. } | Coding::Plain(_) => true,
             Coding::Bzip2(kind) => kind.size() <= 4, // as in CFITSIO
-            _ => !floats && kind != Kind::I64,
+            // Without a scale, the integers are the floats: Astropy writes that for quantize_level=0.
+            _ => kind != Kind::I64,
         };
         if !can_hold {
             let bitpix = header.text("ZBITPIX").unwrap_or_default();
