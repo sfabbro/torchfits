@@ -128,8 +128,10 @@ fn core(disk: &Disk, start: u64) -> torchfits_tiles::Result<(u64, u64, bool)> {
 /// these, such as no axes of `NAXIS =T`, and the core says that it cannot read them.
 fn has_odd_start(cards: &[u8]) -> bool {
     const NEEDED: [&[u8]; 6] = [b"SIMPLE", b"XTENSION", b"BITPIX", b"NAXIS", b"PCOUNT", b"GCOUNT"];
-    let mut cards = cards.chunks_exact(80);
-    cards.any(|card| NEEDED.iter().any(|name| card.starts_with(name)) && &card[8..10] != b"= ")
+    let (cards, _) = cards.as_chunks::<80>();
+    cards
+        .iter()
+        .any(|card| NEEDED.iter().any(|name| card.starts_with(name)) && &card[8..10] != b"= ")
 }
 
 fn has_hierarch(cards: &[u8]) -> bool {
