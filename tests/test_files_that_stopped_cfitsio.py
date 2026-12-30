@@ -369,7 +369,7 @@ def _read_tile(tmp_path: Path, content: bytes) -> torch.Tensor:
 
 @pytest.mark.parametrize("bzero", [0, 2**63])
 def test_compressed_int64_image(tmp_path: Path, bzero: int) -> None:
-    """"illegal datatype code value"."""
+    """CFITSIO said illegal datatype code value."""
     pixels = (np.arange(40) - 20 + 2**60).astype(">i8")
     content = _image_of_one_tile("COMPRESSED_DATA", 64, *_gzipped(pixels), BZERO=bzero)
     image = _read_tile(tmp_path, content)
@@ -379,7 +379,7 @@ def test_compressed_int64_image(tmp_path: Path, bzero: int) -> None:
 
 @pytest.mark.parametrize("dtype", [">i1", ">i2", ">i4", ">i8", ">f4", ">f8"])
 def test_nocompress_tile(tmp_path: Path, dtype: str) -> None:
-    """"error uncompressing image"."""
+    """CFITSIO said error uncompressing image."""
     data = _PIXELS[:40].astype(dtype).tobytes()
     bitpix = np.dtype(dtype).itemsize * (-8 if "f" in dtype else 8)
     content = _image_of_one_tile(
@@ -393,7 +393,7 @@ def test_nocompress_tile(tmp_path: Path, dtype: str) -> None:
 def test_compressed_image_of_many_dimensions(
     tmp_path: Path, compress: str, shape: tuple[int, ...]
 ) -> None:
-    """"only 1D, 2D, or 3D images are currently supported"."""
+    """CFITSIO said only 1D, 2D, or 3D images are currently supported."""
     path = tmp_path / "cube.fits"
     image = torch.arange(int(np.prod(shape)), dtype=torch.int32).reshape(shape)
     tile = (
