@@ -314,7 +314,7 @@ WRONG = [
     (("history", 5), "HISTORY text must be a str, got int"),
     (("", 5.0), " text must be a str, got float"),
     ((5, 5), "is not an instance of 'str'"),
-    (("A*", 1), r"invalid FITS keyword 'A\*': character '\*' is not allowed"),
+    (("A=B", 1), "invalid FITS keyword 'A=B': character '=' is not allowed"),
     (("A", "\n"), "header value must contain only printable ASCII characters .* unexpected byte 10 at index 0"),
     (("A", 1, "\u00e9"), "header comment must contain only printable ASCII characters"),
     (("\u00e9", 1), "FITS keyword must contain only printable ASCII characters"),

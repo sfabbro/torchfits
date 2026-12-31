@@ -1035,9 +1035,10 @@ torchfits.write(
     A keyword uses letters, digits, `-`, `_` and `.`; lower case is written
     upper case. A name longer than 8 characters, one with a space or a `.`,
     or one spelled `HIERARCH ...` is written with the `HIERARCH` convention
-    (`"ab.c"` becomes `HIERARCH AB.C`). Any other character (`BAD=K`,
-    `A*B`) or an empty name raises `ValueError` naming the keyword instead
-    of being dropped from it.
+    (`"ab.c"` becomes `HIERARCH AB.C`). An empty name, a `=` in a name and any
+    other character in a short one (`A*B`) raise a `ValueError` with the
+    keyword. If you mean it, write `"HIERARCH A*B"`. A `Header` can have such
+    names from an old file (`IPPS-B/P`), and they are written with `HIERARCH`.
 
 !!! note "Byte order"
     Big-endian numpy arrays and table columns (what astropy returns) are

@@ -510,7 +510,6 @@ fn find_meaning(column: &mut Column, cards: &Cards<'_>) {
         return;
     };
     let (scale, zero) = (number(cards.scale, cards::real), number(cards.zero, cards::real));
-    let has_scale = scale.is_some() || zero.is_some();
     let (scale, zero) = (scale.unwrap_or(1.0), zero.unwrap_or(0.0));
     let is_text = matches!(column.form, Form::Text { .. });
     if is_text {
@@ -524,9 +523,7 @@ fn find_meaning(column: &mut Column, cards: &Cards<'_>) {
     let is_scaled = scale != 1.0 || zero != 0.0;
     column.meaning = match shifted(dtype, zero).filter(|_| scale == 1.0 && !is_text) {
         Some(to) => Meaning::Shifted(to),
-        // With a missing value, these cards ask for numbers that can be NaN, also if they change no other number. But
-        // integers of 64 bits would lose their last digits.
-        None if is_scaled || has_scale && null.is_some() && dtype != DType::Int64 => Meaning::Scaled { scale, zero },
+        None if is_scaled => Meaning::Scaled { scale, zero },
         None => Meaning::Themselves,
     };
     let Some(mut null) = null else { return };

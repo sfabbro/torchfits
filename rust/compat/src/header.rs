@@ -165,6 +165,12 @@ impl Header {
         Wanted::new(name).find(self, from.min(end)..end)
     }
 
+    /// The same for a name without HIERARCH and without wildcards, so that `A*` is only itself.
+    pub fn find_itself(&self, name: &[u8], from: usize) -> Option<usize> {
+        let end = self.cards.len();
+        Wanted::Name(name.into(), key(name)).find(self, from.min(end)..end)
+    }
+
     /// Find the next card with this name, as `ffgkey` does: from the next card in line to the end, and then from the
     /// first one on, unless there are wildcards. The one behind it is then the next in line.
     pub fn search(&mut self, name: &[u8]) -> Done<usize> {
@@ -213,6 +219,11 @@ impl File {
         self.header.find(name.as_ref(), from)
     }
 
+    /// See [`Header::find_itself`].
+    pub fn find_itself(&self, name: impl AsRef<[u8]>, from: usize) -> Option<usize> {
+        self.header.find_itself(name.as_ref(), from)
+    }
+
     /// The text of the card number `number`, counted from 1 (`ffgrec`). The one behind it is the next in line. Up to
     /// the card END, there may be blank ones that do not belong to [`File::cards`].
     pub fn record(&mut self, number: usize) -> Done<Vec<u8>> {
@@ -244,6 +255,12 @@ impl File {
     pub fn append(&mut self, text: &[u8]) -> Done {
         self.make_room()?;
         self.insert(self.cards().len(), &cards::legal(text)?)
+    }
+
+    /// Add a card of another file, whatever name it has.
+    pub fn append_known(&mut self, card: &Card) -> Done {
+        self.make_room()?;
+        self.insert(self.cards().len(), &cards::known(cards::text(card)))
     }
 
     /// The header needs one more block when there is room for nothing but the card END.

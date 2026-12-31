@@ -60,6 +60,7 @@ crash, or read memory that is not its own.
 | a new array for a row whose old one is not wholly inside of the heap | writes over the old one | gets a new place |
 | a damaged header that has NAXIS2, PCOUNT or another size twice, when rows or columns go away | changes the second one, although the first one counts. Then nobody can read the table | changes the first one |
 | arrays in the heap that share bytes, when it is packed again | get their own copies, for which there may be no room | stay as they are |
+| a section of an image, such as `file.fits[1:9,1:9]`, when a keyword of the file has other characters than the standard allows, such as `IRAF-B/P` | 207 (BAD_KEYCHAR) | the card comes along as it is |
 | **Images** | | |
 | pixels | `ffppr` and others | `fits_write_pixels`, which takes a number of threads |
 | a `progress` function that uses the file which is being written | has no such function | 1 (PROGRAM_ERROR), because it would wait for itself |

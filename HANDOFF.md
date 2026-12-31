@@ -6,7 +6,7 @@ State of the branch `torchfits-2.0` on 31 December 2026. For whoever goes on wit
 
 torchfits without CFITSIO and without NumPy. The part that reads and writes FITS is written in Rust, from the standard.
 It takes files, threads, memory and codecs from [bolide](https://github.com/astroai/bolide), a core that knows no format,
-at commit `8ca5861c`. CFITSIO, Astropy and fitsio are only there for comparisons in tests.
+at commit `952abc6b`. CFITSIO, Astropy and fitsio are only there for comparisons in tests.
 
 Nothing is released. The version is `2.0.0a0`. The branch contains `main` up to the release of 1.4.2 (`576c0f36`), so it can be
 merged there without conflicts. `main` is not touched, and there is no pull request.
@@ -52,6 +52,19 @@ these places, and the tests from `main` say so:
 - `cat.fits[T2]` with `hdu=1` means T2 if that is HDU 1, and is an error otherwise.
 - An `HCOMPRESS_1` stream with a single row is refused, and IRAF images are not read.
 - A file that ends inside the fill of its last record is complete for `torchfits verify`, unless with `--strict`.
+
+## Real files
+
+torchfits-harness reads some 2,100 real files from archives with `pixi run sweep`, and compares them with Astropy, fitsio and
+fitsverify. All seven faults of 2.0 that the first 239 of them showed are repaired, each with a test: HDUs of an opened file are
+copied by their bytes; a `TNULLn` with a scale of 1 leaves integers; sections and headers of files with keywords such as
+`IPPS-B/P`; arrays of bits are written; random groups are rounded once; `verify --strict` finds what fitsverify finds in
+headers; and servers whose machines name the same version differently (`tests/test_remote_farms.py`). Still to wish for:
+
+- `table.write(out, table.read(path))` makes `1D` of integer columns with null values, as 1.x did. `table.writer()` and a
+  copy of the HDU keep the type.
+- Columns of zero width (`0D`) can be copied, but not written from arrays.
+- `hdul[i].data[z1:z2, y1:y2, x1:x2]` for cubes.
 
 ## Open
 

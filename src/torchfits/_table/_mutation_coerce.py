@@ -74,6 +74,7 @@ def _ensure_dtype_maps() -> None:
         return
     _VLA_DTYPE_MAP = {
         "L": np.bool_,
+        "X": np.bool_,
         "B": np.uint8,
         "I": np.int16,
         "J": np.int32,
@@ -460,7 +461,7 @@ def _vla_column_nulls(name: str, value: Any, tform: Any) -> Optional[tuple[Any, 
     if not tform:
         return None
     info = parse_tform(str(tform))
-    if not info.vla or (info.code or "").upper() == "X":
+    if not info.vla:
         return None
     return column_write_cells(name, value), None
 
@@ -1699,7 +1700,8 @@ def _coerce_table_vla_values(
 
     # A null element is NaN (which an integer column refuses below); a
     # logical cell has none.
-    items = null_element_cells(name, _vla_items(name, value), booleans=code == "L")
+    are_true = code in ("L", "X")
+    items = null_element_cells(name, _vla_items(name, value), booleans=are_true)
 
     if expected_rows is not None and len(items) != expected_rows:
         raise ValueError(
@@ -1720,7 +1722,7 @@ def _coerce_table_vla_values(
                 t = t.reshape(1)
             arr = tensor_array(t)
         else:
-            if code == "L" and not isinstance(item, np.ndarray):
+            if are_true and not isinstance(item, np.ndarray):
                 from .._io_engine._write_helpers import _is_null
 
                 if any(_is_null(x) for x in np.ravel(np.asarray(item, dtype=object))):

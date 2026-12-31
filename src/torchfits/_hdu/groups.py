@@ -216,10 +216,15 @@ def read_random_groups(
         data = flipped.view(convention[2])
     elif (bscale, bzero) != (1.0, 0.0) or blank is not None:
         out_dtype = np.float32 if geo.bitpix in (8, 16, -32) else np.float64
-        values: Any = data.astype(out_dtype)
         if (bscale, bzero) != (1.0, 0.0):
-            values *= out_dtype(bscale)
-            values += out_dtype(bzero)
+            # Rounded once, as the pixels of an image are.
+            exact = data.astype(np.float64)
+            exact *= bscale
+            exact += bzero
+            with np.errstate(over="ignore"):
+                values: Any = exact.astype(out_dtype, copy=False)
+        else:
+            values = data.astype(out_dtype)
         if blank is not None:
             values[data == blank] = np.nan
         data = values

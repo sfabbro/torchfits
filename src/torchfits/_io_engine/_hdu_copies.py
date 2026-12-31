@@ -314,7 +314,7 @@ def with_cards(raw: bytes, known: Sequence[Card], given: Any) -> bytes | None:
         if is_packed and name in _OF_PIXELS or is_table and _OF_CELLS.fullmatch(name):
             return None
     for name in names:
-        _check_keyword_name(name)
+        _check_keyword_name(name, is_typed=False)
 
     cards = [raw[at : at + _CARD] for at in range(0, len(raw), _CARD)]
     places = _native.places_of_cards(raw)

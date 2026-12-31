@@ -299,3 +299,24 @@ def test_commentary_fast_path_keeps_parser_semantics():
     assert parsed[0] == ("LONG", "abc&", "")
     assert parsed[1] == ("COMMENT", "a comment", "")
     assert parsed[3] == ("HISTORY", "a history", "")
+
+
+def test_a_header_of_an_old_file_can_be_written_again(tmp_path):
+    """The names of its cards need not be what the standard allows."""
+    path = str(tmp_path / "a.fits")
+    names = ["ABC", "IPPS-B/P", "A*", "AB#", "A?C", "AB1", "ESO [X/Y] (MM)", "A+B"]
+    header = torchfits.Header([(name, number, "") for number, name in enumerate(names)])
+    torchfits.write(path, torch.zeros(3), header=header)
+    fits = pytest.importorskip("astropy.io.fits")
+    written = {card.keyword: card.value for card in fits.getheader(path).cards}
+    assert {name: written[name] for name in names} == dict(header)
+    # A name with a wildcard is only itself.
+    torchfits.update_header(path, {"HIERARCH A*": 10}, delete=["HIERARCH AB#"])
+    after = torchfits.read_header(path)
+    assert "AB#" not in after
+    assert [after[name] for name in ("ABC", "A*", "AB1")] == [0, 10, 5]
+    # What somebody types is checked.
+    with pytest.raises(ValueError, match="'X/Y' is not a valid FITS keyword"):
+        torchfits.write(path, torch.zeros(3), header={"X/Y": 1}, overwrite=True)
+    torchfits.write(path, torch.zeros(3), header={"HIERARCH X/Y": 1}, overwrite=True)
+    assert torchfits.read_header(path)["X/Y"] == 1

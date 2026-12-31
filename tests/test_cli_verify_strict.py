@@ -110,6 +110,33 @@ def _end_offset(data: bytes) -> int:
 
 
 GOOD = {
+    "blank_tdim": image()
+    + bintable([("X", "J", 4)], 2, [card("TDIM1", "'        '"), card("TDISP1", "''")]),
+    "displays": image()
+    + bintable(
+        [("A", "J", 4), ("B", "D", 8), ("C", "5A", 5), ("D", "L", 1), ("E", "2X", 1)],
+        2,
+        [
+            card("TDISP1", "'I8.3'"),
+            card("TDISP2", "'D25.17E3'"),
+            card("TDISP3", "'A5'"),
+            card("TDISP4", "'L1'"),
+            card("TDISP5", "'B2'"),
+        ],
+    ),
+    "world": image(
+        [
+            card("DATE", "'2023-02-28T23:59:60.5'"),
+            card("DATE-OBS", "'31/12/99'"),
+            card("WCSAXES", "3"),
+            *(card(f"CTYPE{i}", "'LINEAR'") for i in (1, 2, 3)),
+            *(card(f"CRPIX{i}", "1") for i in (1, 2, 3)),
+            *(card(f"CRVAL{i}", "0.0") for i in (1, 2, 3)),
+            card("CDELT3", "1.0D-3"),
+            card("PC3_1", "0.5"),
+            card("RADESYS", "'ICRS'"),
+        ]
+    ),
     "image": image(),
     "mef": image() + bintable() + ascii_table(),
     "float": image(bitpix=-32, extra=[card("BUNIT", "'adu'")]),
@@ -230,7 +257,79 @@ ERRORS = {
     ),
 }
 
+
+def wcs(*cards: tuple[str, str]) -> bytes:
+    return image([card(*pair) for pair in cards])
+
+
+def column(tform: str, width: int, *cards: tuple[str, str]) -> bytes:
+    return image() + bintable([("X", tform, width)], 2, [card(*pair) for pair in cards])
+
+
+# What files of archives have, and what fitsverify says about it.
+ERRORS |= {
+    "lower_exponent": (wcs(("BSCALE", "2.13360e-10")), "exponent in lower case"),
+    "lower_exponent_complex": (wcs(("Z", "(1.0e5, 2.0)")), "exponent in lower case"),
+    "date_blank": (wcs(("DATE-END", "'        '")), "'' is not a date"),
+    "date_short": (wcs(("DATE", "'28/3/75'")), "'28/3/75' is not a date"),
+    "date_no_day": (wcs(("DATE-OBS", "'2023-02-29'")), "is not a date"),
+    "date_no_hour": (wcs(("DATE", "'2023-02-28T24:00:00'")), "is not a date"),
+    "cdelt": (wcs(("CDELT4", "0.0")), "CDELT4 (card 6) must not be 0"),
+    "crder": (wcs(("CRDER1", "-1.0")), "must not be negative"),
+    "wcsaxes_late": (
+        wcs(("CTYPE1", "'RA---TAN'"), ("WCSAXES", "2")),
+        "WCSAXES (card 7) must stand before CTYPE1 (card 6)",
+    ),
+    "wcsaxes_few": (
+        wcs(("WCSAXES", "2"), ("CRPIX3", "1.0")),
+        "there is no axis 3, as WCSAXES = 2",
+    ),
+    "two_matrices": (wcs(("PC1_1", "1.0"), ("CD1_1", "1.0")), "PCi_j and CDi_j"),
+    "matrix_and_angle": (wcs(("PC1_1", "1.0"), ("CROTA2", "1.0")), "PCi_j and CROTA2"),
+    "no_value": (column("J", 4, ("TUNIT1", "")), "has no value; it must be a string"),
+    "pcount": (wcs(("PCOUNT", "0")), "PCOUNT is not allowed in a primary array"),
+    "parameter": (wcs(("PSCAL1", "1.0")), "only allowed with random groups"),
+    "inherit": (
+        column("J", 4, ("INHERIT", "'T'")),
+        "INHERIT (card 11) must be a logic",
+    ),
+    "no_extend": (
+        image([card("EXTEND", "F")]) + bintable(),
+        "EXTEND = F, but there are extensions",
+    ),
+    "xtension_blank": (
+        (image() + bintable()).replace(b"'BINTABLE' ", b"'BINTABLE '"),
+        "XTENSION has ' ' behind",
+    ),
+    "xtension_unknown": (
+        image() + bintable().replace(b"'BINTABLE'", b"'HDRLET  '"),
+        "'HDRLET' is not a registered",
+    ),
+    "tdisp_digits": (column("E", 4, ("TDISP1", "'F3.6'")), "not a valid display"),
+    "tdisp_short": (column("E", 4, ("TDISP1", "'1E'")), "not a valid display"),
+    "tdisp_width": (column("E", 4, ("TDISP1", "'E9.5'")), "not a valid display"),
+    "tdisp_kind": (column("J", 4, ("TDISP1", "'A8'")), "cannot show a J column"),
+    "tnull_text": (
+        column("8A", 8, ("TNULL1", "5")),
+        "only allowed for a column of int",
+    ),
+}
+
 WARNINGS = {
+    "limit_index": (column("J", 4, ("TLMIN4", "0")), "TLMIN4: column index 4"),
+    "null": (wcs(("FOO", "")), "FOO (card 6) has no value"),
+    "axis": (wcs(("CRPIX3", "1.0")), "there is no axis 3, as NAXIS = 2"),
+    "ctype": (
+        wcs(("CRPIX1", "1.0"), ("CRVAL1", "1.0")),
+        "there is no CTYPEi for some of the 1 axes",
+    ),
+    "frame": (wcs(("RADESYS", "'FK9'")), "'FK9' is not a known frame"),
+    "date_2005": (wcs(("DATE", "'31/12/05'")), "a date of 1905, not of 2005"),
+    "same_column": (
+        image() + bintable([("a", "J", 4), ("A", "J", 4)], 2),
+        "columns 1 and 2 have the same name",
+    ),
+    "tnull_range": (column("B", 1, ("TNULL1", "256")), "no number that a B column"),
     "dup_key": (image([card("OBJECT", "'a'"), card("OBJECT", "'b'")]), "duplicated"),
     "epoch": (image([card("EPOCH", "2000.0")]), "deprecated"),
     "bscale0": (image([card("BSCALE", "0.0")]), "BSCALE = 0"),
@@ -436,7 +535,7 @@ def test_negative_gcount_in_a_primary_is_reported(tmp_path):
     path = tmp_path / "p.fits"
     path.write_bytes(header(cards) + pad(b"\x00\x01" * 6) + _image_extension(1))
     found = [(i.hdu, i.message) for i in check_standard(path)]
-    assert found == [(0, "GCOUNT = -1 is negative")]
+    assert found == [(0, "GCOUNT is not allowed in a primary array")]
 
 
 def test_character_tform_suffixes_stay_valid(tmp_path):

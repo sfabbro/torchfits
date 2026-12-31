@@ -29,6 +29,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Iterator
 
+from . import _fits_verify_keys as keys
 from ._compression import open_wrapped, wrapper_of
 from ._fits_structure import (
     BINARY_TABLE_XTENSIONS,
@@ -258,20 +259,10 @@ _COLUMN_KEY = re.compile(
     r"^(TTYPE|TFORM|TBCOL|TUNIT|TSCAL|TZERO|TNULL|TDISP|TDIM|TDMIN|TDMAX|TLMIN|TLMAX)"
     r"([0-9]+)$"
 )
+_PARAMETER_KEY = re.compile(r"(?:PTYPE|PSCAL|PZERO)([0-9]+)")
 _IMAGE_ONLY = ("BSCALE", "BZERO", "BUNIT", "BLANK", "DATAMAX", "DATAMIN")
-_INTEGER_KEYS = re.compile(
-    r"^(BITPIX|NAXIS[0-9]*|PCOUNT|GCOUNT|TFIELDS|TBCOL[0-9]+|BLANK|EXTVER|EXTLEVEL"
-    r"|THEAP)$"
-)
-_LOGICAL_KEYS = re.compile(r"^(SIMPLE|EXTEND|GROUPS)$")
-_REAL_KEYS = re.compile(
-    r"^(BSCALE|BZERO|TSCAL[0-9]+|TZERO[0-9]+|DATAMAX|DATAMIN|EQUINOX|EPOCH)$"
-)
-_STRING_KEYS = re.compile(
-    r"^(XTENSION|TFORM[0-9]+|TTYPE[0-9]+|TUNIT[0-9]+|TDISP[0-9]+|TDIM[0-9]+"
-    r"|EXTNAME|BUNIT|DATE|DATE-OBS|ORIGIN|OBJECT|TELESCOP|INSTRUME|OBSERVER"
-    r"|AUTHOR|REFERENC)$"
-)
+# The extensions that are registered, https://fits.gsfc.nasa.gov/xtension.html.
+_XTENSIONS = frozenset("IMAGE TABLE BINTABLE IUEIMAGE A3DTABLE FOREIGN DUMP".split())
 _BINARY_WIDTH = {
     "L": 1,
     "B": 1,
@@ -292,12 +283,6 @@ _BINARY_TFORM = re.compile(
 _ASCII_TFORM = re.compile(r"^([AI])([0-9]+)$|^([FED])([0-9]+)\.([0-9]+)$")
 _TDIM = re.compile(r"^\(\s*[0-9]+\s*(?:,\s*[0-9]+\s*)*\)$")
 _TTYPE_CHARS = re.compile(r"^[A-Za-z0-9_]+$")
-_KIND_NAME = {
-    "integer": "an integer",
-    "logical": "a logical",
-    "real": "a number",
-    "string": "a string",
-}
 
 
 class _Hdu:
@@ -317,6 +302,12 @@ class _Hdu:
             self._check_card(number, card, text, key)
             if text[8:10] == "= " and key not in _COMMENTARY:
                 kind, value, problem = parse_value(text[10:])
+                if (
+                    not problem
+                    and kind in ("real", "complex")
+                    and value.upper() != value
+                ):
+                    problem = f"{value} has an exponent in lower case"
                 if problem:
                     self.error(f"{key} (card {number}): {problem}")
                 if key not in self.values:
@@ -359,7 +350,7 @@ def _fixed_format(hdu: _Hdu, number: int, kind: str) -> None:
     card = hdu.raw.cards[number - 1].decode("latin-1")
     key = card[:8].rstrip()
     if kind == "string":
-        ok = card[10] == "'"
+        ok = card[10] == "'" and card.find("'", 11) >= 19
     else:
         pos = 10
         while pos < FITS_CARD and card[pos] == " ":
@@ -396,8 +387,12 @@ def _check_mandatory(hdu: _Hdu) -> str:
             kind = "bintable"
         else:
             kind = "other"
-            if xtension:
-                hdu.warn(f"non-standard extension type XTENSION = '{xtension}'")
+        card = hdu.raw.cards[0].decode("latin-1")
+        name, end = card[11:19], card[19:20]
+        if xtension and name.rstrip(" ") not in _XTENSIONS:
+            hdu.error(f"XTENSION = '{xtension}' is not a registered extension type")
+        elif xtension and end not in ("'", ""):
+            hdu.error(f"XTENSION has {end!r} behind the 8 characters of its value")
     naxis = hdu.int_value("NAXIS")
     expected = [first, "BITPIX", "NAXIS"]
     expected += [f"NAXIS{i}" for i in range(1, (naxis or 0) + 1)]
@@ -419,7 +414,7 @@ def _check_mandatory(hdu: _Hdu) -> str:
             else "integer"
         )
         if hdu.values.get(want, ("",))[0] != fmt:
-            hdu.error(f"{want} (card {number}) must be {_KIND_NAME[fmt]}")
+            hdu.error(f"{want} (card {number}) must be {keys.KIND_NAMES[fmt]}")
             continue
         _fixed_format(hdu, number, fmt)
     for key in expected:
@@ -440,8 +435,28 @@ def _check_mandatory(hdu: _Hdu) -> str:
         if match and naxis is not None and int(match.group(1)) > naxis:
             hdu.error(f"{key} is not allowed with NAXIS = {naxis}")
     pcount, gcount = hdu.int_value("PCOUNT"), hdu.int_value("GCOUNT")
-    if primary and gcount is not None and gcount < 0:
-        hdu.error(f"GCOUNT = {gcount} is negative")
+    if primary:
+        is_groups = (
+            hdu.values.get("GROUPS", ("", ""))[1] == "T"
+            and hdu.int_value("NAXIS1") == 0
+        )
+        for key in hdu.position:
+            if key in ("PCOUNT", "GCOUNT"):
+                if not is_groups:
+                    hdu.error(f"{key} is not allowed in a primary array")
+                elif hdu.values[key][0] != "integer":
+                    hdu.error(f"{key} must be an integer")
+                elif int(hdu.values[key][1]) < 0:
+                    hdu.error(f"{key} = {hdu.values[key][1]} is negative")
+                else:
+                    _fixed_format(hdu, hdu.position[key], "integer")
+            elif found := _PARAMETER_KEY.fullmatch(key):
+                if not is_groups:
+                    hdu.error(f"{key} is only allowed with random groups")
+                elif not 1 <= int(found[1]) <= (pcount or 0):
+                    hdu.error(
+                        f"{key}: there is no such parameter, as PCOUNT = {pcount}"
+                    )
     if not primary:
         if pcount is not None and pcount < 0:
             hdu.error(f"PCOUNT = {pcount} is negative")
@@ -462,10 +477,14 @@ def _check_placement(hdu: _Hdu, kind: str) -> None:
     if kind == "primary":
         if "XTENSION" in present:
             hdu.error("XTENSION is not allowed in the primary header")
+        if "INHERIT" in present and hdu.int_value("NAXIS"):
+            hdu.warn("INHERIT is for the extensions of a file without a primary image")
     else:
         for key in ("SIMPLE", "EXTEND", "BLOCKED"):
             if key in present:
                 hdu.error(f"{key} is not allowed in an extension")
+        for key in filter(_PARAMETER_KEY.fullmatch, hdu.position):
+            hdu.error(f"{key} is only allowed with random groups")
     for key in ("BLOCKED", "EPOCH"):
         if key in present:
             hdu.warn(
@@ -502,32 +521,12 @@ def _check_placement(hdu: _Hdu, kind: str) -> None:
 
 
 def _check_types(hdu: _Hdu, kind: str) -> None:
-    for key, (value_kind, _text) in hdu.values.items():
-        if key in ("SIMPLE", "XTENSION", "BITPIX", "NAXIS", "PCOUNT", "GCOUNT"):
-            continue  # reported with the mandatory keywords
-        if re.fullmatch(r"NAXIS[0-9]+|TFIELDS", key):
-            continue
-        if value_kind == "undefined":
-            continue
-        want: tuple[str, ...] = ()
-        if _INTEGER_KEYS.match(key):
-            want = ("integer",)
-        elif key.startswith("TNULL"):
-            want = ("string",) if kind == "table" else ("integer",)
-        elif _LOGICAL_KEYS.match(key):
-            want = ("logical",)
-        elif _REAL_KEYS.match(key):
-            want = ("integer", "real")
-        elif _STRING_KEYS.match(key):
-            want = ("string",)
-        if want and value_kind not in want:
-            hdu.error(
-                f"{key} (card {hdu.position[key]}) must be {_KIND_NAME[want[-1]]}, "
-                f"not {_KIND_NAME.get(value_kind, value_kind)}"
-            )
+    keys.check_kinds(hdu, kind)
     for key in ("TFORM", "TDISP", "TDIM"):
         for name in hdu.values:
-            if name.startswith(key) and (hdu.str_value(name) or "x")[:1] == " ":
+            text = hdu.str_value(name) if name.startswith(key) else None
+            # A blank value has no other space in front.
+            if text is not None and text.strip(" ") and text[0] == " ":
                 hdu.error(f"{name} value has leading spaces")
 
 
@@ -568,14 +567,16 @@ def _check_columns(hdu: _Hdu, kind: str) -> None:
     for key in sorted(hdu.position):
         match = _COLUMN_KEY.match(key)
         if match and int(match.group(2)) > tfields:
-            hdu.error(
-                f"{key}: column index {match.group(2)} exceeds TFIELDS = {tfields}"
-            )
+            # The keywords for limits only inform, and fitsverify doesn't know them.
+            report = hdu.warn if match.group(1)[2:] in ("MIN", "MAX") else hdu.error
+            report(f"{key}: column index {match.group(2)} exceeds TFIELDS = {tfields}")
         elif match and int(match.group(2)) == 0:
             hdu.error(f"{key}: column index 0 is not allowed")
     naxis1 = hdu.int_value("NAXIS1")
     total = 0
     complete = True
+    has_arrays = False
+    seen: dict[str, int] = {}
     for n in range(1, tfields + 1):
         tform = hdu.str_value(f"TFORM{n}")
         ttype = hdu.str_value(f"TTYPE{n}")
@@ -586,6 +587,12 @@ def _check_columns(hdu: _Hdu, kind: str) -> None:
                 else f"TTYPE{n} = '{ttype.strip()}' has characters other than "
                 "letters, digits and underscores"
             )
+        if ttype is not None and ttype.strip():
+            other = seen.setdefault(ttype.strip().upper(), n)
+            if other != n:
+                hdu.warn(
+                    f"columns {other} and {n} have the same name '{ttype.strip()}'"
+                )
         if tform is None:
             hdu.error(f"mandatory keyword TFORM{n} is missing")
             complete = False
@@ -599,13 +606,20 @@ def _check_columns(hdu: _Hdu, kind: str) -> None:
             continue
         width, code, repeat = parsed
         total += width
-        if f"TNULL{n}" in hdu.position and code in "EDCM":
-            hdu.error(f"TNULL{n} is not allowed for a floating-point column ({tform})")
+        has_arrays = has_arrays or code in "PQ"
+        element = tform.strip().lstrip("0123456789")[code in "PQ"]
+        null = hdu.int_value(f"TNULL{n}")
+        if f"TNULL{n}" in hdu.position and element not in "BIJK":
+            hdu.error(f"TNULL{n} is only allowed for a column of integers, not {tform}")
+        elif null is not None and not _in_range(null, element):
+            hdu.warn(f"TNULL{n} = {null} is no number that a {element} column can have")
+        keys.check_display(hdu, n, element)
         for scale in (f"TSCAL{n}", f"TZERO{n}"):
-            if scale in hdu.position and code in "ALX":
-                hdu.error(f"{scale} is not allowed for a {code} column ({tform})")
+            if scale in hdu.position and element in "ALX":
+                hdu.error(f"{scale} is not allowed for a {element} column ({tform})")
         tdim = hdu.str_value(f"TDIM{n}")
-        if tdim is not None and code not in "PQ":
+        # A blank one says nothing, and does no harm.
+        if tdim is not None and tdim.strip() and code not in "PQ":
             text = tdim.strip()
             if not _TDIM.match(text):
                 hdu.error(f"TDIM{n} = '{tdim}' is not a valid dimension list")
@@ -622,9 +636,19 @@ def _check_columns(hdu: _Hdu, kind: str) -> None:
         hdu.error(
             f"sum of the TFORMn widths ({total} bytes) differs from NAXIS1 = {naxis1}"
         )
+    if kind == "bintable" and hdu.int_value("PCOUNT") and complete and not has_arrays:
+        hdu.warn("PCOUNT is not 0, but no column has arrays of variable length")
     for n in range(1, tfields + 1):
         if hdu.real_value(f"TSCAL{n}") == 0.0:
             hdu.warn(f"TSCAL{n} = 0")
+
+
+def _in_range(null: int, code: str) -> bool:
+    """Whether a column with this code can hold the number."""
+    first, last = {"B": (0, 255), "I": (-(2**15), 2**15 - 1)}.get(
+        code, (-(2**63), 2**63 - 1)
+    )
+    return first <= null <= last
 
 
 def _check_ascii_column(hdu: _Hdu, n: int, tform: str, naxis1: int | None) -> None:
@@ -645,6 +669,7 @@ def _check_ascii_column(hdu: _Hdu, n: int, tform: str, naxis1: int | None) -> No
     for scale in (f"TSCAL{n}", f"TZERO{n}"):
         if scale in hdu.position and tform.strip().startswith("A"):
             hdu.error(f"{scale} is not allowed for a character column ({tform})")
+    keys.check_display(hdu, n, tform.strip()[0])
 
 
 def _check_fill(hdu: _Hdu, kind: str) -> None:
@@ -683,6 +708,16 @@ def check_standard(path: str | os.PathLike[str]) -> list[Issue] | None:
         kind = _check_mandatory(hdu)
         _check_placement(hdu, kind)
         _check_types(hdu, kind)
+        keys.check_dates(hdu)
+        keys.check_coordinates(hdu)
+        if (
+            raw is raws[0]
+            and len(raws) > 1
+            and hdu.values.get("EXTEND", "T")[1:] == ("F",)
+        ):
+            hdu.error("EXTEND = F, but there are extensions")
+        if "CONTINUE" in hdu.keys and "LONGSTRN" not in hdu.keys:
+            hdu.warn("there are long strings (CONTINUE), but no LONGSTRN")
         if kind in ("table", "bintable"):
             _check_columns(hdu, kind)
         _check_fill(hdu, kind)

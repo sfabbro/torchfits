@@ -502,3 +502,26 @@ def test_missing_parameters_of_floating_point_groups(tmp_path, dtype):
     torchfits.write(path, _with_parameter(values, dtype))
     back = torchfits.read(path).par("UU").double()
     torch.testing.assert_close(back, values, rtol=0, atol=0, equal_nan=True)
+
+
+@pytest.mark.parametrize("kind", ["u1", "i2", "i4", "i8", "f4", "f8"])
+@pytest.mark.parametrize(
+    ("scale", "zero"), [(0.0002441406, 0.0), (0.1, 3.7), (3.0, 1e5), (1.0, 0.0)]
+)
+def test_groups_have_the_numbers_of_an_image(tmp_path, kind, scale, zero):
+    """The product was rounded twice, so that a fifth of the numbers differed."""
+    rng = np.random.default_rng(1)
+    data = rng.integers(0, 250, (20, 200))
+    data = (data if kind == "u1" else data * 99.0 - 10_000).astype(">" + kind)
+    keys = {"BSCALE": scale, "BZERO": zero}
+    if kind[0] != "f":
+        keys["BLANK"] = int(data[3, 5])
+    groups, image = tmp_path / "g.fits", tmp_path / "i.fits"
+    nothing = np.zeros((20, 0), ">" + kind)
+    groups.write_bytes(groups_file(nothing, data, [], **keys))
+    bitpix = 8 * data.itemsize * (-1 if kind[0] == "f" else 1)
+    cards = {"SIMPLE": True, "BITPIX": bitpix, "NAXIS": 2, "NAXIS1": 200, "NAXIS2": 20}
+    cards = [_card(key, value) for key, value in {**cards, **keys}.items()]
+    image.write_bytes(_hdu(cards, data.tobytes()))
+    got, want = torchfits.read(str(groups)).data, torchfits.read(str(image))
+    torch.testing.assert_close(got, want, rtol=0, atol=0, equal_nan=True)

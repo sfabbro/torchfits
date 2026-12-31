@@ -96,15 +96,13 @@ pub fn clean_key(key: &str) -> Result<String> {
     if clean.is_empty() {
         return Err(Error::Argument(format!("FITS keyword '{key}' is empty")));
     }
-    let takes_blanks = clean.len() > 8 || clean.contains(' ');
-    let is_fine = |c: char| c.is_ascii_alphanumeric() || "_-.".contains(c) || (takes_blanks && c == ' ');
-    match clean.chars().find(|&c| !is_fine(c)) {
-        None => Ok(clean),
-        Some(wrong) => Err(Error::Argument(format!(
-            "invalid FITS keyword '{key}': character '{wrong}' is not allowed; a keyword uses only letters, digits, '-', \
-             '_' and '.' (a HIERARCH or longer-than-8 keyword may also contain spaces)"
-        ))),
+    // Old files have names such as `IPPS-B/P`. They are written behind HIERARCH, whose name ends at the first `=`.
+    if clean.contains('=') {
+        return Err(Error::Argument(format!(
+            "invalid FITS keyword '{key}': character '=' is not allowed in it"
+        )));
     }
+    Ok(clean)
 }
 
 /// The number in a keyword such as TFORM12. A longer one is no keyword of a column.
@@ -155,7 +153,11 @@ pub enum Put {
 pub fn put(file: &mut File, key: &str, value: &Value<'_>, comment: &str, how: Put) -> Result<()> {
     let name = key.as_bytes();
     let mut comment = Cow::from(comment.as_bytes());
-    let there = if how == Put::Set { file.find(name, 0) } else { None };
+    let there = if how == Put::Set {
+        file.find_itself(name, 0)
+    } else {
+        None
+    };
     let how = if there.is_some() { Put::Set } else { Put::Add };
     if let Some(at) = there {
         if comment.is_empty() {
@@ -457,12 +459,12 @@ pub fn is_same_layout(a: &[u8], b: &[u8], is_ascii: bool) -> bool {
 
 /// Remove a keyword, or all lines of COMMENT or HISTORY.
 pub fn remove(file: &mut File, key: &str) -> Result<()> {
-    let at = file.find(key, 0);
+    let at = file.find_itself(key, 0);
     let mut at = at.ok_or_else(|| Error::Internal(format!("Header keyword not found: {key}")))?;
     let cannot = |fail| failed(format_args!("Failed to delete FITS header keyword: {key}"), fail);
     loop {
         remove_rest(file, at).and_then(|()| file.remove(at)).map_err(cannot)?;
-        match file.find(key, at) {
+        match file.find_itself(key, at) {
             Some(next) if matches!(key, "COMMENT" | "HISTORY") => at = next,
             _ => return Ok(()),
         }

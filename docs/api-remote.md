@@ -267,7 +267,8 @@ see [Security](#security) for what is dropped). Beside a remote entry, a hidden
 its modification time is the entry's last use. If a server names the version only when
 it is asked for it, and not with the file, the answer to that question is there too. Two
 names of one kind are compared with each other, and a `W/` in front of an ETag does not
-count. Remote entries are trusted until `stage(..., refresh=True)`.
+count. Apache puts the number of the file's inode before its size and time in some ETags,
+which is another one on each machine behind an address. It does not count either. Remote entries are trusted until `stage(..., refresh=True)`.
 
 A copy of a filesystem file is stamped with its source's mtime. A FITS copy
 under 4 MiB has no sidecar unless it is pinned, and its access time is its
@@ -423,7 +424,9 @@ object-store throttling and server errors are retried `TORCHFITS_FETCH_RETRIES` 
 exponential backoff and full jitter, honouring `Retry-After`; HTTP and
 object-store transfers resume from the partial file (`If-Range` / `If-Match` on the
 ETag, and the size, `ETag` and `Last-Modified` of the answer are compared too, so a
-changed source restarts instead of mixing versions). Missing objects,
+changed source restarts instead of mixing versions). If a server sends the whole file
+because it knows it by another ETag, but with the same size and time, the request is made
+again with the `Last-Modified` in `If-Range`. Missing objects,
 `401`/`403` (including expired credentials) and other client errors fail at
 once with `FileNotFoundError` or `PermissionError`. VOSpace (`vos:`,
 `vault:`) copies follow the same policy: the `vos` client's transfer errors,

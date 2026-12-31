@@ -411,3 +411,16 @@ def test_sizes_that_a_file_does_not_have(tmp_path):
         section = ",".join(["1:2"] * (len(axes) - 1) + [f"{axes[-1] - 1}:{axes[-1]}"])
         assert open_ours(f"{path}[{section}]")[0] == 107
         assert open_ours(f"{path}[*]")[0] in (107, 108, 113)
+
+
+@pytest.mark.parametrize("which", [0, 1, 2])
+def test_names_that_the_standard_does_not_allow(tmp_path, which):
+    """CFITSIO refuses each section of a file that has such a card anywhere. Here, cards come along as they are."""
+    path = tmp_path / "file.fits"
+    odd = "IPPS-B/P= 'of 1997'"
+    parts = [image(9, 9, cards=[odd] * (which == n), primary=n == 0, data=bytes(range(162))) for n in range(3)]
+    path.write_bytes(b"".join(parts))
+    whole = contents(f"{path}[1][2:4,3:5]")
+    assert whole.count(odd.ljust(80).encode()) == 1
+    assert bytes(range(38, 44)) + bytes(range(56, 62)) in whole
+    assert open_ours(f"{path}[1][2:4,3:5]")[0] == 0

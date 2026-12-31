@@ -1028,7 +1028,7 @@ class _StreamTableWriter(TableWriter):
         from ..fits_schema import parse_tform
 
         info = parse_tform(fmt)
-        return bool(info.vla) and (info.code or "").upper() not in ("A", "X")
+        return bool(info.vla) and (info.code or "").upper() != "A"
 
     def _ragged(self, name: str, value: Any) -> Any:
         """Arrays of different lengths in one, if the column has them, and of this type."""

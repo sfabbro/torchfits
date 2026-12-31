@@ -42,7 +42,9 @@ from .base import (
     SourceVersion,
     TransientFetchError,
     durable,
+    content_length,
     is_settled,
+    tag_of_file,
     parse_retry_after,
     transport_error,
     write_resume_state,
@@ -65,17 +67,6 @@ def _read_resume_validators(meta_path: Path) -> dict[str, Any]:
         return {}
 
 
-def _content_length(raw: str | None) -> int | None:
-    """A ``Content-Length`` of ASCII digits, else ``None`` (absent).
-
-    ``str.isdigit`` and ``int`` also take other scripts' digits ("²", "٣"),
-    signs, underscores and spaces, none of which frame an HTTP body.
-    """
-    if raw and raw.isascii() and raw.isdigit():
-        return int(raw)
-    return None
-
-
 class _OtherVersion(Exception):
     """The rest of a file belongs to another version of it than the partial does."""
 
@@ -90,6 +81,10 @@ def _is_other_version(stored: dict[str, Any], headers: Any, size: int | None) ->
         "last_modified": headers.get("Last-Modified"),
         "size": size,
     }
+    for version in (stored := dict(stored), there):
+        version["etag"] = tag_of_file(
+            version.get("etag"), version.get("size"), version.get("last_modified")
+        )
     for name, value in there.items():
         if value is not None and stored.get(name) not in (None, value):
             return True
@@ -129,7 +124,7 @@ class HttpSource(Source):
         with _errors_name(self.display):
             response = http_open(self.uri, timeout=http_timeout())
         status = getattr(response, "status", None) or response.getcode()
-        expected = _content_length(response.headers.get("Content-Length"))
+        expected = content_length(response.headers.get("Content-Length"))
         if status != 200 or expected is None or expected > limit:
             # Large, unframed or unusual: the regular download continues
             # this response under the entry lock.
@@ -170,7 +165,7 @@ class HttpSource(Source):
             try:
                 request = http_request(self.uri, method="HEAD")
                 with build_http_opener().open(request, timeout=http_timeout()) as resp:
-                    size = _content_length(resp.headers.get("Content-Length"))
+                    size = content_length(resp.headers.get("Content-Length"))
                     return _version_from_headers(resp.headers, size)
             except urllib.error.HTTPError as exc:
                 if exc.code not in (403, 405, 501):
@@ -290,7 +285,7 @@ class HttpSource(Source):
         mode = "ab" if append else "wb"
         # A malformed/duplicated length has the same trust level as an
         # absent one (connection-close framing, checked by the cache layer).
-        expected = _content_length(response.headers.get("Content-Length"))
+        expected = content_length(response.headers.get("Content-Length"))
         wrote = 0
         etag = response.headers.get("ETag")
         last_modified = response.headers.get("Last-Modified")

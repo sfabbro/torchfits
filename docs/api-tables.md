@@ -181,8 +181,7 @@ naming it, unless `columns=` leaves it out. `table.read_torch` and
 `table.scan_torch` return it as a `complex64` / `complex128` tensor. The same
 holds for variable-length complex columns (`PC`, `PM` and their `Q` forms):
 `table.write` writes them, and the readers for tensors give a tensor per row.
-Variable-length bit columns (`PX`, `QX`) are refused by every reader; leave
-them out with `columns=`. In the writers, real cells given a `PC` / `PM` format are complex cells with a zero
+In the writers, real cells given a `PC` / `PM` format are complex cells with a zero
 imaginary part, their NaN the complex null.
 Every writer, column write and row mutation writes real values given a
 complex `format` (`C`, `M`, in `schema=` or `format=`) as complex values
@@ -193,8 +192,8 @@ anything. torchfits 1.4.0 wrote a complex column given a real format as
 two rows per row (`NAXIS2` doubled, the other columns padded with zeros),
 and read the bytes of real values given a complex format as (real,
 imaginary) pairs (`[1, 2]` under `C` was `1+2j` and `0`).
-It refuses bool cells for a `PX` / `QX` format: without `format=` they are
-written as variable-length logicals (`PL`), which every reader reads back.
+Cells of bool become variable-length logicals (`PL`), with a byte for each value. A
+`format` of `PX` or `QX` stores them as bits.
 
 **Remote tables.** For an `http(s)://` or object-store (`s3://`, `gs://`,
 `az://`) URL, `table.read`, `table.scan`, `table.reader`,
@@ -268,7 +267,8 @@ list/tuple values), or `(dict, Header)` when `return_header=True`.
 
 `TNULL` is not applied to the returned values: an integer cell holding its
 column's `TNULLn` comes back as that stored sentinel, and a scaled
-(`TSCAL`/`TZERO`) column's `TNULL` cells read as NaN. Use `table.read` to get
+(`TSCAL`/`TZERO`) column's `TNULL` cells read as NaN. `TSCALn = 1` and
+`TZEROn = 0` scale nothing: the column stays one of integers. Use `table.read` to get
 nulls.
 
 In an ASCII table, `TNULLn` is the string that stands for a null field

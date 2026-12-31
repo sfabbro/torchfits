@@ -55,7 +55,9 @@ from torchfits._sources.base import (
     _TRANSIENT_HTTP,
     SourceAuthError,
     TransientFetchError,
+    content_length,
     is_settled,
+    tag_of_file,
     parse_retry_after,
     redact_uri,
 )
@@ -89,9 +91,14 @@ class SourceStat:
         return self.strong_etag or (self.last_modified if self.has_old_time else None)
 
     @property
+    def _name(self) -> str | None:
+        """The ETag as every machine behind the address gives it."""
+        return tag_of_file(self.etag, self.size, self.last_modified)
+
+    @property
     def version(self) -> str:
         """One string that changes whenever the object does (cache identity)."""
-        return f"{self.size}|{self.etag or ''}|{self.last_modified or ''}"
+        return f"{self.size}|{self._name or ''}|{self.last_modified or ''}"
 
     def same_version(self, other: SourceStat) -> bool:
         """True unless *other* proves a different version of the object.
@@ -107,7 +114,7 @@ class SourceStat:
             return False
         if not self.etag and not other.etag and self.pin is None:
             return False
-        if self.etag and other.etag and self.etag != other.etag:
+        if self.etag and other.etag and self._name != other._name:
             return False
         if (
             self.last_modified
@@ -120,6 +127,16 @@ class SourceStat:
 
 class RangeSourceChanged(OSError, TorchFitsError):
     """The remote object changed while (or since) it was being read."""
+
+
+class _OtherName(Exception):
+    """Another machine behind the same address did not know the ETag that this one gives
+    the same file."""
+
+
+# The hosts that are several machines with an ETag of their own for each file. Requests
+# to them ask for the time of the last change instead.
+_hosts_with_names: set[str] = set()
 
 
 class WholeAnswer(HttpRangeNotSatisfied):
@@ -234,6 +251,8 @@ class HttpRangeSource:
         headers = {"Range": f"bytes={start}-{end - 1}"}
         if expect is not None:
             if_range = expect.pin or expect.last_modified
+            if expect.has_old_time and self._host() in _hosts_with_names:
+                if_range = expect.last_modified
             if if_range:
                 headers["If-Range"] = if_range
         return headers
@@ -246,11 +265,24 @@ class HttpRangeSource:
         start: int,
         end: int,
         expect: SourceStat | None,
-        sent_if_range: bool,
+        if_range: str | None,
     ) -> tuple[bytes, SourceStat]:
         if status == 200:
-            if sent_if_range:
-                # If-Range answered with the whole object: it changed.
+            if if_range is not None:
+                # If-Range answered with the whole object: it changed, unless only the
+                # name of this version is another one here.
+                size = content_length(headers.get("Content-Length"))
+                there = _stat_from_headers(headers, size)
+                if (
+                    expect is not None
+                    and expect.has_old_time
+                    and if_range != expect.last_modified
+                    and there is not None
+                    and there.etag != expect.etag
+                    and there.last_modified == expect.last_modified
+                    and expect.same_version(there)
+                ):
+                    raise _OtherName
                 raise RangeSourceChanged(
                     f"{self._shown}: remote file changed (If-Range answered 200)"
                 )
@@ -319,9 +351,9 @@ class HttpRangeSource:
                     start,
                     end,
                     expect,
-                    "If-Range" in headers,
+                    headers.get("If-Range"),
                 )
-        except (*_TYPED, RangeSourceChanged):
+        except (*_TYPED, RangeSourceChanged, _OtherName):
             raise
         except urllib.error.HTTPError as exc:
             if exc.code == 416:
@@ -392,9 +424,9 @@ class HttpRangeSource:
                     start,
                     end,
                     expect,
-                    "If-Range" in headers,
+                    headers.get("If-Range"),
                 )
-        except (*_TYPED, RangeSourceChanged):
+        except (*_TYPED, RangeSourceChanged, _OtherName):
             raise
         except (http.client.HTTPException, OSError) as exc:
             conn.close()
@@ -410,7 +442,7 @@ class HttpRangeSource:
             start,
             end,
             expect,
-            "If-Range" in headers,
+            headers.get("If-Range"),
         )
 
     def open_stream(self, start: int = 0) -> tuple[Any, SourceStat]:
@@ -469,6 +501,18 @@ class HttpRangeSource:
             raise ValueError(f"invalid byte range [{start}, {end})")
         # Pooled keep-alive requests bypass http_open: check here.
         _refuse_when_offline(self._url)
+        try:
+            return self._read_once(start, end, expect)
+        except _OtherName:
+            _hosts_with_names.add(self._host())
+            return self._read_once(start, end, expect)
+
+    def _host(self) -> str:
+        return urllib.parse.urlsplit(self._final_url or self._request_url).netloc
+
+    def _read_once(
+        self, start: int, end: int, expect: SourceStat | None
+    ) -> tuple[bytes, SourceStat]:
         target = self._final_url or self._request_url
         if _uses_proxy(target):
             return self._read_via_urllib(start, end, expect)

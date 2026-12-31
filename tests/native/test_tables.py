@@ -104,11 +104,13 @@ def test_integers_with_64_bits_keep_all_digits(tmp_path):
         for row in (0, 1, 2, 3, 9):
             found = made.find(("cmp", "ID", "==", expected[row])).tolist()
             assert found == ([] if stored[row] == null else [row]), cards
-    # A column with fewer bits has room for NaN then, which torchfits promises.
+    # A scale that changes nothing makes no floating point numbers of the others either.
     for letter in "BIJ":
         cards = {"TSCAL": 1.0, "TZERO": 0.0, "TNULL": 7}
-        rows = cut(np.array([5, 7], NUMBERS[letter]))
-        assert same(table(tmp_path / "a.fits", [("A", letter, cards)], rows).read()["A"], np.array([5, np.nan]))
+        stored = np.array([5, 7], NUMBERS[letter])
+        made = table(tmp_path / "a.fits", [("A", letter, cards)], cut(stored))
+        assert same(made.read()["A"], stored.astype(stored.dtype.newbyteorder("=")))
+        assert pa.record_batch(made.read_arrow())["A"].to_pylist() == [5, None]
 
 
 @pytest.mark.parametrize(
@@ -385,8 +387,7 @@ def meaning(letter, values, cards):
     if letter in SHIFTS and (scale, zero) == (1.0, SHIFTS[letter]):
         highest = np.array(1 << 8 * plain.itemsize - 1, f"u{plain.itemsize}")
         return (plain.view(highest.dtype) ^ highest).view(SHIFTED[letter]), is_missing
-    has_no_scale = "TNULL" not in cards or letter == "K" or not cards.keys() & {"TSCAL", "TZERO"}
-    if (scale, zero) == (1.0, 0.0) and has_no_scale:
+    if (scale, zero) == (1.0, 0.0):
         return plain, is_missing | (np.isnan(plain) if letter in "ED" else False)
     with np.errstate(all="ignore"):
         if letter in "CM":

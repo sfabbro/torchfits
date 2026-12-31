@@ -66,6 +66,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with columns of zero width, with tables without columns, and with keywords such as
   `IRAF-B/P`. `insert_hdu()` and `replace_hdu()` do the same for an HDU of an opened file.
   `compress="NONE"` writes compressed images unpacked, as before.
+- A column of integers with a `TNULLn` stays one of integers if `TSCALn = 1` and
+  `TZEROn = 0`, as in astropy and fitsio. It became `float64`, with NaN for the missing
+  cells. The housekeeping tables of Swift and NuSTAR are full of such columns.
+- `verify --strict` finds the errors in a header that `fitsverify` finds: dates, display
+  formats, exponents in lower case, keywords without a value, coordinates, `PCOUNT` in a
+  primary array, unregistered extensions, and more. A blank `TDIMn` is no error any more.
 - `~` in a name is the home folder in every function, those that write included.
 - The header of a compressed image or table is the one that it had before, in every
   function. `read_header(..., decompress=False)` and `torchfits header --compressed` give
@@ -269,6 +275,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DevicePrefetcher` could give those of the rows or images that were read next. PyTorch 2.12
   does not hold the memory that such a copy comes from, so torchfits waits for the copy.
 - Statistics of images with an `ivar` are computed on MPS too, which has no `float64`.
+- `read("old.fits[1:100,1:100]")` works for files with keywords that the standard does not
+  allow, such as `IPPS-B/P`. The `Header` of such a file can be written again, too, with
+  `HIERARCH` before these names.
+- `HIERARCH` lets any name through that has no `=`, as the error for `X/Y` has always said.
+- Arrays of bits (`PX`, `QX`) can be written, appended and changed, as they could be read. A
+  table with one, such as the events of Hitomi, could not be written again.
+- Images in random groups are rounded once, as other images are. With a `BSCALE`, the last
+  bit of a `float32` could be another.
+- Remote files whose servers do not agree on the `ETag`, such as those of
+  `fits.gsfc.nasa.gov`, can be read in parts. Most reads ended with a `RangeSourceChanged`.
 - `HCOMPRESS_1` takes images of any height by default. It took none with 241 rows, or 257,
   or 513, whose tiles of 16 rows leave less than 4 for the last one.
 - `image.writer()` takes blocks of 16 rows, or of what `tile_shape=` says, where the tiles of
