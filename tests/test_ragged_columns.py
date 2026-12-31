@@ -185,7 +185,9 @@ def _outcome(path, write, column, meta):
     if os.path.exists(path):
         with open(path, "rb") as stream:
             file = stream.read()
-    return [str(one.message).replace(path, "PATH") for one in caught], error, file
+    # What an earlier test has left can be collected during either of the two writes.
+    said = [one.message for one in caught if one.category is not ResourceWarning]
+    return [str(one).replace(path, "PATH") for one in said], error, file
 
 
 @pytest.fixture

@@ -2216,6 +2216,8 @@ def make_room(
 
     Other threads and processes take the room that an eviction has made, and there is
     nothing to evict while all of the room belongs to transfers that are not complete.
+    Between their eviction and their first byte there is neither, so this looks a few
+    times before it gives up.
     """
     if times >= MOST_TIMES_FULL or getattr(_ahead, "is_on", False):
         return False
@@ -2223,20 +2225,23 @@ def make_room(
     wanted = set().union(*[entries.copy() for entries in list(_wanted)])
     if keep is not None:
         wanted.add(keep)
-    removed = evict(tier, free_bytes=max(needed, 1), keep=wanted)
-    if removed:
-        _log.warning(
-            "cache disk full at %s: evicted %d entries, retrying",
-            dest.parent,
-            len(removed),
-        )
-        return True
-    if _evict_parts_beside(tier.root):
-        return True
-    if all(is_quiet(path) for path, _ in _partials(tier)):
-        return False
-    _base.sleep(min(0.05 * 2**times, 2.0))
-    return True
+    for wait in (0.05, 0.1, 0.2, None):
+        removed = evict(tier, free_bytes=max(needed, 1), keep=wanted)
+        if removed:
+            _log.warning(
+                "cache disk full at %s: evicted %d entries, retrying",
+                dest.parent,
+                len(removed),
+            )
+            return True
+        if _evict_parts_beside(tier.root):
+            return True
+        if not all(is_quiet(path) for path, _ in _partials(tier)):
+            _base.sleep(min(0.05 * 2**times, 2.0))
+            return True
+        if wait is not None:
+            _base.sleep(wait)
+    return False
 
 
 def _is_beside(folder: Path, other: Path) -> bool:
