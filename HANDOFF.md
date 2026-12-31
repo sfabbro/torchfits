@@ -1,6 +1,6 @@
 # Handoff: torchfits 2.0
 
-State of the branch `torchfits-2.0` on 29 December 2026. For whoever goes on with it, a person or an agent.
+State of the branch `torchfits-2.0` on 31 December 2026. For whoever goes on with it, a person or an agent.
 
 ## What this is
 
@@ -8,7 +8,8 @@ torchfits without CFITSIO and without NumPy. The part that reads and writes FITS
 It takes files, threads, memory and codecs from [bolide](https://github.com/astroai/bolide), a core that knows no format,
 at commit `8983c4bd`. CFITSIO, Astropy and fitsio are only there for comparisons in tests.
 
-Nothing is released. The version is `2.0.0a0`. `main` is not touched, and there is no pull request.
+Nothing is released. The version is `2.0.0a0`. The branch contains `main` up to the release of 1.4.2 (`576c0f36`), so it can be
+merged there without conflicts. `main` is not touched, and there is no pull request.
 
 ## Read first
 
@@ -23,26 +24,35 @@ Nothing is released. The version is `2.0.0a0`. `main` is not touched, and there 
 It needs Rust 1.89 and a C compiler.
 
     pip install maturin && maturin develop --release
-    pytest -n 4 tests                 # some 21,000 tests, 15 minutes on 4 cores
+    pytest -n 4 tests                 # some 22,000 tests, 20 minutes on 4 cores
     cd rust && cargo clippy --all-targets -- -D warnings && cargo fmt --all --check
 
-`rust/compat/tests` compares with CFITSIO, 3,031 tests, and needs its sources (`CFITSIO_TREE`). On this commit, all tests
-pass on Linux with Python 3.13. The commit before the last 26 has also run on Python 3.11 to 3.15, on ARM in an emulator,
-on a shared network disk, and with an H100.
+`rust/compat/tests` compares with CFITSIO, 3,041 tests, and needs its sources: `CFITSIO_TREE` is the tree of 4.7.0 that
+`extern/vendor.sh` of torchfits 1.4.1 makes. Three of the tests make paths that are too long for CFITSIO unless pytest gets a
+short `--basetemp`. On this commit, all tests pass on Linux with Python 3.13. An earlier one, of 29 December, has also run
+on Python 3.11 to 3.15, on ARM in an emulator, on a shared network disk, and with an H100.
 
-## What the last 26 commits do
+[torchfits-harness](https://github.com/astroai/torchfits-harness) compares with Astropy, fitsio and fitsverify. Its tests
+run with a wheel of this branch as well as with 1.4: `pixi run subject torchfits-2.0.0a0-*.whl`, then `pixi run test-all`.
 
-- Tables on servers come in parts, so that they can be larger than the disk. `table.scan`, `read_torch`, the converters and
-  the datasets do that by themselves (`_io_engine/remote_partial.py`, `RemoteScan`).
-- `FitsTableDataset` and `FitsTableIterableDataset` fetch only the rows that they want.
-- The cache works on shared disks, small ones, full ones and under quotas (`_cache_store.py`, `range_cache.py`).
-- Each rank of a job gets its part of a dataset however its workers start.
-- An open list of HDUs survives changes of its file and goes to other processes.
+## What came with 1.4.2
+
+The tests of 1.4.2 and the notes of its reviews found faults that 2.0 had too. They are repaired: masked integers of NumPy
+lost digits, `HCOMPRESS_1` refused some heights, images with 4 and 5 axes could not be written with `compress=`, a read did not
+end while other threads changed its file all the time, and a few more. The changelog has them all. 2.0 keeps its own rule in
+these places, and the tests from `main` say so:
+
+- An HDU of an open list whose HDU was replaced raises `FileChangedError`. A scan stays with the file that it opened.
+- `replace_column()` keeps the width of a text column, and clips with a warning.
+- `cat.fits[T2]` with `hdu=1` means T2 if that is HDU 1, and is an error otherwise.
+- An `HCOMPRESS_1` stream with a single row is refused, and IRAF images are not read.
+- A file that ends inside the fill of its last record is complete for `torchfits verify`, unless with `--strict`.
 
 ## Open
 
 1. **Tests on a Mac** of this state, and on ARM without an emulator. The Mac ran an earlier version on 25 December.
-2. **CI.** The workflows run by hand, for tags and for pull requests. They need no key, since bolide is public.
+2. **CI.** The workflows run by hand, for tags and for pull requests. They need no key, since bolide is public. They have not
+   run on this state.
 3. **float32 images to a GPU** arrive at 13 GB/s, where int16 has 24.5 and the bus 25.5. The reason is not measured.
 
 ## Known limits
