@@ -61,8 +61,8 @@ copied by their bytes; a `TNULLn` with a scale of 1 leaves integers; sections an
 `IPPS-B/P`; arrays of bits are written; random groups are rounded once; `verify --strict` finds what fitsverify finds in
 headers; and servers whose machines name the same version differently (`tests/test_remote_farms.py`). Still to wish for:
 
-- `table.write(out, table.read(path))` makes `1D` of integer columns with null values. `read(return_type=...)` with
-  masks, or a copy with `HDUList.write()`, does not.
+- `table.write(out, table.read(path))` makes `1D` of integer columns with null values, as 1.x did. `table.writer()` and a
+  copy of the HDU keep the type.
 - Columns of zero width (`0D`) can be copied, but not written from arrays.
 - `hdul[i].data[z1:z2, y1:y2, x1:x2]` for cubes.
 

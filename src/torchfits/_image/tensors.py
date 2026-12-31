@@ -52,11 +52,29 @@ LETTERS = {name: f"={letter}" for letter, name in FORMATS.items()}
 ALIGNED = 64  # bytes. With less, JAX makes a copy
 LARGE = 4 << 20  # bytes, from which on large pages save time
 
-system = C.CDLL(None)
-allocate, free, advise = system.posix_memalign, system.free, system.madvise
-allocate.argtypes = [C.POINTER(C.c_void_p), C.c_size_t, C.c_size_t]
+if sys.platform == "win32":
+    system = C.CDLL("ucrtbase")
+    aligned, free = system._aligned_malloc, system._aligned_free
+    aligned.argtypes, aligned.restype = [C.c_size_t, C.c_size_t], C.c_void_p
+
+    def allocate(size: int) -> int | None:
+        """The address of so many bytes of memory, or None if there is no room."""
+        found: int | None = aligned(size, ALIGNED)
+        return found
+
+else:
+    system = C.CDLL(None)
+    aligned, free, advise = system.posix_memalign, system.free, system.madvise
+    aligned.argtypes = [C.POINTER(C.c_void_p), C.c_size_t, C.c_size_t]
+    advise.argtypes = [C.c_void_p, C.c_size_t, C.c_int]
+
+    def allocate(size: int) -> int | None:
+        """The address of so many bytes of memory, or None if there is no room."""
+        block = C.c_void_p()
+        return None if aligned(C.byref(block), ALIGNED, size) else block.value
+
+
 free.argtypes, free.restype = [C.c_void_p], None
-advise.argtypes = [C.c_void_p, C.c_size_t, C.c_int]
 
 capsule_of, is_capsule, rename = (
     getattr(C.pythonapi, f"PyCapsule_{name}") for name in ("New", "IsValid", "SetName")
@@ -143,10 +161,10 @@ class Numbers:
         self.dtype, self.shape = dtype, tuple(shape)
         kind = dtype.rstrip("0123456789")
         self._type = self.KINDS[kind], int(dtype[len(kind) :])
-        self.size, block = math.prod(shape) * self._type[1] // 8, C.c_void_p()
-        if allocate(C.byref(block), ALIGNED, self.HEAD + self.size):
+        self.size = math.prod(shape) * self._type[1] // 8
+        self._block = allocate(self.HEAD + self.size)
+        if self._block is None:
             raise MemoryError(f"there is no room for {self.size:,} bytes")
-        self._block = block.value
         self.address: int = self._block + self.HEAD
 
     def __dlpack_device__(self) -> tuple[int, int]:

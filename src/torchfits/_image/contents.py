@@ -5,9 +5,11 @@ from __future__ import annotations
 import ctypes
 import io
 import os
+import sys
 from typing import NamedTuple
 
 from . import core
+from .. import _posix
 from .._io_engine.paths import coerce_fits_path
 from .._io_engine.which_hdu import whole_file
 
@@ -86,8 +88,14 @@ def info(path: str | os.PathLike[str] | IO[bytes] | Any) -> list[Hdu]:
     if isinstance(opened, str):
         source = name = opened  # the second one is for errors
     elif isinstance(opened, int):
-        source = f"/dev/fd/{opened}"  # which every system has for it
         name = str(getattr(path, "name", path))
+        source = f"/dev/fd/{opened}"  # which every system but Windows has for it
+        if sys.platform == "win32":
+            is_named = os.path.exists(name) and os.path.samestat(
+                os.stat(name), os.fstat(opened)
+            )
+            size = os.fstat(opened).st_size
+            source = name if is_named else _posix.pread_all(opened, size, 0)
     elif isinstance(path, bytes):
         source, name = path, ""
     else:

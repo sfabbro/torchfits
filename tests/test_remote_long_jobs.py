@@ -130,10 +130,13 @@ def test_files_on_servers_do_not_stay_open(web, monkeypatch):
     for number in range(40):
         web.files[f"{number}.fits"] = image(number)
     torchfits.read(web.url("0.fits"))
+    # Local files stay open, too, up to a quarter of what the system allows.
+    torchfits.clear_file_cache()
     before = _open_files()
     for _ in range(2):
         for number in range(40):
             assert torchfits.read(web.url(f"{number}.fits"))[0, 0] == number
+    torchfits.clear_file_cache()
     assert _open_files() < before + 12
     assert all(web.asked(f"{number}.fits") <= 2 for number in range(40))
 
