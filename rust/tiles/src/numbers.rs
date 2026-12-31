@@ -213,7 +213,7 @@ impl Writer<'_> {
             write(stored, Some(numbers), dither.exact_zero, out);
             // BSCALE and BZERO hold for the code of 0, too. Hardly any image of floats has them.
             if has_zero {
-                let codes = out.chunks_exact_mut(SIZE).zip(stored);
+                let codes = out.as_chunks_mut::<SIZE>().0.iter_mut().zip(stored);
                 codes
                     .filter(|&(_, &number)| number == ZERO_CODE)
                     .for_each(|(out, _)| out.copy_from_slice(bytes));
