@@ -22,21 +22,22 @@ BATCHES = 8
 def _stream(path, order: str) -> float:
     cells = [np.arange(i % 7 + 1, dtype=np.int16) for i in range(N)]
     keys = np.arange(N, dtype=np.int32)
-    best = float("inf")
-    for _ in range(2):
-        started = time.perf_counter()
-        with table.writer(str(path), overwrite=True) as writer:
-            for k in range(BATCHES):
-                rows = slice(k * N // BATCHES, (k + 1) * N // BATCHES)
-                batch = {"V": cells[rows], "K": keys[rows]}
-                writer.write({name: batch[name] for name in order})
-        best = min(best, time.perf_counter() - started)
-    return best
+    started = time.perf_counter()
+    with table.writer(str(path), overwrite=True) as writer:
+        for k in range(BATCHES):
+            rows = slice(k * N // BATCHES, (k + 1) * N // BATCHES)
+            batch = {"V": cells[rows], "K": keys[rows]}
+            writer.write({name: batch[name] for name in order})
+    return time.perf_counter() - started
 
 
 def test_a_variable_length_column_first_does_not_slow_a_stream(tmp_path):
-    vla_first = _stream(tmp_path / "vk.fits", "VK")
-    fixed_first = _stream(tmp_path / "kv.fits", "KV")
+    # In turns, so that other work on the computer does not slow only one of them.
+    took = [
+        (_stream(tmp_path / "vk.fits", "VK"), _stream(tmp_path / "kv.fits", "KV"))
+        for _ in range(8)
+    ]
+    vla_first, fixed_first = map(min, zip(*took))
     # Before the fix the ratio was 3 to 5 (and grew with N); it is about 1 now.
     assert vla_first < 2 * fixed_first, (vla_first, fixed_first)
     for name in ("vk.fits", "kv.fits"):
