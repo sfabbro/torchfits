@@ -339,9 +339,7 @@ def _encode_text_vla_cells(
     column the schema declares variable-length failed with a bare
     ``std::bad_cast``. They are now stored as their ASCII bytes (what a
     ``PA`` heap holds); text cells for any other variable-length element type
-    raise a ``TypeError`` naming the column. Bool cells for a variable-length
-    bit column (``PX`` / ``QX``), which CFITSIO refused with "not a logical
-    (L) column", raise a ``ValueError`` naming the column.
+    raise a ``TypeError`` naming the column.
     """
     if not schema:
         return data
@@ -357,13 +355,6 @@ def _encode_text_vla_cells(
         cells = data[name]
         if not info.vla or isinstance(cells, (str, bytes)) or is_ragged(cells):
             continue
-        if info.code == "X" and _has_bool_cells(cells):
-            raise ValueError(
-                f"column {name!r} has format {fmt!r}: bool cells cannot be "
-                "written to a variable-length bit column; drop the format to "
-                "write them as variable-length logicals ('PL'), which every "
-                "torchfits reader reads back"
-            )
         if isinstance(cells, np.ndarray) and cells.dtype.kind not in "OSU":
             continue
         try:
@@ -393,27 +384,6 @@ def _encode_text_vla_cells(
         out = dict(data) if out is None else out
         out[name] = encoded
     return data if out is None else out
-
-
-def _has_bool_cells(cells: Any) -> bool:
-    """True when a variable-length column's cells hold booleans."""
-    dtype = getattr(cells, "dtype", None)
-    if dtype is not None and str(dtype) in ("bool", "torch.bool"):
-        return True
-    try:
-        seq = list(cells)
-    except TypeError:
-        return False
-    for cell in seq:
-        kind = getattr(cell, "dtype", None)
-        if kind is not None:
-            if str(kind) in ("bool", "torch.bool"):
-                return True
-        elif isinstance(cell, (list, tuple)) and any(
-            isinstance(v, (bool, np.bool_)) for v in cell
-        ):
-            return True
-    return False
 
 
 def writer(

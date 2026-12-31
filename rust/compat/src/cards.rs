@@ -541,27 +541,30 @@ pub fn numbered(root: &[u8], number: i32) -> Done<Vec<u8>> {
 /// Make the card that gets into a file, as `ffprec` and `ffikey` do: with capitals in its name, blanks at its end, and
 /// blanks instead of all that is not printable ASCII.
 pub fn legal(text: &[u8]) -> Done<Card> {
+    let card = known(text);
+    check_name(&card).map(|()| card)
+}
+
+/// The same for a card that comes from another file, whatever characters are in its name. CFITSIO does not copy an image
+/// with a keyword such as `IRAF-B/P`.
+pub fn known(text: &[u8]) -> Card {
     let card = printable(text);
     let is_commentary = COMMENTARY.iter().any(|name| card[..8].eq_ignore_ascii_case(name));
-    let end = if is_commentary { 8 } else { end_of_name(&card) };
-    with_capitals(card, end)
+    with_capitals(card, is_commentary)
 }
 
 /// The same for a card that takes the place of another one, as `ffmkey` does. It takes a comment with `=` in it for a
 /// keyword, and writes everything before that in capitals.
 pub fn legal_again(text: &[u8]) -> Done<Card> {
-    let card = printable(text);
-    let end = end_of_name(&card);
-    with_capitals(card, end)
-}
-
-fn end_of_name(card: &Card) -> usize {
-    position(card, b"=").unwrap_or(8)
-}
-
-fn with_capitals(mut card: Card, end: usize) -> Done<Card> {
-    card[..end].make_ascii_uppercase();
+    let card = with_capitals(printable(text), false);
     check_name(&card).map(|()| card)
+}
+
+/// Write the name of a card in capitals. It ends before the first `=`, but for a comment that can have one.
+fn with_capitals(mut card: Card, is_commentary: bool) -> Card {
+    let end = position(&card, b"=").filter(|_| !is_commentary).unwrap_or(8);
+    card[..end].make_ascii_uppercase();
+    card
 }
 
 /// A card of printable ASCII, with blanks in place of everything else.

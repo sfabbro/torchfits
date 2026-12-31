@@ -48,6 +48,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(write_box, module)?)?;
     module.add_function(wrap_pyfunction!(read_places, module)?)?;
     module.add_function(wrap_pyfunction!(assemble_file, module)?)?;
+    module.add_function(wrap_pyfunction!(format_cards, module)?)?;
     module.add_function(wrap_pyfunction!(pack_gzip, module)?)?;
     module.add_function(wrap_pyfunction!(pack_table, module)?)?;
     module.add_function(wrap_pyfunction!(unpack_table, module)?)?;
@@ -886,6 +887,14 @@ fn assemble_file(py: Python<'_>, path: &str, pieces: &Bound<'_, PyAny>, at_end: 
     };
     let pieces: Vec<Piece> = pieces.try_iter()?.map(piece).collect::<PyResult<_>>()?;
     away(py, || splice::assemble(path, &pieces, at_end))
+}
+
+/// The bytes of each card as a writer writes them: of more than one if a text is too long for it. A header with such a
+/// text says so with the card `LONGSTRN`, which is up to the caller.
+#[pyfunction]
+fn format_cards<'py>(py: Python<'py>, cards: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyBytes>>> {
+    let made = cards::format(&self::cards(Some(cards))?).map_err(raised)?;
+    Ok(made.iter().map(|card| PyBytes::new(py, card)).collect())
 }
 
 /// The number of tiles, the rows of each, the bytes of the heap, those of the longest block of every column, and the

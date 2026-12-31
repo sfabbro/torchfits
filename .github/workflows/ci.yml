@@ -59,5 +59,6 @@ jobs:
           python -c "import torch, torchfits; print(torch.__version__, torchfits.__version__)"
       - run: |
           ls tests/test_*.py tests/native/test_*.py | awk "NR % 4 == ${{ matrix.part }}" > part
-          python -m pytest -q -rfE --timeout=240 --tb=short --show-capture=no -m "not performance" $(cat part) > log.txt 2>&1 || true
-          tail -c 200000 log.txt | grep -E "^(FAILED|ERROR)|passed|failed|Timeout|Fatal" | cut -c1-260 | tail -400
+          python -X faulthandler -m pytest -q -rfE --timeout=240 --tb=short --show-capture=no -m "not performance" $(cat part) > log.txt 2>&1 || true
+          tail -c 400000 log.txt | tr -d '\r' | (grep -E "^(FAILED|ERROR)|passed|failed|Timeout|Fatal" || true) | cut -c1-260 | tail -400
+          echo ======; tail -80 log.txt | cut -c1-200

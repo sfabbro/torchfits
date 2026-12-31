@@ -709,6 +709,16 @@ existence checks use the base path before `[`. An extension in the path
     to create a modified file, construct the desired HDUs and call
     `hdul.write(output_path, overwrite=...)`.
 
+<a id="copied-hdus"></a>
+`hdul.write()` and `write(path, hdul)` copy the data of each HDU that comes from an opened
+file, whichever file that is, with the bytes that they have there. So tiles stay compressed,
+columns keep their scale, and an ASCII table stays one. `hdul[1].header["OBSERVER"] = "me"`
+changes this card, and all others stay as they are in the file. What the data say, such as
+`NAXIS1`, `TFORM1` or `TSCAL1`, follows from the data, whatever the header has. An HDU is
+written anew if it is only a part of the one in the file (`hdul[1].head(10)`), if `BSCALE`,
+`BZERO` or `BLANK` of a compressed image or `TNULLn` or `TDIMn` of a table have changed, and
+with `compress=`: `"NONE"` unpacks the images, and any other codec packs them again.
+
 A `TensorHDU` built with a header and no data writes a header-only HDU
 (`NAXIS = 0`), for example a primary that carries only metadata. A header
 that declares axes (`NAXIS` > 0) without data raises `ValueError`.
@@ -947,7 +957,7 @@ torchfits.write(
 | `data` | `Tensor`, numpy array, `dict`, table, `HDUList` or `RandomGroups` | *(required)* | Data to write. A tensor or numpy array writes an image HDU, and a list of tensors one HDU each (the first is the primary). A `dict` of columns, a numpy array with named fields (such as fitsio's), an Arrow table or record batch, a pandas or polars DataFrame, or an astropy `Table` writes a binary table after an empty primary; a `dict` with a `"data"` key is instead the image form `{"data": tensor, "header": ...}`. An `HDUList` writes its HDUs; a [`RandomGroups`](#random-groups), a random-groups primary. |
 | `header` | `dict`, `Header`, list of cards or `None` | `None` | FITS header cards: a dict of values or `(value, comment)` pairs, a `Header`, a header of astropy or fitsio, or a list of `Card`s or `(key, value, comment)` tuples. Cards that would contradict the data are not written: `BSCALE`/`BZERO` on an unsigned or `int8` image (its storage convention's own cards win) and `BLANK` on a float image (not allowed by FITS; dropped with a `UserWarning`); in a table, a copied `TDIMn` that does not describe its column's cells, and the `TDIMn`, `TNULLn`, `TUNITn` and other per-column cards of a column past the last one written. A table header that names its columns (`TTYPEn`) gives each written column the cards of the header column of its name, as [`table.write()`](api-tables.md#tablewrite) does. A keyword a `Header` repeats is written once, with its first value (the one `read_header` and `header[key]` give); every `HISTORY`, `COMMENT` and blank-keyword card is written, between the same keywords as in the `Header`. |
 | `overwrite` | `bool` | `False` | Overwrite an existing file. With `False`, an existing file, or one that appears while writing, is left untouched and `FileExistsError` is raised. A leading `!` (CFITSIO clobber syntax) in `path` raises `ValueError`. |
-| `compress` | `bool` or `str` | `False` | codec name or `True` (`RICE_1`) for the image HDUs; see [Tile-compression controls](#tile-compression-controls). A table is written uncompressed, as `fpack` leaves one without `-table`: [`table.write(compress=)`](api-tables.md#tile-compressed-tables) writes a tile-compressed table |
+| `compress` | `bool` or `str` | `False` | codec name or `True` (`RICE_1`) for the image HDUs; see [Tile-compression controls](#tile-compression-controls). A table is written uncompressed, as `fpack` leaves one without `-table`: [`table.write(compress=)`](api-tables.md#tile-compressed-tables) writes a tile-compressed table. With `False`, the HDUs of an opened file [stay as they are](#copied-hdus), compressed or not; `"NONE"` unpacks the images |
 | `quantize` | `None` or `str` or `dict` | `None` | Opt-in robust `BITPIX=16` pack for float images (`"robust"` or `{"lo_q", "hi_q", "keep_zero"}`). Default keeps native float. |
 | `checksum` | `bool` | `False` | Stamp `DATASUM`/`CHECKSUM` on every HDU of the new file (see [Checksums](#checksums)) |
 | `tile_shape` | sequence of `int` or `None` | `None` | Compression tile size per image axis, in **tensor axis order** (`(rows, cols)` for a 2-D image), like `fpack -t`. It covers the trailing axes; leading axes it leaves out get size 1. `-1` (or a size past the axis length) means the whole axis. Default: one image row per tile (16 rows for `HCOMPRESS_1`, or up to 30 where 16 leave too few for the last tile). `HCOMPRESS_1` tiles must span exactly two axes of at least 4 pixels, and at most 32768 for 16-bit integers. Applies to every image HDU written; requires `compress=`. Keyword-only. |
@@ -1025,9 +1035,10 @@ torchfits.write(
     A keyword uses letters, digits, `-`, `_` and `.`; lower case is written
     upper case. A name longer than 8 characters, one with a space or a `.`,
     or one spelled `HIERARCH ...` is written with the `HIERARCH` convention
-    (`"ab.c"` becomes `HIERARCH AB.C`). Any other character (`BAD=K`,
-    `A*B`) or an empty name raises `ValueError` naming the keyword instead
-    of being dropped from it.
+    (`"ab.c"` becomes `HIERARCH AB.C`). An empty name, a `=` in a name and any
+    other character in a short one (`A*B`) raise a `ValueError` with the
+    keyword. If you mean it, write `"HIERARCH A*B"`. A `Header` can have such
+    names from an old file (`IPPS-B/P`), and they are written with `HIERARCH`.
 
 !!! note "Byte order"
     Big-endian numpy arrays and table columns (what astropy returns) are
@@ -1452,7 +1463,8 @@ torchfits.delete_hdu(path, hdu, compress=False)
 ```
 
 `data` is one HDU of what [`write()`](#write) writes: a tensor or NumPy
-image, a `TensorHDU` or `TableHDU`, or a table -- a dict of columns (NumPy
+image, a `TensorHDU` or `TableHDU`, an HDU of an opened file, which [keeps its
+bytes](#copied-hdus), or a table -- a dict of columns (NumPy
 arrays, tensors, lists, pandas or polars Series, Arrow arrays), an Arrow
 table or record batch, a pandas or polars DataFrame, or an astropy `Table`.
 torchfits 1.4.0 refused a NumPy image, a DataFrame, an Arrow table and a

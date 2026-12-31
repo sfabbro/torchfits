@@ -49,7 +49,8 @@ COMPRESSION_KEY = re.compile(
 CHECKSUM_KEYS = frozenset({"CHECKSUM", "DATASUM"})
 _COMPRESSION_CARDS = ("ZCMPTYPE", "ZBITPIX", "ZNAXIS", "ZTILE1")
 _SHORT_KEY = re.compile(r"[A-Z0-9_-]{1,8}")
-_HIERARCH_KEY = re.compile(r"[A-Z0-9_.-]+(?: +[A-Z0-9_.-]+)*")
+# Its first ``=`` ends the name.
+_HIERARCH_KEY = re.compile(r"[ -<>-~]+")
 _NOT_VALUED = frozenset({"HISTORY", "COMMENT", "CONTINUE"})
 # Deleting one of these takes away all of its lines.
 _TEXTS = frozenset({"HISTORY", "COMMENT"})
@@ -71,8 +72,8 @@ def normalize_keyword(raw: Any) -> str:
     A name longer than 8 characters or containing a space becomes an
     upper-cased ``HIERARCH`` card (ESO convention), as the writers spell it;
     a ``HIERARCH`` name that fits a short card is that card, as they write it.
-    Characters CFITSIO would silently drop (``=``, ``/``, ...) are refused:
-    they would make it write a different keyword. So is a name that is not
+    A short name with other characters (``=``, ``/``, ...) is refused as a
+    slip of the pen, unless ``HIERARCH`` is before it. So is a name that is not
     printable ASCII, naming the byte as the native writers do: ``strip()``
     took ``"OBJECT\t"`` for OBJECT and ``"bzero\xa0"`` for BZERO, so the
     card was set under another keyword, and ``"HISTORY\t"`` was refused as a
@@ -116,8 +117,7 @@ def _normalized(raw: str) -> str:
         )
     if not _HIERARCH_KEY.fullmatch(bare):
         raise ValueError(
-            f"keyword {raw!r} is not a valid HIERARCH keyword: use letters, "
-            "digits, '-', '_', '.' and spaces"
+            f"keyword {raw!r} is not a valid HIERARCH keyword: it cannot have a '='"
         )
     return f"HIERARCH {bare}"
 

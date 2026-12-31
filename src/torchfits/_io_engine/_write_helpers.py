@@ -277,8 +277,13 @@ def _write_boundary_header(header: Any) -> Header:
         card.key == "" and not isinstance(card.value, str) for card in kept.cards
     ):
         raise ValueError("a header keyword is empty and has no commentary text")
-    for key in kept:
-        _check_keyword_name(str(key))
+    # A dict shows how a name was written: with HIERARCH before it, any will do.
+    names: Any = kept
+    if isinstance(header, dict) and not isinstance(header, Header):
+        names = [key for key in header if written_key_name(key) in kept]
+    is_typed = isinstance(header, (list, tuple)) or names is not kept
+    for key in names:
+        _check_keyword_name(str(key), is_typed)
     return kept
 
 
@@ -709,12 +714,13 @@ def _numeric_cell_size(value: Any, meta: Any) -> Optional[int]:
 
 
 @functools.lru_cache(maxsize=4096)
-def _check_keyword_name(key: str) -> None:
-    """Refuse a ``header=`` keyword CFITSIO would rewrite (``BAD=K`` -> ``BADK``).
+def _check_keyword_name(key: str, is_typed: bool = True) -> None:
+    """Refuse a ``header=`` keyword that is no name of a card (``BAD=K``).
 
     The same rule as ``update_header`` / ``torchfits setkey``, except that a
     short name with a ``.`` is accepted (it is written as a ``HIERARCH``
-    card, and ``read_header`` returns such cards under their bare name).
+    card, and ``read_header`` returns such cards under their bare name). So is
+    any that a file can have, such as ``IPPS-B/P``, if nobody has typed it here.
     """
     from ._header_edit import normalize_keyword
 
@@ -731,7 +737,7 @@ def _check_keyword_name(key: str) -> None:
     try:
         normalize_keyword(bare)
     except ValueError:
-        if "." in bare and len(bare) <= 8 and " " not in bare:
+        if ("." in bare or not is_typed) and len(bare) <= 8 and " " not in bare:
             normalize_keyword(f"HIERARCH {bare}")
             return
         raise
@@ -4334,8 +4340,8 @@ def check_column_kind(
     info = parse_tform(str(tform))
     code = (info.code or "").upper()
     takes = (_CELL_TAKES if info.vla else _CODE_TAKES).get(code)
-    if takes is None or (info.vla and code == "X"):
-        return  # (bool cells of a bit VLA: _encode_text_vla_cells)
+    if takes is None:
+        return
     kind = value_kind(value)
     if kind is None:
         return
@@ -4529,13 +4535,11 @@ def values_for_format(
         if code == "X" and info.repeat > 1:
             check_bit_rows(name, value, tform)
         return value
-    if code == "X":
-        return value
     # A 2-D NumPy array is cells to the native writer as it is; a 2-D
     # tensor's rows are made so (it failed with std::bad_cast).
     cells = vla_value_cells(value, rows=is_tensor(value))
     if cells is not None:
-        value = null_element_cells(name, cells, booleans=code == "L")
+        value = null_element_cells(name, cells, booleans=code in ("L", "X"))
     elif (
         isinstance(value, (list, tuple))
         and value

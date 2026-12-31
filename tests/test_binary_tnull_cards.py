@@ -187,7 +187,12 @@ def test_an_ascii_tables_null_string_is_written_as_the_binary_null(tmp_path, wri
 def test_an_hdu_list_round_trip_of_an_ascii_table_keeps_its_nulls(tmp_path):
     src = _ascii_source(tmp_path)
     out = str(tmp_path / "out.fits")
-    torchfits.HDUList.fromfile(src).write(out)
+    hdul = torchfits.HDUList.fromfile(src)
+    hdul.write(out)
+    with open(src, "rb") as old, open(out, "rb") as new:
+        assert new.read() == old.read()
+    # A part of the table is a new one.
+    torchfits.HDUList([hdul[0], hdul[1].head(3)]).write(out, overwrite=True)
     _check_nulls_kept(out)
 
 

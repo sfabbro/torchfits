@@ -611,7 +611,7 @@ def _decompress_to(input_path: str, output_path: str) -> None:
                 [hdu for i, hdu in enumerate(hdus) if i + offset not in tables]
             ),
             overwrite=True,
-            compress=False,
+            compress="NONE",
         )
     _interleave_tables(
         input_path, output_path, tables, head=(2, 1) if restore_primary else (1, 1)

@@ -15,7 +15,7 @@ both. This page lists what changes besides the calls.
 | `Table.read(path)[cols][a:b]` | `torchfits.table.read(path, columns=cols, row_slice=(a, b))` |
 | `cat[(cat["MAG"] < 18) & ...]` | `torchfits.table.read(path, where="MAG < 18 AND ...")` |
 | `fits.setval(path, key, value=v)` | `torchfits.update_header(path, {key: v})` |
-| `hdul.writeto(path, checksum=True)` | `torchfits.write(path, data, checksum=True)` |
+| `hdul.writeto(path, checksum=True)` | `torchfits.write(path, data, checksum=True)`, or `torchfits.write(path, hdul, checksum=True)` for an opened file, whose HDUs [keep their bytes](api-core-io.md#copied-hdus) |
 | `vstack([cat, new]).write(path)` | `torchfits.table.append_rows(path, new)`, which refuses rows in another unit |
 | `fits.CompImageHDU(data, compression_type="RICE_1")` | `torchfits.write(path, data, compress="RICE_1")` |
 

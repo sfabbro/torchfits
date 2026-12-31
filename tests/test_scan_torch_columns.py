@@ -29,22 +29,22 @@ def _rows(chunks) -> list[int]:  # type: ignore[no-untyped-def]
 
 
 def test_identity_scaled_tnull_column(tmp_path: Path) -> None:
-    # TSCAL = 1 / TZERO = 0 next to a TNULL makes the values floats, and NaN stands
-    # for the missing ones.
+    # TSCAL = 1 / TZERO = 0 next to a TNULL changes no number.
     path = str(tmp_path / "s.fits")
     torchfits.table.write(
         path,
         {"S": np.arange(5, dtype=np.int32)},
         schema={"S": {"format": "J", "bscale": 1.0, "bzero": 0.0, "tnull": 2}},
     )
-    expected = [0.0, 1.0, None, 3.0, 4.0]
+    expected = [0, 1, None, 3, 4]
     assert (
         torchfits.table.read(path, backend="torch").column("S").to_pylist() == expected
     )
     batches = list(torchfits.table.scan(path, backend="torch", batch_size=2))
     assert [v for b in batches for v in b.column("S").to_pylist()] == expected
     rows = [r["S"] for r in torchfits.open(path)[1].iter_rows()]
-    assert torch.isnan(torch.cat(rows)).tolist() == [False, False, True, False, False]
+    assert torch.cat(rows).dtype == torch.int32
+    assert torch.cat(rows).tolist() == [0, 1, 2, 3, 4]
 
 
 @pytest.mark.parametrize(

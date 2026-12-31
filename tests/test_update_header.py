@@ -284,7 +284,7 @@ def test_bad_requests_are_refused_before_any_write(tmp_path):
     bad = [
         (ValueError, {"updates": {"A": 1, "BAD=K": 2}}),  # would be written as BADK
         (ValueError, {"updates": {"A": 1, "A.B": 2}}),
-        (ValueError, {"updates": {"A": 1, "ESO DET/X": 2}}),
+        (ValueError, {"updates": {"A": 1, "ESO DET=X": 2}}),
         (ValueError, {"updates": {"A": 1, "NANKEY": float("nan")}}),
         (ValueError, {"updates": {"A": 1, "TEXT": "café"}}),
         (TypeError, {"updates": {"A": 1, "LIST": [1, 2]}}),

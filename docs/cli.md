@@ -256,12 +256,15 @@ warnings about headers and file structure:
 | Severity | Condition |
 |---|---|
 | error | A mandatory keyword (`SIMPLE`/`XTENSION`, `BITPIX`, `NAXIS`, `NAXISn`, `PCOUNT`, `GCOUNT`, `TFIELDS`) is missing, out of order, duplicated, not in fixed format, of the wrong type or has an illegal value (`GCOUNT`/`PCOUNT` of an `IMAGE` or `TABLE` extension, `BITPIX`/`NAXIS` of a table, `NAXISn` beyond `NAXIS`) |
-| error | A card has a character outside ASCII 32-126, an illegal keyword name, a value that does not parse (string without closing quote, malformed number or complex), or a comment not separated by `/` |
-| error | A reserved keyword has the wrong value type (`BSCALE`, `BZERO`, `BLANK`, `EXTNAME`, `EXTVER`, `TFORMn`, `TTYPEn`, `TSCALn`, `TNULLn`, `DATE`, ...); `XTENSION`, `TFORMn`, `TDISPn` or `TDIMn` has leading spaces |
-| error | A keyword in the wrong HDU: `XTENSION` in the primary; `SIMPLE`, `EXTEND` or `BLOCKED` in an extension; table keywords in an image; `BSCALE`, `BZERO`, `BUNIT`, `BLANK`, `DATAMIN`, `DATAMAX` in a table that is not a compressed image; `TDIMn`/`THEAP` in an ASCII table; `TBCOLn` in a binary table; `THEAP` with `PCOUNT = 0`; `BLANK` in a floating-point image |
-| error | Table columns: a missing or invalid `TFORMn` (or `TBCOLn`), a column keyword whose index exceeds `TFIELDS`, `TFORMn` widths that do not add up to `NAXIS1`, an ASCII column that does not fit in `NAXIS1`, `TNULLn` on a floating-point column, `TSCALn`/`TZEROn` on a character, logical or bit column, a `TDIMn` larger than the column |
+| error | A card has a character outside ASCII 32-126, an illegal keyword name, a value that does not parse (string without closing quote, malformed number or complex), an exponent in lower case (`1e-5`), or a comment not separated by `/` |
+| error | A reserved keyword has a value of the wrong type, or none (`BSCALE`, `BZERO`, `BLANK`, `EXTNAME`, `EXTVER`, `INHERIT`, `TFORMn`, `TTYPEn`, `TSCALn`, `TNULLn`, `DATE`, `CRPIXj`, ...); `XTENSION`, `TFORMn`, `TDISPn` or `TDIMn` has leading spaces |
+| error | A keyword that begins with `DATE` has no date such as `2027-01-31`, `2027-01-31T23:59:59.5` or `31/01/99` |
+| error | An `XTENSION` that is not registered, or that has anything behind its 8 characters |
+| error | Coordinates: `CDELTi = 0`; a negative `CRDERi` or `CSYERi`; an axis past `WCSAXES`; `WCSAXES` behind another keyword of the same coordinates; `PCi_j` together with `CDi_j` or `CROTA2` |
+| error | A keyword in the wrong HDU: `XTENSION` in the primary; `SIMPLE`, `EXTEND` or `BLOCKED` in an extension; table keywords in an image; `BSCALE`, `BZERO`, `BUNIT`, `BLANK`, `DATAMIN`, `DATAMAX` in a table that is not a compressed image; `TDIMn`/`THEAP` in an ASCII table; `TBCOLn` in a binary table; `THEAP` with `PCOUNT = 0`; `BLANK` in a floating-point image; `PCOUNT`, `GCOUNT`, `PTYPEn`, `PSCALn` or `PZEROn` without random groups; `EXTEND = F` in a file with extensions |
+| error | Table columns: a missing or invalid `TFORMn` (or `TBCOLn`), a column keyword whose index exceeds `TFIELDS`, `TFORMn` widths that do not add up to `NAXIS1`, an ASCII column that does not fit in `NAXIS1`, `TNULLn` on a column that has no integers, `TSCALn`/`TZEROn` on a character, logical or bit column, a `TDIMn` larger than the column, a `TDISPn` that is no display format or one for another type |
 | error | Fill bytes: an `END` card not blank in columns 9-80, header fill after `END` not all blanks, data fill not all zeros (blanks for ASCII tables), a missing final 2880-byte pad, bytes after the last HDU |
-| warning | `SIMPLE = F`; deprecated `BLOCKED` / `EPOCH`; `BSCALE` or `TSCALn` = 0; a duplicated keyword; a missing `TTYPEn` or one with characters other than letters, digits and `_`; a `rAw` `TFORMn` whose `r` is not a multiple of `w`; two HDUs with the same `EXTNAME`, `EXTVER` and `EXTLEVEL` (compared case-insensitively, as HDU lookup by name is); a non-standard `XTENSION` |
+| warning | `SIMPLE = F`; deprecated `BLOCKED` / `EPOCH`; `BSCALE` or `TSCALn` = 0; a duplicated keyword; a missing `TTYPEn` or one with characters other than letters, digits and `_`; a `rAw` `TFORMn` whose `r` is not a multiple of `w`; two HDUs with the same `EXTNAME`, `EXTVER` and `EXTLEVEL` (compared case-insensitively, as HDU lookup by name is); a keyword without a value; two columns with the same name; a `TNULLn` out of the range of its column; `TLMINn`, `TLMAXn`, `TDMINn` or `TDMAXn` past `TFIELDS`; `PCOUNT` without a column of variable length; `CONTINUE` without `LONGSTRN`; `INHERIT` beside an image in the primary HDU; an axis past `NAXIS`, axes without `CTYPEi`, `CRPIXi` or `CRVALi`, and a `RADESYS` or `SPECSYS` that names no known frame |
 
 An error makes the HDU `INVALID` and the command exit `4`; warnings are listed
 but do not change the exit code (`fitsverify` counts both in its exit status).
@@ -277,8 +280,8 @@ error. A file that cannot be opened at all is still an I/O error (exit `3`); wit
 The strict checks read only the headers and the fill bytes of a plain file (no
 data unit is read), so they cost about as much as the default walk. Not
 covered: `fitsverify`'s data-content checks (ASCII-table cell syntax, logical
-and bit cell values, variable-length array descriptors), the WCS keyword
-checks, and `HIERARCH` keyword syntax. A checksum mismatch, which `fitsverify`
+and bit cell values, variable-length array descriptors) and `HIERARCH` keyword
+syntax (its option `-H`). A checksum mismatch, which `fitsverify`
 reports as a warning, is a `FAIL` (exit `4`) here.
 
 ---
@@ -884,7 +887,7 @@ deleting or renaming them is a usage error (exit `2`).
 
 A keyword of up to 8 characters uses `A-Z`, `0-9`, `-` and `_`; a longer one,
 or one with spaces, is written as an upper-cased `HIERARCH` card. Other
-characters (`-k BAD=K`) are a usage error rather than being dropped. A
+characters in a short one (`-k A*B`) are a usage error, unless you write `HIERARCH A*B`. A
 whole-file-compressed input (`.gz`, `.bz2`, ...) cannot be edited in place
 (exit `3`). The Python form is
 [`torchfits.update_header()`](api-core-io.md#update_header), on the same code

@@ -97,14 +97,12 @@ class SourceVersion:
             return None
         if None not in (self.size, other.size) and self.size != other.size:
             return False
-        if self.tag is not None and _weak(self.tag) == _weak(other.tag):
+        if self.tag is not None and self._name == other._name:
             return True
-        for mine, theirs in (
-            (self._etag, other._etag),
-            (self.modified, other.modified),
-        ):
-            if mine is not None and theirs is not None:
-                return _weak(mine) == _weak(theirs)
+        if self._etag is not None and other._etag is not None:
+            return self._name == other._name
+        if self.modified is not None and other.modified is not None:
+            return self.modified == other.modified
         return None
 
     def matches(self, other: "SourceVersion | None") -> bool:
@@ -114,6 +112,11 @@ class SourceVersion:
     @property
     def _etag(self) -> str | None:
         return None if self.tag == self.modified else self.tag
+
+    @property
+    def _name(self) -> str | None:
+        """The tag as every server of a file gives it."""
+        return tag_of_file(_weak(self.tag), self.size, self.modified)
 
 
 def _weak(tag: str | None) -> str | None:
@@ -767,6 +770,44 @@ def parse_retry_after(value: str | None, *, now: float | None = None) -> float |
 #: Seconds after which the time of a file on a server tells its versions apart. Times have
 #: whole seconds, and the clock of a web server is not always the one of its files.
 OLD_TIME_S = 60.0
+
+
+def content_length(raw: str | None) -> int | None:
+    """A ``Content-Length`` of ASCII digits, else ``None`` (absent).
+
+    ``str.isdigit`` and ``int`` also take other scripts' digits ("²", "٣"),
+    signs, underscores and spaces, none of which frame an HTTP body.
+    """
+    if raw and raw.isascii() and raw.isdigit():
+        return int(raw)
+    return None
+
+
+def tag_of_file(tag: str | None, size: int | None, modified: str | None) -> str | None:
+    """The ETag *tag* without the number that a file has on one server's disk.
+
+    Apache makes ETags of the size of a file, and of the time of its last change in
+    millionths of a second: ``"7c8a80-4263e1096f8c0"``. Some servers have the number of the
+    inode in front, so that each of the machines behind one address names the same file in
+    its own way. Any other tag comes back as it is, also one of this form if it doesn't
+    fit to the size and the ``Last-Modified`` of the answer."""
+    if tag is None or size is None or modified is None:
+        return tag
+    parts = _APACHE_TAG.fullmatch(tag)
+    if parts is None or int(parts["size"], 16) != size:
+        return tag
+    try:
+        seconds = email.utils.parsedate_to_datetime(modified).timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return tag
+    if int(parts["time"], 16) // 1_000_000 != seconds:
+        return tag
+    return f'"{parts["size"]}-{parts["time"]}"'
+
+
+_APACHE_TAG = re.compile(
+    '"(?:[0-9a-f]{1,16}-)?(?P<size>[0-9a-f]{1,16})-(?P<time>[0-9a-f]{1,16})"'
+)
 
 
 def is_settled(headers: Any) -> bool:

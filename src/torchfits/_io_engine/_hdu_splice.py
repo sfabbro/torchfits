@@ -175,9 +175,25 @@ def with_integer_cards(raw_header: bytes, **values: int) -> bytes:
 
 
 def _pad_header(cards: Sequence[str]) -> bytes:
-    text = "".join(cards) + "END".ljust(_CARD)
-    text += " " * (-len(text) % FITS_BLOCK)
-    return text.encode("latin-1")
+    return with_end("".join(cards).encode("latin-1"))
+
+
+def with_end(cards: bytes) -> bytes:
+    """The header with these cards."""
+    size = len(cards) + _CARD
+    return cards + b"END".ljust(_CARD + -size % FITS_BLOCK)
+
+
+def empty_primary() -> bytes:
+    """The HDU in front of a table that would be the first one."""
+    return _pad_header(
+        [
+            _fixed_card("SIMPLE", "T", "file does conform to FITS standard"),
+            _fixed_card("BITPIX", "8", "number of bits per data pixel"),
+            _fixed_card("NAXIS", "0", "number of data axes"),
+            _fixed_card("EXTEND", "T", "FITS dataset may contain extensions"),
+        ]
+    )
 
 
 def _mandatory_axes(cards: Sequence[str], what: str) -> int:

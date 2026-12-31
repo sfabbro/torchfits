@@ -88,7 +88,7 @@ pub fn copy(file: &mut File, section: &[u8], is_alone: bool) -> Done<File> {
 fn copy_hdu(from: &mut File, to: &mut File) -> Done {
     to.add_hdu()?;
     for card in from.cards() {
-        to.append(cards::text(card))?;
+        to.append_known(card)?;
     }
     let (start, end) = (from.layout.datastart, from.next_start());
     let room = (start - from.layout.headend) / CARD - 1;
@@ -117,7 +117,7 @@ fn copy_image(from: &mut File, to: &mut File, section: &[u8]) -> Done {
     }
     images::create(to, bitpix, &axes)?;
     for card in from.cards().iter().skip(3).filter(|card| !is_own(card)) {
-        to.append(cards::text(card))
+        to.append_known(card)
             .inspect_err(|_| push("error copying header from input image to output image"))?;
     }
 

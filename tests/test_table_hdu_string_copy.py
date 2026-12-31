@@ -74,16 +74,22 @@ def test_written_table_hdu_keeps_string_columns(tmp_path, copy):
 
 
 def test_written_ascii_table_hdu_keeps_string_columns(tmp_path):
-    # An ASCII table's 'A4' field is copied into a binary table as '4A'.
+    # An ASCII table's 'A4' field is copied into a binary table as '4A', if some of its
+    # rows are.
     src = str(tmp_path / "src.fits")
     data = {"s": np.array(STRINGS), "n": np.arange(4, dtype=np.int16)}
     table.write(src, data, table_type="ascii", overwrite=True)
     assert torchfits.read_header(src, 1)["TFORM1"] == "A4"
     dst = str(tmp_path / "dst.fits")
     _write_opened_file(src, dst)
-
-    assert torchfits.read_header(dst, 1)["TFORM1"] == "4A"
+    assert torchfits.read_header(dst, 1)["TFORM1"] == "A4"
     assert table.read(dst, hdu=1)["s"].to_pylist() == STRINGS
+
+    with torchfits.open(src) as hdul:
+        some = torchfits.HDUList([hdul[0], hdul[1].head(3)])
+        some.write(dst, overwrite=True)
+    assert torchfits.read_header(dst, 1)["TFORM1"] == "4A"
+    assert table.read(dst, hdu=1)["s"].to_pylist() == STRINGS[:3]
 
 
 def _patch_cells(path, old, new):

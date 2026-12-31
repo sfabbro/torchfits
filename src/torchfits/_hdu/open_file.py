@@ -255,6 +255,16 @@ class OpenFile:
             if not self._is_in(headers, hdu):
                 self._places[hdu] = None
 
+    @property
+    def path(self) -> str:
+        """The name of the file."""
+        return self._path
+
+    def cards(self, hdu: int) -> Sequence[Any]:
+        """The cards that this HDU has in the file."""
+        cards: Sequence[Any] = self._cards[hdu]
+        return cards
+
     def places(self) -> list[int | None]:
         """Where all HDUs are now, None for each that is gone."""
         return list(self._places)

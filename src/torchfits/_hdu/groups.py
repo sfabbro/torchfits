@@ -216,10 +216,15 @@ def read_random_groups(
         data = flipped.view(convention[2])
     elif (bscale, bzero) != (1.0, 0.0) or blank is not None:
         out_dtype = np.float32 if geo.bitpix in (8, 16, -32) else np.float64
-        values: Any = data.astype(out_dtype)
         if (bscale, bzero) != (1.0, 0.0):
-            values *= out_dtype(bscale)
-            values += out_dtype(bzero)
+            # Rounded once, as the pixels of an image are.
+            exact = data.astype(np.float64)
+            exact *= bscale
+            exact += bzero
+            with np.errstate(over="ignore"):
+                values: Any = exact.astype(out_dtype, copy=False)
+        else:
+            values = data.astype(out_dtype)
         if blank is not None:
             values[data == blank] = np.nan
         data = values
@@ -245,6 +250,10 @@ class GroupsHDU:
         self._source_path = source_path
         self._opened: OpenFile | None = None
         self._data: Optional[RandomGroups] = None
+
+    def _place_in(self) -> tuple[Any, int] | None:
+        """The open file, and the number of this HDU when it was opened."""
+        return None if self._opened is None else (self._opened, 0)
 
     @property
     def geometry(self) -> GroupsGeometry:

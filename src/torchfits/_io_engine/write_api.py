@@ -7,7 +7,7 @@ from functools import partial
 from typing import Any, Callable, Dict, Optional, Sequence, Union
 
 from .._env import durable
-from .._errors import FileChangedError
+from .._errors import FileChangedError, TruncatedFITSError
 from ..hdu import HDUList, Header
 from .paths import guard_write_path
 from .checksum_api import write_checksums as _write_checksums_impl
@@ -16,10 +16,8 @@ from ._tile_compression import (
     canonical_algorithm,
     compression_options,
 )
-from ._hdu_rewrite import (
-    _write_hdus_uncompressed,
-    _write_hdus_with_optional_compression,
-)
+from ._hdu_copies import write_hdus
+from ._hdu_rewrite import _write_hdus_with_optional_compression
 from ._file_ops import (
     _invalidate_written_target,
     _reclaim_stale_temps,
@@ -36,7 +34,7 @@ from ._ragged import join_rows
 from ._file_ops import atomic_write_target as atomic_write_target
 from ._write_coerce import (
     compressed_hdus_for_write,
-    hdulist_hdus_for_write,
+    refuse_quantize,
     image_hdu_dicts_for_write,
 )
 from ._write_helpers import (
@@ -103,7 +101,9 @@ def write(
         header: Optional FITS header dictionary
         overwrite: Whether to overwrite existing files
         compress: Tile-compress the image HDUs (True is RICE_1); tables
-            are written uncompressed, as fpack leaves them without -table
+            are written uncompressed, as fpack leaves them without -table.
+            With False, the HDUs of an opened file stay as they are,
+            compressed or not; "NONE" unpacks the images
         quantize: Opt-in robust int16 packing for float images or table
             columns. ``None`` (default) keeps native float storage.
             For images: ``"robust"`` or ``{"lo_q", "hi_q", "keep_zero"}``.
@@ -152,7 +152,8 @@ def write(
         dither_seed=dither_seed,
         int_to_float=int_to_float,
     )
-    if isinstance(compress, str) and canonical_algorithm(compress) == "NONE":
+    unpack = isinstance(compress, str) and canonical_algorithm(compress) == "NONE"
+    if unpack:
         # No tile compression: the plain write of compress=False. The
         # compressed writer would put an empty primary HDU before the pixels.
         compress = False
@@ -168,6 +169,7 @@ def write(
         quantize=quantize,
         checksum=checksum,
         options=options,
+        unpack=unpack,
     )
     with hdus_written_again(path, data):
         _write_and_publish(path, data, write_to, overwrite, compress, path_exists)
@@ -263,7 +265,7 @@ def _write_checked(
     call the file ``name``."""
     try:
         write_to(path)
-    except FileChangedError:
+    except (FileChangedError, TruncatedFITSError):
         raise  # about the file from which an HDU comes
     except (ValueError, TypeError):
         # Argument errors (non-ASCII text, bad quantize=, a compress= of the
@@ -411,6 +413,7 @@ def _write_new_file(
     checksum: bool,
     options: Optional[CompressionOptions] = None,
     replace: Optional[bool] = None,
+    unpack: bool = False,
 ) -> None:
     """write() body: ``path`` is a temp path that does not exist yet, or with
     ``replace`` True or False the file itself, which the native writer then
@@ -421,6 +424,11 @@ def _write_new_file(
     """
     overwrite = False
     from torchfits import _native
+
+    if isinstance(data, HDUList) and not compress:
+        refuse_quantize(quantize)
+        write_hdus(path, data._hdus, header, checksum=checksum, unpack=unpack)
+        return
 
     if is_random_groups_payload(data):
         from .groups_write import write_random_groups
@@ -450,15 +458,6 @@ def _write_new_file(
         if checksum:
             _write_all_checksums(path)
         invalidate_path_caches(path)
-        return
-
-    if isinstance(data, HDUList):
-        _write_hdus_uncompressed(
-            path,
-            hdulist_hdus_for_write(data, header, quantize),
-            overwrite,
-            checksum=checksum,
-        )
         return
 
     if isinstance(data, dict) and (as_table or "data" not in data):

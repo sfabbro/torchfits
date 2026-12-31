@@ -87,3 +87,21 @@ def test_there_is_no_pixel_0(tmp_path, capsys, section):
     assert main(["cutout", path + section, str(out)]) == 3
     assert "The first pixel of an image section is 1, not 0" in capsys.readouterr().err
     assert not out.exists()
+
+
+def test_keywords_that_the_standard_does_not_allow(tmp_path):
+    """Old files have names such as IPPS-B/P, and no section of them could be read."""
+    path, out = str(tmp_path / "old.fits"), str(tmp_path / "out.fits")
+    pixels = torch.arange(200, dtype=torch.int16).reshape(10, 20)
+    torchfits.write(path, pixels, header={"AAAAAAAA": 1.5, "OBJECT": "M 31"})
+    with open(path, "rb") as file:
+        data = file.read().replace(b"AAAAAAAA", b"IPPS-B/P")
+    with open(path, "wb") as file:
+        file.write(data)
+    part = path + "[2:4,3:5]"
+    assert torch.equal(torchfits.read(part), pixels[2:5, 1:4])
+    header = torchfits.read_header(part)
+    assert (header["IPPS-B/P"], header["OBJECT"]) == (1.5, "M 31")
+    assert main(["cutout", part, out]) == 0
+    assert torch.equal(torchfits.read(out), pixels[2:5, 1:4])
+    assert torchfits.read_header(out)["IPPS-B/P"] == 1.5

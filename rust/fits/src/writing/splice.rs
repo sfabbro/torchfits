@@ -11,7 +11,7 @@ use bolide_base::{Error, Result, copying, file, pool};
 use super::check_source;
 use super::edit::Out;
 use crate::Fits;
-use crate::fits::CUT_OFF;
+use crate::fits::{CUT_OFF, Kind};
 use crate::tables::copy_cells;
 
 /// What comes next in a new file.
@@ -95,6 +95,21 @@ fn ends_at(fits: &Fits) -> Result<u64> {
     Ok(fits.hdu(last, "layout")?.data.end)
 }
 
+/// If the file ends within the last record of the HDU that ends here, and all of its data are there: the byte that
+/// fills this record.
+fn only_lacks_fill(fits: &Fits, end: u64) -> Result<Option<u8>> {
+    let size = fits.source().size();
+    let last = fits.hdu(fits.count()? as i64 - 1 - fits.first() as i64, "layout")?;
+    let rows = last.row.saturating_mul(last.rows);
+    let (data, fill) = match last.kind {
+        Kind::Image => (last.heap.saturating_add(last.heap_size), 0),
+        Kind::AsciiTable => (rows, b' '),
+        _ => (rows.saturating_add(last.integer(b"PCOUNT").unwrap_or(i64::MAX)), 0),
+    };
+    let is_whole = last.data.end == end && last.data.start.saturating_add_signed(data) <= size;
+    Ok(is_whole.then_some(fill))
+}
+
 /// Create a file of these pieces, or put them behind what a file has already. After an error, nothing is left of them.
 pub fn assemble(path: &str, pieces: &[Piece], at_end: bool) -> Result<()> {
     if at_end {
@@ -155,23 +170,28 @@ impl End<'_> {
             // Nothing is behind an HDU that is itself cut off.
             return Ok(());
         }
-        let range = from..to.unwrap_or(size);
+        let mut range = from..to.unwrap_or(size);
+        let mut fill = Vec::new();
         if range.end > size && range.start <= size {
-            return Err(Error::File(format!(
-                "{path}: {CUT_OFF} data through offset {} but the file holds only {size} bytes",
-                range.end
-            )));
+            let Some(byte) = only_lacks_fill(&fits, range.end)? else {
+                return Err(Error::File(format!(
+                    "{path}: {CUT_OFF} data through offset {} but the file holds only {size} bytes",
+                    range.end
+                )));
+            };
+            fill.resize((range.end - size) as usize, byte);
+            range.end = size;
         }
         file::check(&range, size)?;
         let Some(file) = fits.file().filter(|_| source.version().is_some()) else {
             // It was packed as a whole, and is in memory now.
-            return self.write(&source.read_range(range)?);
+            return self.write(&[&source.read_range(range)?[..], &fill].concat());
         };
         copying::copy(file.file(), range.clone(), self.file, self.at, pool::available())
             .map_err(|error| self.failed(&error))?;
         check_source(&fits, self.file)?;
         self.at += range.end - range.start;
-        Ok(())
+        self.write(&fill)
     }
 
     fn write_rows(&mut self, count: usize, tables: &[Rows], cells: &[Cells]) -> Result<()> {

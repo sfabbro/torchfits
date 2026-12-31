@@ -38,6 +38,8 @@ class Web:
         self.log: list[tuple[str, int, int]] = []
         #: Path and status of each answer with data, so not of those to HEAD.
         self.sent: list[tuple[str, int]] = []
+        #: What the ETag of an answer is, from the bytes of the file and from its hash.
+        self.tag: Callable[[bytes, str], str] = lambda data, tag: tag
         #: Whether an answer says which version of the file it is from.
         self.has_etag = True
         #: Whether it says so with the file, and not only when it is asked for the version.
@@ -125,7 +127,8 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
                 web.log.append((path, other, 0))
                 self.send_error(other)
                 return
-            etag = '"' + hashlib.sha256(data).hexdigest()[:16] + '"'
+            version = '"' + hashlib.sha256(data).hexdigest()[:16] + '"'
+            etag = web.tag(data, version)
             if self.headers.get("If-Match", etag) != etag:
                 web.log.append((path, 412, 0))
                 self.send_error(412)
@@ -136,7 +139,7 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
             status = 200
             is_named = web.has_names_in_get or self.command == "HEAD"
             has_time = web.has_times and is_named
-            time_of_change = web.time_of(path, etag) if has_time else None
+            time_of_change = web.time_of(path, version) if has_time else None
             known = (None, etag, time_of_change)
             if asked.startswith("bytes=") and condition in known:
                 begin, _, end = asked[6:].partition("-")
@@ -176,7 +179,9 @@ def _handler(web: Web) -> type[http.server.BaseHTTPRequestHandler]:
                 web.halfway(path)
                 self.wfile.write(body[len(body) // 2 :])
             elif with_body:
-                self.wfile.write(body if cut is None else body[:cut])
+                # A client can close the connection when the headers are enough for it.
+                with contextlib.suppress(ConnectionError):
+                    self.wfile.write(body if cut is None else body[:cut])
             if cut is not None and cut < len(body):
                 self.close_connection = True
 
