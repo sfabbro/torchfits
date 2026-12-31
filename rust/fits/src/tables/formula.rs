@@ -1,12 +1,15 @@
 //! Numbers that a test computes from the columns of a row, such as `FLAGS & 4` or `sqrt(X * X + Y * Y)`.
 //!
 //! Integers stay integers, and none is rounded. A division, a power and a function other than `abs`, `min`, `max`,
-//! `floor`, `ceil` and `round` makes a real number of 64 bits. A result is missing if one of its numbers is, or if
+//! `floor`, `ceil`, `round` and `sum` makes a real number of 64 bits. A result is missing if one of its numbers is, or if
 //! there is none, as for a division by 0 or the root of -1.
+//!
+//! A row can have a number for each value of a cell. A function of two takes them in pairs, or one with each of the
+//! others, and `sum`, `mean`, `median`, `stddev`, `cellmin` and `cellmax` make one number of those that are not missing.
 
 use bolide_base::{Array, DType, Error, Result};
 
-use super::filter::{NO, Op, Tested, UNKNOWN, YES};
+use super::filter::{NO, Op, Subject, Tested, UNKNOWN, YES, together};
 
 /// Rows for which all steps are done before the next ones come, so that their numbers stay in the cache.
 const AT_ONCE: usize = 1024;
@@ -15,8 +18,8 @@ const AT_ONCE: usize = 1024;
 /// `[A, 2, Add]`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Term {
-    /// The value of the column with this name. TRUE counts as 1.
-    Column(String),
+    /// The value of a column. TRUE counts as 1.
+    Column(Subject),
     /// An integer.
     Whole(i128),
     /// A real number.
@@ -117,6 +120,18 @@ functions! {
     Least = "min", 2;
     /// The larger one of two numbers.
     Largest = "max", 2;
+    /// The sum of the numbers of a cell.
+    Sum = "sum", 1;
+    /// Their mean.
+    Mean = "mean", 1;
+    /// The one in the middle, or the mean of the two there.
+    Median = "median", 1;
+    /// The standard deviation of the population that they are a sample of. It is missing for a single number.
+    Deviation = "stddev", 1;
+    /// The smallest one of them.
+    CellLeast = "cellmin", 1;
+    /// The largest one of them.
+    CellLargest = "cellmax", 1;
     /// The angle in degrees between two places on the sky, from right ascension and declination of each in degrees.
     Separation = "angsep", 4;
 }
@@ -127,10 +142,23 @@ impl Function {
         use Function::*;
         match self {
             Add | Subtract | Multiply | Remainder | BitAnd | BitOr | Negative | Absolute | Floor | Ceil | Round
-            | Least | Largest => true,
-            Divide | Power | Root | Exp | Log | Log10 | Sin | Cos | Tan | ArcSin | ArcCos | ArcTan | ArcTan2 | Sinh
-            | Cosh | Tanh | Separation => false,
+            | Least | Largest | Sum | CellLeast | CellLargest => true,
+            Mean | Median | Deviation | Divide | Power | Root | Exp | Log | Log10 | Sin | Cos | Tan | ArcSin
+            | ArcCos | ArcTan | ArcTan2 | Sinh | Cosh | Tanh | Separation => false,
         }
+    }
+
+    /// Whether it makes one number of all that a cell has.
+    fn folds(self) -> bool {
+        matches!(
+            self,
+            Function::Sum
+                | Function::Mean
+                | Function::Median
+                | Function::Deviation
+                | Function::CellLeast
+                | Function::CellLargest
+        )
     }
 
     fn needs_integers(self) -> bool {
@@ -158,7 +186,12 @@ enum Kind {
 }
 
 /// The steps of a formula for a certain table.
-pub(super) struct Formula(Vec<Do>);
+pub(super) struct Formula {
+    steps: Vec<Do>,
+    /// How many numbers a row has in the end, and the most that it has before.
+    pub count: usize,
+    widest: usize,
+}
 
 enum Do {
     Column(usize),
@@ -168,20 +201,21 @@ enum Do {
 }
 
 impl Formula {
-    /// `at` says which of the columns has a name.
-    pub(super) fn new(terms: &[Term], columns: &[Tested], at: impl Fn(&str) -> usize) -> Result<Formula> {
+    /// `at` says which of the columns it is.
+    pub(super) fn new(terms: &[Term], columns: &[Tested], at: impl Fn(&Subject) -> usize) -> Result<Formula> {
         let lacks_a_number = || Error::Argument("a number is missing in a formula of a condition".into());
-        // The kind of each number that waits for a function.
-        let mut kinds = Vec::new();
+        // The kind of each number that waits for a function, and how many of these a row has.
+        let mut waiting: Vec<(Kind, usize)> = Vec::new();
         let mut steps = Vec::with_capacity(terms.len());
+        let mut widest = 1;
         for term in terms {
-            let (step, kind) = match term {
-                Term::Column(name) => {
-                    let index = at(name);
+            let (step, kind, count) = match term {
+                Term::Column(subject) => {
+                    let index = at(subject);
                     let column = &columns[index];
                     if column.is_text {
                         return Err(Error::Argument(format!(
-                            "where cannot compute with column '{name}', which has text"
+                            "where cannot compute with column '{subject}', which has text"
                         )));
                     }
                     let kind = match column.dtype {
@@ -189,65 +223,102 @@ impl Formula {
                         _ if column.is_real() => Kind::Real,
                         _ => Kind::Whole,
                     };
-                    (Do::Column(index), kind)
+                    (Do::Column(index), kind, column.count)
                 }
-                Term::Whole(number) => (Do::Whole(*number), Kind::Whole),
-                Term::Real(number) => (Do::Real(*number), Kind::Real),
+                Term::Whole(number) => (Do::Whole(*number), Kind::Whole, 1),
+                Term::Real(number) => (Do::Real(*number), Kind::Real, 1),
                 Term::Call(function) => {
-                    let first = kinds.len().checked_sub(function.takes()).ok_or_else(lacks_a_number)?;
-                    let kind = kinds.drain(first..).max().unwrap_or(Kind::Whole);
+                    let first = waiting.len().checked_sub(function.takes()).ok_or_else(lacks_a_number)?;
+                    let (mut kind, mut count) = (Kind::Whole, 1);
+                    for (other, number) in waiting.drain(first..) {
+                        (kind, count) = (kind.max(other), together(count, number)?);
+                    }
                     if function.needs_integers() {
                         function.check_integers(kind)?;
                     }
                     let is_whole = kind != Kind::Real && function.keeps_integers();
-                    (Do::Call(*function), if is_whole { Kind::Whole } else { Kind::Real })
+                    let count = if function.folds() { 1 } else { count };
+                    let kind = if is_whole { Kind::Whole } else { Kind::Real };
+                    (Do::Call(*function), kind, count)
                 }
             };
             steps.push(step);
-            kinds.push(kind);
+            waiting.push((kind, count));
+            widest = widest.max(count);
         }
-        if kinds.len() != 1 {
+        let [(_, count)] = waiting[..] else {
             return Err(lacks_a_number());
-        }
-        Ok(Formula(steps))
+        };
+        Ok(Formula { steps, count, widest })
     }
 
-    /// The columns that it needs, each once.
+    /// The columns without which a row has no number, each once. That is none of those whose cells it makes one number of.
     pub(super) fn columns(&self) -> Vec<usize> {
-        let mut found = Vec::new();
-        for step in &self.0 {
-            if let Do::Column(index) = step
-                && !found.contains(index)
-            {
-                found.push(*index);
+        let mut waiting: Vec<Vec<usize>> = Vec::new();
+        for step in &self.steps {
+            let mut found = Vec::new();
+            match step {
+                Do::Column(index) => found.push(*index),
+                Do::Whole(_) | Do::Real(_) => {}
+                Do::Call(function) => {
+                    let taken = waiting.split_off(waiting.len().saturating_sub(function.takes()));
+                    for index in taken.into_iter().flatten().filter(|_| !function.folds()) {
+                        if !found.contains(&index) {
+                            found.push(index);
+                        }
+                    }
+                }
             }
+            waiting.push(found);
         }
-        found
+        waiting.pop().unwrap_or_default()
     }
 
     /// Its numbers for some rows. It is None if one of them has more bits than `W`.
     #[inline(always)]
     fn numbers<W: Whole>(&self, columns: &[Tested], values: &[Array], from: usize, rows: usize) -> Option<Numbers<W>> {
-        let mut waiting: Vec<Numbers<W>> = Vec::new();
-        for step in &self.0 {
+        // With how many there are for each row.
+        let mut waiting: Vec<(Numbers<W>, usize)> = Vec::new();
+        let common = |one: usize, other: usize| if one == 1 { other } else { one };
+        for step in &self.steps {
             let numbers = match step {
-                Do::Column(index) => Numbers::of(&columns[*index], &values[*index], from, rows)?,
-                Do::Whole(number) => Numbers::whole(vec![W::try_from(*number).ok()?; rows]),
-                Do::Real(number) => Numbers::Real(vec![*number; rows]),
+                Do::Column(index) => {
+                    let (column, values) = (&columns[*index], &values[*index]);
+                    let count = column.count;
+                    (Numbers::of(column, values, from * count, rows * count)?, count)
+                }
+                Do::Whole(number) => (Numbers::whole(vec![W::try_from(*number).ok()?; rows]), 1),
+                Do::Real(number) => (Numbers::Real(vec![*number; rows]), 1),
                 Do::Call(Function::Separation) => {
                     let places = waiting.split_off(waiting.len().checked_sub(4)?);
-                    let mut places = places.into_iter().map(Numbers::real);
-                    separation(places.next()?, &places.next()?, &places.next()?, &places.next()?)
+                    let count = places.iter().fold(1, |count, (_, other)| common(count, *other));
+                    let mut places = places.into_iter().map(|(place, has)| place.spread(has, count).real());
+                    let found = separation(places.next()?, &places.next()?, &places.next()?, &places.next()?);
+                    (found, count)
                 }
                 Do::Call(function) if function.takes() == 2 => {
-                    let (second, first) = (waiting.pop()?, waiting.pop()?);
-                    two(*function, first, second)?
+                    let ((second, other), (first, count)) = (waiting.pop()?, waiting.pop()?);
+                    let both = common(count, other);
+                    let found = two(*function, first.spread(count, both), second.spread(other, both))?;
+                    (found, both)
                 }
-                Do::Call(function) => one(*function, waiting.pop()?)?,
+                Do::Call(function) => {
+                    let (numbers, count) = waiting.pop()?;
+                    if function.folds() {
+                        (fold(*function, numbers, count, rows)?, 1)
+                    } else {
+                        (one(*function, numbers)?, count)
+                    }
+                }
             };
             waiting.push(numbers);
         }
-        waiting.pop()
+        waiting.pop().map(|(numbers, _)| numbers)
+    }
+
+    /// How many rows it does at once.
+    fn rows_at_once(&self) -> usize {
+        (AT_ONCE / self.widest.max(1)).max(1)
     }
 }
 
@@ -365,6 +436,23 @@ impl<W: Whole> Numbers<W> {
             DType::UInt64 => integers!(u64),
             DType::Int64 => integers!(i64),
             _ => None,
+        }
+    }
+
+    /// The same for `count` values in each row, of which there are so many until now: that or 1.
+    #[inline(always)]
+    fn spread(self, has: usize, count: usize) -> Numbers<W> {
+        fn each<T: Copy>(of: &[T], count: usize) -> Vec<T> {
+            of.iter().flat_map(|&one| std::iter::repeat_n(one, count)).collect()
+        }
+        if has == count {
+            return self;
+        }
+        match self {
+            Numbers::Whole(numbers, missing) => {
+                Numbers::Whole(each(&numbers, count), missing.map(|missing| each(&missing, count)))
+            }
+            Numbers::Real(numbers) => Numbers::Real(each(&numbers, count)),
         }
     }
 
@@ -542,6 +630,87 @@ fn one<W: Whole>(function: Function, numbers: Numbers<W>) -> Option<Numbers<W>> 
     Some(Numbers::Real(numbers))
 }
 
+/// What a function makes of the numbers of each cell that are there. It has none if all of them are missing.
+#[inline(always)]
+fn fold<W: Whole>(function: Function, numbers: Numbers<W>, count: usize, rows: usize) -> Option<Numbers<W>> {
+    let numbers = match numbers {
+        Numbers::Whole(numbers, missing) if function.keeps_integers() => {
+            let (mut found, mut are_missing) = (Vec::with_capacity(rows), Vec::with_capacity(rows));
+            let mut is_too_long = false;
+            for row in 0..rows {
+                let cell = row * count..(row + 1) * count;
+                let there = |at: &usize| missing.as_ref().is_none_or(|missing| !missing[*at]);
+                let one = cell
+                    .filter(there)
+                    .map(|at| numbers[at])
+                    .reduce(|all, number| match function {
+                        Function::CellLeast => all.min(number),
+                        Function::CellLargest => all.max(number),
+                        _ => {
+                            let (sum, is_long) = all.add(number);
+                            is_too_long |= is_long;
+                            sum
+                        }
+                    });
+                are_missing.push(one.is_none());
+                found.push(one.unwrap_or(W::ZERO));
+            }
+            return (!is_too_long).then_some(Numbers::Whole(found, Some(are_missing)));
+        }
+        numbers => numbers.real(),
+    };
+    let mut sorted = Vec::new();
+    let one = |row: usize| {
+        let cell = &numbers[row * count..(row + 1) * count];
+        let mean = |numbers: &mut dyn Iterator<Item = f64>| {
+            let (mut sum, mut there) = (0.0, 0);
+            for number in numbers.filter(|number| !number.is_nan()) {
+                sum += number;
+                there += 1;
+            }
+            (if there == 0 { f64::NAN } else { sum / there as f64 }, there)
+        };
+        // Comparisons with a missing one are never true.
+        let best = |is_better: fn(f64, f64) -> bool| {
+            let pick = |best: f64, &number: &f64| {
+                if best.is_nan() || is_better(number, best) {
+                    number
+                } else {
+                    best
+                }
+            };
+            cell.iter().fold(f64::NAN, pick)
+        };
+        match function {
+            Function::CellLeast => best(|a, b| a < b),
+            Function::CellLargest => best(|a, b| a > b),
+            Function::Mean => mean(&mut cell.iter().copied()).0,
+            Function::Median => {
+                sorted.clear();
+                sorted.extend(cell.iter().copied().filter(|number| !number.is_nan()));
+                sorted.sort_unstable_by(f64::total_cmp);
+                match sorted.len() {
+                    0 => f64::NAN,
+                    there if there % 2 == 1 => sorted[there / 2],
+                    there => f64::midpoint(sorted[there / 2 - 1], sorted[there / 2]),
+                }
+            }
+            Function::Deviation => {
+                let (middle, _) = mean(&mut cell.iter().copied());
+                let (square, there) = mean(&mut cell.iter().map(|number| (number - middle).powi(2)));
+                // 0 / 0 for a single number.
+                (square * there as f64 / (there as f64 - 1.0)).sqrt()
+            }
+            _ => {
+                let is_empty = cell.iter().all(|number| number.is_nan());
+                let there = cell.iter().filter(|number| !number.is_nan());
+                if is_empty { f64::NAN } else { there.sum() }
+            }
+        }
+    };
+    Some(Numbers::Real((0..rows).map(one).collect()))
+}
+
 fn separation<W>(mut ra: Vec<f64>, dec: &[f64], other_ra: &[f64], other_dec: &[f64]) -> Numbers<W> {
     let others = dec.iter().zip(other_ra).zip(other_dec);
     for (ra, ((&dec, &other_ra), &other_dec)) in ra.iter_mut().zip(others) {
@@ -560,6 +729,8 @@ pub(super) struct Relation {
     pub left: Formula,
     pub op: Op,
     pub right: Formula,
+    /// How many answers a row has.
+    pub count: usize,
 }
 
 const TOO_LARGE: &str =
@@ -568,8 +739,12 @@ const TOO_LARGE: &str =
 impl Relation {
     #[inline(always)]
     pub(super) fn answer(&self, columns: &[Tested], values: &[Array], out: &mut [u8]) -> Result<()> {
-        for (part, out) in out.chunks_mut(AT_ONCE).enumerate() {
-            let from = part * AT_ONCE;
+        if self.count == 0 {
+            return Ok(());
+        }
+        let at_once = self.left.rows_at_once().min(self.right.rows_at_once());
+        for (part, out) in out.chunks_mut(at_once * self.count).enumerate() {
+            let from = part * at_once;
             self.answer_part::<i64>(columns, values, from, out)
                 .or_else(|| self.answer_part::<i128>(columns, values, from, out))
                 .ok_or_else(|| Error::Argument(TOO_LARGE.into()))?;
@@ -579,8 +754,11 @@ impl Relation {
 
     #[inline(always)]
     fn answer_part<W: Whole>(&self, columns: &[Tested], values: &[Array], from: usize, out: &mut [u8]) -> Option<()> {
-        let left = self.left.numbers::<W>(columns, values, from, out.len())?;
-        let right = self.right.numbers::<W>(columns, values, from, out.len())?;
+        let numbers = |formula: &Formula| {
+            let numbers = formula.numbers::<W>(columns, values, from, out.len() / self.count)?;
+            Some(numbers.spread(formula.count, self.count))
+        };
+        let (left, right) = (numbers(&self.left)?, numbers(&self.right)?);
         match (left, right) {
             (Numbers::Whole(left, missing), Numbers::Whole(right, also)) => {
                 compare(self.op, &left, &right, out, |_, _| false);
@@ -623,8 +801,12 @@ impl Formula {
     /// Yes for each row without a number, and no for the others.
     #[inline(always)]
     pub(super) fn find_missing(&self, columns: &[Tested], values: &[Array], out: &mut [u8]) -> Result<()> {
-        for (part, out) in out.chunks_mut(AT_ONCE).enumerate() {
-            let (from, rows) = (part * AT_ONCE, out.len());
+        if self.count == 0 {
+            return Ok(());
+        }
+        let at_once = self.rows_at_once();
+        for (part, out) in out.chunks_mut(at_once * self.count).enumerate() {
+            let (from, rows) = (part * at_once, out.len() / self.count);
             let numbers = match self.numbers::<i64>(columns, values, from, rows) {
                 Some(numbers) => Some(numbers.real()),
                 None => self.numbers::<i128>(columns, values, from, rows).map(Numbers::real),

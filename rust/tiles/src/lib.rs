@@ -38,6 +38,9 @@ pub mod blocks;
 #[allow(unsafe_code)]
 #[cfg(feature = "c")]
 mod c_api;
+#[allow(unsafe_code)]
+#[cfg(feature = "c")]
+mod c_files;
 pub mod cards;
 pub mod disk;
 pub mod dither;

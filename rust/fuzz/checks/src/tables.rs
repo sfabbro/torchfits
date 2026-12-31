@@ -5,7 +5,7 @@ use bolide_base::{Array, DType};
 use torchfits::Fits;
 use torchfits::tables::arrow::{self, Encoding, Wishes};
 use torchfits::tables::layout::{Element, Missing};
-use torchfits::tables::{Choice, Column, Literal, Op, Plan, Reader, Step, Table, Terms, Test, Values};
+use torchfits::tables::{Choice, Column, Literal, Op, Part, Plan, Reader, Step, Subject, Table, Terms, Test, Values};
 
 use crate::limits::{USUAL, within};
 use crate::{Choices, short};
@@ -220,10 +220,16 @@ fn find(reader: &Reader<'_>, column: &Column, index: usize, all: &Values, rows: 
     ]);
     let literal = match column.element {
         Element::Character => Literal::Text(b"A".to_vec()),
-        Element::Logical => Literal::Bool(true),
+        Element::Logical | Element::Bit => Literal::Bool(true),
         _ => Literal::Integer(limit.into()),
     };
-    let test = Test(vec![Step::Compare(column.name.clone(), op, literal)]);
+    // One value of a cell with several, or one that it may not have.
+    let element = (column.repeat != 1 && choices.yes()).then(|| choices.below(column.repeat.min(300) + 1));
+    let subject = Subject {
+        column: column.name.clone(),
+        part: element.map_or(Part::Cell, Part::One),
+    };
+    let test = Test(vec![Step::Compare(subject, op, literal)]);
     // Several columns can have the same name, and the first one counts.
     let is_first = reader.table.index(&column.name) == Ok(index);
     let Ok(plan) = Plan::new(reader.table, &test, terms) else {
@@ -245,9 +251,14 @@ fn find(reader: &Reader<'_>, column: &Column, index: usize, all: &Values, rows: 
         );
     }
     let Values::Same(array) = all else { return };
-    if !is_first || column.repeat != 1 || !matches!(column.element, Element::Number(_)) {
+    if !is_first || column.element == Element::Character {
         return;
     }
+    assert!(if column.repeat == 1 {
+        element.is_none()
+    } else {
+        element < Some(column.repeat)
+    });
     let holds = |ordering: std::cmp::Ordering| match op {
         Op::Less => ordering.is_lt(),
         Op::LessOrEqual => ordering.is_le(),
@@ -258,14 +269,17 @@ fn find(reader: &Reader<'_>, column: &Column, index: usize, all: &Values, rows: 
     };
     let missing = column.missing().filter(|_| sees_missing);
     let expected: Vec<usize> = (0..rows)
-        .filter(|&at| {
-            if let Some(number) = integer(array, at) {
+        .filter(|&row| {
+            let at = row * column.repeat + element.unwrap_or(0);
+            if array.dtype() == DType::Bool {
+                holds(array.bytes()[at].cmp(&1))
+            } else if let Some(number) = integer(array, at) {
                 missing != Some(Missing::Integer(number)) && holds(number.cmp(&limit.into()))
             } else if let Some(number) = real(array, at) {
                 // Every limit here is a float, or as far away as the next one.
                 number.partial_cmp(&(limit as f64)).is_some_and(holds)
             } else {
-                found.contains(&at)
+                found.contains(&row)
             }
         })
         .collect();

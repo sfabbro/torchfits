@@ -88,6 +88,8 @@ typedef struct {
  *
  * If gzip or bzip2 has packed the whole file, all of it is unpacked into memory, on as many threads as there are cores,
  * and stays there until the image is closed. What becomes of the file does not matter then.
+ *
+ * On Windows, names are in UTF-8, and a descriptor is one of the C library that all programs share (ucrtbase.dll).
  */
 int32_t bl_open(const char *path, const bl_options *options, bl_image **image);
 int32_t bl_open_file(int file, const bl_options *options, bl_image **image);
@@ -106,7 +108,7 @@ const char *bl_warning(const bl_image *image);
 int32_t bl_header(const bl_image *image, const char **text);
 
 /* The descriptor through which the image is read, to ask the system about the file. It is -1 for bytes in memory, for a
- * file that was unpacked, and for NULL. */
+ * file that was unpacked, and for NULL. On Windows, it is always -1. */
 int bl_descriptor(const bl_image *image);
 /* About how many bytes of memory the image takes: its index, buffers, and a copy of the compressed image, or
  * all of a file that was unpacked. NULL takes none. */

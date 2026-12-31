@@ -68,6 +68,8 @@ pub enum How {
     SwapPairs8,
     Flip1(u8),
     Bits,
+    /// Whether the byte has this bit.
+    Bit(u8),
     Logical,
     /// The place of an array and its length, as two numbers of 8 bytes.
     Places {
@@ -146,6 +148,7 @@ impl How {
             }
             How::NoPlaces => out.fill(0),
             How::Bits => bits(cells, out),
+            How::Bit(bit) => each(cells, out, 1, |[byte]| [u8::from(byte & bit != 0)]),
             How::Scale(dtype, scale) => scaled(*dtype, *scale, cells, out),
             How::Text(field) => return field.run(cells, out),
         }
@@ -378,6 +381,7 @@ mod tests {
             (How::SwapPairs4, 8, 8),
             (How::SwapPairs8, 16, 16),
             (How::Logical, 1, 1),
+            (How::Bit(2), 1, 1),
             (How::Places { is_long: true }, 16, 16),
             (How::Places { is_long: false }, 8, 16),
             (How::Scale(DType::Int16, scale), 2, 8),

@@ -337,6 +337,8 @@ def test_docs_examples_reference_existing_scripts() -> None:
 @pytest.mark.parametrize("kind", ["binary", "ascii", "compressed"])
 def test_every_reader_takes_the_operators_of_the_row_filters(tmp_path, kind) -> None:
     """The page says that all readers take every operator, for every kind of table."""
+    import torch
+
     import torchfits.table as table
 
     page = (ROOT / "docs" / "api-tables.md").read_text(encoding="utf-8")
@@ -357,10 +359,11 @@ def test_every_reader_takes_the_operators_of_the_row_filters(tmp_path, kind) -> 
         "PSF_MAG": [20.0] * 40,
         "AUTO_MAG": numbers,
     }
-    if kind == "ascii":  # it has no truth values
-        examples = [where for where in examples if "IS_STAR" not in where]
+    if kind == "ascii":  # it has no truth values, and one value in each cell
+        examples = [w for w in examples if "IS_STAR" not in w and "MAGS" not in w]
     else:
         columns["IS_STAR"] = [i % 3 > 0 for i in range(40)]
+        columns["MAGS"] = torch.tensor([[i, i + 1, i + 2.5] for i in numbers])
     options = {
         "binary": {},
         "ascii": {"table_type": "ascii"},

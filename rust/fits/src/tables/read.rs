@@ -171,6 +171,7 @@ impl Choice<'_> {
 }
 
 /// What becomes of one column.
+#[derive(Clone)]
 pub(super) struct Job {
     pub how: How,
     /// The bytes in a row.
@@ -189,6 +190,24 @@ impl Job {
             },
             cell: column.cell.clone(),
             repeat: column.repeat,
+        }
+    }
+
+    /// The part of each cell that has number `at` if all have so many values. The column has to have it.
+    pub fn part(column: &Column, at: usize, values: usize) -> Job {
+        let (how, start, size) = match column.element {
+            Element::Bit => (How::Bit(0x80 >> (at % 8)), at / 8, 1),
+            _ => {
+                // The field of a number in a table of text has as many bytes as the number has letters.
+                let size = column.cell.len() / column.repeat.max(1) * values;
+                (How::new(column), at * size, size)
+            }
+        };
+        let start = column.cell.start + start;
+        Job {
+            how,
+            cell: start..start + size,
+            repeat: values,
         }
     }
 }

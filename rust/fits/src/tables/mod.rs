@@ -11,7 +11,7 @@ pub mod read;
 mod text;
 
 pub(crate) use cells::copy_cells;
-pub use filter::{Literal, Op, Plan, Step, Terms, Test};
+pub use filter::{Literal, Op, Part, Plan, Step, Subject, Terms, Test};
 pub use formula::{Function, Term};
 pub use layout::{Column, Table};
 pub use read::{Choice, Parts, Reader, Values};

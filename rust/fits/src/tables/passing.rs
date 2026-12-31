@@ -53,15 +53,15 @@ impl Reader<'_> {
             return Ok(None);
         }
         columns.iter().try_for_each(|column| column.check())?;
-        let jobs = |indexes: &mut dyn Iterator<Item = &usize>| -> Vec<_> {
-            indexes.map(|&index| Job::new(&self.table.columns[index])).collect()
-        };
-        let (tested, wanted) = (jobs(&mut plan.indexes.iter()), jobs(&mut indexes.iter()));
-        let (test, wanted) = (Near::new(*self, choice, &tested)?, Near::new(*self, choice, &wanted)?);
+        let wanted: Vec<_> = columns.iter().map(|column| Job::new(column)).collect();
+        let both = [&plan.jobs[..], &wanted].concat();
+        let (test, wanted) = (
+            Near::new(*self, choice, &plan.jobs)?,
+            Near::new(*self, choice, &wanted)?,
+        );
         if !test.is_seen() || !wanted.is_seen() {
             return Ok(None);
         }
-        let both = jobs(&mut plan.indexes.iter().chain(indexes));
         let mut both = Near::new(*self, choice, &both)?;
         // Both ask for the same pieces ahead of time.
         both.at_once = test.at_once;

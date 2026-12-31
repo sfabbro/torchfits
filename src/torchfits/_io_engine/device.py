@@ -52,7 +52,7 @@ def to_device(
     """Move a tensor to a device, adapting MPS-unsupported dtypes (float64/complex128).
 
     Only a copy to a GPU that holds the memory it comes from can be ``non_blocking``.
-    PyTorch does not hold it for MPS, which then copies whatever is there by the time
+    PyTorch 2.12 does not hold it for MPS, which then copies whatever is there by the time
     that it gets to it. And nothing says when a copy to the CPU has arrived.
     """
     # Fast path: the overwhelmingly common str-device cases without building

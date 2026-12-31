@@ -15,6 +15,7 @@ use bolide_base::{Array, DType, Element as Number, Error, Result, pool};
 use bolide_pack::wide::{Work, with_wide_vectors};
 
 use super::arrow::{Encoding, blank};
+use super::cells::copy_cells;
 use super::formula::{Formula, Relation, Term};
 use super::layout::{Column, Element, Missing, Table, range};
 use super::read::{Choice, Job, Near, Reader, Values};
@@ -23,6 +24,45 @@ use crate::writing::boxes::from_half;
 
 /// Rows in memory that a thread takes at once.
 const ROWS: usize = 32 << 10;
+
+/// What a test asks about in each row.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Subject {
+    /// The name of the column.
+    pub column: String,
+    /// What it takes of a cell.
+    pub part: Part,
+}
+
+/// What a test takes of a cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    /// All of it, which has to be one value, or the characters of all its texts.
+    Cell,
+    /// One of the values, counted from 0 in the order of the file. Where a cell has several texts, that is one of these.
+    One(usize),
+    /// Each of them. Then there is an answer for each as well, until [`Step::Any`] or the like makes one of them.
+    Each,
+}
+
+impl From<&str> for Subject {
+    fn from(column: &str) -> Subject {
+        Subject {
+            column: column.to_owned(),
+            part: Part::Cell,
+        }
+    }
+}
+
+impl std::fmt::Display for Subject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.column)?;
+        match self.part {
+            Part::One(element) => write!(f, "[{element}]"),
+            Part::Cell | Part::Each => Ok(()),
+        }
+    }
+}
 
 /// A test as somebody writes it. What joins or turns around the answers of other parts comes right behind these: `A and
 /// not B` is `[A, B, Not, And]`.
@@ -39,16 +79,22 @@ pub enum Step {
     /// The other answer, but no for a row in which a value is missing of any column that the part names. If the part
     /// does nothing but ask whether values are missing, it is the other answer for all rows.
     Not,
-    /// Whether the value of the column with this name compares like this with a constant.
-    Compare(String, Op, Literal),
+    /// Yes if one of the last answers in the row is yes, which has one for each value of a cell.
+    Any,
+    /// Yes if all of them are.
+    All,
+    /// Whether the number of those that are yes compares like this with another one.
+    Count(Op, i128),
+    /// Whether the value compares like this with a constant.
+    Compare(Subject, Op, Literal),
     /// Whether the value is one of these, or with `true` none of them.
-    OneOf(String, Vec<Literal>, bool),
+    OneOf(Subject, Vec<Literal>, bool),
     /// Whether it is between these two, or with `true` outside of them.
-    Between(String, Literal, Literal, bool),
+    Between(Subject, Literal, Literal, bool),
     /// Whether it is missing, or with `true` whether it is there.
-    IsMissing(String, bool),
-    /// Whether the value of the column is TRUE. It has to have truth values.
-    Holds(String),
+    IsMissing(Subject, bool),
+    /// Whether the value is TRUE. The column has to have truth values.
+    Holds(Subject),
     /// Whether the number of the first formula compares like this with that of the second one.
     Relate(Vec<Term>, Op, Vec<Term>),
     /// Whether the formula has no number, or with `true` whether it has one.
@@ -111,14 +157,18 @@ pub struct Plan {
     /// Each finds its answers from the last ones that are there, and leaves its own in their place.
     nodes: Vec<Node>,
     pub(super) columns: Vec<Tested>,
-    /// The same by their numbers in the table.
-    pub(super) indexes: Vec<usize>,
+    /// What brings the values of each of them from the rows of the table.
+    pub(super) jobs: Vec<Job>,
+    /// The number in the table of each, and the first value that it takes of a cell.
+    places: Vec<(usize, usize)>,
     terms: Terms,
 }
 
 /// A column that a test needs.
 pub(super) struct Tested {
     pub name: String,
+    /// How many values or texts a row has.
+    pub count: usize,
     /// Bytes of a text.
     width: usize,
     pub dtype: DType,
@@ -138,10 +188,19 @@ enum Node {
     Inverse,
     /// The other answer, but no if a value of these columns is missing.
     Not(Arc<Vec<usize>>),
+    Fold(Fold),
     Check(usize, Check),
     IsMissing(usize, bool),
     Relate(Box<Relation>),
     IsUndefined(Formula, bool),
+}
+
+/// What makes one answer of those for each value of a cell.
+#[derive(Clone, Copy)]
+enum Fold {
+    Any,
+    All,
+    Count(Op, i128),
 }
 
 enum Check {
@@ -192,22 +251,22 @@ impl std::fmt::Display for Literal {
 }
 
 impl Step {
-    /// Do something with the name of each column that it asks about.
-    fn each_column<'a>(&'a self, mut work: impl FnMut(&'a str)) {
+    /// Do something with each column, or value of one, that it asks about.
+    fn each_subject<'a>(&'a self, mut work: impl FnMut(&'a Subject)) {
         let mut each = |terms: &'a [Term]| {
             for term in terms {
-                if let Term::Column(name) = term {
-                    work(name);
+                if let Term::Column(subject) = term {
+                    work(subject);
                 }
             }
         };
         match self {
-            Step::And | Step::Or | Step::Not => {}
-            Step::Compare(name, ..)
-            | Step::OneOf(name, ..)
-            | Step::Between(name, ..)
-            | Step::IsMissing(name, _)
-            | Step::Holds(name) => work(name),
+            Step::And | Step::Or | Step::Not | Step::Any | Step::All | Step::Count(..) => {}
+            Step::Compare(subject, ..)
+            | Step::OneOf(subject, ..)
+            | Step::Between(subject, ..)
+            | Step::IsMissing(subject, _)
+            | Step::Holds(subject) => work(subject),
             Step::Relate(left, _, right) => {
                 each(left);
                 each(right);
@@ -218,38 +277,53 @@ impl Step {
 }
 
 impl Test {
-    /// The names of the columns that it needs, each once.
-    pub fn columns(&self) -> Vec<&str> {
-        let mut names = Vec::new();
+    /// The columns that it needs, and the values of columns, each once.
+    pub fn subjects(&self) -> Vec<&Subject> {
+        let mut found = Vec::new();
         for step in &self.0 {
-            step.each_column(|name| {
-                if !names.contains(&name) {
-                    names.push(name);
+            step.each_subject(|subject| {
+                if !found.contains(&subject) {
+                    found.push(subject);
                 }
             });
         }
-        names
+        found
     }
 }
 
-/// A part of a test, while a plan comes together.
-struct Part {
+/// How many values each row has if some things have so many and others so many. One value goes with any number of others.
+pub(super) fn together(one: usize, other: usize) -> Result<usize> {
+    match (one, other) {
+        (1, count) | (count, 1) => Ok(count),
+        _ if one == other => Ok(one),
+        _ => Err(Error::Argument(format!(
+            "where puts cells with {one} values and cells with {other} values together"
+        ))),
+    }
+}
+
+/// A piece of a test, while a plan comes together.
+struct Piece {
     nodes: Vec<Node>,
+    /// How many answers it has for a row.
+    count: usize,
     /// The most answers for the same rows that are in memory at once until it has its own.
     answers: usize,
 }
 
-impl Part {
-    fn new(node: Node) -> Part {
-        Part {
+impl Piece {
+    fn new(node: Node, count: usize) -> Piece {
+        Piece {
             nodes: vec![node],
+            count,
             answers: 1,
         }
     }
 
-    /// The part for which both are needed. What needs more memory comes first, because then hardly any answers have to
+    /// The piece for which both are needed. What needs more memory comes first, because then hardly any answers have to
     /// wait for others: 100,000 parts need 18 at most, in whatever way they are nested.
-    fn join(self, other: Part, node: Node) -> Part {
+    fn join(self, other: Piece, node: Node) -> Result<Piece> {
+        let count = together(self.count, other.count)?;
         let (mut first, second) = if self.answers < other.answers {
             (other, self)
         } else {
@@ -257,12 +331,18 @@ impl Part {
         };
         first.answers += usize::from(first.answers == second.answers);
         first.nodes.extend(second.nodes);
-        first.with(node)
+        first.count = count;
+        Ok(first.with(node))
     }
 
-    fn with(mut self, node: Node) -> Part {
+    fn with(mut self, node: Node) -> Piece {
         self.nodes.push(node);
         self
+    }
+
+    fn fold(mut self, fold: Fold) -> Piece {
+        self.count = 1;
+        self.with(Node::Fold(fold))
     }
 }
 
@@ -290,6 +370,8 @@ fn tell_columns(nodes: &mut [Node]) -> Option<()> {
                 }
             }
             Node::Inverse => {}
+            // Whether the answers of a cell make one is known by then, whatever is missing there.
+            Node::Fold(_) => *parts.last_mut()? = (Arc::default(), false),
             Node::Not(needed) => {
                 let (columns, compares) = parts.last()?;
                 *needed = if *compares { columns.clone() } else { Arc::default() };
@@ -301,12 +383,14 @@ fn tell_columns(nodes: &mut [Node]) -> Option<()> {
 
 /// A column in memory, with a value for each row, or as many bytes of a text.
 pub struct InMemory<'a> {
-    /// What the test calls it.
-    pub name: String,
+    /// What the test asks about. One value of a column with several is a column of its own here.
+    pub subject: Subject,
     /// The type of its numbers.
     pub dtype: DType,
     /// How many bytes a text has.
     pub text: Option<usize>,
+    /// How many values or texts a row has. It is 1 but for [`Part::Each`].
+    pub count: usize,
     /// The number that stands for a missing value.
     pub missing: Option<i128>,
     /// The values of all rows, one behind the other.
@@ -316,112 +400,172 @@ pub struct InMemory<'a> {
 impl Plan {
     /// Find the columns that the test names, and turn its constants into numbers of their types.
     pub fn new(table: &Table, test: &Test, terms: Terms) -> Result<Plan> {
-        let mut indexes = Vec::new();
-        let tested = |name: &str| {
-            let index = table.index(name)?;
+        let (mut places, mut jobs) = (Vec::new(), Vec::new());
+        let tested = |subject: &Subject| {
+            let index = table.index(&subject.column)?;
             let column = &table.columns[index];
             column.check()?;
-            check_shape(column)?;
+            check_shape(column, subject)?;
             let missing = match column.missing() {
                 Some(Missing::Integer(number)) if terms.sees_missing => Some(number),
                 _ => None,
             };
-            indexes.push(index);
-            Ok(Tested {
-                name: column.name.clone(),
-                width: column.repeat,
+            let is_text = column.element == Element::Character;
+            // One text can have all the bytes of a cell.
+            let text = column.split.unwrap_or(column.repeat);
+            let count = if is_text {
+                column.repeat.checked_div(text).unwrap_or(1)
+            } else {
+                column.repeat
+            };
+            let width = if is_text { text } else { 1 };
+            let (job, first, count, width) = match subject.part {
+                Part::Cell if is_text => (Job::new(column), 0, 1, column.repeat),
+                Part::Cell => (Job::new(column), 0, 1, 1),
+                Part::One(element) if element < count => (Job::part(column, element, width), element, 1, width),
+                Part::One(_) => {
+                    return Err(Error::Argument(format!(
+                        "where asks for {subject}, and the cells of column '{}' have {count} values, counted from 0",
+                        subject.column
+                    )));
+                }
+                Part::Each if is_text => (Job::part(column, 0, count * width), 0, count, width),
+                Part::Each => (Job::new(column), 0, count, 1),
+            };
+            let tested = Tested {
+                name: subject.to_string(),
+                count,
+                width,
                 dtype: column.dtype(),
                 stored: column.dtype(),
-                is_text: column.element == Element::Character,
-                split: column.split,
+                is_text,
+                split: column.split.filter(|_| subject.part == Part::Cell),
                 missing,
-            })
+            };
+            places.push((index, first));
+            jobs.push(job);
+            Ok(tested)
         };
         let plan = Plan::of(test, terms, tested)?;
-        Ok(Plan { indexes, ..plan })
+        Ok(Plan { jobs, places, ..plan })
     }
 
-    fn of(test: &Test, terms: Terms, tested: impl FnMut(&str) -> Result<Tested>) -> Result<Plan> {
-        let names = test.columns();
+    /// The numbers in the table of the columns that it needs, each once.
+    fn indexes(&self) -> Vec<usize> {
+        let mut found: Vec<_> = self.places.iter().map(|(index, _)| *index).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    fn of(test: &Test, terms: Terms, tested: impl FnMut(&Subject) -> Result<Tested>) -> Result<Plan> {
+        let subjects = test.subjects();
         let mut plan = Plan {
             nodes: Vec::new(),
-            columns: names.iter().copied().map(tested).collect::<Result<_>>()?,
-            indexes: Vec::new(),
+            columns: subjects.iter().copied().map(tested).collect::<Result<_>>()?,
+            jobs: Vec::new(),
+            places: Vec::new(),
             terms,
         };
         let lacks_a_part = || Error::Internal("a part of a condition is missing".into());
-        let mut parts: Vec<Part> = Vec::new();
+        let mut parts: Vec<Piece> = Vec::new();
         for step in &test.0 {
             let mut last = || parts.pop().ok_or_else(lacks_a_part);
             let part = match step {
                 Step::And | Step::Or => {
                     let (second, first) = (last()?, last()?);
                     let is_and = matches!(step, Step::And);
-                    first.join(second, if is_and { Node::And } else { Node::Or })
+                    first.join(second, if is_and { Node::And } else { Node::Or })?
                 }
                 Step::Not => last()?.with(Node::Not(Arc::default())),
-                _ => plan.question(step, &names)?,
+                Step::Any => last()?.fold(Fold::Any),
+                Step::All => last()?.fold(Fold::All),
+                Step::Count(op, number) => last()?.fold(Fold::Count(*op, *number)),
+                _ => plan.question(step, &subjects)?,
             };
             parts.push(part);
         }
-        plan.nodes = parts.pop().filter(|_| parts.is_empty()).ok_or_else(lacks_a_part)?.nodes;
+        let all = parts.pop().filter(|_| parts.is_empty()).ok_or_else(lacks_a_part)?;
+        if all.count != 1 {
+            let why = "where has an answer for each value of a cell, and needs one for the row: any(...) or all(...)";
+            return Err(Error::Argument(why.into()));
+        }
+        plan.nodes = all.nodes;
         if test.0.iter().any(|step| matches!(step, Step::Not)) {
             tell_columns(&mut plan.nodes).ok_or_else(lacks_a_part)?;
         }
         Ok(plan)
     }
 
-    /// What asks about columns, of which there are the names in the order of the plan.
-    fn question(&self, step: &Step, names: &[&str]) -> Result<Part> {
-        let place = |name: &str| names.iter().position(|other| *other == name).unwrap_or(0);
+    /// What asks about these, which are in the order of the columns of the plan.
+    fn question(&self, step: &Step, subjects: &[&Subject]) -> Result<Piece> {
+        let place = |subject: &Subject| subjects.iter().position(|other| *other == subject).unwrap_or(0);
         let mut at = 0;
-        step.each_column(|name| at = place(name));
-        let check = |name: &str, op, literal| self.columns[at].check(name, op, literal, self.terms);
-        let part = |check| Part::new(Node::Check(at, check));
+        step.each_subject(|subject| at = place(subject));
+        let check = |op, literal| self.columns[at].check(op, literal, self.terms);
+        let count = self.columns.get(at).map_or(1, |column| column.count);
+        let part = |check| Piece::new(Node::Check(at, check), count);
         let formula = |terms: &[Term]| Formula::new(terms, &self.columns, place);
         let (part, is_inverse) = match step {
-            Step::Compare(name, op, literal) => (part(check(name, *op, literal)?), false),
-            Step::OneOf(name, literals, is_inverse) => {
-                let check = self.columns[at].one_of(name, literals, self.terms)?;
+            Step::Compare(_, op, literal) => (part(check(*op, literal)?), false),
+            Step::OneOf(_, literals, is_inverse) => {
+                let check = self.columns[at].one_of(literals, self.terms)?;
                 (part(check), *is_inverse)
             }
-            Step::Between(name, low, high, is_inverse) => {
+            Step::Between(_, low, high, is_inverse) => {
                 if [low, high].contains(&&Literal::Null) {
                     return Err(Error::Argument("where BETWEEN does not support NULL bounds".into()));
                 }
-                let low = part(check(name, Op::GreaterOrEqual, low)?);
-                let high = part(check(name, Op::LessOrEqual, high)?);
-                (low.join(high, Node::And), *is_inverse)
+                let low = part(check(Op::GreaterOrEqual, low)?);
+                let high = part(check(Op::LessOrEqual, high)?);
+                (low.join(high, Node::And)?, *is_inverse)
             }
-            Step::IsMissing(_, is_inverse) => (Part::new(Node::IsMissing(at, *is_inverse)), false),
-            Step::Holds(name) if self.columns[at].dtype != DType::Bool => {
+            Step::IsMissing(_, is_inverse) => (Piece::new(Node::IsMissing(at, *is_inverse), count), false),
+            Step::Holds(subject) if self.columns[at].dtype != DType::Bool => {
                 return Err(Error::Argument(format!(
-                    "where needs a comparison for column '{name}', which has no truth values"
+                    "where needs a comparison for column '{subject}', which has no truth values"
                 )));
             }
             Step::Holds(_) => (part(Check::Within(1, 1, false)), false),
             Step::Relate(left, op, right) => {
                 let (left, op, right) = (formula(left)?, *op, formula(right)?);
-                (Part::new(Node::Relate(Box::new(Relation { left, op, right }))), false)
+                let count = together(left.count, right.count)?;
+                let relation = Relation { left, op, right, count };
+                (Piece::new(Node::Relate(Box::new(relation)), count), false)
             }
-            Step::IsUndefined(terms, is_inverse) => (Part::new(Node::IsUndefined(formula(terms)?, *is_inverse)), false),
-            Step::And | Step::Or | Step::Not => return Err(Error::Internal("this asks about no column".into())),
+            Step::IsUndefined(terms, is_inverse) => {
+                let formula = formula(terms)?;
+                let count = formula.count;
+                (Piece::new(Node::IsUndefined(formula, *is_inverse), count), false)
+            }
+            Step::And | Step::Or | Step::Not | Step::Any | Step::All | Step::Count(..) => {
+                return Err(Error::Internal("this asks about no column".into()));
+            }
         };
         Ok(if is_inverse { part.with(Node::Inverse) } else { part })
     }
 }
 
 /// Only one value for each row can be compared, and only if one of two values is the larger one.
-fn check_shape(column: &Column) -> Result<()> {
+fn check_shape(column: &Column, subject: &Subject) -> Result<()> {
     let name = &column.name;
-    let why = if column.is_ragged() {
-        "list/VLA column"
-    } else if column.element != Element::Character && column.repeat != 1 {
-        "fixed-size vector column"
-    } else {
-        return check_type(name, column.dtype());
-    };
-    Err(Error::Argument(format!("where does not support {why} '{name}'")))
+    if column.is_ragged() {
+        let why = format!("where does not support list/VLA column '{name}'");
+        return Err(Error::Argument(why));
+    }
+    let is_text = column.element == Element::Character;
+    if subject.part == Part::Cell && !is_text && column.repeat != 1 {
+        return Err(Error::Argument(format!(
+            "where does not support fixed-size vector column '{name}' by itself: take one of its values, such as \
+             {name}[0], or all of them in any(...), all(...), sum({name}) and the like"
+        )));
+    }
+    if matches!(subject.part, Part::One(_)) && is_text && column.split.is_none() {
+        return Err(Error::Argument(format!(
+            "where asks for {subject}, and column '{name}' has one text in each row"
+        )));
+    }
+    check_type(name, column.dtype())
 }
 
 fn check_type(name: &str, dtype: DType) -> Result<()> {
@@ -447,7 +591,8 @@ impl Tested {
         matches!(self.dtype, DType::Float32 | DType::Float64)
     }
 
-    fn check(&self, name: &str, op: Op, literal: &Literal, terms: Terms) -> Result<Check> {
+    fn check(&self, op: Op, literal: &Literal, terms: Terms) -> Result<Check> {
+        let name = &self.name;
         let failed = || {
             Error::Argument(format!(
                 "where cannot compare column '{name}' ({}) with {literal} using '{}'",
@@ -506,9 +651,9 @@ impl Tested {
         }
     }
 
-    fn one_of(&self, name: &str, literals: &[Literal], terms: Terms) -> Result<Check> {
+    fn one_of(&self, literals: &[Literal], terms: Terms) -> Result<Check> {
         let literals = literals.iter().filter(|literal| **literal != Literal::Null);
-        let checks = literals.map(|literal| self.check(name, Op::Equal, literal, terms));
+        let checks = literals.map(|literal| self.check(Op::Equal, literal, terms));
         let (mut numbers, mut texts) = (Vec::new(), Vec::new());
         for check in checks {
             match check? {
@@ -617,22 +762,34 @@ fn logical(name: &str, literal: &Literal) -> Result<bool> {
 impl Reader<'_> {
     /// The rows of `choice` for which the answer is yes, in their order.
     pub fn matches(&self, choice: Choice<'_>, plan: &Plan) -> Result<Vec<usize>> {
-        self.check_empty(choice.len(), &plan.indexes)?;
+        let indexes = plan.indexes();
+        self.check_empty(choice.len(), &indexes)?;
         if self.table.packed.is_some() {
-            let values = self.read(choice, &plan.indexes)?;
-            let cells: Vec<_> = values
-                .iter()
-                .filter_map(|values| match values {
-                    Values::Same(array) => Some((array.bytes(), array.bytes().len() / choice.len().max(1))),
-                    Values::Ragged { .. } => None,
+            let values = self.read(choice, &indexes)?;
+            let places = plan.places.iter().zip(&plan.columns);
+            let cells = places.map(|(&(index, first), column)| {
+                let Some(Values::Same(array)) = indexes.binary_search(&index).ok().and_then(|at| values.get(at)) else {
+                    return Err(Error::Internal("the values of a column are missing".into()));
+                };
+                let size = column.width * column.dtype.size();
+                Ok(Cell {
+                    bytes: array.bytes(),
+                    stride: array.bytes().len() / choice.len().max(1),
+                    start: first * size,
+                    size: column.count * size,
                 })
-                .collect();
-            let gather = |rows, out: &mut [&mut [u8]]| copy(&cells, rows, out);
-            return plan.select(choice, ROWS, self.threads, gather);
+            });
+            let cells: Vec<_> = cells.collect::<Result<_>>()?;
+            let gather = |rows: Range<usize>, out: &mut [&mut [u8]]| {
+                cells
+                    .iter()
+                    .zip(out)
+                    .for_each(|(cell, out)| cell.copy(rows.clone(), out));
+                Ok(())
+            };
+            return plan.select(choice, plan.rows_in_memory(), self.threads, gather);
         }
-        let jobs = plan.indexes.iter().map(|&index| Job::new(&self.table.columns[index]));
-        let jobs: Vec<_> = jobs.collect();
-        let near = Near::new(*self, choice, &jobs)?;
+        let near = Near::new(*self, choice, &plan.jobs)?;
         near.with_soon(|soon| {
             let gather = |rows, out: &mut [&mut [u8]]| {
                 near.gather(rows, out, soon).map_err(|(index, error)| match index {
@@ -658,12 +815,13 @@ impl Reader<'_> {
 /// The rows of columns in memory for which the answer to a test is yes. All columns have so many rows.
 pub fn matches(columns: &[InMemory<'_>], rows: usize, test: &Test, terms: Terms, threads: usize) -> Result<Vec<usize>> {
     let (mut cells, mut are_halves) = (Vec::new(), Vec::new());
-    let tested = |name: &str| {
-        let column = columns.iter().find(|column| column.name == name);
-        let column = column.ok_or_else(|| Error::Argument(format!("Column not found: {name}")))?;
-        check_type(name, column.dtype)?;
+    let tested = |subject: &Subject| {
+        let column = columns.iter().find(|column| column.subject == *subject);
+        let column = column.ok_or_else(|| Error::Argument(format!("Column not found: {subject}")))?;
+        let name = subject.to_string();
+        check_type(&name, column.dtype)?;
         let width = column.text.unwrap_or(1);
-        let size = width * column.dtype.size();
+        let size = column.count * width * column.dtype.size();
         if column.bytes.len() != rows * size {
             return Err(Error::Argument(format!("column '{name}' has another number of rows")));
         }
@@ -671,7 +829,8 @@ pub fn matches(columns: &[InMemory<'_>], rows: usize, test: &Test, terms: Terms,
         let is_half = matches!(column.dtype, DType::Float16 | DType::BFloat16);
         are_halves.push(is_half.then_some(column.dtype));
         Ok(Tested {
-            name: name.to_owned(),
+            name,
+            count: column.count,
             width,
             dtype: if is_half { DType::Float32 } else { column.dtype },
             stored: column.dtype,
@@ -691,7 +850,7 @@ pub fn matches(columns: &[InMemory<'_>], rows: usize, test: &Test, terms: Terms,
         }
         Ok(())
     };
-    plan.select(Choice::Span(0, rows), ROWS, threads, gather)
+    plan.select(Choice::Span(0, rows), plan.rows_in_memory(), threads, gather)
 }
 
 /// Numbers with 16 bits as the same numbers with 32.
@@ -707,12 +866,26 @@ fn widen(halves: &[u8], dtype: DType, out: &mut [u8]) {
     }
 }
 
-/// Fill `out` with some rows of columns in memory, of which there are the bytes and the size of a cell.
-fn copy(cells: &[(&[u8], usize)], rows: Range<usize>, out: &mut [&mut [u8]]) -> Result<()> {
-    for (out, (bytes, size)) in out.iter_mut().zip(cells) {
-        out.copy_from_slice(&bytes[rows.start * size..rows.end * size]);
+/// The part of a column in memory that a test needs.
+struct Cell<'a> {
+    bytes: &'a [u8],
+    /// Bytes from one row to the next.
+    stride: usize,
+    /// Where the part begins in the bytes of a row, and how many it has.
+    start: usize,
+    size: usize,
+}
+
+impl Cell<'_> {
+    /// Fill `out` with it for some rows.
+    fn copy(&self, rows: Range<usize>, out: &mut [u8]) {
+        let bytes = &self.bytes[rows.start * self.stride..rows.end * self.stride];
+        if self.size == self.stride {
+            out.copy_from_slice(bytes);
+        } else if !out.is_empty() {
+            copy_cells(&bytes[self.start..], self.stride, out, self.size, self.size);
+        }
     }
-    Ok(())
 }
 
 /// What `work` makes of the rows of `choice`, which it gets in pieces.
@@ -754,6 +927,12 @@ pub(super) fn chosen(answers: &[u8]) -> Vec<u32> {
 }
 
 impl Plan {
+    /// How many rows of columns in memory a thread takes at once.
+    fn rows_in_memory(&self) -> usize {
+        let widest = self.columns.iter().map(|column| column.count).max().unwrap_or(1);
+        (ROWS / widest.max(1)).max(1)
+    }
+
     /// The rows for which the answer is yes. `gather` gets the values of the columns in some rows.
     fn select(
         &self,
@@ -772,7 +951,7 @@ impl Plan {
 
     /// The answers for some rows. `gather` fills the room for the values of each column.
     pub(super) fn answers(&self, rows: usize, gather: impl FnOnce(Vec<&mut [u8]>) -> Result<()>) -> Result<Vec<u8>> {
-        let room = |column: &Tested| Array::new(column.dtype, &[rows * column.width]);
+        let room = |column: &Tested| Array::new(column.dtype, &[rows * column.count * column.width]);
         let mut values = self.columns.iter().map(room).collect::<Result<Vec<_>>>()?;
         gather(values.iter_mut().map(Array::bytes_mut).collect())?;
         for (column, values) in self.columns.iter().zip(&mut values) {
@@ -806,27 +985,27 @@ impl Work for Answer<'_> {
     #[inline(always)]
     fn run(self) -> Result<Vec<u8>> {
         let Answer { plan, values, rows } = self;
-        // The first of these wait for somebody who needs them, and nobody needs the others any more.
-        let (mut answers, mut waiting): (Vec<Vec<u8>>, usize) = (Vec::new(), 0);
+        // The first of these wait for somebody who needs them, and nobody needs the others any more. For each that waits,
+        // there is the number of answers that a row has.
+        let (mut answers, mut waiting): (Vec<Vec<u8>>, Vec<usize>) = (Vec::new(), Vec::new());
         for node in &plan.nodes {
-            if !matches!(node, Node::And | Node::Or | Node::Inverse | Node::Not(_)) {
-                if answers.len() == waiting {
-                    answers.push(vec![NO; rows]);
+            let count = match node {
+                Node::And | Node::Or | Node::Inverse | Node::Not(_) | Node::Fold(_) => None,
+                Node::Check(index, _) | Node::IsMissing(index, _) => Some(plan.columns[*index].count),
+                Node::Relate(relation) => Some(relation.count),
+                Node::IsUndefined(formula, _) => Some(formula.count),
+            };
+            if let Some(count) = count {
+                if answers.len() == waiting.len() {
+                    answers.push(Vec::new());
                 }
-                waiting += 1;
+                answers[waiting.len()].resize(rows * count, NO);
+                waiting.push(count);
             }
-            let out = &mut answers[..waiting];
+            let out = &mut answers[..waiting.len()];
             match node {
-                Node::And => {
-                    let [out, other] = out.last_chunk_mut().ok_or_else(no_answer)?;
-                    out.iter_mut().zip(other).for_each(|(a, b)| *a = (*b).min(*a));
-                    waiting -= 1;
-                }
-                Node::Or => {
-                    let [out, other] = out.last_chunk_mut().ok_or_else(no_answer)?;
-                    out.iter_mut().zip(other).for_each(|(a, b)| *a = (*b).max(*a));
-                    waiting -= 1;
-                }
+                Node::And => join(out, &mut waiting, u8::min).ok_or_else(no_answer)?,
+                Node::Or => join(out, &mut waiting, u8::max).ok_or_else(no_answer)?,
                 Node::Inverse => out
                     .last_mut()
                     .ok_or_else(no_answer)?
@@ -837,8 +1016,22 @@ impl Work for Answer<'_> {
                     // Unknown stays unknown, which is what a formula without a number is.
                     out.iter_mut().for_each(|answer| *answer = YES - *answer);
                     for &index in &**needed {
-                        plan.columns[index].mark_missing(&values[index], out, NO);
+                        let (column, values) = (&plan.columns[index], &values[index]);
+                        if waiting.last() == Some(&column.count) {
+                            column.mark_missing(values, out, NO);
+                            continue;
+                        }
+                        // One value of the row for all answers of a cell.
+                        let mut are_there = vec![YES; rows];
+                        column.mark_missing(values, &mut are_there, NO);
+                        let count = waiting.last().copied().unwrap_or(1);
+                        with_one_each(out, count, &are_there, u8::min);
                     }
+                }
+                Node::Fold(fold) => {
+                    let count = waiting.last_mut().ok_or_else(no_answer)?;
+                    fold.make(out.last_mut().ok_or_else(no_answer)?, *count, rows);
+                    *count = 1;
                 }
                 Node::Check(index, check) => {
                     check.answer(
@@ -866,10 +1059,73 @@ impl Work for Answer<'_> {
                 }
             }
         }
-        if waiting != 1 {
+        if waiting != [1] {
             return Err(no_answer());
         }
         Ok(answers.swap_remove(0))
+    }
+}
+
+/// Make one of the last two answers. A row can have several of one kind and one of the other, which goes with each.
+#[inline(always)]
+fn join(answers: &mut [Vec<u8>], counts: &mut Vec<usize>, pick: impl Fn(u8, u8) -> u8 + Copy) -> Option<()> {
+    let [out, other] = answers.last_chunk_mut()?;
+    let (second, first) = (counts.pop()?, counts.pop()?);
+    if first == second {
+        out.iter_mut().zip(other).for_each(|(a, b)| *a = pick(*a, *b));
+        counts.push(first);
+        return Some(());
+    }
+    let count = if first == 1 {
+        std::mem::swap(out, other);
+        second
+    } else {
+        first
+    };
+    with_one_each(out, count, other, pick);
+    counts.push(count);
+    Some(())
+}
+
+/// Join the answers of cells with so many of them with one for each row.
+#[inline(always)]
+fn with_one_each(cells: &mut [u8], count: usize, rows: &[u8], pick: impl Fn(u8, u8) -> u8) {
+    if count > 0 {
+        for (cell, row) in cells.chunks_exact_mut(count).zip(rows) {
+            cell.iter_mut().for_each(|answer| *answer = pick(*answer, *row));
+        }
+    }
+}
+
+impl Fold {
+    /// Make one answer of `count` in each row.
+    #[inline(always)]
+    fn make(self, answers: &mut Vec<u8>, count: usize, rows: usize) {
+        if count == 0 {
+            answers.resize(rows, self.of(&[]));
+            return;
+        }
+        for row in 0..rows {
+            // Nobody needs the cells before this one any more.
+            answers[row] = self.of(&answers[row * count..][..count]);
+        }
+        answers.truncate(rows);
+    }
+
+    #[inline(always)]
+    fn of(self, cell: &[u8]) -> u8 {
+        match self {
+            Fold::Any => cell.iter().fold(NO, |all, &answer| all.max(answer)),
+            Fold::All => cell.iter().fold(YES, |all, &answer| all.min(answer)),
+            Fold::Count(op, number) => {
+                let count = cell.iter().map(|&answer| usize::from(answer == YES)).sum::<usize>();
+                if op.holds((count as i128).cmp(&number)) {
+                    YES
+                } else {
+                    NO
+                }
+            }
+        }
     }
 }
 

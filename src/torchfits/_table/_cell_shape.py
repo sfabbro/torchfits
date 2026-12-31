@@ -130,6 +130,18 @@ def widths_of_texts(header: Mapping[str, Any]) -> dict[str, int]:
     return found
 
 
+def shape_for_places(column: fits_schema.TableColumnMeta) -> tuple[int, ...]:
+    """The axes along which ``where=`` counts the values of a cell, or its texts. One
+    value in a row has none."""
+    info = column.tform_info
+    if info.vla:
+        raise ValueError(f"where does not support list/VLA column '{column.name}'")
+    if info.code == "A":
+        return (shape_of_texts(column) or ())[:-1]
+    shape = cell_shape_from_tdim(column.tdim, info.repeat)
+    return shape or (() if info.repeat == 1 else (info.repeat,))
+
+
 def blank_ends(cell: Any, width: int) -> Any:
     """A cell, as ``str`` or ``bytes``, whose texts have so many characters each, with
     blanks for zero bytes: these end a text, and what is behind them means nothing."""

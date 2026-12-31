@@ -7,6 +7,8 @@ the decoding of text are in the native library.
 from __future__ import annotations
 
 import codecs
+import functools
+import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
@@ -21,9 +23,15 @@ from .._where import (
     columns_for,
     parse_for,
     parse_where_expression,
+    subjects_of,
     where_columns_from_ast,
 )
-from ._cell_shape import blank_byte_ends, blank_ends, widths_of_texts
+from ._cell_shape import (
+    blank_byte_ends,
+    blank_ends,
+    shape_for_places,
+    widths_of_texts,
+)
 from .utils import _normalize_row_slice
 
 if TYPE_CHECKING:
@@ -220,13 +228,29 @@ class OpenTable:
         nulls: bool,
     ) -> list[int]:
         """The same after Python has decoded the text that ``where`` compares."""
+        import pyarrow as pa
+
         from ..fits_schema import iter_table_columns
 
-        names = where_columns_from_ast(self._test(where))
-        data = self.tensors(names, start, stop, rows=rows)
+        test = self._test(where)
+        names = where_columns_from_ast(test)
+        data: dict[Any, Any] = self.tensors(names, start, stop, rows=rows)
         header = self.header()
         described = iter_table_columns(header, selected=set(names))
         texts = [column.name for column in described if column.tform_info.is_string]
+        widths = widths_of_texts(header)
+        for subject in subjects_of(test):
+            if isinstance(subject, tuple) and subject[1] in texts:
+                name = subject[1]
+                cells = _of_cells(data[name], subject, widths.get(name), True)
+                binary = pa.array(
+                    map(bytes, cells.flatten(0, -2).tolist()),
+                    pa.binary(cells.shape[-1]),
+                )
+                found = decode(pa, binary, text, name).to_pylist()
+                data[subject] = _cells(found, name, False)[0]
+                if subject[0] == "each":
+                    data[subject] = data[subject].unflatten(0, cells.shape[:-1])
         if texts:
             decoded = self.arrow(texts, start, stop, rows=rows, text=text)
             data.update((name, decoded.column(name).to_pylist()) for name in texts)
@@ -266,7 +290,13 @@ class OpenTable:
             columns = iter_table_columns(self.header())
             return [c.name for c in columns if c.tform_info.code not in ("A", "L")]
 
-        return parse_for(where, self.native.columns, numbers)
+        def shape(name: str) -> tuple[int, ...]:
+            for column in iter_table_columns(self.header(), selected={name}):
+                return shape_for_places(column)
+            self._check_names([], where)
+            raise ValueError(f"where cannot take a value out of column '{name}'")
+
+        return parse_for(where, self.native.columns, numbers, shape)
 
     def _check_names(self, columns: list[str] | None, where: str | None) -> None:
         """Say which columns the table lacks."""
@@ -392,7 +422,7 @@ class Scan:
 
 
 def matching_rows(
-    data: Mapping[str, Any],
+    data: Mapping[Any, Any],
     where: str,
     header: Mapping[str, Any] | None = None,
     *,
@@ -403,44 +433,81 @@ def matching_rows(
 
     A tensor of bytes with two axes is text, unless ``header`` says otherwise. The
     header also says which numbers stand for missing values, which counts with ``nulls``.
+    What a test takes of the cells of a column can be there by itself, with its tuple as
+    key.
     """
     import torch
 
     from ..fits_schema import column_null_sentinel_map, iter_table_columns
 
-    test = parse_where_expression(where)
-    names = where_columns_from_ast(test)
+    names = columns_for(where, data)
     missing = [name for name in names if name not in data]
     if missing:
         prefix = f"where={where!r}: "
-        raise UnknownColumnError.for_names(missing, list(data), prefix=prefix)
+        known = [name for name in data if isinstance(name, str)]
+        raise UnknownColumnError.for_names(missing, known, prefix=prefix)
     header = header or {}
-    names = columns_for(where, data)
-    described = iter_table_columns(header, selected=set(names))
-    vectors = {col.name for col in described if not col.tform_info.is_string}
-    columns = {name: comparable(data[name], name, name in vectors) for name in names}
-    for name, width in widths_of_texts(header).items():
-        if name in columns and columns[name].dim() == 2:
-            columns[name] = blank_byte_ends(columns[name], width)
-    missing_values = {
-        name: null
-        for name, null in column_null_sentinel_map(header).items()
-        if nulls and name in columns and type(null) is int
+    described = {
+        column.name: column
+        for column in iter_table_columns(header, selected=set(names))
     }
+    vectors = {c.name for c in described.values() if not c.tform_info.is_string}
+    widths = widths_of_texts(header)
+    cells = functools.cache(lambda name: _cells(data[name], name, name in vectors))
 
-    def numbers() -> list[str]:
-        return [
-            name
-            for name, column in columns.items()
-            if column.dim() == 1 and column.dtype is not torch.bool
-        ]
+    def has_numbers(name: str) -> bool:
+        try:
+            values, is_text = cells(name)
+        except ValueError:  # there will be an error for its arrays
+            return True
+        return not is_text and values.dtype is not torch.bool
 
-    test = parse_for(where, columns, numbers)
+    def shape(name: str) -> tuple[int, ...]:
+        values, is_text = cells(name)
+        axes = tuple(values.shape[1:-1] if is_text else values.shape[1:])
+        if name in described and len(axes) < 2:
+            said = shape_for_places(described[name])
+            if is_text or math.prod(said) == math.prod(axes):
+                return said
+        return axes
+
+    test = parse_for(where, data, lambda: filter(has_numbers, names), shape)
+    sentinels = column_null_sentinel_map(header) if nulls else {}
+    columns, missing_values = {}, {}
+    for subject in subjects_of(test):
+        name = subject if isinstance(subject, str) else subject[1]
+        if name == subject:
+            values = comparable(data[name], name, name in vectors)
+            if name in widths and values.dim() == 2:
+                values = blank_byte_ends(values, widths[name])
+        elif subject in data:
+            values = data[subject]
+        else:
+            values, is_text = cells(name)
+            values = _of_cells(values, subject, widths.get(name), is_text)
+        columns[subject] = values
+        if type(sentinels.get(name)) is int:
+            missing_values[subject] = sentinels[name]
     return _native.matching_rows(columns, test, missing_values)
 
 
-def comparable(value: Any, name: str, is_vector: bool) -> Any:
-    """A column in memory as a tensor with a value for each row, or with text."""
+def _of_cells(
+    values: Any, subject: tuple[Any, ...], width: int | None, is_text: bool
+) -> Any:
+    """What a test takes of the cells of a tensor: one of the values, or all along one
+    axis. Texts have another axis for their bytes, and *width* of them if the axes of
+    the tensor do not say it."""
+    if not is_text:
+        values = values.reshape(len(values), math.prod(values.shape[1:]))
+    else:
+        width = values.shape[-1] if values.dim() > 2 or width is None else width
+        count = math.prod(values.shape[1:]) // max(width, 1)
+        values = values.flatten(1)[:, : count * width].unflatten(1, (count, width))
+    return values if subject[0] == "each" else values[:, subject[2]]
+
+
+def _cells(value: Any, name: str, is_vector: bool) -> tuple[Any, bool]:
+    """A column in memory as a tensor, and whether that is the bytes of a text."""
     import torch
 
     if isinstance(value, (list, tuple)):
@@ -449,23 +516,32 @@ def comparable(value: Any, name: str, is_vector: bool) -> Any:
         ):
             raise ValueError(f"where does not support list/VLA column '{name}'")
         if not any(isinstance(cell, (str, bytes)) for cell in value):
-            return torch.tensor(value)
+            return torch.tensor(value), False
         cells = [
             cell if isinstance(cell, bytes) else str(cell).encode() for cell in value
         ]
         width = max(1, *map(len, cells))
         text = bytearray(b"".join(cell.ljust(width, b"\0") for cell in cells))
-        return torch.frombuffer(text, dtype=torch.uint8).view(-1, width)
+        return torch.frombuffer(text, dtype=torch.uint8).view(-1, width), True
     if not isinstance(value, torch.Tensor):
         if value.dtype.kind in "SUO":
-            return comparable(value.tolist(), name, is_vector)
+            return _cells(value.tolist(), name, is_vector)
         value = torch.as_tensor(value)
     value = value.detach().cpu()
-    is_text = value.dtype == torch.uint8 and not is_vector
+    return value, value.dtype == torch.uint8 and not is_vector and value.dim() > 1
+
+
+def comparable(value: Any, name: str, is_vector: bool) -> Any:
+    """A column in memory as a tensor with a value for each row, or with text."""
+    value, is_text = _cells(value, name, is_vector)
     if value.dim() == 2 and value.shape[1] == 1 and not is_text:
         return value[:, 0]
-    if value.dim() > 1 and not (is_text and value.dim() == 2):
-        raise ValueError(f"where does not support fixed-size vector column '{name}'")
+    if value.dim() > (2 if is_text else 1):
+        raise ValueError(
+            f"where does not support fixed-size vector column '{name}' by itself: take "
+            f"one of its values, such as {name}[0], or all of them in any(...), "
+            f"all(...), sum({name}) and the like"
+        )
     return value
 
 

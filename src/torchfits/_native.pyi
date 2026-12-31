@@ -350,9 +350,9 @@ def mark_sizes(
     room: Callable[[tuple[int, ...], str], Any] | None = None,
 ) -> Any: ...
 def matching_rows(
-    columns: dict[str, Any],
+    columns: Mapping[Any, Any],
     where: _Where,
-    missing: Mapping[str, int] | None = None,
+    missing: Mapping[Any, int] | None = None,
     *,
     strip: bool = True,
 ) -> _Array: ...

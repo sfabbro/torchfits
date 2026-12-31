@@ -6,7 +6,7 @@ State of the branch `torchfits-2.0` on 31 December 2026. For whoever goes on wit
 
 torchfits without CFITSIO and without NumPy. The part that reads and writes FITS is written in Rust, from the standard.
 It takes files, threads, memory and codecs from [bolide](https://github.com/astroai/bolide), a core that knows no format,
-at commit `0f38c1bb`. CFITSIO, Astropy and fitsio are only there for comparisons in tests.
+at commit `8ca5861c`. CFITSIO, Astropy and fitsio are only there for comparisons in tests.
 
 Nothing is released. The version is `2.0.0a0`. The branch contains `main` up to the release of 1.4.2 (`576c0f36`), so it can be
 merged there without conflicts. `main` is not touched, and there is no pull request.
@@ -55,22 +55,18 @@ these places, and the tests from `main` say so:
 
 ## Open
 
-1. **The next commit of bolide**, `8ca5861c`, is in its [pull request 2](https://github.com/astroai/bolide/pull/2). Two tests
-   of `tests/native/test_threads_and_cores.py` fail on Linux with ARM until this branch names it: with `OMP_PROC_BIND` or `OMP_PLACES`,
-   everything ran on one core there. Once it is in bolide's `main`, name it in `rust/Cargo.toml` and in both `Cargo.lock`.
-   No code has to change. All tests have passed with it, on Linux with x86-64 and with ARM.
-2. **CI.** The workflows run by hand, for tags and for pull requests. On 31 December, all tests passed on Linux with Python
-   3.11 to 3.15 and PyTorch 2.12 and 2.15, and on a Mac with Python 3.11, 3.13 and 3.15. The exceptions are ARM, as above,
-   and two tests that depend on the time, which are repaired since. (Two of the Macs and the last run on ARM had a shorter
-   `ci.yml`, so the seven tests of that file could not pass there.) GitHub often has no free Mac. A job without one is
-   cancelled after 15 minutes, with all that needs it, and `gh run rerun --failed` asks again.
-3. **The names of the commits.** The release gate of CI asks for Conventional Commits since the last tag, and some 130 from the
+1. **CI.** The workflows run by hand, for tags and for pull requests. On 31 December, all tests passed on Linux with Python
+   3.11 to 3.15 and PyTorch 2.12 and 2.15, on ARM, and on a Mac with Python 3.11, 3.13 and 3.15. The exceptions were two tests
+   that depend on the time, which are repaired since. (Two of the Macs and the last run on ARM had a shorter `ci.yml`, so the
+   seven tests of that file could not pass there.) GitHub often has no free Mac. A job without one is cancelled after 15
+   minutes, with all that needs it, and `gh run rerun --failed` asks again.
+2. **The names of the commits.** The release gate of CI asks for Conventional Commits since the last tag, and some 130 from the
    beginning of 2.0 are none. Nobody can change them without a new history, so whoever merges into `main` has to decide:
    one squashed commit, or a gate that begins later. Other repositories name commits of this branch by their hash, so it has
    to stay in any case.
-4. **Windows.** `torchfits`, `torchfits-tiles` and `torchfits-compat` compile there without the feature `c`, which is what
+3. **Windows.** `torchfits`, `torchfits-tiles` and `torchfits-compat` compile there without the feature `c`, which is what
    torchvisibility needs. The functions for C and the module for Python do not yet.
-5. **float32 images to a GPU** arrive at 13 GB/s, where int16 has 24.5 and the bus 25.5. The reason is not measured.
+4. **float32 images to a GPU** arrive at 13 GB/s, where int16 has 24.5 and the bus 25.5. The reason is not measured.
 
 ## Known limits
 
@@ -78,7 +74,9 @@ these places, and the tests from `main` say so:
   or a quota is full. The error says which bytes are damaged. `atomic=True` avoids it.
 - Whole images, compressed tables, `rows=[…]`, and datasets with `lazy=True` or `cache_layout=` come as whole files from
   servers.
-- `where=` computes with one number per row. It has none of CFITSIO's regions, time intervals and elements of vectors.
+- `where=` takes one value of a cell (`MAGS[2]`, counted from 0 as in Python, where CFITSIO counts from 1) or all of them
+  (`any(MAGS < 20)`, `sum(FLUX) > 5`), but not of variable-length columns. It has none of CFITSIO's regions, time
+  intervals and row numbers.
 - Some choices can still be changed before a release: `read()` without `hdu` takes the first HDU with data, the header of
   a compressed image is that of the image, and `open_image(...).cutouts` takes (y, x) where `read_cutouts` takes (x, y).
 

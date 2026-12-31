@@ -1,14 +1,7 @@
 name: Comprehensive CI
 
-# Never at a push to main (seb, 2026-12-24): tests run on CANFAR or narval first,
-# GitHub comes last, on a pull request or by hand.
+# Only on this branch: torchfits 2.0 on Windows.
 on:
-  pull_request:
-    branches: [main, develop]
-  release:
-    types: [published]
-  # The full gate must be startable by hand, to verify a commit that only
-  # exists on a fork's main.
   workflow_dispatch:
 
 concurrency:
@@ -16,35 +9,55 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FORCE_COLOR: 1
+  FORCE_COLOR: 0
   TORCHFITS_EXAMPLE_FAST: "1"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  # The repair for 1.4.2, on the GPU of a Mac. Not for any other branch.
-  test:
-    name: Repair of 1.4.2
-    runs-on: macos-15
-    timeout-minutes: 50
+  wheel:
+    name: Wheel
+    runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+      - uses: actions/cache@v6
+        with:
+          path: wheel
+          key: windows-${{ github.run_id }}
       - run: |
-          pip install numpy pytest torchfits==1.4.2
-          mkdir ../show && cp trial/look.py ../show/
-          git worktree add ../released 576c0f36
-          cd ../released && git apply "$GITHUB_WORKSPACE/trial/mps-1.4.3.patch"
-          where="$(cd ../show && python -c 'import torchfits; print(torchfits.__path__[0])')"
-          files="_io_engine/device.py data/prefetch.py data/__init__.py"
-          put() { for f in $files; do git show "$1:src/torchfits/$f" > "$where/$f" 2>/dev/null || cp "../patched/torchfits/$f" "$where/$f"; done; }
-          mv src ../patched  # its tests would take it before the installed one, which has the compiled part
-          for torch in 2.12 2.13 2.14; do
-            pip install -q "torch==$torch.*" --index-url https://download.pytorch.org/whl/cpu
-            (cd ../show && python -c 'import torch; print(torch.__version__, "MPS", torch.backends.mps.is_available())')
-            put 576c0f36; echo "=== PyTorch $torch, as released"; (cd ../show && python look.py mps) || true
-            put none; echo "=== PyTorch $torch, repaired"; (cd ../show && python look.py mps) || true
-            python -m pytest -q -rs -o pythonpath= -o addopts= tests/test_mps_copies.py tests/test_data_packed_batches.py tests/test_table_device_move.py tests/test_data_loader_device.py || true
-          done
+          rustup toolchain list; cargo --version
+          pip install "maturin>=1.10,<2"
+          maturin build --release -o wheel
+          ls -l wheel
+  test:
+    name: Test ${{ matrix.part }}
+    needs: wheel
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v6
+        with:
+          path: wheel
+          key: windows-${{ github.run_id }}
+      - run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install numpy pytest pytest-timeout psutil astropy wheel/*.whl
+          python -c "import torch, torchfits; print(torch.__version__, torchfits.__version__)"
+      - run: |
+          ls tests/test_*.py tests/native/test_*.py | awk "NR % 4 == ${{ matrix.part }}" > part
+          python -m pytest -q -rfE --timeout=240 --tb=short --show-capture=no -m "not performance" $(cat part) > log.txt 2>&1 || true
+          tail -c 200000 log.txt | grep -E "^(FAILED|ERROR)|passed|failed|Timeout|Fatal" | cut -c1-260 | tail -400
