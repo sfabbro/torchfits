@@ -20,301 +20,40 @@ env:
   TORCHFITS_EXAMPLE_FAST: "1"
 
 jobs:
-  lint:
-    name: Lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Install lint tools
-        run: python -m pip install "ruff>=0.17.6" packaging
-      - name: Supported torch range check
-        run: python scripts/release_lane.py --check
-      - name: Ruff check
-        run: ruff check .
-      - name: Ruff format
-        run: ruff format --check .
-      # mypy needs torch/numpy; the pixi / release-gate jobs run it.
-
-  # The other jobs install the wheels that this one makes, or finds in the cache if
-  # nothing that is in them has changed since the last run. Nothing begins before the
-  # quick checks have passed.
-  wheel:
-    name: Wheel (${{ matrix.os }})
-    needs: lint
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-15, ubuntu-24.04-arm]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - uses: ./.github/actions/wheel
-
+  # For a look at macOS alone. Not for any other branch.
   test:
-    name: Test (${{ matrix.os }}, py${{ matrix.python-version }}, torch ${{ matrix.torch }})
-    needs: wheel
-    runs-on: ${{ matrix.os }}
+    name: Look (${{ matrix.python-version }}, torch ${{ matrix.torch }})
+    runs-on: macos-15
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-        # tested: exactly torch_tested (TORCH_TESTED_PIN), the newest minor
-        # the support map claims. It is pinned, not floating, so a new PyTorch
-        # release cannot silently change what CI tests; torch-canary.yml runs
-        # the floating newest release nightly instead.
-        # min: the supported floor itself (TORCH_MIN_PIN).
-        torch: [tested]
         include:
-          - os: ubuntu-latest
-            python-version: "3.13"
-            torch: min
-          - os: macos-15
-            python-version: "3.13"
-            torch: min
-          # One wheel serves every Python, so on macOS the oldest and the newest
-          # one are enough.
-          - os: macos-15
-            python-version: "3.11"
-            torch: tested
-          - os: macos-15
-            python-version: "3.15"
-            torch: tested
-          # There is code of its own for ARM processors, and Linux on ARM is a
-          # platform with wheels.
-          - os: ubuntu-24.04-arm
-            python-version: "3.13"
-            torch: tested
-        # macOS + py3.15 needs PyTorch 2.15 or newer: torch 2.12-2.14's cp315 macOS
-        # wheels were built against CPython 3.15.0b3 and segfault on the first
-        # tensor op outside the main thread (pytorch/pytorch#200779). That cell
-        # runs the tested lane only, so torch_tested must stay >= 2.15
-        # (tests/test_release_lane.py checks it).
+          - {python-version: "3.13", torch: min}
+          - {python-version: "3.11", torch: tested}
+          - {python-version: "3.15", torch: tested}
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/wheel
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Resolve supported torch range
-        run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          if [ "${{ matrix.torch }}" = "min" ]; then
-            pip install "torch$TORCH_MIN_PIN" --index-url https://download.pytorch.org/whl/cpu
-          else
-            pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
-          fi
-          pip install numpy pytest psutil
-      - name: Install torchfits
-        run: |
-          pip install -r .wheel/requirements.txt
-          pip check
-      - name: Pytest
-        run: pytest tests/ -q -m "not performance"
-
-  # Every write path's output must pass fitsverify with zero errors and read
-  # back identically in astropy and fitsio. The lane also runs in
-  # the matrix above, where those checkers are absent and skip; here they
-  # are installed and TORCHFITS_WRITE_VALIDITY_STRICT makes a missing one
-  # fail instead.
-  write-validity:
-    name: Write validity (fitsverify, astropy, fitsio)
-    needs: wheel
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
       - uses: ./.github/actions/wheel
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Resolve supported torch range
-        run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Install
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fitsverify
+      - run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
+      - run: |
           python -m pip install --upgrade pip
-          pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pytest pytest-xdist psutil astropy fitsio
-          pip install -r .wheel/requirements.txt
-      - name: Write validity
-        env:
-          KMP_DUPLICATE_LIB_OK: "TRUE"
-          TORCHFITS_WRITE_VALIDITY_STRICT: "1"
-        run: |
-          fitsverify 2>&1 | head -3 || true
-          pytest tests/test_write_validity.py -q -rs
-      # The compiled module against both, call by call. The matrix above has neither.
-      - name: Module against astropy and CFITSIO
-        run: pytest tests/native -q -n 4
-
-  # The crates in rust/. Their tests also replay every case that random files have
-  # led to, and make some thousand new ones.
-  rust:
-    name: Rust
-    needs: lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
-      - run: cargo fmt --manifest-path rust/Cargo.toml --all --check
-      - run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
-      - run: cargo test --manifest-path rust/Cargo.toml --workspace
-
-  # Line coverage of the Python code, published as the job summary and as an
-  # artifact. Informational: it reports, it does not gate.
-  coverage:
-    name: Coverage
-    needs: wheel
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/wheel
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Resolve supported torch range
-        run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pytest pytest-cov psutil
-          pip install -r .wheel/requirements.txt
-      - name: Tests with coverage
-        env:
-          KMP_DUPLICATE_LIB_OK: "TRUE"
-        run: >-
-          pytest tests/ -q -m "not performance" --cov=torchfits
-          --cov-report=term:skip-covered --cov-report=xml:coverage.xml
-      - name: Coverage summary
-        if: ${{ !cancelled() }}
-        run: |
-          total="$(python -m coverage report --format=total)"
-          {
-            echo "## Coverage"
-            echo
-            echo "Python (torchfits): ${total}% of lines"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ !cancelled() }}
-        with:
-          name: coverage-reports
-          path: coverage.xml
-          if-no-files-found: ignore
-
-  # The wheels of a release are built only on a `v*` tag, so a packaging mistake (a
-  # dropped py.typed, a missing licence, a stale version) would first appear then.
-  # Check the wheel of each PR instead.
-  wheel-smoke:
-    name: Wheel smoke (py3.13)
-    needs: wheel
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/wheel
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Resolve supported torch range
-        run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Wheel contents contract
-        run: python scripts/check_wheel_contents.py .wheel-cache/torchfits-*.whl
-      - name: Install the wheel into a clean environment
-        run: |
-          python -m venv /tmp/smoke
-          /tmp/smoke/bin/python -m pip install --upgrade pip
-          /tmp/smoke/bin/python -m pip install "torch$TORCH_MIN_PIN" --index-url https://download.pytorch.org/whl/cpu
-          /tmp/smoke/bin/python -m pip install numpy pytest -r .wheel/requirements.txt
-          /tmp/smoke/bin/python -m pip check
-      - name: Release smoke against the installed wheel
-        # The same script that the release workflow runs. Run it from outside
-        # the checkout so the installed wheel is what imports.
-        working-directory: ${{ runner.temp }}
-        run: |
-          export PATH="/tmp/smoke/bin:$PATH"
-          TORCHFITS_TEST_TORCH_SPEC="$TORCH_MIN_PIN" bash "$GITHUB_WORKSPACE/scripts/test_installed_wheel.sh" "$GITHUB_WORKSPACE"
-
-  docs-contract:
-    name: Docs contract
-    needs: wheel
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/wheel
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Resolve supported torch range
-        run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
+          if [ "${{ matrix.torch }}" = "min" ]; then pin="$TORCH_MIN_PIN"; else pin="$TORCH_TESTED_PIN"; fi
+          pip install "torch$pin" --index-url https://download.pytorch.org/whl/cpu
           pip install numpy pytest psutil
           pip install -r .wheel/requirements.txt
-      - name: Docs integrity
-        run: pytest tests/test_docs_integrity.py tests/test_docs_snippets.py tests/test_docs_recipes.py tests/test_format_coverage.py tests/test_package_isolation.py -q
-      - name: Zensical build
-        run: |
-          pip install "zensical>=0.1.4"
-          bash scripts/sync_docs_examples.sh
-          zensical build --clean
-
-  release-gate:
-    name: Release gate (py3.13)
-    needs: wheel
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # The changelog check diffs against the newest v* tag; a shallow
-          # clone has no tags and the check would pass vacuously.
-          fetch-depth: 0
-      - uses: ./.github/actions/wheel
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Resolve supported torch range
-        run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
-      - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          pip install "torch$TORCH_TESTED_PIN" --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pytest psutil
-          pip install "polars>=1.43.2" "duckdb>=1.5.5" "mypy>=2.4.1"
-          pip install -r .wheel/requirements.txt
-      - name: Mypy type check
-        run: mypy src/torchfits
-      - name: Release gate tests
-        env:
-          KMP_DUPLICATE_LIB_OK: "TRUE"
-        run: >-
-          pytest tests/test_package_isolation.py tests/test_docs_integrity.py tests/test_fits_schema.py
-          tests/test_examples_runner.py tests/test_transforms.py
-          tests/test_release_smoke.py tests/test_public_boundary.py
-          tests/test_http_probe_fixture.py -q
-      - name: Docs contract
-        run: |
-          pip install "zensical>=0.1.4"
-          bash scripts/sync_docs_examples.sh
-          zensical build --clean
-          pytest tests/test_docs_integrity.py tests/test_package_isolation.py -q
-      - name: Docs links
-        run: python scripts/check_docs_links.py
-      - name: Changelog freshness check
-        run: python scripts/update_changelog.py --check
+          mkdir ../show && cat > ../show/show.py <<'END'
+          def pytest_runtest_logreport(report):
+              if report.failed:
+                  print("\n>>>>", report.nodeid, report.when, round(report.duration), "s", flush=True)
+                  print(report.longreprtext[-3500:], flush=True)
+          END
+      - run: |
+          files=$(ls tests/test_*.py | awk '$0 >= "tests/test_ranks_of_workers.py"')
+          PYTHONPATH=../show pytest -q -p show --durations=25 -m "not performance" \
+            tests/native/test_changing_files.py tests/native/test_limits.py tests/native/test_tables.py \
+            tests/native/test_statistics.py tests/test_compile_pipeline.py tests/test_native_input_guards.py \
+            tests/test_numbers_on_a_gpu.py tests/test_posix_fallback.py $files
