@@ -24,7 +24,7 @@ jobs:
   test:
     name: Look (${{ matrix.python-version }}, torch ${{ matrix.torch }})
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -86,8 +86,25 @@ jobs:
           python ../show/probe.py
       - if: always()
         run: |
-          PYTHONPATH=../show pytest -q -p show --durations=12 -m "not performance" \
-            tests/test_numbers_on_a_gpu.py tests/test_native_input_guards.py tests/test_transforms*.py \
-            tests/test_replaced_while_read.py tests/test_tables_in_parts.py tests/test_table_device_move.py \
-            tests/test_data_loader_device.py tests/test_any_device.py tests/test_remote_range_cache.py \
-            tests/test_whole_downloads.py tests/test_ranks_of_workers.py tests/test_staging.py
+          cat >> ../show/show.py <<'END'
+          import faulthandler
+          def pytest_runtest_logstart(nodeid, location):
+              faulthandler.dump_traceback_later(200, exit=True, file=open("stacks", "w"))
+          END
+          if [ "${{ matrix.torch }}" = "min" ]; then
+            files="tests/test_numbers_on_a_gpu.py tests/test_native_input_guards.py $(ls tests/test_transforms*.py) \
+              tests/test_any_device.py tests/test_table_device_move.py tests/test_data_loader_device.py \
+              tests/test_replaced_while_read.py tests/test_tables_in_parts.py"
+          else
+            files="tests/test_replaced_while_read.py tests/test_tables_in_parts.py tests/test_remote_range_cache.py \
+              tests/test_whole_downloads.py tests/test_staging.py tests/test_table_read_error_fd_release.py \
+              tests/test_ranks_of_workers.py"
+          fi
+          bad=0
+          for file in $files; do
+            echo "=== $file $(date +%T)"; rm -f stacks
+            PYTHONPATH=../show pytest -v -s -p show --durations=3 -m "not performance" $file > out 2>&1 || bad=1
+            grep -v " PASSED\| SKIPPED\|^$" out | tail -400
+            if [ -s stacks ]; then echo "+++ hangs"; tail -5 out; cat stacks; fi
+          done
+          exit $bad
