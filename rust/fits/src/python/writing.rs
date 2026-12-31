@@ -828,8 +828,11 @@ fn read_places<'py>(py: Python<'py>, path: &str, to_change: bool) -> PyResult<Ve
     let places = || match Fits::open_path(path) {
         Ok(fits) => {
             let places = fits.make(splice::places)?;
-            if to_change && fits.is_cut() {
-                return Err(Error::File(format!("{path}: {END_IS_MISSING}")));
+            if to_change {
+                names::refuse_programs(path)?;
+                if fits.is_cut() {
+                    return Err(Error::File(format!("{path}: {END_IS_MISSING}")));
+                }
             }
             Ok(places)
         }

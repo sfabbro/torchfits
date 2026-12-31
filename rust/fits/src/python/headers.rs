@@ -21,6 +21,7 @@ use crate::{Fits, Hdu, Which, about, cut, names, stacks};
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(check_open_name, module)?)?;
+    module.add_function(wrap_pyfunction!(refuse_programs, module)?)?;
     module.add_function(wrap_pyfunction!(is_plain, module)?)?;
     module.add_function(wrap_pyfunction!(split_value, module)?)?;
     module.add_function(wrap_pyfunction!(type_value, module)?)?;
@@ -51,6 +52,12 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 #[pyfunction]
 fn check_open_name(filename: &str) -> PyResult<()> {
     names::parse(filename).map(drop).map_err(raised)
+}
+
+/// Raises `RuntimeError` for a name that CFITSIO takes for a program to run.
+#[pyfunction]
+fn refuse_programs(filename: &str) -> PyResult<()> {
+    names::refuse_programs(filename).map_err(raised)
 }
 
 /// A sentence that says which HDUs of a file have names.

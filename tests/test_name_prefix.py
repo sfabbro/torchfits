@@ -416,3 +416,50 @@ def test_a_remote_url_after_the_open_prefix_is_read_as_that_url(tmp_path, monkey
     for read in (torchfits.read, torchfits.read_header, torchfits.read_shape):
         with pytest.raises(OfflineError, match="s3://bucket/k.fits"):
             read(" s3://bucket/k.fits")
+
+
+def _hdu_list(path):
+    torchfits.HDUList([torchfits.TensorHDU(data=torch.zeros(2, 2))]).write(
+        path, overwrite=True
+    )
+
+
+_TABLE = {"A": np.zeros(2, dtype=np.int32)}
+_CREATES = {
+    "write": lambda p: torchfits.write(p, torch.zeros(2, 2), overwrite=True),
+    "compressed": lambda p: torchfits.write(
+        p, torch.zeros(32, 32), compress=True, overwrite=True
+    ),
+    "table.write": lambda p: torchfits.table.write(p, _TABLE, overwrite=True),
+    "table.writer": lambda p: torchfits.table.writer(p, overwrite=True).close(),
+    "HDUList.write": _hdu_list,
+}
+_EDITS = {
+    "insert_hdu": lambda p: torchfits.insert_hdu(p, torch.zeros(2, 2), index=1),
+    "replace_hdu": lambda p: torchfits.replace_hdu(p, 1, torch.zeros(2, 2)),
+    "delete_hdu": lambda p: torchfits.delete_hdu(p, 1),
+    "update_header": lambda p: torchfits.update_header(p, {"A": 1}),
+    "append_rows": lambda p: torchfits.table.append_rows(p, _TABLE, hdu=1),
+    "rename_columns": lambda p: torchfits.table.rename_columns(p, {"A": "B"}, hdu=1),
+}
+
+
+@pytest.mark.parametrize("name", ["| gzip", " |id", "x.fits |", "!| id"])
+@pytest.mark.parametrize("change", [*_CREATES, *_EDITS])
+def test_no_file_gets_the_name_of_a_program(tmp_path, monkeypatch, change, name):
+    # CFITSIO runs a program for such a name. No reader opens it, so neither a write
+    # nor an edit may leave a file there, or change one that has the name.
+    monkeypatch.chdir(tmp_path)
+    if change in _CREATES:
+        refused = "Security Error|starts with '!'"
+        with pytest.raises((RuntimeError, ValueError), match=refused):
+            _CREATES[change](name)
+        assert os.listdir() == []
+        return
+    torchfits.table.write("x.fits", _TABLE)
+    for planted in {name, name.lstrip(" ")}:
+        shutil.copyfile("x.fits", planted)
+    before = {file: (tmp_path / file).read_bytes() for file in os.listdir()}
+    with pytest.raises((RuntimeError, OSError), match="Security Error"):
+        _EDITS[change](name)
+    assert {file: (tmp_path / file).read_bytes() for file in os.listdir()} == before

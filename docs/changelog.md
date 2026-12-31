@@ -255,6 +255,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `compress=`. All its pixels were one tile, which torchfits refused.
 - A `tile_shape=` for `HCOMPRESS_1` whose tiles get longer than a side can be for integers of
   16 bits is a `ValueError` before there is a file.
+- A name that CFITSIO takes for a program to run, such as `"| gzip"`, is refused by every write
+  and every edit, as by every read. Nothing ran, but `insert_hdu()`, `delete_hdu()`,
+  `HDUList.write()` and writes with `compress=` made or changed a file with that name.
 - A masked array of NumPy that became a list keeps its integers. `[masked, 2**60 + 1]`
   was stored as `[0, 2**60]`, also by `append_rows()` and `update_rows()`.
 - Compressed images with four or five axes can be written.

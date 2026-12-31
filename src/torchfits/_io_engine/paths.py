@@ -330,11 +330,14 @@ def guard_write_path(path: str | os.PathLike[str]) -> str:
     bypass ``overwrite=False``; the prefix is not part of the torchfits API.
     A trailing ``[compress]`` / ``(template)`` section is refused too: the
     atomic writer takes the name literally, so ``c.fits[compress]`` became a
-    file of that name rather than a compressed ``c.fits``.
+    file of that name rather than a compressed ``c.fits``. So is a name that
+    CFITSIO takes for a program to run, such as ``"| gzip"``: no reader opens it.
     """
     refuse_contents(path)
     path = os.fspath(path)
     refuse_clobber_prefix(path, "; pass overwrite=True instead.")
+    if isinstance(path, str):
+        _native.refuse_programs(path)
     _refuse_write_sections(path)
     _guard_url(path)
     return str(at_home(split_clobber_prefix(path)[1]))

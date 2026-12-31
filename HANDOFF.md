@@ -24,7 +24,6 @@ It needs Rust 1.89 and a C compiler.
 
     pip install maturin && maturin develop --release
     pytest -n 4 tests                 # some 21,000 tests, 15 minutes on 4 cores
-    pytest tests/test_threads.py      # on its own: tests/native has a file with the same name
     cd rust && cargo clippy --all-targets -- -D warnings && cargo fmt --all --check
 
 `rust/compat/tests` compares with CFITSIO, 3,031 tests, and needs its sources (`CFITSIO_TREE`). On this commit, all tests
