@@ -5,7 +5,6 @@ import functools
 import warnings
 import weakref
 from dataclasses import dataclass
-from functools import partial
 from typing import Any, Callable, Iterator, NamedTuple, Sequence
 
 import torch
@@ -129,11 +128,15 @@ def _with_data(flux: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor | 
     return _finite(flux, mask)
 
 
-def _square(factor: Any) -> Any:
-    """The square of a number, or of the numbers of a tensor, in ``float64``."""
-    if isinstance(factor, torch.Tensor):
-        factor = factor.to(torch.float64)
-    return factor * factor
+def _native_ivar(factor: Any) -> Callable[..., torch.Tensor | None]:
+    """The ivar times the square of *factor*, for :meth:`_Invalid._natively`, which only
+    calls it for numbers in the memory of the CPU: MPS has no ``float64``."""
+
+    def of_ivar(flux: torch.Tensor, ivar: torch.Tensor, **keep: Any) -> Any:
+        wide = factor.to(torch.float64) if torch.is_tensor(factor) else factor
+        return _native.scaled_ivar(flux, ivar, square=wide * wide, **keep)
+
+    return of_ivar
 
 
 class _NotLooked(NamedTuple):
@@ -290,8 +293,7 @@ class PayloadView:
 
         numbers = {"offset": offset, "scale": scale, "least": least, "most": most}
         factor = scale if propagate_ivar else None
-        square = 1.0 if factor is None else _square(factor)
-        of_ivar = partial(_native.scaled_ivar, square=square)
+        of_ivar = _native_ivar(1.0 if factor is None else factor)
         done = self._natively(_stats_upcast, natively, of_ivar, *numbers.values())
         if done is not None:
             return done
@@ -326,7 +328,7 @@ class PayloadView:
             return _native.scaled_back(flux, scale, by, keep=keep)
 
         factor = 1.0 / scale if propagate_ivar else 1.0
-        of_ivar = partial(_native.scaled_ivar, square=_square(factor))
+        of_ivar = _native_ivar(factor)
         done = self._natively(_half_up, natively, of_ivar, scale, offset)
         if done is not None:
             return done

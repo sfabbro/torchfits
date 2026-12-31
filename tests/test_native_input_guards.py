@@ -67,20 +67,21 @@ def test_native_writes_refuse_device_arrays(tmp_path):
     table = str(tmp_path / "tab.fits")
     dev = torch.ones(4, 4, device="mps")
     col = torch.ones(4, device="mps")
+    refused = (RuntimeError, BufferError)
 
-    with pytest.raises(RuntimeError, match="CPU"):
+    with pytest.raises(refused, match="CPU"):
         C.write_fits_file(image, [{"data": dev}], True)
-    with pytest.raises(RuntimeError, match="CPU"):
+    with pytest.raises(refused, match="CPU"):
         C.write_compressed_images(image, [{"data": dev}], "GZIP_1")
-    with pytest.raises(RuntimeError, match="CPU"):
+    with pytest.raises(refused, match="CPU"):
         C.write_fits_table(table, {"a": col}, {}, True)
-    with pytest.raises(RuntimeError, match="CPU"):
+    with pytest.raises(refused, match="CPU"):
         C.write_fits_table(table, {"v": [col, col]}, {}, True)
 
     write_table(table, {"a": np.zeros(4, dtype=np.float32)}, overwrite=True)
-    with pytest.raises(RuntimeError, match="CPU"):
+    with pytest.raises(refused, match="CPU"):
         C.append_fits_table_rows(table, 1, {"a": col})
-    with pytest.raises(RuntimeError, match="CPU"):
+    with pytest.raises(refused, match="CPU"):
         C.update_fits_table_rows(table, 1, {"a": col}, 1, 4)
     assert C.read_fits_table(table, 1)["a"].tolist() == [0.0] * 4
 

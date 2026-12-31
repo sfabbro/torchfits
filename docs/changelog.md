@@ -251,6 +251,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `.gz` or `.bz2` file whose end is missing is read with a `UserWarning`.
 
 ### Fixed
+- Tables and batches arrive on the GPU of a Mac (`"mps"`) with their own numbers.
+  `table.read_torch()`, `table.scan_torch()`, `make_loader(device=)` and
+  `DevicePrefetcher` could give those of the rows or images that were read next. PyTorch
+  does not hold the memory that such a copy comes from, so torchfits waits for the copy.
+- Statistics of images with an `ivar` are computed on MPS too, which has no `float64`.
 - `HCOMPRESS_1` takes images of any height by default. It took none with 241 rows, or 257,
   or 513, whose tiles of 16 rows leave less than 4 for the last one.
 - `image.writer()` takes blocks of 16 rows, or of what `tile_shape=` says, where the tiles of

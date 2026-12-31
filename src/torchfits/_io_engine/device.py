@@ -49,19 +49,21 @@ def to_device(
     *,
     non_blocking: bool = False,
 ) -> Tensor:
-    """Move a tensor to a device, adapting MPS-unsupported dtypes (float64/complex128)."""
+    """Move a tensor to a device, adapting MPS-unsupported dtypes (float64/complex128).
+
+    Only a copy to a GPU that holds the memory it comes from can be ``non_blocking``.
+    PyTorch does not hold it for MPS, which then copies whatever is there by the time
+    that it gets to it. And nothing says when a copy to the CPU has arrived.
+    """
     # Fast path: the overwhelmingly common str-device cases without building
     # torch.device objects or touching dtype tables.
     import torch
 
     dev_str = device if type(device) is str else str(device)
     if dev_str == "cpu":
-        return (
-            tensor
-            if tensor.device.type == "cpu"
-            else tensor.to("cpu", non_blocking=non_blocking)
-        )
+        return tensor if tensor.device.type == "cpu" else tensor.to("cpu")
     if dev_str == "mps" or dev_str.startswith("mps:"):
+        non_blocking = False
         if tensor.dtype == torch.float64:
             warn_caller(_MPS_F64_WARNING, UserWarning)
             tensor = tensor.float()
@@ -133,7 +135,7 @@ def batch_to_device(tensors: list[Tensor], device: str | torch.device) -> list[T
     ):
         # Small same-shape tensors: one transfer beats many per-call
         # latencies, and the host copy / shared device storage is cheap.
-        return list(torch.stack(tensors).to(device, non_blocking=True).unbind(0))
+        return list(to_device(torch.stack(tensors), dev_str, non_blocking=True))
     # Large tensors move one by one: stacking first copies the whole batch on
     # the host, and unbind() views keep the whole stacked batch resident on
     # the device for as long as any one of them is alive.

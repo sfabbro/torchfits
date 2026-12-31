@@ -6,6 +6,7 @@ import torch
 
 import torchfits
 from torchfits import data
+from torchfits._io_engine import device as _device
 
 
 @pytest.fixture(scope="module")
@@ -45,6 +46,29 @@ READS = {
         table, columns=["B"], device=device
     )[1][0]["B"],
 }
+
+
+def test_what_does_not_wait_for_a_copy(monkeypatch):
+    """PyTorch does not hold the memory that MPS copies from, which got other numbers
+    before they were there. And nothing says when a copy to the CPU has arrived."""
+    asked = []
+
+    def to(self, *_args, non_blocking=False, **_more):
+        asked.append(non_blocking)
+        return self
+
+    monkeypatch.setattr(torch.Tensor, "to", to)
+    for device, may_go_on in (("mps", False), ("mps:0", False), ("xpu", True)):
+        numbers = torch.ones(3)
+        _device.to_device(numbers, device, non_blocking=True)
+        _device.batch_to_device([numbers], device)
+        _device.batch_to_device([numbers, numbers], device)
+        _device.move_table_columns({"A": numbers}, device, non_blocking=True)
+        data.prefetch.batch_to({"A": [numbers, (numbers,)]}, device)
+        assert len(asked) == 6 and set(asked) == {may_go_on}, device
+        asked.clear()
+    _device.to_device(torch.ones(3, device="meta"), "cpu", non_blocking=True)
+    assert asked == [False]
 
 
 THERE = [

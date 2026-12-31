@@ -1717,7 +1717,7 @@ def make_loader(
         Applied to each batch on the device after the copy (requires
         ``device``); for ``(payload, label)`` batches it gets the payload.
     non_blocking : bool
-        Asynchronous host-to-device copies (with ``device``).
+        Asynchronous host-to-device copies (with ``device``), but for MPS.
     prefetch_depth : int
         Batches copied ahead of the one in use (with ``device``).
     pad : bool
