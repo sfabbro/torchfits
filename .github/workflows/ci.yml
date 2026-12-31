@@ -20,17 +20,19 @@ env:
   TORCHFITS_EXAMPLE_FAST: "1"
 
 jobs:
-  # For a look at macOS alone. Not for any other branch.
+  # What had no computer in the last run of all tests, with the next bolide. Not for any
+  # other branch.
   test:
-    name: Look (${{ matrix.python-version }}, torch ${{ matrix.torch }})
-    runs-on: macos-15
-    timeout-minutes: 50
+    name: Test (${{ matrix.os }}, py${{ matrix.python-version }}, torch ${{ matrix.torch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {python-version: "3.13", torch: min}
-          - {python-version: "3.11", torch: tested}
+          - {os: ubuntu-24.04-arm, python-version: "3.13", torch: tested}
+          - {os: macos-15, python-version: "3.13", torch: min}
+          - {os: macos-15, python-version: "3.11", torch: tested}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -44,67 +46,4 @@ jobs:
           pip install "torch$pin" --index-url https://download.pytorch.org/whl/cpu
           pip install numpy pytest psutil
           pip install -r .wheel/requirements.txt
-          mkdir ../show && cat > ../show/show.py <<'END'
-          def pytest_runtest_logreport(report):
-              if report.failed:
-                  print("\n>>>>", report.nodeid, report.when, round(report.duration), "s", flush=True)
-                  print(report.longreprtext[-3500:], flush=True)
-          END
-      - run: |
-          cat > ../show/probe.py <<'END'
-          import os, sys, torch
-          def blocks(f): return os.fstat(f).st_blocks * 512
-          for size in (1, 2, 5, 8, 17, 40, 200, 2000):
-              size <<= 20
-              for step in (100_000, 1 << 20):
-                  f = os.open("holes", os.O_RDWR | os.O_CREAT | os.O_TRUNC)
-                  os.ftruncate(f, size); a = blocks(f)
-                  os.pwrite(f, b"x" * 80_000, 0); b = blocks(f)
-                  os.pwrite(f, b"x" * 80_000, size // 2 + step % 4097); c = blocks(f)
-                  os.fsync(f); d = blocks(f)
-                  os.pwrite(f, b"x" * 80_000, size - 80_000); e = blocks(f)
-                  os.fsync(f); g = blocks(f)
-                  print("size", size, "blocks", a, b, c, d, e, g, "hole", os.lseek(f, 0, os.SEEK_HOLE), flush=True)
-                  os.close(f); os.unlink("holes")
-          for size in (2 << 20, 200 << 20):  # written in pieces, one after the other, as a scan does
-              f = os.open("holes", os.O_RDWR | os.O_CREAT | os.O_TRUNC)
-              os.ftruncate(f, size); seen = []
-              for at in range(size // 4, size // 4 + 800_000, 40_000):
-                  os.pwrite(f, b"x" * 40_000, at); seen.append(blocks(f))
-              print("pieces", size, seen); os.close(f); os.unlink("holes")
-          if torch.backends.mps.is_available():
-              for hold in (False, True):
-                  bad, held = 0, []
-                  found = []
-                  for i in range(200):
-                      t = torch.full((512, 512), float(i)); found.append(t.to("mps", non_blocking=True))
-                      if hold: held.append(t)
-                      del t
-                  bad = sum(not bool((x.cpu() == i).all()) for i, x in enumerate(found))
-                  print("PyTorch", torch.__version__, "memory held", hold, "wrong", bad, "of 200", flush=True)
-          END
-          python ../show/probe.py
-      - if: always()
-        run: |
-          cat >> ../show/show.py <<'END'
-          import faulthandler
-          def pytest_runtest_logstart(nodeid, location):
-              faulthandler.dump_traceback_later(200, exit=True, file=open("stacks", "w"))
-          END
-          if [ "${{ matrix.torch }}" = "min" ]; then
-            files="tests/test_numbers_on_a_gpu.py tests/test_native_input_guards.py $(ls tests/test_transforms*.py) \
-              tests/test_any_device.py tests/test_table_device_move.py tests/test_data_loader_device.py \
-              tests/test_replaced_while_read.py tests/test_tables_in_parts.py"
-          else
-            files="tests/test_replaced_while_read.py tests/test_tables_in_parts.py tests/test_remote_range_cache.py \
-              tests/test_whole_downloads.py tests/test_staging.py tests/test_table_read_error_fd_release.py \
-              tests/test_ranks_of_workers.py"
-          fi
-          bad=0
-          for file in $files; do
-            echo "=== $file $(date +%T)"; rm -f stacks
-            PYTHONPATH=../show pytest -v -s -p show --durations=3 -m "not performance" $file > out 2>&1 || bad=1
-            grep -v " PASSED\| SKIPPED\|^$" out | tail -400
-            if [ -s stacks ]; then echo "+++ hangs"; tail -5 out; cat stacks; fi
-          done
-          exit $bad
+      - run: pytest tests/ -q -m "not performance" --durations=15
