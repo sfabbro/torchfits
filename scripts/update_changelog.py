@@ -75,7 +75,7 @@ TYPE_MAP = {
 ALWAYS_SKIP = {"chore", "ci", "test", "build", "style"}
 
 SUBJECT_RE = re.compile(
-    r"^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?(?P<bang>!)?: (?P<body>.+)$"
+    r"^(?P<type>[A-Za-z]+)(?:\((?P<scope>[^)]*)\))?(?P<bang>!)?: (?P<body>.+)$"
 )
 # `git revert` default subject: Revert "fix(io): reject empty HDU"
 REVERT_RE = re.compile(r'^Revert "(?P<inner>.+)"$')
@@ -89,7 +89,7 @@ def is_conventional(subject: str) -> bool:
         return True
     match = SUBJECT_RE.match(subject)
     return match is not None and (
-        match["type"] in TYPE_MAP or match["type"] in ALWAYS_SKIP
+        match["type"].lower() in TYPE_MAP or match["type"].lower() in ALWAYS_SKIP
     )
 
 
@@ -100,7 +100,7 @@ def parse_subject(subject: str, include_all: bool = False) -> tuple[str, str] | 
     if revert is not None:
         inner = revert["inner"]
         inner_match = SUBJECT_RE.match(inner)
-        if inner_match is not None and inner_match["type"] in ALWAYS_SKIP:
+        if inner_match is not None and inner_match["type"].lower() in ALWAYS_SKIP:
             return None  # reverting an unlisted change is unlisted too
         parsed = parse_subject(inner, include_all=True)
         text = parsed[1][2:] if parsed is not None else inner
@@ -108,7 +108,7 @@ def parse_subject(subject: str, include_all: bool = False) -> tuple[str, str] | 
     match = SUBJECT_RE.match(subject)
     if match is None:
         return None
-    ctype = match["type"]
+    ctype = match["type"].lower()
     breaking = match["bang"] is not None
     if not breaking and (
         ctype in ALWAYS_SKIP or (ctype == "refactor" and not include_all)

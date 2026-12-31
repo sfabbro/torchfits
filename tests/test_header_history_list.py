@@ -120,3 +120,21 @@ def test_insert_list_at_negative_index_keeps_line_order():
         ("HISTORY", "y"),
         ("C", 3),
     ]
+
+
+def test_update_with_a_header_keeps_every_card_without_a_keyword():
+    """Only the last text of such cards stayed, at the place of the first."""
+    source = Header(
+        [("A", 1), ("", "first"), ("B", 2), ("", ""), ("C", 3), ("", "last")]
+    )
+    header = Header([("Z", 0), ("", "own")])
+    header.update(source)
+    assert [(c.key, c.value) for c in header.cards] == [
+        ("Z", 0),
+        ("", "own"),
+        *((c.key, c.value) for c in source.cards),
+    ]
+    assert [c.key for c in (Header([("Z", 0)]) | source).cards] == [
+        "Z",
+        *(c.key for c in source.cards),
+    ]

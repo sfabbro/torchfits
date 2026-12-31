@@ -424,3 +424,14 @@ def test_edit_of_the_hdu_before_a_cut_one_is_made(table_cuts: dict[str, str]) ->
     assert path.stat().st_size == size
     with pytest.raises(TruncatedFITSError):
         table.read(str(path), hdu=1)
+
+
+def test_rows_that_have_room_go_before_a_cut_hdu(tmp_path: Path) -> None:
+    path = tmp_path / "two.fits"
+    table.write(str(path), {"A": np.arange(2, dtype=np.int32)})
+    torchfits.insert_hdu(str(path), {"A": np.arange(2000, dtype=np.int32)}, 2)
+    path.write_bytes(path.read_bytes()[:-4000])
+    size = path.stat().st_size
+    table.append_rows(str(path), {"A": np.array([7], np.int32)})
+    assert table.read(str(path), hdu=1)["A"].to_pylist() == [0, 1, 7]
+    assert path.stat().st_size == size

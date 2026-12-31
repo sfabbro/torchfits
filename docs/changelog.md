@@ -750,6 +750,546 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Begin with pages that run as they stand
 - Describe the file names and URLs of 2.0
 
+## [1.4.2] — 2026-12-30
+
+Final release of 1.4.2rc1, with no code changes. It fixes bugs of 1.4.1 and
+bundles CFITSIO 4.8.0 with 46 local patches (1.4.1: 4.7.0 with 43). The public
+API is unchanged.
+
+See **1.4.2rc1** below for the fixes. The
+[upgrade guide](compatibility.md#upgrading-from-141) describes the results that
+change.
+
+The full wheel matrix was built and tested from the candidate, with PyTorch
+2.12 and 2.15:
+- Linux x86_64 and aarch64, and macOS arm64;
+- one `cp311` wheel and one `cp312-abi3` wheel per platform.
+
+## [1.4.2rc1] — 2026-12-30
+
+1.4.2 is a bug-fix release of 1.4.1 with a newer CFITSIO. The public API is
+unchanged. It bundles CFITSIO 4.8.0 with 46 local patches (1.4.1: 4.7.0 with
+43); `extern/patches/UPSTREAM.md` lists the reports drafted for upstream.
+The [upgrade guide](compatibility.md#upgrading-from-141) describes the results
+that change.
+
+### Fixed
+
+- io: Let threads that change one file wait for each other
+
+  Appending rows from several threads could end the process or lose rows, and
+  inserting HDUs could lose HDUs or fail. This holds for every edit of a file
+  by its path (`append_rows` and the other table edits, `update_header`,
+  `insert_hdu`, `replace_hdu`, `delete_hdu`, `write_subset`, checksums).
+  Changes of different files still run side by side.
+- core: Let forked children read while the threads of the parent did
+
+  The workers of a `DataLoader` could wait for ever for a lock that a thread
+  of the parent held when they were forked, or for a download it had begun.
+- header: Continue a text that a HIERARCH card cannot hold
+
+  A text too long for its card, because the keyword is a long one or the text
+  has quotes, was cut without an error. It goes on in `CONTINUE` cards now. A
+  keyword so long that its card has no room for a text raises `ValueError`.
+- io: Write tensors with the signs PyTorch keeps in a flag
+
+  Images and columns made with `x.conj()` or `x.conj().imag` were written with
+  the other sign, or refused.
+- data: Read a FitsTableDataset subclass and keep its table unchanged
+
+  A loader calls the `__getitem__` of a subclass, and a `transform` that
+  changes its row in place no longer changes the table in memory.
+- cfitsio: Compare the pixels in a tile with the size of the tile
+
+  A damaged compressed image could write past the buffer of a tile, crash the
+  read, or return memory that was never set as pixels. It raises
+  `RuntimeError` now. A gzip-compressed `int64` image with a `BSCALE` or
+  `BZERO` returned such memory, too, and has its values now.
+- cfitsio: Do not write past the buffer of an HCOMPRESS tile with one row
+- cfitsio: Refuse an HCOMPRESS tile with too many bit planes
+
+  It gave wrong pixels without an error.
+- cfitsio: Stop the size of a data unit from overflowing
+- cfitsio: Keep reads apart in the cache of decompressed tiles
+
+  Only users of the C++ library could get the null value or the scaling of the
+  read before.
+- cfitsio: Read valid compressed images that it refused or misread
+
+  Images of 4 or 5 dimensions, `int64` tiles, tiles stored without
+  compression, and float images with a `BSCALE` or with integer tiles. An
+  image of 6 dimensions raises an error; it gave memory that was never set.
+- cfitsio: Keep the message about a too large number in its buffer
+
+  Only users of the C++ library could get there: a keyword above 2^64 read as
+  an unsigned 64-bit integer wrote up to 10 bytes past a buffer.
+- ztable: Refuse a compressed table whose heap size overflows
+- io: Read one version of a file that another program replaces
+
+  A read of several HDUs, of an HDU by name, of data with their header or with
+  `where=` could join the header of one version with the data of the other.
+- io: Keep a scan to its file when a link goes to another one
+
+  With a symbolic link that another program kept changing, a scan could go on
+  with rows of the file that the link had named before.
+- io: Keep open files, datasets and commands to one version of a file
+- errors: Say where the image is when a cutout or a dataset gets no image
+
+  An image dataset returned empty tensors for the first HDU of a `.fits.fz`
+  file. It raises `HDUTypeError` now, which names the HDU with the image.
+- table: Name the column that cannot be written
+- table: Write cells of many numbers without taking each one in Python
+
+  A variable-length column given as NumPy arrays took seconds: 11 s for 8
+  cells of a million integers. It takes 0.1 s now.
+- table: Read tables that have a column without elements
+
+  None of the columns could be read when one of them had a width of 0, as in
+  `TFORM3 = '0E'`.
+- table: Read and copy every text of a cell that holds several
+
+  A string column with `TDIMn = '(4,3)'`, as Astropy and fitsio write it, gave
+  only the first text of each cell, also to `where=`. It gives all of them in
+  one string now, each filled up with blanks. Such a column was copied as
+  bytes, and a change of any column of its table failed.
+- table: Store the texts of an array, not how Python prints it
+
+  `append_rows`, `insert_rows` and `update_rows` wrote `['m', 'nn'` into a
+  string column with several texts in each cell. A masked text was written with
+  what the mask hides, or blanked the others of its row, and `replace_column`
+  cut texts that are wider than those before.
+- table: Keep the places of shorter texts in a later batch
+
+  `table.writer` laid out each batch of a column with several texts in each cell
+  by its own longest text, so that `['x', 'y', 'zz']` after wider texts read as
+  `['x y ', 'zz', '']`. A batch with another number of texts raises
+  `ValueError`.
+- table: Refuse a file name that selects another HDU than hdu=
+
+  `delete_rows("cat.fits[T2]", 0)` deleted a row of HDU 1, and the reads and other
+  edits of tables took HDU 1, too. They raise `ValueError`, which says what to
+  pass. Threads that edit a file under several such names wait for each other.
+- io: Refuse an edit that would fill up a file that was cut off
+
+  Rows or header cards that needed more space moved the HDUs behind them. When
+  the last of these ended early, as after an interrupted copy, its missing data
+  became zeros and the file read as whole. It raises `TruncatedFITSError` now.
+- table: Refuse astropy values in another unit than their column
+
+  `append_rows`, `insert_rows`, `update_rows` and `replace_column` stored 5000 m/s
+  in a column in km/s as 5000.
+- header: Keep every blank card in Header.update
+- hdu: Write the empty primary of an opened file with NAXIS = 0
+
+  A file opened and written again had NAXIS = 1 and NAXIS1 = 0 there.
+- table: Add and change rows of a table with a PA column
+
+  This raised TypeError, also for rows without a value for that column.
+- table: Refuse integers that a null in their list would round
+
+  2^60 + 1 became 2^60 in Arrow, pandas and polars columns of lists.
+- table: Keep 64-bit integers of Arrow lists exact in added rows
+- table: Keep the values beside a null in an unsigned column
+
+  `update_rows` stored 5 as 2^63 + 5 in a `uint64` column, and floats with a NaN
+  became 0 or were rounded in `uint32` and `uint64` columns.
+- table: Replace a signed-byte or unsigned column by nulls only
+- table: Write a missing cell of a vector column as nulls, not as zeros
+
+  This is for lists with `None` under a format such as `3E`. A masked value in a
+  later batch of `table.writer` was written as the value under the mask.
+- table: Take booleans in the lists of an object column for changes of rows
+
+  `update_rows` raised RuntimeError after it had changed a part of the file.
+- table: Store unsigned integers under a floating-point format as they are
+
+  `schema={"v": {"format": "D"}}` with `uint64` values, or `"E"` with `uint32`
+  ones, read back 100 as 0.
+- table: Keep or refuse 64-bit integers in later batches of a stream
+
+  `table.writer` rounded 2^60 + 1 to 2^60 after a first batch of empty lists or of
+  floating-point numbers.
+- table: Keep the sign of int8 values in rows added to other columns
+
+  `append_rows`, `insert_rows` and `update_rows` stored -1 as 255 in columns of
+  larger integers and of floating-point numbers, and in ASCII tables.
+- table: Keep large unsigned integers beside small ones in added lists
+
+  `append_rows` and its relatives rounded `[2**63 + 1, 3]` in a variable-length
+  column.
+- table: Write missing complex numbers in lists as NaN in both parts
+- table: Keep the type of an Arrow or polars list column without a value
+
+  It became `float32` or text, and `uint32` rows that were appended were rounded.
+- remote: Begin a download again when the server has another version of the file
+
+  A download that was cut and went on later could have the first part of one
+  version and the rest of another, if the server ignores `If-Range`. The copy
+  went into the cache as good.
+- data: Let forked workers begin without the locks and slots of their parent
+
+  A worker of a `DataLoader` could wait for ever when a thread of the parent
+  marked a file as complete, or when 64 downloads ran there, at the moment of
+  the fork.
+- remote: Open a new connection when the server has closed the idle ones
+
+  After a pause of some seconds, a download or a read of a URL could fail with
+  "Remote end closed connection without response", because every try took the
+  next old connection.
+- cache: Keep the copy and the pin of a file while a refresh fetches it
+
+  When the download failed, `stage(refresh=True)` had already removed the good
+  copy, and after a download that worked the file was no longer pinned. A file
+  from a server that sends neither `ETag` nor `Last-Modified` is fetched again
+  now: one of equal size counted as unchanged.
+- cache: Keep every file that `stage(pin=True)` fetches
+
+  With more files than the budget of the cache, a file could be evicted between
+  its arrival and its pin. `stage` then returned names of files that did not
+  exist.
+- cache: Pin a decoded entry that another process has just made
+
+  `stage(decode=..., pin=True)` waited for ever when it had waited for another
+  process that made the same entry.
+- data: Fetch the files that the sampler picks, not their neighbours
+
+  Each item of a map-style dataset over URLs also began the download of the next
+  16 to 64 files of the list. A shuffled loader, a `Subset` or a
+  `DistributedSampler` downloaded files that nobody asked for, and with a cache
+  smaller than the set the same file many times. Now the files of a batch are
+  fetched together, and those after it only while items are read in order.
+- data: Fetch a file again that left the cache before a dataset read it
+
+  Iterable datasets, `FitsMultiBandDataset` and datasets with `cache_layout`
+  stopped with `FITSFileNotFoundError` when another worker or job had evicted
+  the file in between. Map-style image datasets already did this. A table
+  dataset also fetches its file again between two epochs.
+- remote: Leave other files in the folder of `TORCHFITS_RANGE_CACHE` alone
+
+  When that folder also held FITS files of its owner, the budget of the cache
+  removed them, as entries that nobody had used for longest.
+- remote: Close the files of the range cache, and keep it to its budget
+
+  Every URL that was read in parts kept a file open until the process ended, so
+  about 1000 URLs ended in "Too many open files". Files that had been evicted
+  still took room on the disk. The cache also passed its budget
+  (`TORCHFITS_RANGE_CACHE_BYTES`) after reads of many small files.
+- remote: Go on with a scan of a URL when its local copy is evicted
+
+  `table.scan(url)`, `scan_torch` and `table.reader` stopped with "Could not
+  open FITS file" when another program, or a read of other files in the same
+  one, had removed the parts that were here. A long scan now also keeps them
+  from eviction while it uses them.
+- remote: Read a URL again when its local copy was evicted between two steps
+
+  A read of several HDUs, or of a table with variable-length columns, fetches
+  its parts in steps. If another program evicted the parts of the first step
+  meanwhile, which takes a step of more than 30 seconds, their pixels or rows
+  could be zeros, without an error.
+- remote: Try again after a server error, whatever the object is called
+
+  A "503" from an object store counted as a refused key when the name of the
+  object had a "403" in it, or a word such as "forbidden", and was not tried
+  again.
+- remote: Keep objects of the same name on other servers apart in the cache
+
+  After a change of `AWS_ENDPOINT_URL`, or of the endpoint or account for `gs://`
+  and `az://`, a read returned the copy that the cache had from the first server.
+- remote: Read from object stores in workers that were forked
+
+  When the parent process had read an `s3://`, `gs://` or `az://` object, forked
+  workers of a `DataLoader` waited for ever on their first one: the threads of
+  `obstore` do not exist in a child. The child now loads a copy of the library.
+- remote: Try again when a server refuses or resets a connection
+
+  Only connections that broke later were tried again (`TORCHFITS_FETCH_RETRIES`),
+  so one refusal by a busy server ended a read, a download or an epoch.
+- table: Keep all keywords of a column with it when `drop_columns` removes others
+
+  `TCNAMn`, `TRPOSn`, `TCRDEn`, `TCSYEn`, every keyword with the letter of a
+  second coordinate system (`TCTYPnA`), and `TUCDn`, `TCOMMn` and `TUTYPn` of
+  VizieR and STILTS kept their number, and were then about the next column.
+  `insert_column` left the last three behind, too.
+- table: Keep the masks of masked arrays in a list
+
+  `append_rows`, `insert_rows`, `update_rows`, `insert_column` and
+  `replace_column` wrote the numbers below the masks. In every function that
+  writes, `numpy.ma.masked` in a list, as `list()` of a masked array has it,
+  rounded integers above 2**53 beside it, and `table.write` stored 0 for it.
+- table: Refuse a missing row in a stream whose column has no `TNULL`
+
+  `None` for a row of `table.writer`, in a column with several integers in each
+  row whose first batch had no such row, was stored as `-2**63`.
+- data: Look for a relative path in the current folder
+
+  After `os.chdir()`, a dataset with `cache_layout="fits"` or `"blocks"` gave
+  the image of the folder in which it had read this name before.
+- remote: Try again when an object changes while its transfer breaks
+
+  `stage()` and the reads of `s3://`, `gs://` and `az://` objects ended with
+  "request or response body error".
+- cfitsio: Keep the pixels of wide 16-bit images in HCOMPRESS_1
+
+  In tiles of more than 8192 columns whose two halves differ by much (-32768
+  and 32767, or 0 and 32767 beyond 16384 columns), CFITSIO's encoder read
+  outside of a table. Pixels came back as others, without an error, or the
+  process crashed. The default tiles are 16 whole rows.
+- compress: Keep the 16-bit pixels of very wide images in HCOMPRESS_1
+
+  CFITSIO adds up such pixels in 32 bits, which are not enough for tiles with
+  a side of more than 32768 pixels. In an image of 70,000 columns, all pixels
+  with values around 10,000 came back as others, without an error. The default
+  tiles of such images are narrower now, and a longer `tile_shape=` raises
+  `ValueError`. Files of astropy with long tiles, which are right, are read
+  right.
+- compress: Leave ZSCALE and ZZERO out of a compressed image
+
+  These cards hold for the pixels of all tiles. A header that had them, such
+  as `header={"ZSCALE": 2.0}`, made every reader multiply all pixels of the
+  compressed image by the value. Other images keep them.
+- cfitsio: Keep the pixels of tiles that cannot be quantized
+
+  With steps finer than the floats themselves (values of 1e13 and
+  `quantize_level=1e5`), the lowest pixels of a tile came back as NaN or 0.
+  In a tile with values close to the largest float, pixels came back as
+  infinity or NaN. Such tiles are stored without loss now.
+- compress: Write compressed images with more than 4 GiB of tiles
+
+  They failed with "datatype conversion overflow" at 4 GiB, because the
+  offsets of the tiles had 32 bits. astropy crashed for the tiles after the
+  first 2 GiB of a file. An image that can need more than 2 GiB has offsets
+  of 64 bits now (`1QB`).
+- compress: Take images of any height in HCOMPRESS_1
+
+  With the default tiles, images of some heights, such as 257, 513 or 2721
+  rows, failed with "error compressing image": tiles of 16 rows, or of 17,
+  left fewer than the 4 rows that HCOMPRESS_1 needs for the last tile. Such
+  images have tiles of up to 30 rows now.
+- image: Quantize the pixels of a compressed stream once
+
+  CFITSIO makes some HCOMPRESS_1 tiles longer than the 16 rows of the default,
+  or than `tile_shape=`, so that the last one is not too short: 17 rows for an
+  image of 2049. `image.writer` wrote such tiles in two parts, which quantized
+  the pixels of float images twice and wasted space in the file. `tile_rows`
+  gives the height of the tiles in the file now.
+- io: Keep undefined pixels of images quantized with huge steps
+
+  In a compressed `float32` image of astropy whose steps are 1.6e29 or more,
+  such as one with values around 1e30, the undefined pixels came back as
+  minus infinity. They are NaN now, as in astropy.
+- transforms: Keep the gradients beside a missing pixel
+
+  One NaN or masked pixel could make the gradients of a whole network NaN,
+  with `SigmaNormalize(stat="std")`, `ArcsinhStretch` and the inverses of the
+  stretches. The gradient of `LogStretch.inverse()` was an error.
+- transforms: Take the ivar back in the inverse of a stretch
+
+  With `propagate_ivar=True`, `inverse()` left the `ivar` of the stretched
+  pixels, which can be thousands of times off.
+- transforms: Leave a pixel that lacks a band without a color
+
+  `lupton_rgb` gave such a pixel the values 0, NaN and 0. All three are NaN now.
+- image: Keep the place on the sky of every cutout and section
+
+  A section with steps or a reversed axis had the wrong coordinates if the header
+  has `PCi_j` or SIP, and every cutout if `CRPIXn` or `CDELTn` is missing. A
+  section made NaN of infinite pixels, and `[0:3,*]` was most of the image in
+  reverse; it is an error now.
+- table: Write a missing category as a null and not as the last one
+
+  A null in an Arrow dictionary column (`pyarrow` makes them of categories in
+  Parquet files) became the last category of the table with `table.write` and
+  `table.writer`, in columns of texts and of numbers. Columns of runs, string
+  views and binary values of a fixed size can be written, too.
+- table: Keep large integers that insert_column gets as Python objects
+
+  An array of objects with integers beyond `int64` became a rounded `float64`
+  column.
+- cli: Refuse to convert tables into one whose columns mean other things
+
+  `torchfits convert a.fits b.fits all.fits` put fluxes in mJy behind fluxes in
+  Jy, times behind those of another reference date, and pixels of an event list or
+  spectra behind those of other places or wavelengths. It names the column now.
+  An HDU without a table, as with `-e 0`, is an error and no longer an empty file.
+- cli: Compare each table of convert with all before it
+
+  Two tables in Jy and mJy were joined behind a first one without a unit. The same
+  unit in other words, such as `sec` and `s`, is no longer refused.
+- cli: Transform the first image of a file
+
+  `torchfits transform image.fits.fz` took the empty primary HDU and wrote an image
+  without pixels.
+- table: Keep the value of large integers beside nulls in pandas
+
+  pandas makes `float64` of an integer column with nulls, which rounds integers
+  beyond 2^53, such as identifiers of Gaia. Such a column is `Int64` or `UInt64`
+  in the frame of `to_pandas` now. `self_destruct=True` ended the process.
+- table: Tell the scale of the dates in a VOTable and in astropy
+
+  With `time_columns=`, a VOTable had dates in TT or TDB without their scale, and
+  its readers take such dates for UTC, 69 seconds off. It has a `TIMESYS` element
+  now. In an astropy table, the dates had the unit `s` and were Python objects when
+  one was missing; they are dates with their scale in `meta` now.
+- table: Find the members of a group whose location has escapes
+
+  `group_members` took `raw%20data/a.fits` for the name of the file.
+- cache: Keep parts of remote files on CephFS too
+
+  With the cache on CephFS, such as CANFAR's `/arc`, each partial read of a file on
+  a server fetched the whole file: CephFS counts the parts of a sparse file that
+  nobody has written. The limit of the cache counts the fetched parts there.
+- transforms: Keep weight maps of integers
+
+  The `ivar` that a transform scales was cut to integers, mostly to 0, which means
+  that there is no data. `ivar_from()` and `sigma_from()` squared integers in their
+  own type, so that 20 became 144 in `uint8`.
+- data: Give each worker and rank its own random numbers
+
+  Two of four DataLoader workers of `FitsStagedCutoutIterableDataset` had the same
+  seed in every epoch, and all ranks had it. They drew the same cutouts.
+- cli: Remove only files of the cache with cache prune
+
+  In a folder of `stage --to`, it removed files such as `.settings.json`, and every
+  old file with `.partial` in its name.
+  The command stopped halfway where a folder lists a partial before its `.meta`, as
+  on macOS.
+- remote: Ask a busy server again before stage(refresh=True) gives up
+
+  One 503 for the version of one file made the call fail.
+- io: Write the parameters of random groups exactly, or not at all
+
+  `PSCALn` and `PZEROn` lost their last digits. A parameter that integers cannot
+  hold became 0, or was rounded.
+- table: Keep large integers in categories of pandas with missing cells
+
+  `to_numpy` of pandas makes `float64` of them, which rounds integers beyond 2^53,
+  also in `append_rows`, `update_rows`, `replace_column` and `insert_column`.
+- table: Keep large integers of scans and of cells with several in pandas
+
+  `to_pandas` of a scan or of a list of batches chose the type of a column for each
+  batch alone, and rounded integers beyond 2^53. In cells with several integers
+  (`2K`, `PK`) and in an index they were rounded beside nulls.
+- table: Drop a column of an ASCII table without bytes of other columns
+
+  The columns can have any order in the rows and share bytes, such as a date and its
+  month. `drop_columns` could take a sign, a letter or more of another column.
+- table: Keep the texts of new rows where another column has the same bytes
+
+  `append_rows` and `insert_rows` wrote the default of a column that the rows leave
+  out over the value of the column that has its bytes, in ASCII tables such as those
+  with a date and its month.
+- table: Read all numbers of Ew.d fields in ASCII tables
+
+  With up to 6 decimals they were `float32`, as CFITSIO has it. Luminosities such as
+  `1.2E+45` were infinite, numbers below 1e-45 were 0, and dates lost their digits.
+- table: Let every card of a column go with it
+
+  Cards such as `TPCn_k`, `TCDn_k`, `TPVn_m`, `1CTYPn`, `LONPn` and `RADEn` stayed at the
+  number that they had when columns were dropped, inserted or written in another
+  order, so that an event list had other places on the sky.
+- table: Keep texts of any length when a table is written again
+
+  A column with the format `PA` or `QA` became one of bytes (`PB`) when an open table, or
+  one with the header that it was read with, was written. Without rows, such columns
+  and lists of numbers became `D`.
+- table: Refuse values that a column in memory cannot hold in append_rows
+
+  `TableHDU.append_rows()` stored 40000 in a 16-bit column as -25536, NaN and 1.9 in an
+  integer column as other numbers, 1e300 in `float32` as infinity, and cut the texts of
+  NumPy to the width of the first ones. The first of these is a `ValueError` now, and
+  texts are kept.
+- hdu: Keep the HDUs of open lists right when this process changes the file
+
+  An open `HDUList` found its data by the numbers that the HDUs had at first. After
+  `insert_hdu` or `delete_hdu` it gave the pixels of another HDU, and a list in
+  another order that was written twice over its own file swapped two of them.
+  `hdul[1].data[...]` failed with "FITSFile is closed" after any change of the file.
+- remote: Ask a busy object store again whatever numbers are in its answer
+
+  A `403` in the id of a request or in a time (`in 403.2ms`) turned "503 Service
+  Unavailable" into a refusal, which nobody asks again.
+- cfitsio: Read the right pixels from a file that was open at a fork
+
+  A process and its forked children, such as the workers of a `DataLoader` on
+  Linux, shared one position in a file that was open before the fork, if it is
+  on a local disk. Cutouts from `hdul[n].data`, and from `open_subset_reader`
+  of a compressed image, then had pixels of other places, without an error, or
+  failed to decompress.
+- core: Let a forked child read files that a thread of its parent was reading
+
+  A child waited for ever for an open file (an `HDUList`, a cutout reader or a
+  table reader) that a thread of the parent was reading at the moment of the
+  fork. The fork waits for these reads now.
+- io: Leave the unfinished files of a process to it alone
+
+  A forked child that dropped, left or closed a `table.writer()` or an
+  `image.writer()` of its parent removed the unfinished file, or published it,
+  and what it wrote went into the file of the parent. Its `write()` and
+  `close()` raise `RuntimeError` now. A child that ended removed the files that
+  `stage(cleanup=True)` had fetched for the parent.
+- data: Give each rank its own part however it and its workers start
+
+  Without a rank in the environment, DataLoader workers of the start methods
+  `spawn` (macOS) and `forkserver` (Python 3.14) did not know the process group,
+  so each rank read all samples of an iterable dataset. A script under
+  `sbatch --ntasks=4` without `srun` read a quarter of them, and all processes
+  of `mpirun` in such a job read the same quarter.
+- cache: Write one download from two computers into two files
+
+  Two computers that staged the same file into one folder, with `stage(to=)` or a
+  dataset's `cache_dir=`, wrote into the same unfinished file if the file system
+  keeps locks to one computer, and what came of it could be taken for whole. Such a
+  file has the name of the computer now, as in the shared cache, and a file must
+  have the size that the server has named.
+- cache: Let several users share a cache folder
+
+  Where a node has its own disk, the second user got `PermissionError` for each file
+  that another one had fetched, and also when they read a part of such a file from
+  the web. Their job can copy the file now, take the lock of another user, and
+  begin a download again that a killed job of another user has left.
+- cache: Keep the shared copy of a file until a node has copied it
+
+  With a shared cache folder and a disk of its own in each computer, another
+  computer that made room for its own files could remove a file from the shared
+  folder before it had been copied. That was a `FileNotFoundError`, and in a
+  DataLoader worker the end of the training.
+- data: Read an item again that another process has just fetched again
+
+  If a cached file was gone when a dataset opened it, and another process had
+  fetched it again a moment later, that was a `RuntimeError` and the end of the
+  training. Only a file that stayed away was read again.
+- cli: Keep files in cache prune that were pinned after it had looked
+- cli: Read long headers with torchfits probe
+
+  It fetched two header blocks, which have room for 72 cards, and gave up on any
+  longer header, as most files of archives have. The default of `--header-bytes`
+  is 115,200 now, for 1,440 cards.
+- transforms: Move and blank unsigned integers with PyTorch 2.12
+
+  Crops, flips, turns and cutouts of `uint16`, `uint32` and `uint64` images raised
+  `NotImplementedError` with PyTorch 2.12, the oldest supported one, and so did
+  most transforms with a weight map of these types.
+- warnings: Name the line of the program in every warning about a value
+
+  Python shows a warning once for each line. Warnings about texts that were
+  cut and about a dropped `BLANK` named a line of torchfits, so that a program
+  saw the first one only.
+- cache: Remove the older of two entries first within one clock step
+- cache: Keep pinned and offline entries in cleanup_downloaded_file
+- io: Move more than 2 GiB at once on macOS
+
+  Reads and writes of table rows, compressed tables and cached files failed
+  there. On Linux, a range of more than 2 GiB of a cached remote file came
+  back short.
+
+### Dependencies
+
+- cfitsio: Bundle CFITSIO 4.8.0
+
+  4.8.0 has the fixes of nine patches that torchfits carried. By itself it
+  cannot write a quantized float image with the default dither seed; the
+  bundled one can. A build against your own CFITSIO 4.8.0 has that fault.
+
 ## [1.4.1] — 2026-12-15
 
 Final release of 1.4.1rc1, with no code changes. The full wheel matrix was
@@ -3829,7 +4369,9 @@ README, API reference, roadmap, and parity matrix for supported behavior.
 [0.2.1]: https://github.com/astroai/torchfits/releases/tag/v0.2.1
 [0.3.0]: https://github.com/astroai/torchfits/releases/tag/v0.3.0
 [0.3.1]: https://github.com/astroai/torchfits/releases/tag/v0.3.1
-[Unreleased]: https://github.com/astroai/torchfits/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/astroai/torchfits/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/astroai/torchfits/compare/v1.4.1...v1.4.2
+[1.4.2rc1]: https://github.com/astroai/torchfits/compare/v1.4.1...v1.4.2rc1
 [1.4.1]: https://github.com/astroai/torchfits/compare/v1.4.0...v1.4.1
 [1.4.1rc1]: https://github.com/astroai/torchfits/compare/v1.4.0...v1.4.1rc1
 [1.4.0]: https://github.com/astroai/torchfits/compare/v1.3.3...v1.4.0

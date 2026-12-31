@@ -353,3 +353,24 @@ def test_cards_of_images_that_get_too_long(tmp_path):
     header = torchfits.read_header(path, 1)
     expected = {key.replace("100", "99"): value for key, value in short.items()}
     assert {key: header.get(key) for key in expected} == expected
+
+
+def test_a_long_description_goes_as_a_whole(tmp_path):
+    """Its CONTINUE cards, too, and nothing of the next column."""
+    path = str(tmp_path / "t.fits")
+    texts = {f"TCOMM{n}": f"{n} is " + "long " * 40 for n in (1, 2, 3)}
+    table.write(path, {name: np.arange(4) for name in "ABC"}, header=texts)
+    table.drop_columns(path, ["B"])
+    header = torchfits.read_header(path, 1)
+    assert header["TCOMM1"].split() == texts["TCOMM1"].split()
+    assert header["TCOMM2"].split() == texts["TCOMM3"].split()
+    assert "TCOMM3" not in header
+    with open(path, "rb") as file:
+        assert file.read().count(b"CONTINUE") == 2 * 3
+
+
+def test_the_descriptions_stay_with_astropy(path):
+    fits = pytest.importorskip("astropy.io.fits")
+    table.drop_columns(path, ["A"])
+    header = fits.getheader(path, 1)
+    assert {key: header[key] for key in cards_of(1)} == cards_of(1)

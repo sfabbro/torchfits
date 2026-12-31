@@ -105,3 +105,27 @@ def test_a_dataset_with_a_weight_map_of_integers(tmp_path) -> None:
     torch.testing.assert_close(
         found, torch.full_like(found, 4 * float(scale) ** 2), rtol=1e-3, atol=0
     )
+
+
+@pytest.mark.parametrize("dtype", [*INTEGERS, torch.uint64], ids=str)
+@pytest.mark.parametrize(
+    "transform",
+    [T.RandomFlip(1.0), T.RandomRot90(), T.RandomCrop(3), T.RandomCutout(2)],
+)
+def test_images_of_integers_move(
+    transform: T.FITSTransform, dtype: torch.dtype
+) -> None:
+    """PyTorch 2.12 cannot do that with unsigned ones."""
+    top = min(torch.iinfo(dtype).max, 2**63 - 1)
+    image = torch.arange(64)
+    image[:9] = top
+    image = image.reshape(1, 8, 8).to(dtype)
+    torch.manual_seed(3)
+    found = transform(image)
+    torch.manual_seed(3)
+    wanted = transform(image.to(torch.float64))
+    assert found.dtype in (dtype, torch.float32, torch.float64)
+    if isinstance(transform, T.RandomCutout):
+        wanted = wanted.nan_to_num(0)
+        found = found.to(torch.float64).nan_to_num(0)
+    torch.testing.assert_close(found.to(torch.float64), wanted, rtol=1e-6, atol=0)

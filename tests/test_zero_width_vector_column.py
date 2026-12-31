@@ -1,10 +1,9 @@
 """A zero-width vector column is refused with a clear ValueError.
 
 A ``(N, 0)`` column maps to TFORM ``0E`` (valid FITS, no bytes per row), but
-CFITSIO refuses the zero-length column write and torchfits' readers refuse a
-repeat of 0, so the write failed with CFITSIO's "bad first element number"
-wrapped in a RuntimeError. It is now a ValueError naming the column, raised
-before anything is written.
+CFITSIO refuses the zero-length column write, so the write failed with
+CFITSIO's "bad first element number" wrapped in a RuntimeError. It is now a
+ValueError naming the column, raised before anything is written.
 """
 
 from __future__ import annotations

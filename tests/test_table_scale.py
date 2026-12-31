@@ -13,7 +13,11 @@ import subprocess
 import sys
 import textwrap
 
+import numpy as np
 import pytest
+
+import torchfits
+from torchfits._io_engine import _write_helpers
 
 BLOCK = 2880
 
@@ -110,3 +114,21 @@ def test_native_where_memory_follows_matches_not_window(tmp_path):
     assert proc.returncode == 0, proc.stderr
     result = json.loads(proc.stdout.strip().splitlines()[-1])
     assert result["arrow"] == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize(
+    "cell", [np.arange(10_000), np.full(10_000, np.nan)], ids=["integers", "NaN"]
+)
+def test_the_numbers_of_a_cell_are_not_taken_one_by_one(tmp_path, monkeypatch, cell):
+    """Looking for nulls among booleans took each number of every cell in Python:
+    11 seconds to write 8 cells of a million integers."""
+    seen = []
+    is_null = _write_helpers._is_null
+    monkeypatch.setattr(
+        _write_helpers, "_is_null", lambda value: seen.append(1) or is_null(value)
+    )
+    path = str(tmp_path / "cells.fits")
+    torchfits.table.write(path, {"cell": [cell, cell[:-1]]})
+    assert len(seen) < 100
+    read = torchfits.table.read_torch(path)["cell"][1]
+    np.testing.assert_array_equal(read.numpy(), cell[:-1])

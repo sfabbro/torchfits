@@ -296,3 +296,43 @@ def test_more_ranks_than_batches():
     assert {tuple(batch) for (batch,) in parts} == {tuple(b) for (b,) in parts[:2]}
     nothing = ShapeBucketBatchSampler([0], 2, drop_last=True, rank=1, world_size=2)
     assert list(nothing) == [] and len(nothing) == 0
+
+
+FRESH = [how for how in multiprocessing.get_all_start_methods() if how != "fork"]
+
+
+@pytest.fixture
+def in_group(monkeypatch):
+    """Rank 1 of 2. A worker of `spawn` or `forkserver` knows nothing of that, just as it
+    has no process group."""
+    monkeypatch.setattr(dist, "is_initialized", lambda: True)
+    monkeypatch.setattr(dist, "get_rank", lambda: 1)
+    monkeypatch.setattr(dist, "get_world_size", lambda: 2)
+    # A task of Slurm that starts one process for each GPU.
+    for name in ("SLURM_NTASKS", "SLURM_STEP_NUM_TASKS"):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("SLURM_PROCID", "0")
+
+
+@pytest.mark.parametrize("how", FRESH)
+def test_a_fresh_worker_knows_the_process_group(files, in_group, how):
+    """It did not, so each rank read all samples."""
+    images = FitsImageIterableDataset(files)
+    assert numbers(DataLoader(images, 2)) == list(range(1, 12, 2))
+    loader = DataLoader(images, 2, num_workers=2, multiprocessing_context=how)
+    assert sorted(numbers(loader)) == list(range(1, 12, 2))
+
+
+def test_a_fresh_worker_reads_the_rows_of_its_rank(tmp_path, in_group):
+    path = str(tmp_path / "table.fits")
+    torchfits.table.write(path, {"A": torch.arange(32)})
+    rows = FitsTableIterableDataset(path, as_batches=True)
+    loader = DataLoader(rows, None, num_workers=1, multiprocessing_context="spawn")
+    assert [int(n) for chunk in loader for n in chunk["A"]] == list(range(16, 32))
+
+
+def test_a_copy_for_later_has_no_rank(files, in_group, monkeypatch):
+    """Whoever reads it later belongs to another group, or to none."""
+    later = pickle.loads(pickle.dumps(FitsImageIterableDataset(files)))
+    monkeypatch.undo()
+    assert numbers(DataLoader(later, 2)) == list(range(12))

@@ -77,8 +77,8 @@ Every function that takes a path and an `hdu` understands it in the same way:
 The path can name the HDU, too, as in CFITSIO and fitsio: `cat.fits[1]`,
 `mef.fits[SCI]`, or `mef.fits[SCI,2]`, for local files and for URLs. That is
 the same as `hdu=1`, `hdu="SCI"` and `hdu=("SCI", 2)`. If a call has both, and
-they are different, that is a `ValueError`; only `hdu=0` with an extension in
-the path means the HDU in the path.
+they are different, that is a `ValueError`; only the usual `hdu=0`, or `hdu=1`
+for tables, with an extension in the path means the HDU in the path.
 
 ```python
 import torchfits

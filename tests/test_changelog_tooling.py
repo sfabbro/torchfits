@@ -401,6 +401,8 @@ def test_parse_subject_breaking_and_revert() -> None:
     assert changelog.parse_subject('Revert "ci: tweak workflow"') is None
     assert changelog.is_conventional("feat(io)!: x")
     assert changelog.is_conventional('Revert "anything"')
+    assert changelog.is_conventional("CI: no tests at a push")
+    assert changelog.parse_subject("CI: no tests at a push") is None
     assert not changelog.is_conventional("Fix the thing")
     assert not changelog.is_conventional("wip: unknown type")
 

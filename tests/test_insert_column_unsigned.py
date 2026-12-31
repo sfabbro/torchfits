@@ -111,3 +111,12 @@ def test_insert_column_infers_a_uint8_matrix_as_bytes(tmp_path):
     table.insert_column(path, "pix", pix)
     assert torchfits.read_header(path, 1)["TFORM2"] == "4B"
     assert table.read(path).column("pix").to_pylist() == pix.tolist()
+
+
+def test_python_integers_in_an_array_of_objects(tmp_path):
+    """NumPy makes float64 of integers beyond int64, and the column was rounded."""
+    path = str(tmp_path / "ids.fits")
+    ids = [2**63 + 1, 1, 2**64 - 1]
+    table.write(path, {"n": np.arange(3)})
+    table.insert_column(path, "id", np.array(ids, dtype=object))
+    assert table.read(path)["id"].to_pylist() == ids

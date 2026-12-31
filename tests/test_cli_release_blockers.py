@@ -526,3 +526,19 @@ def test_vos_probe_refuses_a_missing_package_before_spawning(monkeypatch) -> Non
     monkeypatch.setattr(probe_module.multiprocessing, "get_context", no_worker)
     with pytest.raises(UsageError, match="optional 'vos' package"):
         probe_module._probe_vos("vos:example/a.fits", header_bytes=5760, timeout=5.0)
+
+
+def test_probe_reads_a_header_of_an_archive(monkeypatch) -> None:
+    """The default was two blocks, which have room for 72 cards."""
+    cards = ["SIMPLE  =                    T", "BITPIX  =                   16"]
+    cards += ["NAXIS   =                    0"]
+    cards += [f"KEY{i:05d}= {i:20d}" for i in range(1000)]
+    text = "".join(card.ljust(80) for card in [*cards, "END"])
+    data = text.ljust(-(-len(text) // 2880) * 2880).encode("ascii")
+    monkeypatch.setattr(http_util, "http_open", lambda *args, **kwargs: BytesIO(data))
+    monkeypatch.setattr(
+        probe_module,
+        "_call_with_deadline",
+        lambda operation, *args, deadline_seconds, **kw: operation(*args, **kw),
+    )
+    assert main(["probe", "https://public.example/a.fits", "--json"]) == 0

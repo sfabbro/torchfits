@@ -3,7 +3,7 @@
 torchfits 2.0 does not contain CFITSIO any more. Code of its own, written in Rust,
 reads and writes the files. Pixels, tables and headers are the same as before.
 
-The public calls, their arguments and the environment variables are those of 1.4.1,
+The public calls, their arguments and the environment variables are those of 1.4.2,
 apart from what this page lists.
 
 torchfits 2.0 opens local files only, and fetches remote ones with its own

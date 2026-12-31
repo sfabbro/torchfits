@@ -15,6 +15,8 @@ import torchfits
 from torchfits import FileChangedError, HDUList, TableHDU, TensorHDU
 from torchfits._hdu.open_file import OpenFile
 from torchfits._io_engine import caches
+import os
+import signal
 
 NAMES = ["", "SCI", "ERR", "CAT", "NEXT"]
 
@@ -304,3 +306,32 @@ def test_changes_that_come_one_after_the_other_wait_for_a_read(path: str, ask: s
     assert 2 <= len(threads) <= 5
     assert torchfits.read_header(path, 2)["NOTE"] >= 1
     assert value_of(kept[1]) == 1 and value_of(kept[2]) == 2
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+@pytest.mark.filterwarnings("ignore:.*fork:DeprecationWarning")
+def test_a_child_while_threads_change_the_file(path: str):
+    kept, stop = torchfits.open(path), threading.Event()
+
+    def change() -> None:
+        while not stop.is_set():
+            torchfits.insert_hdu(path, torch.full((3, 4), 9.0), index=1)
+            torchfits.delete_hdu(path, 1)
+
+    thread = threading.Thread(target=change)
+    thread.start()
+    try:
+        for _ in range(10):
+            child = os.fork()
+            if child == 0:
+                signal.alarm(30)
+                try:
+                    kept[2].to_tensor()
+                    kept[2].data[0:1, 0:1]
+                except RuntimeError:
+                    pass  # it does not know where the HDU went
+                os._exit(0)
+            assert os.waitpid(child, 0)[1] == 0
+    finally:
+        stop.set()
+        thread.join()

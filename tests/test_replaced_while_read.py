@@ -312,3 +312,14 @@ def test_an_open_file_counts_its_own_hdus(tmp_path):
     assert file.num_hdus() == 2
     file.close()
     assert _native.read_num_hdus(str(path)) == 3
+
+
+def test_a_name_that_moved_within_the_last_second(tmp_path):
+    path, new = str(tmp_path / "now.fits"), str(tmp_path / "new.fits")
+    _write_images(path, 1, False)
+    _write_images(new, 2, False)
+    _check_image(torchfits.read_tensor(path, "SCI"))
+    os.replace(new, path)
+    image = torchfits.read_tensor(path, "SCI")
+    _check_image(image)
+    assert image[0, 0] == 3

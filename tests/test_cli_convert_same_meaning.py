@@ -424,3 +424,27 @@ def test_many_tables_are_compared_once_for_each_meaning(tmp_path, monkeypatch):
     ]
     assert main(["convert", *paths, str(tmp_path / "out.fits")]) == 0
     assert not calls
+
+
+@pytest.mark.parametrize(
+    "one, other", [("erg/s/cm2", "erg s-1 cm**-2"), ("10**-16 erg/s", "10-16 erg.s-1")]
+)
+def test_one_unit_in_two_ways(tmp_path, one, other):
+    table(tmp_path / "a.fits", {}, unit=one)
+    table(tmp_path / "b.fits", {}, unit=other)
+    assert join(tmp_path, "fits") == 0
+
+
+def test_a_primary_hdu_without_data_is_no_table(tmp_path, capsys):
+    """It became a table without rows."""
+    table(tmp_path / "a.fits", {})
+    for form in FORMATS:
+        out = tmp_path / "out"
+        assert (
+            main(
+                ["convert", str(tmp_path / "a.fits"), str(out), "-e", "0", "--to", form]
+            )
+            == 3
+        )
+        assert "HDU 0 is not a table" in capsys.readouterr().err
+        assert not out.exists()

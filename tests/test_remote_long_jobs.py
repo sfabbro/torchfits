@@ -21,6 +21,8 @@ from torchfits import HDUTypeError, _cache_store, _posix, http_util, table
 from torchfits._io_engine import range_cache, range_fetch, remote_partial
 from torchfits.cache import CacheFullError
 from torchfits.data import FitsImageDataset, make_loader, remote
+from torchfits._sources import base as source_base
+import socket
 
 ROWS = 60_000
 
@@ -512,3 +514,106 @@ def test_an_entry_that_another_process_has_decoded_can_be_pinned(web, monkeypatc
     finally:
         signal.alarm(0)
     assert all(_cache_store.is_pinned(Path(path)) for path in staged.decoded.values())
+
+
+@pytest.mark.parametrize("number", range(1, 9))
+def test_a_read_in_several_steps_has_all_of_them(web, tmp_path, monkeypatch, number):
+    """When the local copy is evicted between two steps, the next ones go into a new
+    one. What the first had put into the old one once read as zeros."""
+    path = tmp_path / "many.fits"
+    torchfits.write(str(path), torch.full((300, 300), 1.0))
+    for hdu in range(1, 4):
+        torchfits.insert_hdu(str(path), torch.full((300, 300), hdu + 1.0), hdu)
+    web.files["many.fits"] = path.read_bytes()
+    ensure, calls = range_cache.RangeEntry.ensure, []
+
+    def ensure_and_evict(self, *args, **options):
+        fetched = ensure(self, *args, **options)
+        calls.append(fetched)
+        if len(calls) == number:
+            _remove_ranges(tmp_path)
+        return fetched
+
+    monkeypatch.setattr(range_cache.RangeEntry, "ensure", ensure_and_evict)
+    images = torchfits.read(web.url("many.fits"), hdu=[0, 1, 2, 3])
+    assert [t.unique().tolist() for t in images] == [[1], [2], [3], [4]]
+
+
+@pytest.mark.parametrize("number", [errno.ECONNRESET, errno.ECONNREFUSED])
+@pytest.mark.parametrize(
+    "value_of",
+    [
+        lambda url: torchfits.read(url),
+        lambda url: torchfits.read(remote.resolve_local_path(url)),
+        lambda url: FitsImageDataset([url], return_label=False)[0],
+    ],
+)
+def test_a_server_that_refuses_a_connection_is_asked_again(
+    web, monkeypatch, value_of, number
+):
+    """A server does so when too many clients come at the same time, or it restarts."""
+    web.files["a.fits"] = image(7)
+    connect, asked = socket.create_connection, []
+
+    def refuse_twice(*args, **options):
+        asked.append(args)
+        if len(asked) <= 2:
+            raise OSError(number, os.strerror(number))
+        return connect(*args, **options)
+
+    monkeypatch.setattr(socket, "create_connection", refuse_twice)
+    monkeypatch.setattr(source_base, "_BACKOFF_BASE", 0.001)
+    assert value_of(web.url("a.fits")).unique() == 7
+
+    def never(*args, **options):
+        raise OSError(number, os.strerror(number))
+
+    range_fetch.close_connection_pools()
+    monkeypatch.setattr(socket, "create_connection", never)
+    with pytest.raises(OSError, match="failed to connect to 127.0.0.1"):
+        value_of(web.url("b.fits"))
+
+
+def test_a_busy_server_is_asked_again_for_the_version(web, monkeypatch):
+    """One 503 made ``stage(refresh=True)`` give up."""
+    there, waits = web.url("a.fits"), []
+    web.files["a.fits"] = image(1)
+    [name] = torchfits.stage(there)
+    monkeypatch.setattr(source_base, "sleep", waits.append)
+    before = web.asked("a.fits")
+    tries = source_base.fetch_retries()
+    web.status = lambda path: 503 if web.asked(path) - before < tries else None
+    torchfits.stage(there, refresh=True)
+    assert len(waits) == tries
+    web.files["a.fits"] = image(2)
+    torchfits.stage(there, refresh=True)
+    assert torchfits.read(name)[0, 0] == 2
+    # Not for ever, and not after an answer that stays the same.
+    waits.clear()
+    web.status = lambda path: 503
+    with pytest.raises(torchfits.TransientFetchError):
+        torchfits.stage(there, refresh=True)
+    assert len(waits) == tries
+    waits.clear()
+    web.status = lambda path: 404
+    with pytest.raises(OSError):
+        torchfits.stage(there, refresh=True)
+    assert not waits
+
+
+def test_files_that_are_not_of_the_cache_stay(web, tmp_path, monkeypatch):
+    """TORCHFITS_RANGE_CACHE can name a folder with files of its owner. The budget
+    once took a FITS file there, as the entry that nobody had used for longest."""
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE", str(tmp_path))
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_BYTES", "1")
+    monkeypatch.setattr(range_cache, "EVICT_GRACE_S", -1.0)
+    mine = tmp_path / "my-galaxy.fits"
+    mine.write_bytes(image(5, 300))
+    for number in range(2):
+        web.files[f"{number}.fits"] = image(number, 900)
+        torchfits.read(web.url(f"{number}.fits"))
+    assert len(list(tmp_path.glob("*-*-*.fits"))) == 1  # the other one was evicted
+    assert torchfits.read(str(mine))[0, 0] == 5
+    range_cache.default_range_cache().clear()
+    assert not list(tmp_path.glob("*-*-*.fits"))
+    assert torchfits.read(str(mine))[0, 0] == 5

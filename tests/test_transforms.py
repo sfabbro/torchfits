@@ -454,9 +454,10 @@ class TestArcsinhStretch:
         x = _make_tensor((3, 32, 32), kind="uniform") + 1.0
         t = ArcsinhStretch(a=1.0)
         restored = t.inverse(t.forward(x))
-        # arcsinh -> sinh through float64 has ~float32-epsilon error
+        # A rounded float32 at arcsinh(101) = 5.3 is off by up to 2.4e-7, which
+        # sinh makes 2.4e-5; 1 of 400 random images had 5.0e-5 and more.
         err = (x - restored).abs().max().item()
-        assert err < 5e-5, f"roundtrip error {err} too large"
+        assert err < 1e-4, f"roundtrip error {err} too large"
 
     def test_output_in_range(self) -> None:
         x = torch.linspace(0, 100, 1000).reshape(10, 100)

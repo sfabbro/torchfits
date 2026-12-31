@@ -63,6 +63,161 @@ See [Upgrading to 2.0](migrate-2.0.md).
 
 ---
 
+## Upgrading from 1.4.1 to 1.4.2 {#upgrading-from-141}
+
+1.4.2 is a bug-fix release with CFITSIO 4.8.0, and code needs no change. These
+results differ:
+
+- A header text that does not fit on its card, because the name is long or the
+  text has quotes, goes on in `CONTINUE` cards. 1.4.1 cut it without an error.
+  A name so long that its card has no room for a text raises `ValueError`.
+- A tensor whose sign PyTorch keeps in a flag, such as `x.conj().imag`, is
+  written with that sign.
+- A file that another program replaces is read as one version of it. In 1.4.1 a
+  read of an HDU by name, of several HDUs, of data with their header or with
+  `where=` could take the header of one version and the data of the other, also
+  for a second after the change. When this happens to a scan after its first
+  batch, `table.scan` without `where=` goes on with the file it started with,
+  and the other scans raise `RuntimeError`.
+- The data of an HDU from `torchfits.open()` belong to the header that the list
+  has. When another program has replaced the file since, and the HDU has another
+  header now, the read raises `RuntimeError`: open the file again. 1.4.1 returned
+  the new data next to the old header. A command that reads its input in several
+  steps stops without an output when the input changes in between.
+- A tile-compressed image with a damaged tile that holds more or fewer pixels than
+  it should raises `RuntimeError`. 1.4.1 could crash, or return pixels that were
+  never set.
+- A gzip-compressed `int64` image with a `BSCALE` or `BZERO` has its values.
+  1.4.1 returned pixels that were never set.
+- Compressed images of 64-bit integers, of 4 or 5 dimensions, and with
+  `ZCMPTYPE = 'NOCOMPRESS'` can be read, and 4 or 5 dimensions can be written. 1.4.1
+  raised an error for them.
+- Some compressed float images have other values, because 1.4.1 read them wrongly:
+  those that astropy wrote with `RICE_1` and `quantize_level=0`, which came back as
+  values near 1e-43, and those with a `BSCALE` or `BZERO`, which was not applied to
+  every tile.
+- A table that has a column without elements (`TFORMn = '0A'`) can be read. That
+  column is an `(n, 0)` tensor, or empty strings or lists in Arrow. 1.4.1 raised an
+  error for every read of the table, also for its other columns.
+- A string column with several texts in each cell (`TFORMn = '12A'` with
+  `TDIMn = '(4,3)'`), as astropy and fitsio write it, reads as all its texts in
+  one string, each filled up with blanks: `'ab  cdefg'`. 1.4.1 returned only the
+  first text, `'ab'`, also to `where=`. An array of texts given to `append_rows`,
+  `insert_rows` or `update_rows` is stored as its texts; 1.4.1 stored how Python
+  prints the array.
+- A function that reads or changes a table raises `ValueError` for a file name such
+  as `cat.fits[T2]` when `hdu=`, which is 1 by default, is not that HDU. 1.4.1 took
+  HDU 1. Pass the plain name and `hdu="T2"`.
+- `append_rows`, `insert_rows`, `update_rows` and `replace_column` raise `ValueError`
+  for astropy values in another unit than their column. 1.4.1 stored the numbers as
+  they were.
+- A column of lists of integers with a null, for which torchfits writes floats,
+  raises `ValueError` when an integer is too large for them. 1.4.1 rounded it.
+  Give cells of one length as a NumPy masked array, which is stored exactly.
+- `update_rows` with a null in a `uint64` column stores the right values, and floats
+  with a NaN go into unsigned columns as they are. 1.4.1 stored other numbers, such
+  as 0 for 9.0. Tables changed this way with 1.4.1 are worth a check.
+- A `None` among the lists of a column with a format such as `3E` or `3J` is written
+  as nulls. 1.4.1 wrote zeros, and for a `None` in another list of that column 0 or
+  the lowest integer.
+- `uint16`, `uint32`, `uint64` and `int8` values with a floating-point `format` in
+  `schema=` are stored as they are, without a `TZEROn`. 1.4.1 took the offset of
+  their type from them, so that small numbers in `uint64` and `uint32` columns read
+  back as 0. Files written this way with 1.4.1 have lost those numbers.
+- `table.writer` keeps 64-bit integers in a variable-length column whose first batch
+  has only empty cells, and raises `TypeError` for those that a `float64` column does
+  not hold. 1.4.1 rounded both.
+- `append_rows`, `insert_rows` and `update_rows` store negative `int8` values as they
+  are in a column of another type. 1.4.1 stored -1 as 255. Tables changed this way
+  with 1.4.1 are worth a check.
+- A list column of an Arrow or polars table in which every row is null or empty keeps
+  its type. 1.4.1 wrote `1PE`, or blank strings.
+- A download that was cut begins again when the server has another version of the
+  file by then. With a server that ignores `If-Range`, 1.4.1 could put the parts
+  of two versions together.
+- `stage(refresh=True)` fetches a file again when its server sends neither `ETag`
+  nor `Last-Modified`. In 1.4.1, a new version of equal size was not noticed.
+- A map-style dataset over URLs fetches the files of a batch together, and looks
+  ahead only while items are read in order. In 1.4.1 every item also fetched the
+  next 16 to 64 files of the list, whatever the sampler picked. A loader that
+  shuffles gets its files sooner with `num_workers`, or with `stage()` before.
+- Files of your own in the folder that `TORCHFITS_RANGE_CACHE` names stay there.
+  1.4.1 removed FITS files from it when the cache was over its budget.
+- A read of a URL in several steps (several HDUs, or variable-length columns) has
+  all of its data when another program evicts parts of the range cache meanwhile.
+  1.4.1 could return zeros for the first steps on a slow connection.
+- An object store that the environment names (`AWS_ENDPOINT_URL`, `GOOGLE_BASE_URL`,
+  `AZURE_STORAGE_ACCOUNT_NAME` and the like) has its own entries in the cache, so
+  such objects are fetched once more. 1.4.1 returned the copy from the first server
+  after a change of these variables.
+- Masked arrays in the list of a column, and `None` for a row of `table.writer`,
+  need a `TNULL` if the column has integers: `append_rows`, `insert_rows`,
+  `update_rows`, `insert_column`, `replace_column` and the later batches of a
+  stream raise `ValueError` without one. 1.4.1 wrote the numbers below the
+  masks, and `-2**63` for the row.
+- With `HCOMPRESS_1`, images of 16-bit integers with more than 32768 columns have
+  narrower tiles, and a `tile_shape=` with a longer side raises `ValueError`. Files
+  that 1.4.1 wrote from such images can have wrong pixels, as can those of more than
+  8192 columns whose two halves differ by much: write them again from their source.
+- `ZSCALE` and `ZZERO` in the header of a compressed image are left out, as `ZBLANK`
+  and the other cards that describe the tiles are.
+- A tile of a compressed float image is stored without loss if its steps would be
+  finer than its floats, or if it has values close to the largest float. 1.4.1 could
+  give 0, NaN or infinity for some of its pixels.
+- A compressed image whose tiles can need more than 2 GiB has the column format
+  `1QB` instead of `1PB`. CFITSIO, fitsio and astropy read both.
+- A cutout or image section keeps its place on the sky when the header has no
+  `CRPIXn`, and a section with a step or a reversed axis also when it has `PCi_j` or
+  SIP. 1.4.1 left these cards as they were. A section keeps infinite pixels, which
+  were NaN, and a pixel 0, as in `[0:3,*]`, is an error: 1.4.1 took it for the last
+  pixel and returned the rest of the axis in reverse.
+- A null in an Arrow dictionary column is a blank text or a null. 1.4.1 wrote the last
+  category in its place, such as `GALAXY` for an object without a class. Tables that
+  1.4.1 wrote from such columns are worth a check.
+- `torchfits convert` of several tables stops with an error when a column has another
+  unit, time scale, reference date, place on the sky or wavelength than in one before
+  it. 1.4.1 put mJy behind Jy without a word. `convert -e 0` of a file whose primary
+  HDU has no data is an error, too, and no longer an empty table.
+- `torchfits transform` without `-e` takes the first image of the file, as a compressed
+  file has nothing in HDU 0. An image without pixels is an error. 1.4.1 wrote an empty
+  image.
+- An integer column with nulls and values beyond 2^53 is a nullable `Int64` or
+  `UInt64` column in pandas, and cells with several such values have Python's
+  integers. 1.4.1 gave `float64`, which rounds them. Other
+  integer columns with nulls are `float64` as before.
+- Transforms return the `ivar` of integer weight maps as `float32` (`float64` for `int64`), and
+  `ivar_from()` and `sigma_from()` do the same with integers. The results had been cut to integers.
+- Iterable datasets shuffle and cut in another order for the same seed if they have DataLoader workers
+  or a `rank` above 0. Two workers could draw the same random numbers. One process keeps its order.
+- Random groups of integers with a parameter that they cannot hold (NaN, infinite, or with fractions
+  and no `PSCALn`) raise `ValueError`. 1.4.1 wrote 0 or rounded.
+- An `Ew.d` field of an ASCII table is always `float64`, as in astropy. 1.4.1 read one with up to 6
+  decimals as `float32`, in which `1.2E+45` is infinite and `2455197.12345` is 2455197.
+- `TableHDU.append_rows()` raises for values that the column cannot hold. 1.4.1 stored
+  40000 in a 16-bit column as -25536 and 1.9 in an integer column as 1.
+- HDUs of an open list are found again after this process has inserted or deleted
+  HDUs or has written the file again. One that is gone, or whose place an HDU with
+  another name or shape has taken, raises `RuntimeError`. 1.4.1 gave the data of
+  another HDU.
+- A file that was open when the process forked gives each process its own bytes
+  now: cutouts from `hdul[n].data`, and from `open_subset_reader` of a
+  compressed image, had pixels of other places after a fork.
+- A streaming writer (`table.writer`, `image.writer`) belongs to the process
+  that made it. In a forked child, `write()` and `close()` raise
+  `RuntimeError`, and `abort()` leaves the unfinished file to the parent.
+- An iterable dataset takes the rank and the number of processes from the process
+  group of `torch.distributed` first, and then from the environment. Slurm counts
+  for processes of `srun` only, and `mpirun` counts, too. 1.4.1 asked the
+  environment first: a script under `sbatch --ntasks=4` without `srun` read a
+  quarter of the data. DataLoader workers of the start methods `spawn` and
+  `forkserver` read the part of their rank, and no longer all of the data.
+- An image dataset raises `HDUTypeError` for an HDU without pixels, such as the
+  first one of a `.fits.fz` file, and the message says which HDU has the image.
+  1.4.1 returned empty tensors. Cutouts raise it, too; it is a `RuntimeError`, as
+  before.
+
+---
+
 ## Upgrading from 1.4.0 to 1.4.1 {#upgrading-from-140}
 
 1.4.1 is a bug-fix release and most code needs no change. Some reads of valid

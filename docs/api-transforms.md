@@ -69,7 +69,8 @@ pass `propagate_ivar=True` to propagate `ivar` by the delta method
 recovers the classic variance-stabilised constant `ivar = 4`. Where a stretch
 clamps — `LogStretch`/`SqrtStretch` at or below zero — the map is locally flat
 and the output no longer constrains the input, so `ivar` is set to `0` there
-instead of a spuriously finite value.
+instead of a spuriously finite value. `inverse()` takes the `ivar` back the same
+way; a clamped pixel keeps `0`.
 
 Left at the default (`False`), a companion `ivar` is passed through unchanged
 and a warning fires **once per instance**, because it no longer strictly
