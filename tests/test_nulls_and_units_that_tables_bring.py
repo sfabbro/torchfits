@@ -1,7 +1,5 @@
 """Nulls, units, names, and cards that a table brings from the library that made it."""
 
-import importlib
-
 import numpy as np
 import pytest
 
@@ -9,9 +7,9 @@ import torchfits
 from torchfits import table
 
 pa = pytest.importorskip("pyarrow")
-fits = importlib.import_module("astropy.io.fits")
-Table = importlib.import_module("astropy.table").Table
-units = importlib.import_module("astropy.units")
+fits = pytest.importorskip("astropy.io.fits")
+Table = pytest.importorskip("astropy.table").Table
+units = pytest.importorskip("astropy.units")
 
 
 @pytest.fixture

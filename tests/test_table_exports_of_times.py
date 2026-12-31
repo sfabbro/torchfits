@@ -135,7 +135,7 @@ def test_large_integers_with_nulls_for_pandas(tmp_path, kind):
 )
 def test_a_date_in_the_unit(tmp_path, unit, form, zero):
     """Kepler and TESS write theirs so, and no other card says from when they count."""
-    from astropy.time import Time
+    Time = pytest.importorskip("astropy.time").Time
 
     path = str(tmp_path / "curve.fits")
     header = {"TIMESYS": "TDB", "TUNIT1": unit, "MJDREF": 1.0}

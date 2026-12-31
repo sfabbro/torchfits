@@ -14,9 +14,10 @@ import numpy as np
 import pytest
 import torch
 import torchfits
-from astropy.io import fits
 from torchfits import data, table
 from torchfits._io_engine.which_hdu import NamedHDU, which_hdu
+
+fits = pytest.importorskip("astropy.io.fits")
 
 # Of two exposures: number, name, EXTVER. The value of the pixels and rows is the number.
 HDUS = [

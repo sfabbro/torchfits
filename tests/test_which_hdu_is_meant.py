@@ -1,6 +1,5 @@
 """One rule in all functions for the HDU that a name, a number, or a path means."""
 
-import importlib
 import pathlib
 
 import numpy as np
@@ -11,7 +10,7 @@ import torchfits
 from torchfits import table
 from torchfits.data import FitsImageDataset, FitsTableDataset
 
-fits = importlib.import_module("astropy.io.fits")
+fits = pytest.importorskip("astropy.io.fits")
 
 
 def rows(*values, name=None):

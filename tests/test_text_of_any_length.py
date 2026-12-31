@@ -59,7 +59,9 @@ def test_a_tensor_has_the_bytes(path):
 
 
 def test_other_libraries(path, tmp_path):
+    pytest.importorskip("pandas")
     assert table.read(path).to_pandas()["S"].tolist() == SHOWN
+    pytest.importorskip("astropy")
     assert list(table.read_astropy(path)["S"]) == SHOWN
     csv = tmp_path / "words.csv"
     table.write_csv(str(csv), path)

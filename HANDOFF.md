@@ -56,9 +56,15 @@ these places, and the tests from `main` say so:
 ## Open
 
 1. **Tests on a Mac** of this state, and on ARM without an emulator. The Mac ran an earlier version on 25 December.
-2. **CI.** The workflows run by hand, for tags and for pull requests. They need no key, since bolide is public. They have not
-   run on this state.
-3. **float32 images to a GPU** arrive at 13 GB/s, where int16 has 24.5 and the bus 25.5. The reason is not measured.
+2. **CI.** The workflows run by hand, for tags and for pull requests. They need no key, since bolide is public. The first run,
+   on 31 December, stopped at tests that needed Astropy, which those jobs do not have. These are left out there now.
+3. **The names of the commits.** The release gate of CI asks for Conventional Commits since the last tag, and some 130 from the
+   beginning of 2.0 are none. Nobody can change them without a new history, so whoever merges into `main` has to decide:
+   one squashed commit, or a gate that begins later. Other repositories name commits of this branch by their hash, so it has
+   to stay in any case.
+4. **Windows.** `torchfits`, `torchfits-tiles` and `torchfits-compat` compile there without the feature `c`, which is what
+   torchvisibility needs. The functions for C and the module for Python do not yet.
+5. **float32 images to a GPU** arrive at 13 GB/s, where int16 has 24.5 and the bus 25.5. The reason is not measured.
 
 ## Known limits
 

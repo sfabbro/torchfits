@@ -127,7 +127,7 @@ def test_pieces_are_not_filled_again_before_the_gpu_has_them(gpu, size):
 
 
 def write(path, values, compression=None, tile=None, **cards):
-    from astropy.io import fits
+    fits = pytest.importorskip("astropy.io.fits")
 
     if compression is None:
         hdu = fits.PrimaryHDU(values)
@@ -198,7 +198,7 @@ def test_a_reader_sees_a_file_that_has_changed(gpu, tmp_path):
 
 
 def test_the_images_of_many_files(gpu, tmp_path):
-    from astropy.io import fits
+    fits = pytest.importorskip("astropy.io.fits")
 
     paths, shapes = [], [(1100, 1000), (30, 40), (2300, 1000), (1100, 1001)]
     for i, shape in enumerate(shapes):
@@ -291,7 +291,7 @@ def test_images_side_by_side_while_a_program_writes(gpu, quick_disk, tmp_path):
 
 def write_table(path, rows):
     """A table with columns of many kinds, and one whose rows have different numbers of values."""
-    from astropy.io import fits
+    fits = pytest.importorskip("astropy.io.fits")
 
     random = np.random.default_rng(0)
     text = np.array(["", "M31", "NGC 5194"])[random.integers(0, 3, rows)]
@@ -334,7 +334,7 @@ def test_a_table_is_the_same_on_a_gpu(gpu, tmp_path, rows):
 
 
 def test_rows_that_match_and_arrays_of_different_lengths_on_a_gpu(gpu, tmp_path):
-    from astropy.io import fits
+    fits = pytest.importorskip("astropy.io.fits")
 
     path = str(tmp_path / "table.fits")
     write_table(path, 400_000)
@@ -362,7 +362,7 @@ def test_rows_that_match_and_arrays_of_different_lengths_on_a_gpu(gpu, tmp_path)
 
 def test_a_table_with_very_long_rows_on_a_gpu(gpu, tmp_path):
     """Not a single row goes into a piece of the pinned memory."""
-    from astropy.io import fits
+    fits = pytest.importorskip("astropy.io.fits")
 
     path = str(tmp_path / "table.fits")
     values = np.random.default_rng(0).random((2, 700_000))
@@ -372,7 +372,7 @@ def test_a_table_with_very_long_rows_on_a_gpu(gpu, tmp_path):
 
 
 def test_a_table_on_a_gpu_while_a_program_writes(gpu, tmp_path):
-    from astropy.io import fits
+    fits = pytest.importorskip("astropy.io.fits")
 
     path, is_done, versions = tmp_path / "table.fits", threading.Event(), []
     for value in (1, 2):

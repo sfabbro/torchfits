@@ -9,7 +9,6 @@ from typing import Any
 
 import pytest
 import torch
-from astropy.io import fits
 
 import torchfits
 from torchfits import FileChangedError, HDUList, TableHDU, TensorHDU
@@ -17,6 +16,8 @@ from torchfits._hdu.open_file import OpenFile
 from torchfits._io_engine import caches
 import os
 import signal
+
+fits = pytest.importorskip("astropy.io.fits")
 
 NAMES = ["", "SCI", "ERR", "CAT", "NEXT"]
 

@@ -10,7 +10,6 @@ stays as it was.
 
 from __future__ import annotations
 
-import importlib
 import itertools
 import math
 import random
@@ -23,8 +22,8 @@ import torch
 from torchfits import table
 
 pa = pytest.importorskip("pyarrow")
-fits = importlib.import_module("astropy.io.fits")
-astropy_table = importlib.import_module("astropy.table")
+fits = pytest.importorskip("astropy.io.fits")
+astropy_table = pytest.importorskip("astropy.table")
 
 pytestmark = pytest.mark.fuzz
 

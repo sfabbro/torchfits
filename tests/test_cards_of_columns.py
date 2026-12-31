@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from astropy.io import fits
 
 import torchfits
 from torchfits import table
+
+fits = pytest.importorskip("astropy.io.fits")
 
 # By the number of the column: what the standard has, also for a second coordinate
 # system, and what VizieR and STILTS write.

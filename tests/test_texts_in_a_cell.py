@@ -100,6 +100,7 @@ def test_a_header_says_where_the_texts_are_for_arrow_and_pandas(path):
     got = torchfits.to_arrow(data, decode_bytes=True, header=header)
     assert got["t"].to_pylist() == ROWS
     assert torchfits.to_arrow(data, decode_bytes=True)["t"].to_pylist() == ROWS
+    pytest.importorskip("pandas")
     got = torchfits.to_pandas(data, decode_bytes=True, header=header)
     assert got["t"].tolist() == ROWS
 
@@ -334,5 +335,6 @@ def test_texts_of_any_length_beside_shaped_cells(tmp_path, form):
     assert [text for part in frames for text in part["v"].to_pylist()] == texts * 2
     raw = table.read(path, shape_cells=True, decode_bytes=False)
     assert raw["v"].to_pylist() == [text.encode() for text in texts]
+    pytest.importorskip("astropy")
     astropy = table.read_astropy(path)
     assert [str(text) for text in astropy["v"]] == texts

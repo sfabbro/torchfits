@@ -530,8 +530,8 @@ KINDS = {
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_clips_and_limits_are_those_of_astropy(kind):
-    from astropy.stats import sigma_clip
-    from astropy.visualization import ZScaleInterval
+    sigma_clip = pytest.importorskip("astropy.stats").sigma_clip
+    ZScaleInterval = pytest.importorskip("astropy.visualization").ZScaleInterval
 
     rng = np.random.default_rng(6)
     for size in 1, 2, 4, 5, 6, 9, 10, 11, 37, 100, 999, 1000, 1001, 2500, 70_000:

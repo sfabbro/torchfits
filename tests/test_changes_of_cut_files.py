@@ -1,7 +1,6 @@
 """Files that end too early keep telling so, whatever happens to them."""
 
 import gzip
-import importlib
 import os
 
 import numpy as np
@@ -11,7 +10,7 @@ import torch
 import torchfits
 from torchfits import table
 
-fits = importlib.import_module("astropy.io.fits")
+fits = pytest.importorskip("astropy.io.fits")
 
 # Which says that nobody could check what is left of a cut .gz file.
 pytestmark = pytest.mark.filterwarnings("ignore:.*the end of this packed file")

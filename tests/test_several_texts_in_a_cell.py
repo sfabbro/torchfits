@@ -12,7 +12,7 @@ import pytest
 import torchfits
 from torchfits import table
 
-fits = importlib.import_module("astropy.io.fits")
+fits = pytest.importorskip("astropy.io.fits")
 
 NAMES = [["ab", "cdef", "g"], ["", "h", ""]]
 JOINED = ["ab  cdefg", "    h"]

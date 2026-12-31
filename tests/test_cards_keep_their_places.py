@@ -1,7 +1,5 @@
 """Blank cards, comments, and keywords in small letters in every way to write them."""
 
-import importlib
-
 import numpy as np
 import pytest
 import torch
@@ -10,7 +8,7 @@ import torchfits
 from torchfits import image
 from torchfits.cli.main import main
 
-fits = importlib.import_module("astropy.io.fits")
+fits = pytest.importorskip("astropy.io.fits")
 
 CARDS = [
     ("A", 1),

@@ -8,7 +8,6 @@ plain list of cells says. A form can be refused, but then the file stays as it w
 
 from __future__ import annotations
 
-import importlib
 import math
 import random
 
@@ -20,7 +19,7 @@ import torch
 import torchfits
 from torchfits import table
 
-astropy_table = importlib.import_module("astropy.table")
+astropy_table = pytest.importorskip("astropy.table")
 
 pytestmark = pytest.mark.fuzz
 

@@ -12,10 +12,11 @@ import numpy as np
 import pyarrow as pa
 import pytest
 import torch
-from astropy.io import fits
 
 import torchfits
 from torchfits import table
+
+fits = pytest.importorskip("astropy.io.fits")
 
 OWN = {"int8": "B", "uint16": "I", "uint32": "J", "uint64": "K"}
 STORED = {"B": "uint8", "I": "int16", "J": "int32", "K": "int64"}

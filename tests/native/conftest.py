@@ -19,7 +19,8 @@ def pytest_ignore_collect(collection_path):
         return None
     names = re.findall(r"^(?:from|import) (\w+)", collection_path.read_text(encoding="utf-8"), re.M)
     others = {name for name in names if name in ("astropy", "fitsio", "numpy")}
-    others |= {"astropy"} & {"astropy" for name in names if name in ("against_astropy", "made_by_astropy")}
+    helpers = ("against_astropy", "made_by_astropy", "test_changes")
+    others |= {"astropy" for name in names if name in helpers}
     missing = sorted(name for name in others if importlib.util.find_spec(name) is None)
     if missing:
         LEFT_OUT[collection_path.name] = missing

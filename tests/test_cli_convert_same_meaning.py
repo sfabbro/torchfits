@@ -149,7 +149,7 @@ def test_units_that_only_one_table_names(tmp_path):
 @pytest.fixture
 def described(tmp_path):
     """A table whose header tells what the columns are."""
-    from astropy.io import fits
+    fits = pytest.importorskip("astropy.io.fits")
 
     columns = [
         fits.Column("RA", "D", array=np.arange(3.0), unit="deg"),
@@ -430,6 +430,7 @@ def test_many_tables_are_compared_once_for_each_meaning(tmp_path, monkeypatch):
     "one, other", [("erg/s/cm2", "erg s-1 cm**-2"), ("10**-16 erg/s", "10-16 erg.s-1")]
 )
 def test_one_unit_in_two_ways(tmp_path, one, other):
+    pytest.importorskip("astropy.units")  # it knows which units are the same
     table(tmp_path / "a.fits", {}, unit=one)
     table(tmp_path / "b.fits", {}, unit=other)
     assert join(tmp_path, "fits") == 0

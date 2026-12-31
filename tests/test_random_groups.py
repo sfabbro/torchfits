@@ -7,7 +7,6 @@ values come from NumPy, not from another FITS reader.
 from __future__ import annotations
 
 import gzip
-import importlib
 import json
 import subprocess
 import sys
@@ -463,7 +462,7 @@ def test_all_digits_of_the_scaling_are_written(tmp_path, scale):
     )
     header = torchfits.read_header(path)
     assert (header["PSCAL1"], header["PZERO1"]) == (0.1234567890123456, zero)
-    with importlib.import_module("astropy.io.fits").open(path) as hdul:
+    with pytest.importorskip("astropy.io.fits").open(path) as hdul:
         hdul.verify("exception")
         assert hdul[0].header["PZERO1"] == zero
 

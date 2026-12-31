@@ -10,9 +10,13 @@ import numpy as np
 import pytest
 import torch
 import torchfits
-from astropy import units as u
-from astropy.io import fits
-from astropy.table import MaskedColumn, QTable, Table
+
+u = pytest.importorskip("astropy.units")
+fits = pytest.importorskip("astropy.io.fits")
+astropy_table = pytest.importorskip("astropy.table")
+MaskedColumn = astropy_table.MaskedColumn
+QTable = astropy_table.QTable
+Table = astropy_table.Table
 
 FLUX = [1.5, 2.5]
 

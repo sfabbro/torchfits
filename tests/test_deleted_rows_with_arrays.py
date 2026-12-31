@@ -7,9 +7,10 @@ import sys
 
 import numpy as np
 import pytest
-from astropy.io import fits
 
 import torchfits
+
+fits = pytest.importorskip("astropy.io.fits")
 
 CARDS = [("XTENSION", "BINTABLE"), ("BITPIX", 8), ("NAXIS", 2)]
 
