@@ -263,12 +263,13 @@ that were written again as they are. A change by torchfits does not hide one tha
 program has made before or after it. A child after a fork notices what its parent changes,
 as if it was another program.
 
-The times of the file tell what has changed, and two ways of writing do not always
+The times of the file tell what has changed, and some ways of writing do not always
 show there, so nobody can notice them:
 
 - changes in memory to which a program has mapped the file, such as `mode="update"` of
   Astropy with `memmap`;
-- writes with `O_DIRECT` over old bytes.
+- writes with `O_DIRECT` over old bytes;
+- on macOS and Windows, a long write over old bytes until it ends.
 
 A program that changes files in one of these ways while others read them has to write a
 new file and give it the old name, as torchfits does with `overwrite=True`.

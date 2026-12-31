@@ -12,6 +12,7 @@ use std::fs::File;
 use std::hint::black_box;
 use std::io::ErrorKind;
 use std::ops::{Deref, Range};
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -788,12 +789,18 @@ impl Disk {
     /// Do something else. On shared storage, [`Disk::read`] takes the first `n` bytes of the file at the same time.
     pub fn while_reading<T>(&self, n: u64, work: impl FnOnce() -> T) -> T {
         thread::scope(|scope| {
-            if self.is_far() {
-                // Whatever goes wrong here goes wrong again when somebody needs these bytes.
-                let read = || self.read(0..n.min(self.size));
-                thread::Builder::new().spawn_scoped(scope, read).ok();
+            // Whatever goes wrong here goes wrong again when somebody needs these bytes.
+            let read = || self.read(0..n.min(self.size));
+            let other = self
+                .is_far()
+                .then(|| thread::Builder::new().spawn_scoped(scope, read).ok());
+            let made = work();
+            // At the end of the scope, this thread would park, which a child process on macOS cannot always do. See
+            // `bolide_base::lock::Awaited`.
+            if let Some(Err(panic)) = other.flatten().map(|other| other.join()) {
+                resume_unwind(panic);
             }
-            work()
+            made
         })
     }
 

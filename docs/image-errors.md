@@ -185,7 +185,8 @@ use torchfits too, on Linux.
 
 **Some pixels are old and some are new.** torchfits sees changes in the times of the
 file, and two ways of writing do not always show there: to memory to which the file is
-mapped, as astropy does with `mode="update"`, and directly to the disk (`O_DIRECT`).
+mapped, as astropy does with `mode="update"`, and directly to the disk (`O_DIRECT`). On
+macOS and Windows there is a third one: a long write over the old bytes, until it ends.
 
 For all of these, let the other program write a new file, and give it the old name when
 it is complete, with `os.replace`. Then a program that opens the file gets the old one

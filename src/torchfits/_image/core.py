@@ -71,7 +71,7 @@ def open(
     Other programs may write to the file meanwhile. Each request gives one version of it
     as a whole, and later ones give the new version, or an error if its shape, type or
     tiles are others. If another file gets the name of this one, the image stays with
-    the old file. docs/image-errors.md names two ways of writing that nobody can see.
+    the old file. docs/image-errors.md names the ways of writing that nobody can see.
 
     path: the name of a FITS file, a file that is open for reading in binary mode, or
         the bytes of a file. Nobody should change the bytes as long as the image exists.

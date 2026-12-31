@@ -703,6 +703,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - header: Keep the end of a text that has no room in one card because of its quotes, which
   take two characters each, or because of a `HIERARCH` name. It was lost without a word.
   Where a name leaves no room for its text at all, that is a `ValueError`
+- io: On macOS, a worker of a `DataLoader` made by a `fork` can unpack large `.gz` files, and
+  open images on shared storage, if its parent has done so too. A signal could end it
 
 ### Performance
 - Reads of a table on a server whose rows are in the cache already take the cards of its
