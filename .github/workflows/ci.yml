@@ -20,30 +20,63 @@ env:
   TORCHFITS_EXAMPLE_FAST: "1"
 
 jobs:
-  # What had no computer in the last run of all tests, with the next bolide. Not for any
-  # other branch.
+  # Whether the released 1.4.2 gives wrong numbers on the GPU of a Mac. Not for any other
+  # branch.
   test:
-    name: Test (${{ matrix.os }}, py${{ matrix.python-version }}, torch ${{ matrix.torch }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 100
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: ubuntu-24.04-arm, python-version: "3.13", torch: tested}
-          - {os: macos-15, python-version: "3.13", torch: min}
-          - {os: macos-15, python-version: "3.11", torch: tested}
+    name: Numbers on a Mac's GPU
+    runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
-      - uses: ./.github/actions/wheel
-      - run: python scripts/release_lane.py --print-pins | tee -a "$GITHUB_ENV"
+          python-version: "3.13"
       - run: |
-          python -m pip install --upgrade pip
-          if [ "${{ matrix.torch }}" = "min" ]; then pin="$TORCH_MIN_PIN"; else pin="$TORCH_TESTED_PIN"; fi
-          pip install "torch$pin" --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pytest psutil
-          pip install -r .wheel/requirements.txt
-      - run: pytest tests/ -q -m "not performance" --durations=15
+          pip install "torch==2.12.*" --index-url https://download.pytorch.org/whl/cpu
+          pip install numpy
+          mkdir ../show && cat > ../show/look.py <<'END'
+          import sys, tempfile, warnings
+          import torch, torchfits
+          from torchfits import table
+          from torchfits.data import FitsImageDataset, make_loader
+
+          dev = sys.argv[1]
+          print("torchfits", torchfits.__version__, "PyTorch", torch.__version__, dev, flush=True)
+          with tempfile.TemporaryDirectory() as d:
+              for side in (64, 512, 1500):
+                  n = 120
+                  paths = [f"{d}/{side}-{i}.fits" for i in range(n)]
+                  for i, p in enumerate(paths):
+                      torchfits.write(p, torch.full((side, side), float(i + 1)))
+                  def wrong(tensors, values):
+                      return sum(not bool((t.cpu() == v).all()) for t, v in zip(tensors, values, strict=True))
+                  for size in (1, 8):
+                      loader = make_loader(FitsImageDataset(paths, return_label=False), batch_size=size, shuffle=False, device=dev)
+                      got = [x for b in loader for x in (b["flux"] if isinstance(b, dict) else b)]
+                      print("loader ", side, "batch", size, "wrong", wrong(got, range(1, n + 1)), "of", n, flush=True)
+                  if hasattr(torchfits, "read_batch"):
+                      got = [x for k in range(0, n, 8) for x in torchfits.read_batch(paths[k:k + 8], device=dev)]
+                      print("batches", side, "wrong", wrong(got, range(1, n + 1)), "of", n, flush=True)
+                  got = [torchfits.read(p, device=dev) for p in paths]
+                  print("read   ", side, "wrong", wrong(got, range(1, n + 1)), "of", n, flush=True)
+              rows = 4_000_000
+              x = torch.arange(rows, dtype=torch.int32)
+              table.write(f"{d}/t.fits", {"A": x, "B": x.float()}, overwrite=True)
+              for chunk in (10_000, 200_000):
+                  bad = seen = 0
+                  got = list(table.scan_torch(f"{d}/t.fits", batch_size=chunk, device=dev))
+                  at = 0
+                  for part in got:
+                      for name in ("A", "B"):
+                          c = part[name].cpu(); seen += 1
+                          bad += not bool((c == x[at:at + len(c)].to(c.dtype)).all())
+                      at += len(c)
+                  print("scan   ", chunk, "rows: wrong", bad, "of", seen, "rows", at, flush=True)
+          END
+      - run: |
+          pip install torchfits==1.4.2
+          cd ../show && python look.py mps
+      - uses: ./.github/actions/wheel
+      - run: |
+          pip install --force-reinstall --no-deps .wheel-cache/torchfits-*.whl
+          cd ../show && python look.py mps
