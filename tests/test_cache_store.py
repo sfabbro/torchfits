@@ -1049,10 +1049,11 @@ def test_cli_prune_of_many_old_locks_takes_no_quadratic_time(shared, by_mtime):
             lock = shared / f".{n:032x}.fits.lock"
             lock.touch()
             os.utime(lock, (0, 0))
-        begin = time.perf_counter()
+        # What other programs do on the machine does not count.
+        begin = time.process_time()
         assert _cli("cache", "prune") == 0
         assert not any(shared.iterdir())
-        return time.perf_counter() - begin
+        return time.process_time() - begin
 
     shared.mkdir(parents=True, exist_ok=True)
     assert min(seconds(4000) for _ in range(2)) < 8 * min(seconds(1000) for _ in "ab")
