@@ -5,6 +5,7 @@ import json
 import multiprocessing
 import os
 import pickle
+import sys
 from functools import partial
 
 import pytest
@@ -55,6 +56,8 @@ def numbers(loader):
 
 def in_a_group(rank, files, folder):
     """A rank of PyTorch's own `mp.spawn`, with nothing in the environment."""
+    if sys.platform == "darwin":  # Gloo looks for the address of this computer's name
+        os.environ["GLOO_SOCKET_IFNAME"] = "lo0"
     dist.init_process_group(
         "gloo", init_method=f"file://{folder}/meet", rank=rank, world_size=2
     )

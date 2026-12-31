@@ -22,6 +22,8 @@ import sys
 import time
 from pathlib import Path
 
+import _no_names  # noqa: F401
+
 
 def fits_image_bytes() -> bytes:
     cards = [

@@ -38,6 +38,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import _no_names  # noqa: F401
+
 
 _link_lock = threading.Lock()
 _link_free = 0.0
