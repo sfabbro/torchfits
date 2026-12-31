@@ -181,6 +181,13 @@ def test_windows_outside_of_their_images_are_an_error():
     assert _native.windows_of(images, [(0, 5, 1)], (0, 5)).shape == (1, 1, 0, 5)
 
 
+def quantiles(row, q):
+    """Those of PyTorch. Its version 2.12 had the places between two numbers in float32, which is too few digits."""
+    places = torch.tensor(q).double() * (len(row) - 1)
+    row = row.sort().values
+    return torch.lerp(row[places.floor().long()], row[places.ceil().long()], places.frac().float())
+
+
 def test_statistics_of_rows(image, keep):
     rows = image.reshape(3, -1)
     keep = None if keep is None else keep.reshape(3, -1)
@@ -190,7 +197,7 @@ def test_statistics_of_rows(image, keep):
     assert most.flatten().tolist() == [row.max().item() for row in known]
     q = [0.0, 0.01, 0.5, 0.999, 1.0]
     found = torch.lerp(*_native.quantile_neighbours(rows, q, keep))
-    assert torch.equal(found[..., 0], torch.stack([row.quantile(torch.tensor(q)) for row in known], dim=1))
+    assert torch.equal(found[..., 0], torch.stack([quantiles(row, q) for row in known], dim=1))
     centre, deviation = _native.median_and_deviation(rows, keep)
     for i, row in enumerate(known):
         middle = row.quantile(0.5)
@@ -373,9 +380,10 @@ def test_noise(image, keep, dtype):
     noise = torch.randn(image.shape, generator=generator).to(dtype)
     found = _native.with_noise(x, ivar, noise, 0.5, keep=keep)
     is_known = without(image, keep).isfinite() & ivar.isfinite() & (ivar > 0)
-    expected = torch.where(is_known, x + noise * 0.5 / ivar.sqrt(), x)
-    tolerance = 3e-7 if dtype == torch.float32 else 1e-15
-    torch.testing.assert_close(found, expected, rtol=tolerance, atol=tolerance, equal_nan=True)
+    # The noise can nearly undo a number, and then what is left has the rounding of both.
+    added = noise.double() * 0.5 / ivar.double().sqrt()
+    error = (found.double() - (x.double() + added)).abs() / (x.double().abs() + added.abs())
+    assert error[is_known].max() <= 4 * torch.finfo(dtype).eps
     assert torch.equal(found[~is_known].nan_to_num(7.0), x[~is_known].nan_to_num(7.0))
     assert _native.with_noise(x, ivar, noise[:, :5], 0.5) is None
     assert _native.with_noise(x, ivar.half(), noise, 0.5) is None

@@ -324,8 +324,20 @@ def test_a_disk_of_the_node_that_is_smaller_than_the_shared_one(
         resolve_local_path(left.pop())
 
 
+@pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
 @pytest.mark.parametrize("times", [1, 100])
-@pytest.mark.parametrize("kind", ["one", "many", "stage", "workers"])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "one",
+        "many",
+        "stage",
+        pytest.param(
+            "workers",
+            marks=pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork"),
+        ),
+    ],
+)
 def test_the_shared_copy_goes_before_it_has_been_copied(
     web, shared, tmp_path, monkeypatch, kind, times
 ):
@@ -350,8 +362,12 @@ def test_the_shared_copy_goes_before_it_has_been_copied(
     elif kind == "stage":
         found = [int(torchfits.read(path)[0, 0]) for path in torchfits.stage(urls)]
     else:
+        # Only a worker that is forked has the `copy_file` of this test.
+        workers = {"num_workers": 1, "multiprocessing_context": "fork"}
         loader = make_loader(
-            FitsImageIterableDataset(urls), batch_size=2, num_workers=kind == "workers"
+            FitsImageIterableDataset(urls),
+            batch_size=2,
+            **(workers if kind == "workers" else {}),
         )
         batches = (b[0] if isinstance(b, tuple) else b for b in loader)
         found = [int(x[0, 0, 0]) for b in batches for x in b]

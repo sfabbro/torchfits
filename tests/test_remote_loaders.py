@@ -94,21 +94,27 @@ def test_one_item_costs_one_file(web, urls):
     assert _files_of(web) == {5, 30, 12}
 
 
-@pytest.mark.parametrize("workers", [0, 2])
-def test_a_loader_fetches_what_its_sampler_picks(web, urls, workers):
+NEEDS_FORK = pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+
+
+@pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
+@pytest.mark.parametrize(
+    "start", [None, pytest.param("fork", marks=NEEDS_FORK), "spawn"]
+)
+def test_a_loader_fetches_what_its_sampler_picks(web, urls, start, monkeypatch):
+    monkeypatch.setenv("TORCHFITS_ALLOW_PRIVATE_HOSTS", "1")  # in fresh workers
+    workers = {"num_workers": 2 if start else 0, "multiprocessing_context": start}
     torch.manual_seed(1)
     dataset = FitsImageDataset(urls, return_label=False)
     chosen = random.Random(2).sample(range(60), 13)
-    loader = make_loader(Subset(dataset, chosen), batch_size=4, num_workers=workers)
+    loader = make_loader(Subset(dataset, chosen), batch_size=4, **workers)
     assert sorted(_values(loader)) == sorted(chosen)
     _wait_for_transfers()
     assert _files_of(web) == set(chosen)
 
     web.log.clear()
     shard = DistributedSampler(dataset, num_replicas=4, rank=1, shuffle=False)
-    loader = make_loader(
-        dataset, batch_size=5, shuffle=False, sampler=shard, num_workers=workers
-    )
+    loader = make_loader(dataset, batch_size=5, shuffle=False, sampler=shard, **workers)
     assert _values(loader) == list(range(1, 60, 4))
     _wait_for_transfers()
     assert _files_of(web) == set(range(1, 60, 4)) - set(chosen)
