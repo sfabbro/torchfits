@@ -38,7 +38,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-import _no_names  # noqa: F401
+import _servers  # noqa: F401
 
 
 _link_lock = threading.Lock()
@@ -269,9 +269,6 @@ def main() -> None:
         _Handler.latency = float(sys.argv[4])
     if len(sys.argv) > 5:
         _Handler.rate = float(sys.argv[5])
-    # The default listen backlog is 5; macOS resets connections past it, and
-    # parallel range reads open more than that at once.
-    http.server.ThreadingHTTPServer.request_queue_size = 256
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     server.daemon_threads = True
     tmp = port_file + ".tmp"

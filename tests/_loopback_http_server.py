@@ -22,7 +22,7 @@ import sys
 import time
 from pathlib import Path
 
-import _no_names  # noqa: F401
+import _servers  # noqa: F401
 
 
 def fits_image_bytes() -> bytes:
@@ -102,9 +102,6 @@ def start(tmp_path: Path) -> tuple[subprocess.Popen[bytes], int, Path]:
 def main() -> None:
     port_file, log_path = sys.argv[1], sys.argv[2]
     _Handler.log_path = log_path
-    # The default listen backlog is 5; macOS resets connections past it, and
-    # parallel range reads open more than that at once.
-    http.server.ThreadingHTTPServer.request_queue_size = 256
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     tmp = port_file + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:

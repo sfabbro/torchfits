@@ -55,9 +55,15 @@ these places, and the tests from `main` say so:
 
 ## Open
 
-1. **Tests on a Mac** of this state, and on ARM without an emulator. The Mac ran an earlier version on 25 December.
-2. **CI.** The workflows run by hand, for tags and for pull requests. They need no key, since bolide is public. The first run,
-   on 31 December, stopped at tests that needed Astropy, which those jobs do not have. These are left out there now.
+1. **The next commit of bolide**, `8ca5861c`, is in its [pull request 2](https://github.com/astroai/bolide/pull/2). Two tests
+   of `tests/native/test_threads_and_cores.py` fail on Linux with ARM until this branch names it: with `OMP_PROC_BIND` or `OMP_PLACES`,
+   everything ran on one core there. Once it is in bolide's `main`, name it in `rust/Cargo.toml` and in both `Cargo.lock`.
+   No code has to change. All tests have passed with it, on Linux with x86-64 and with ARM.
+2. **CI.** The workflows run by hand, for tags and for pull requests. On 31 December, all tests passed on Linux with Python
+   3.11 to 3.15 and PyTorch 2.12 and 2.15, and on a Mac with Python 3.11, 3.13 and 3.15. The exceptions are ARM, as above,
+   and two tests that depend on the time, which are repaired since. (Two of the Macs and the last run on ARM had a shorter
+   `ci.yml`, so the seven tests of that file could not pass there.) GitHub often has no free Mac. A job without one is
+   cancelled after 15 minutes, with all that needs it, and `gh run rerun --failed` asks again.
 3. **The names of the commits.** The release gate of CI asks for Conventional Commits since the last tag, and some 130 from the
    beginning of 2.0 are none. Nobody can change them without a new history, so whoever merges into `main` has to decide:
    one squashed commit, or a gate that begins later. Other repositories name commits of this branch by their hash, so it has
