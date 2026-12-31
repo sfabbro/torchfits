@@ -13,12 +13,12 @@ use std::collections::TryReserveError;
 use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::ops::{Deref, Range};
-use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 use bolide_base::changing::{Changing, take_room};
 use bolide_base::direct::write_new;
+use bolide_base::system::FileExt;
 use torchfits_tiles::disk::in_parallel;
 use torchfits_tiles::packed;
 

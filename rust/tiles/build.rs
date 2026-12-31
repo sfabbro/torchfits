@@ -21,6 +21,10 @@ const AARCH64: [(&str, &str); 3] = [
 fn main() {
     println!("cargo::rerun-if-changed=engines");
     println!("cargo::rerun-if-changed=include");
+    // The engines are written for GCC and Clang. The kernels in Rust take their place for the compiler of Microsoft.
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        return;
+    }
     let engines = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("x86_64") => &X86_64[..],
         Ok("aarch64") => &AARCH64[..],

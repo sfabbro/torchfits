@@ -8,9 +8,9 @@
 mod ahead;
 
 use std::cell::RefCell;
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::hint::black_box;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::ops::{Deref, Range};
 use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
@@ -344,16 +344,34 @@ impl Deref for Piece {
     }
 }
 
+/// The version of an open file. Windows only tells it for the file, and not with the rest that is known about it.
+#[cfg_attr(unix, allow(clippy::unnecessary_wraps))]
+fn version(_file: &File, _about: &Metadata) -> io::Result<Version> {
+    #[cfg(unix)]
+    return Ok(Version::of(_about));
+    #[cfg(not(unix))]
+    Version::now(_file)
+}
+
+/// Whether an open file is far away.
+#[cfg_attr(unix, allow(clippy::unnecessary_wraps))]
+fn is_far(_file: &File, _about: &Metadata) -> io::Result<bool> {
+    #[cfg(unix)]
+    return Ok(file::is_far(_about));
+    #[cfg(not(unix))]
+    file::comes_from_afar(_file)
+}
+
 impl Disk {
     pub fn open(path: &Path, reading: Reading) -> Result<Disk> {
         let open = || {
             // Opening a pipe would wait for its other end.
             let about = look_up(path)?;
             if !about.is_file() {
-                return Err(std::io::Error::other("not a file"));
+                return Err(io::Error::other("not a file"));
             }
             let file = File::open(path)?;
-            if file::is_far(&about) {
+            if is_far(&file, &about)? {
                 file::read_nothing_else(&file);
             }
             Ok(file)
@@ -380,14 +398,15 @@ impl Disk {
             is_fresh,
             is_young,
         } = at_rest.unwrap_or(Rest {
-            version: Version::of(&about),
+            version: version(&file, &about).map_err(|error| file_error!("{error}"))?,
             is_fresh: true,
             is_young: true,
         });
+        let is_far = is_far(&file, &about).map_err(|error| file_error!("{error}"))?;
         Ok(Disk {
             is_fresh,
             is_young,
-            ..Disk::new(Origin::File(file, version), version.size, file::is_far(&about), reading)
+            ..Disk::new(Origin::File(file, version), version.size, is_far, reading)
         })
     }
 
@@ -1029,7 +1048,7 @@ impl Disk {
     }
 
     #[allow(unsafe_code)]
-    fn map(&self, range: &Range<u64>) -> std::io::Result<Bytes> {
+    fn map(&self, range: &Range<u64>) -> io::Result<Bytes> {
         let (memory, at) = match &self.origin {
             Origin::File(file, _) => {
                 let size = (range.end - range.start) as usize + PADDING;

@@ -3,9 +3,9 @@
 use std::fs;
 use std::io;
 use std::ops::Range;
-use std::os::unix::fs::FileExt;
 
 use bolide_base::publish::Draft;
+use bolide_base::system::FileExt;
 use bolide_base::{Error, Result, copying, file, pool};
 
 use super::check_source;

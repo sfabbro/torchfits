@@ -4,7 +4,9 @@
 //! that there is, and the next HDU always starts behind the header of this one.
 
 use std::borrow::Cow;
-use std::ffi::{c_int, c_long};
+use std::ffi::c_int;
+#[cfg(unix)]
+use std::ffi::c_long;
 
 use crate::cards::{self, Card};
 use crate::errors::{self, Done, Fail, fail, fail_line, push, push_line};
@@ -15,6 +17,11 @@ use crate::status;
 pub const IMAGE_HDU: c_int = 0;
 pub const ASCII_TBL: c_int = 1;
 pub const BINARY_TBL: c_int = 2;
+
+/// `long` has 32 bits on Windows, and the lengths of these files have more.
+#[cfg(not(unix))]
+#[allow(non_camel_case_types)]
+type c_long = i64;
 
 /// Files consist of records of this size.
 pub const RECORD: i64 = 2880;

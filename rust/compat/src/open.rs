@@ -1,8 +1,10 @@
 //! Opening and creating files.
 
+#[cfg(unix)]
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -44,7 +46,7 @@ pub fn find(name: &Existing, is_writable: bool) -> Done<Storage> {
             if storage.size() >= 2 && storage.read(0, &mut start).is_ok() && packed::is_packed(start) {
                 if is_writable {
                     push("cannot open compressed file with WRITE access (mem_compress_open)");
-                    fail(status::READONLY_FILE, path.as_os_str().as_bytes())
+                    fail(status::READONLY_FILE, path.as_os_str().as_encoded_bytes())
                 } else {
                     unpack(&storage)
                 }
@@ -202,8 +204,12 @@ fn create_empty(path: &PathBuf) -> io::Result<fs::File> {
 
 /// Where a file is. As in a shell, `~` is the home of the user.
 fn path(name: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    let text = OsStr::from_bytes;
+    #[cfg(not(unix))]
+    let text = |name| String::from_utf8_lossy(name).into_owned();
     match (name.strip_prefix(b"~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(OsStr::from_bytes(rest)),
-        _ => PathBuf::from(OsStr::from_bytes(name)),
+        (Some(rest), Some(home)) => PathBuf::from(home).join(text(rest)),
+        _ => PathBuf::from(text(name)),
     }
 }
