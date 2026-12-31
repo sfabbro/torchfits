@@ -12,6 +12,8 @@ from ._where import (
     _parse_where_literal as parse_where_literal,
     _tokenize_where_expression as tokenize_where_expression,
     _where_columns_from_ast as where_columns_from_ast,
+    place_in,
+    subjects_of,
 )
 from ._numpy import array_tensor, has_numpy, np
 
@@ -46,7 +48,9 @@ def evaluate_where(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
     literals; quoted ``'null'``/``'none'`` are ordinary strings.
 
     In ``A > B``, ``B`` is a column if *data* has it and ``A`` holds numbers.
+    ``A[2]`` is one value of each cell of ``A``, counted from 0.
     """
+    ast, data = _with_values_of_cells(ast, data)
     numbers = _Numbers(data)
     if any(_has_columns(test, numbers) for test in _tests(ast)):
         ast = _with_columns(ast, numbers)
@@ -57,10 +61,42 @@ def evaluate_where(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
     return mask if has_numpy() else array_tensor(mask)
 
 
+def _with_values_of_cells(
+    ast: tuple[Any, ...], data: Mapping[Any, Any]
+) -> tuple[tuple[Any, ...], Mapping[Any, Any]]:
+    """The same with a column for each value of a cell that a condition asks about. Its
+    tuple is the name of that column."""
+    found, more = {}, {}
+    for subject in subjects_of(ast):
+        if isinstance(subject, str):
+            continue
+        _, name, places = subject
+        if name not in data:
+            raise ValueError(f"Unknown column: {name}")
+        try:
+            cells = np.asarray(data[name])
+            is_ragged = cells.dtype == object and any(map(np.ndim, cells.flat))
+        except ValueError:  # the cells have different lengths
+            is_ragged = True
+        if is_ragged:
+            raise ValueError(f"where does not support list/VLA column '{name}'")
+        if isinstance(places, tuple):
+            places = place_in(name, places, cells.shape[1:])
+        found[subject] = one = ("element", name, places)
+        more[one] = cells.reshape(len(cells), -1)[:, places]
+
+    def renamed(node: tuple[Any, ...]) -> tuple[Any, ...]:
+        if node[0] == "element":
+            return found[node]
+        return tuple(renamed(x) if isinstance(x, tuple) else x for x in node)
+
+    return (renamed(ast), {**data, **more}) if found else (ast, data)
+
+
 class _Numbers(Container[Any]):
     """The names of the columns with numbers. It looks only at those that one asks for."""
 
-    def __init__(self, data: Mapping[str, Any]) -> None:
+    def __init__(self, data: Mapping[Any, Any]) -> None:
         self.data = data
         self.known: dict[Any, bool] = {}
 
@@ -118,13 +154,13 @@ def _has_columns(ast: tuple[Any, ...], numbers: Container[Any]) -> bool:
     return any(isinstance(value, str) and value in numbers for value in values)
 
 
-def _computed(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
+def _computed(ast: tuple[Any, ...], data: Mapping[Any, Any]) -> np.ndarray:
     """The rows that the filter of ``table.read`` finds."""
     from . import _native
     from ._table.rows import comparable
 
     columns, missing = {}, {}
-    for name in where_columns_from_ast(ast):
+    for name in subjects_of(ast):
         if name not in data:
             raise ValueError(f"Unknown column: {name}")
         values: Any = np.asarray(data[name])
@@ -150,7 +186,7 @@ def _computed(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
     return mask
 
 
-def _evaluated(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
+def _evaluated(ast: tuple[Any, ...], data: Mapping[Any, Any]) -> np.ndarray:
     kind = ast[0]
     if kind == "and":
         return cast(np.ndarray, _evaluated(ast[1], data) & _evaluated(ast[2], data))
@@ -161,7 +197,7 @@ def _evaluated(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
         # Exclude null-like positions from negated results so
         # NOT (X == 5) stays equivalent to X != 5 (NaN rows excluded).
         keep = None
-        for name in where_columns_from_ast(ast[1]):
+        for name in subjects_of(ast[1]):
             if name in data:
                 finite = _not_null_like(np.asarray(data[name]))
                 keep = finite if keep is None else (keep & finite)

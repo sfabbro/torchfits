@@ -171,6 +171,7 @@ impl Choice<'_> {
 }
 
 /// What becomes of one column.
+#[derive(Clone)]
 pub(super) struct Job {
     pub how: How,
     /// The bytes in a row.
@@ -190,6 +191,28 @@ impl Job {
             cell: column.cell.clone(),
             repeat: column.repeat,
         }
+    }
+
+    /// One of the values of each cell, or one of its texts. It is None if the cells have fewer.
+    pub fn of_one(column: &Column, element: usize) -> Option<Job> {
+        let width = column.split.unwrap_or(1);
+        if element >= column.repeat / width {
+            return None;
+        }
+        let (how, start, size) = match column.element {
+            Element::Bit => (How::Bit(0x80 >> (element % 8)), element / 8, 1),
+            _ => {
+                // The field of a number in a table of text has as many bytes as the number has letters.
+                let size = column.cell.len() / column.repeat * width;
+                (How::new(column), element * size, size)
+            }
+        };
+        let start = column.cell.start + start;
+        Some(Job {
+            how,
+            cell: start..start + size,
+            repeat: width,
+        })
     }
 }
 

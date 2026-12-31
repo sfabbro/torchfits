@@ -6,7 +6,7 @@
 
 use bolide_base::{Array, DType, Error, Result};
 
-use super::filter::{NO, Op, Tested, UNKNOWN, YES};
+use super::filter::{NO, Op, Subject, Tested, UNKNOWN, YES};
 
 /// Rows for which all steps are done before the next ones come, so that their numbers stay in the cache.
 const AT_ONCE: usize = 1024;
@@ -15,8 +15,8 @@ const AT_ONCE: usize = 1024;
 /// `[A, 2, Add]`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Term {
-    /// The value of the column with this name. TRUE counts as 1.
-    Column(String),
+    /// The value of a column. TRUE counts as 1.
+    Column(Subject),
     /// An integer.
     Whole(i128),
     /// A real number.
@@ -168,20 +168,20 @@ enum Do {
 }
 
 impl Formula {
-    /// `at` says which of the columns has a name.
-    pub(super) fn new(terms: &[Term], columns: &[Tested], at: impl Fn(&str) -> usize) -> Result<Formula> {
+    /// `at` says which of the columns it is.
+    pub(super) fn new(terms: &[Term], columns: &[Tested], at: impl Fn(&Subject) -> usize) -> Result<Formula> {
         let lacks_a_number = || Error::Argument("a number is missing in a formula of a condition".into());
         // The kind of each number that waits for a function.
         let mut kinds = Vec::new();
         let mut steps = Vec::with_capacity(terms.len());
         for term in terms {
             let (step, kind) = match term {
-                Term::Column(name) => {
-                    let index = at(name);
+                Term::Column(subject) => {
+                    let index = at(subject);
                     let column = &columns[index];
                     if column.is_text {
                         return Err(Error::Argument(format!(
-                            "where cannot compute with column '{name}', which has text"
+                            "where cannot compute with column '{subject}', which has text"
                         )));
                     }
                     let kind = match column.dtype {

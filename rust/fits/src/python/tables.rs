@@ -16,7 +16,7 @@ use pyo3::wrap_pyfunction;
 use super::images::give;
 use super::{VersionTuple, away, from_file, raised, version_tuple};
 use crate::tables::arrow::{self, Encoding, Wishes};
-use crate::tables::filter::{self, InMemory};
+use crate::tables::filter::{self, InMemory, Subject};
 use crate::tables::{self, Choice, Function, Literal, Op, Plan, Reader, Step, Term, Terms, Test, Values};
 use crate::{Fits, Held, Which, cards};
 
@@ -129,22 +129,30 @@ fn decode_text(py: Python<'_>, cells: &Bound<'_, PyAny>, encoding: &str, strip: 
 }
 
 /// The numbers of the rows for which `where` holds, as [`Table::find`] has them, for columns in memory. A tensor of
-/// bytes with two axes is text. `missing` has the numbers that stand for missing values.
+/// bytes with two axes is text. `missing` has the numbers that stand for missing values. In both, one value of a column
+/// with several is a column of its own, whose key is what `where` has for it, such as `("element", "MAG", 2)`.
 #[pyfunction]
 #[pyo3(signature = (columns, r#where, missing=None, *, strip=true))]
 fn matching_rows<'py>(
     py: Python<'py>,
     columns: &Bound<'py, PyDict>,
     r#where: &Bound<'py, PyTuple>,
-    missing: Option<std::collections::HashMap<String, i128>>,
+    missing: Option<&Bound<'py, PyDict>>,
     strip: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let test = read_test(r#where)?;
-    let missing = missing.unwrap_or_default();
+    let subjects_of = |given: &Bound<'py, PyDict>| -> PyResult<Vec<_>> {
+        let subject = |(key, value): (Bound<'py, PyAny>, _)| Ok((read_subject(&key)?, value));
+        given.iter().map(subject).collect()
+    };
+    let missing = missing.map(subjects_of).transpose()?.unwrap_or_default();
     let mut given = Vec::new();
-    for name in test.columns() {
-        if let Some(object) = columns.get_item(name)? {
-            given.push(Given::new(name, View::of(&object)?, missing.get(name).copied())?);
+    let wanted = test.subjects();
+    for (subject, object) in subjects_of(columns)? {
+        if wanted.contains(&&subject) {
+            let missing = missing.iter().find(|(other, _)| *other == subject);
+            let missing = missing.map(|(_, number)| number.extract()).transpose()?;
+            given.push(Given::new(subject, View::of(&object)?, missing)?);
         }
     }
     let terms = Terms {
@@ -165,7 +173,7 @@ fn matching_rows<'py>(
 
 /// A column in memory, as somebody gives it.
 struct Given {
-    name: String,
+    subject: Subject,
     view: View,
     /// How many bytes a text has.
     text: Option<usize>,
@@ -175,18 +183,18 @@ struct Given {
 }
 
 impl Given {
-    fn new(name: &str, view: View, missing: Option<i128>) -> PyResult<Given> {
+    fn new(subject: Subject, view: View, missing: Option<i128>) -> PyResult<Given> {
         let text = match *view.shape() {
             [_] => None,
             [_, width] if view.dtype() == DType::UInt8 => Some(width),
             _ => {
-                let why = format!("where does not support fixed-size vector column '{name}'");
+                let why = format!("where does not support fixed-size vector column '{subject}'");
                 return Err(PyValueError::new_err(why));
             }
         };
         if view.is_swapped() {
             return Err(PyTypeError::new_err(format!(
-                "column '{name}' is in another byte order"
+                "column '{subject}' is in another byte order"
             )));
         }
         let copy = (!view.is_contiguous()).then(|| {
@@ -195,7 +203,7 @@ impl Given {
             copy
         });
         Ok(Given {
-            name: name.to_owned(),
+            subject,
             view,
             text,
             missing,
@@ -205,7 +213,7 @@ impl Given {
 
     fn column(&self) -> bolide_base::Result<InMemory<'_>> {
         Ok(InMemory {
-            name: self.name.clone(),
+            subject: self.subject.clone(),
             dtype: self.view.dtype(),
             text: self.text,
             missing: self.missing,
@@ -284,23 +292,41 @@ fn part<'py>(tuple: &Bound<'py, PyTuple>, number: usize) -> PyResult<Bound<'py, 
 /// What a tuple asks about columns.
 fn read_question(kind: &str, tuple: &Bound<'_, PyTuple>) -> PyResult<Step> {
     let part = |number| part(tuple, number);
-    let name = || part(1)?.extract::<String>();
+    let subject = || read_subject(&part(1)?);
     Ok(match kind {
-        "cmp" => Step::Compare(name()?, read_op(&part(2)?)?, read_literal(&part(3)?)?),
+        "cmp" => Step::Compare(subject()?, read_op(&part(2)?)?, read_literal(&part(3)?)?),
         "compare" => Step::Relate(read_formula(part(1)?)?, read_op(&part(2)?)?, read_formula(part(3)?)?),
         "undefined" => Step::IsUndefined(read_formula(part(1)?)?, part(2)?.extract()?),
-        "holds" => Step::Holds(name()?),
+        "holds" => Step::Holds(subject()?),
         "in" => {
             let literals = part(2)?;
             let literals = literals.try_iter()?.map(|literal| read_literal(&literal?));
-            Step::OneOf(name()?, literals.collect::<PyResult<_>>()?, part(3)?.extract()?)
+            Step::OneOf(subject()?, literals.collect::<PyResult<_>>()?, part(3)?.extract()?)
         }
         "between" => {
             let (low, high) = (read_literal(&part(2)?)?, read_literal(&part(3)?)?);
-            Step::Between(name()?, low, high, part(4)?.extract()?)
+            Step::Between(subject()?, low, high, part(4)?.extract()?)
         }
-        "isnull" => Step::IsMissing(name()?, part(2)?.extract()?),
+        "isnull" => Step::IsMissing(subject()?, part(2)?.extract()?),
         _ => return Err(no_test()),
+    })
+}
+
+/// The name of a column, or a tuple such as `("element", "MAG", 2)` for one of its values, counted from 0.
+fn read_subject(object: &Bound<'_, PyAny>) -> PyResult<Subject> {
+    let Ok(tuple) = object.cast::<PyTuple>() else {
+        return Ok(Subject {
+            column: object.extract()?,
+            element: None,
+        });
+    };
+    let (kind, column, element): (String, String, usize) = tuple.extract().map_err(|_| no_test())?;
+    if kind != "element" {
+        return Err(no_test());
+    }
+    Ok(Subject {
+        column,
+        element: Some(element),
     })
 }
 
@@ -325,7 +351,8 @@ fn read_formula(tuple: Bound<'_, PyAny>) -> PyResult<Vec<Term>> {
         let tuple = next.cast_into::<PyTuple>().map_err(|_| no_test())?;
         let kind: String = part(&tuple, 0)?.extract().map_err(|_| no_test())?;
         let term = match &kind[..] {
-            "column" => Term::Column(part(&tuple, 1)?.extract()?),
+            "column" => Term::Column(read_subject(&part(&tuple, 1)?)?),
+            "element" => Term::Column(read_subject(tuple.as_any())?),
             "number" => match read_literal(&part(&tuple, 1)?)? {
                 Literal::Integer(number) => Term::Whole(number),
                 Literal::Real(number) => Term::Real(number),

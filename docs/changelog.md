@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FLUX / FLUX_ERR > 5`, `angsep(RA, DEC, 150.1, 2.2) < 0.05`, with 21 functions as in
   the row filters of CFITSIO. A logical column is a condition by itself, a number can stand
   on the left side, and columns with names such as `class` need nothing special.
+- `where="MAGS[2] < 20"` tests one value of a vector column, and `IMAGE[1, 2]` or
+  `NAMES[0]` one of an N-D cell or of several texts. It counts from 0, as the arrays do
+  that a read gives. CFITSIO counts from 1.
 - `table.read_torch(where=)` takes every operator of `table.read`: also `OR`, `NOT`,
   `IN` and `IS NULL`, and comparisons of texts.
 - `TORCHFITS_UNPACKED_CACHE_BYTES` limits what stays unpacked in memory of the compressed

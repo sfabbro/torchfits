@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use torchfits::Fits;
 use torchfits::tables::arrow::Encoding;
 use torchfits::tables::filter::{InMemory, matches};
-use torchfits::tables::{Choice, Function, Literal, Op, Plan, Reader, Step, Term, Terms, Test, Values};
+use torchfits::tables::{Choice, Function, Literal, Op, Plan, Reader, Step, Subject, Term, Terms, Test, Values};
 
 use crate::limits::{USUAL, within};
 use crate::{Choices, short};
@@ -301,7 +301,7 @@ fn follow(steps: &[Step], rows: usize, ask: &dyn Fn(Vec<Step>) -> Found) -> Foun
     // Every other one is a comparison made of two or more.
     for step in steps {
         let passes = |steps| ask(steps);
-        let of = |name: &String, op, value: &Literal| Step::Compare(name.clone(), op, value.clone());
+        let of = |name: &Subject, op, value: &Literal| Step::Compare(name.clone(), op, value.clone());
         let same = match step {
             Step::Between(name, low, high, false) => {
                 vec![
@@ -341,7 +341,7 @@ fn in_memory(reader: &Reader<'_>, rows: usize, test: &Test, terms: Terms, expect
     };
     let arrays: Vec<_> = (0..columns.len()).map(read).collect();
     let lent = columns.iter().zip(&arrays).map(|(column, array)| InMemory {
-        name: column.name.clone(),
+        subject: column.name[..].into(),
         dtype: array.dtype(),
         text: (column.name == "TEXT").then_some(4),
         missing: match column.missing() {

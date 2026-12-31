@@ -3,9 +3,12 @@ import functools
 import keyword
 import math
 import re
-from collections.abc import Callable, Container, Iterable
+from collections.abc import Callable, Container, Iterable, Mapping
 from contextlib import suppress
-from typing import Any, List, Tuple
+from typing import Any, List, Tuple, cast
+
+# The axes of a cell. One value has none.
+_Shape = Tuple[int, ...]
 
 _WHERE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -332,15 +335,16 @@ def _as_python(where: str, prefix: str) -> str:
         elif word in _COMPARISONS:
             out.append("==" if word == "=" else word)
             group.has_answer = True
-        elif text == "(":
-            is_call = at > 0 and tokens[at - 1].lastgroup == "word"
+        elif text in ("(", "["):
+            is_call = text == "(" and at > 0 and tokens[at - 1].lastgroup == "word"
             groups.append(_Group(tokens[at - 1].group() if is_call else ""))
             out.append(text)
-        elif text == ")":
+        elif text in (")", "]"):
             end()
             if len(groups) > 1:
                 groups.pop()
-                groups[-1].has_answer |= group.has_answer or group.is_answer
+                if text == ")":
+                    groups[-1].has_answer |= group.has_answer or group.is_answer
             out.append(text)
         elif text == ",":
             end()
@@ -359,7 +363,7 @@ def _ends_value(tokens: list["re.Match[str]"]) -> bool:
     if not tokens:
         return False
     last = tokens[-1].group()
-    is_sign = tokens[-1].lastgroup == "sign" and last != ")"
+    is_sign = tokens[-1].lastgroup == "sign" and last not in (")", "]")
     return not is_sign and last.upper() not in ("AND", "OR", "NOT")
 
 
@@ -376,15 +380,51 @@ class _Reader:
     A word without quotes behind the comparison of a column is a text, as in
     ``NAME == STAR_A``. But it is another column where the first one is in ``numbers``,
     and :attr:`words` has all words that could be one.
+
+    One value of a column with several is ``("element", name, places)`` instead of its
+    name, with a place for each axis. ``shapes`` has the shape of the cells of such a
+    column. The place is a number then, which counts through the whole cell.
     """
 
-    def __init__(self, prefix: str, numbers: frozenset[str]) -> None:
+    def __init__(
+        self, prefix: str, numbers: frozenset[str], shapes: Mapping[str, _Shape] = {}
+    ) -> None:
         self.prefix = prefix
         self.numbers = numbers
+        self.shapes = shapes
         self.words: dict[str, None] = {}
+        self.vectors: dict[str, None] = {}
 
-    def name(self, node: ast.Name) -> str:
-        return node.id.removeprefix(self.prefix)
+    def name(self, node: Any) -> str:
+        return str(node.id).removeprefix(self.prefix)
+
+    def column(self, node: Any) -> str:
+        """The name of the column of a :meth:`subject`."""
+        return self.name(node.value if isinstance(node, ast.Subscript) else node)
+
+    def subject(self, node: Any) -> Any:
+        """A column, or one value of its cells."""
+        if isinstance(node, ast.Name):
+            return self.name(node)
+        if not isinstance(node.value, ast.Name):
+            raise ValueError("where takes a value out of a column only, as in MAGS[0]")
+        name = self.name(node.value)
+        given = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        places = tuple(map(self.place, given))
+        self.vectors[name] = None
+        if name in self.shapes:
+            return ("element", name, place_in(name, places, self.shapes[name]))
+        return ("element", name, places)
+
+    @staticmethod
+    def place(node: Any) -> int:
+        is_minus = isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub)
+        number = node.operand if is_minus else node
+        if not isinstance(number, ast.Constant) or type(number.value) is not int:
+            raise ValueError(
+                "where finds a value in a cell by integers, as in MAGS[0] or IMAGE[2, -1]"
+            )
+        return -number.value if is_minus else number.value
 
     def constant(self, node: Any, beside: str = "") -> Any:
         """The value that ``node`` is, or a ValueError if it has to be computed."""
@@ -425,8 +465,8 @@ class _Reader:
             if len(node.ops) != 1:
                 raise ValueError("Unsupported complex comparison")
             return self.comparison(node.left, node.ops[0], node.comparators[0])
-        if isinstance(node, ast.Name):
-            return ("holds", self.name(node))
+        if isinstance(node, (ast.Name, ast.Subscript)):
+            return ("holds", self.subject(node))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             name = node.func.id.removeprefix("_")
             if name in ("between", "not_between"):
@@ -463,15 +503,16 @@ class _Reader:
             return self.one_of(left, right, is_negated)
         sign = _OPERATORS[type(op)]
         for one, other, turned in ((left, right, sign), (right, left, _TURNED[sign])):
-            if isinstance(one, ast.Name) and self.constant(one) is not None:
+            if self.is_subject(one):
                 with suppress(ValueError):
-                    return (
-                        "cmp",
-                        self.name(one),
-                        turned,
-                        self.constant(other, self.name(one)),
-                    )
+                    literal = self.constant(other, self.column(one))
+                    return ("cmp", self.subject(one), turned, literal)
         return self.compared(left, sign, right)
+
+    def is_subject(self, node: Any) -> bool:
+        if isinstance(node, ast.Name):
+            return self.constant(node) is not None
+        return isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
 
     def compared(self, left: Any, sign: str, right: Any) -> tuple[Any, ...]:
         """The comparison of two formulas."""
@@ -483,29 +524,29 @@ class _Reader:
         return found
 
     def between(self, node: Any, low: Any, high: Any, negate: bool) -> tuple[Any, ...]:
-        if isinstance(node, ast.Name):
-            name = self.name(node)
+        if isinstance(node, (ast.Name, ast.Subscript)):
             with suppress(ValueError):
+                subject, name = self.subject(node), self.column(node)
                 bounds = (self.constant(low, name), self.constant(high, name))
-                return ("between", name, *bounds, negate)
+                return ("between", subject, *bounds, negate)
         both = ("and", self.compared(node, ">=", low), self.compared(node, "<=", high))
         return ("not", both) if negate else both
 
     def one_of(self, node: Any, values: Any, negate: bool) -> tuple[Any, ...]:
         parts = values.elts if isinstance(values, (ast.Tuple, ast.List)) else [values]
-        if isinstance(node, ast.Name):
-            name = self.name(node)
+        if isinstance(node, (ast.Name, ast.Subscript)):
             with suppress(ValueError):
+                subject, name = self.subject(node), self.column(node)
                 literals = [self.constant(part, name) for part in parts]
-                return ("in", name, literals, negate)
+                return ("in", subject, literals, negate)
         if not parts:
             raise ValueError("where IN needs at least one value")
         found = self.joined("or", (self.compared(node, "==", part) for part in parts))
         return ("not", found) if negate else found
 
     def is_missing(self, node: Any, negate: bool) -> tuple[Any, ...]:
-        if isinstance(node, ast.Name):
-            return ("isnull", self.name(node), negate)
+        if isinstance(node, (ast.Name, ast.Subscript)):
+            return ("isnull", self.subject(node), negate)
         return ("undefined", self.formula(node), negate)
 
     def formula(self, node: Any) -> tuple[Any, ...]:
@@ -517,6 +558,8 @@ class _Reader:
             if name.upper() in {"NULL", "NONE"}:
                 raise ValueError("where computes nothing with NULL; use IS NULL")
             return ("column", name)
+        if isinstance(node, ast.Subscript):
+            return cast("tuple[Any, ...]", self.subject(node))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
             number = self.formula(node.operand)
             if isinstance(node.op, ast.UAdd):
@@ -545,25 +588,50 @@ class _Reader:
         raise ValueError("where expects a column identifier before comparison operator")
 
 
+def place_in(name: str, places: tuple[int, ...], shape: _Shape) -> int:
+    """The number of a value in a cell of this shape, for a place on each axis. One
+    place counts through the whole cell, as a read without ``shape_cells=`` gives it."""
+    axes = (math.prod(shape),) if len(places) == 1 and shape else shape
+    asked = f"{name}[{', '.join(map(str, places))}]"
+    if not axes:
+        raise ValueError(f"where asks for {asked}, and '{name}' has one value in a row")
+    if len(axes) != len(places):
+        raise ValueError(
+            f"where asks for {asked}, and the cells of column '{name}' have the shape "
+            f"{shape}; give one place, or one for each axis"
+        )
+    found = 0
+    for place, count in zip(places, axes):
+        if not -count <= place < count:
+            raise ValueError(
+                f"where asks for {asked}, and the cells of column '{name}' have the "
+                f"shape {shape}, counted from 0"
+            )
+        found = found * count + place % count
+    return found
+
+
 @functools.lru_cache(maxsize=1024)
 def _read_where(
-    where: str, numbers: frozenset[str]
-) -> tuple[tuple[Any, ...], tuple[str, ...]]:
-    """The tuples of a condition, and the words in it that are a column if the table has
-    one with this name."""
+    where: str,
+    numbers: frozenset[str] = frozenset(),
+    shapes: tuple[tuple[str, _Shape], ...] = (),
+) -> tuple[tuple[Any, ...], tuple[str, ...], tuple[str, ...]]:
+    """The tuples of a condition, the words in it that are a column if the table has one
+    with this name, and the columns of whose cells it takes single values."""
     if not isinstance(where, str) or not where.strip():
         raise ValueError("where must be a non-empty string expression")
     prefix = "_tf_"
     while prefix in where:
         prefix += "_"
-    reader = _Reader(prefix, numbers)
+    reader = _Reader(prefix, numbers, dict(shapes))
     try:
         node = ast.parse(_as_python(where, prefix), mode="eval")
-        return reader.answer(node.body), tuple(reader.words)
+        return reader.answer(node.body), tuple(reader.words), tuple(reader.vectors)
     except SyntaxError as e:
         if "nested" in str(e):
             reason = "Too many parts are nested in where expression"
-        elif where.count("(") != where.count(")"):
+        elif any(where.count(a) != where.count(b) for a, b in ("()", "[]")):
             reason = "Unbalanced parentheses in where expression"
         elif "end of" in str(e) or "EOF" in str(e) or "unexpected EOF" in str(e):
             reason = "Unexpected end of where expression"
@@ -578,7 +646,7 @@ def _read_where(
 
 
 def _parse_where_expression(where: str) -> tuple[Any, ...]:
-    return _read_where(where, frozenset())[0]
+    return _read_where(where)[0]
 
 
 def _where_error_text(reason: str, where: str) -> str:
@@ -592,31 +660,46 @@ def _where_error_text(reason: str, where: str) -> str:
 
 
 def parse_for(
-    where: str, known: Container[str], numbers: Callable[[], Iterable[str]]
+    where: str,
+    known: Container[str],
+    numbers: Callable[[], Iterable[str]],
+    shape: Callable[[str], _Shape],
 ) -> tuple[Any, ...]:
     """The tuples of a condition for a table with the columns ``known``, of which those
-    in ``numbers()`` have a number in each row."""
-    test, words = _read_where(where, frozenset())
-    if any(word in known for word in words):
-        return _read_where(where, frozenset(numbers()))[0]
-    return test
+    in ``numbers()`` have numbers. ``shape()`` gives the shape of the cells of a column,
+    where each text counts as one value."""
+    test, words, vectors = _read_where(where)
+    has_words = any(word in known for word in words)
+    if not has_words and not vectors:
+        return test
+    of_numbers = frozenset(numbers()) if has_words else frozenset()
+    return _read_where(where, of_numbers, tuple((v, shape(v)) for v in vectors))[0]
 
 
 def columns_for(where: str, known: Container[str]) -> list[str]:
     """The columns that a condition can need of a table that has the columns ``known``."""
-    test, words = _read_where(where, frozenset())
+    test, words, _ = _read_where(where)
     names = _where_columns_from_ast(test)
     return list(dict.fromkeys([*names, *(word for word in words if word in known)]))
 
 
 def _where_columns_from_ast(ast: tuple[Any, ...]) -> List[str]:
-    found: dict[str, None] = {}
+    names = (name if isinstance(name, str) else name[1] for name in subjects_of(ast))
+    return list(dict.fromkeys(names))
+
+
+def subjects_of(ast: tuple[Any, ...]) -> list[Any]:
+    """What a condition asks about, each once: names of columns, and the tuples that
+    stand for one value of a cell."""
+    found: dict[Any, None] = {}
     left = [ast]
     while left:
         node = left.pop()
         kind = node[0]
         if kind in {"cmp", "in", "between", "isnull", "holds", "column"}:
             found[node[1]] = None
+        elif kind == "element":
+            found[node] = None
         elif kind == "compare":
             left += (node[3], node[1])
         elif kind in {"not", "undefined"}:

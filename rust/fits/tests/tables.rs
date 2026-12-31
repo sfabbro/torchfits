@@ -8,7 +8,7 @@ use made::{Described, all_kinds, all_kinds_in, ragged, table};
 use pack::pack;
 use torchfits::Fits;
 use torchfits::tables::arrow::{self, Encoding, Wishes};
-use torchfits::tables::{Choice, Function, Literal, Op, Plan, Step, Table, Term, Terms, Test, Values};
+use torchfits::tables::{Choice, Function, Literal, Op, Plan, Step, Subject, Table, Term, Terms, Test, Values};
 use torchfits::writing::packed::unpack;
 
 mod common;
@@ -627,6 +627,100 @@ fn rows_that_pass_a_test() {
         [good().0, good().0].concat(),
     ] {
         assert!(matches!(find(&Test(lacking)), Err(Error::Internal(_))));
+    }
+}
+
+/// One value of a cell with several, or one of its texts. Nobody has to read the others.
+#[test]
+fn rows_that_pass_a_test_of_one_value_of_a_cell() {
+    let rows: Vec<_> = (0..300i32)
+        .map(|i| {
+            let mut row: Vec<u8> = [i, -i, 2 * i].map(i32::to_be_bytes).concat();
+            row.extend([0b1010_0000 | (i % 2) as u8, if i % 5 == 0 { 0b0100_0000 } else { 0 }]);
+            row.extend(format!("a{:<3}b{i:<3}rest", i % 4).as_bytes());
+            row.extend(if i % 3 == 0 { b"TF" } else { b"FT" });
+            row.extend([i as u8, 3, 1]);
+            row
+        })
+        .collect();
+    let columns: [Described<'_>; 6] = [
+        ("MAGS", "3J", &[("TNULL", "-7")]),
+        ("BITS", "10X", &[]),
+        ("NAMES", "12A4", &[]),
+        ("FLAGS", "2L", &[]),
+        ("SCALED", "2B", &[("TSCAL", "0.5"), ("TNULL", "3")]),
+        ("ONE", "1B", &[]),
+    ];
+    let plain = table("BINTABLE", &rows, &[], &columns);
+    let of = |column: &str, element| Subject {
+        column: column.to_owned(),
+        element: Some(element),
+    };
+    let (integer, text) = (Literal::Integer, |text: &str| Literal::Text(text.as_bytes().into()));
+    let is = |column, element, op, literal| vec![Step::Compare(of(column, element), op, literal)];
+    let ways = [plain.clone(), pack(&plain, 7, "GZIP_2"), pack(&plain, 1000, "RICE_1")];
+    for file in ways {
+        let (fits, table) = open(file);
+        let find = |steps: &[Step], choice: Choice<'_>| {
+            let plan = Plan::new(&table, &Test(steps.to_vec()), TERMS)?;
+            let reader = fits.reader(&table, 2);
+            let found = reader.matches(choice, &plan)?;
+            // The values come with the test, or later.
+            let (count, _) = reader.read_matches(choice, &plan, &[1, 0])?;
+            assert_eq!(count, found.len());
+            Ok(found)
+        };
+        let expect = |steps: Vec<Step>, passes: &dyn Fn(i32) -> bool| {
+            let expected: Vec<_> = (0..300).filter(|&i| passes(i as i32)).collect();
+            assert_eq!(find(&steps, Choice::Span(0, 300)).unwrap(), expected, "{steps:?}");
+            let some: Vec<_> = (0..300).rev().step_by(3).collect();
+            let expected: Vec<_> = some.iter().copied().filter(|&i| passes(i as i32)).collect();
+            assert_eq!(find(&steps, Choice::List(&some)).unwrap(), expected, "{steps:?}");
+        };
+        expect(is("MAGS", 0, Op::Less, integer(10)), &|i| i < 10);
+        // Row 7 has no value here.
+        expect(is("MAGS", 1, Op::Greater, integer(-10)), &|i| i < 10 && i != 7);
+        expect(is("MAGS", 2, Op::GreaterOrEqual, integer(590)), &|i| i >= 295);
+        expect(vec![Step::IsMissing(of("MAGS", 1), false)], &|i| i == 7);
+        expect(is("BITS", 0, Op::Equal, integer(1)), &|_| true);
+        expect(is("BITS", 1, Op::Equal, integer(1)), &|_| false);
+        expect(vec![Step::Holds(of("BITS", 7))], &|i| i % 2 == 1);
+        expect(vec![Step::Holds(of("BITS", 9)), Step::Not], &|i| i % 5 != 0);
+        expect(is("NAMES", 0, Op::Equal, text("a2")), &|i| i % 4 == 2);
+        expect(is("NAMES", 1, Op::Equal, text("b42")), &|i| i == 42);
+        expect(vec![Step::Holds(of("FLAGS", 1))], &|i| i % 3 != 0);
+        expect(is("SCALED", 0, Op::Less, Literal::Real(2.0)), &|i| {
+            i % 256 < 4 && i % 256 != 3
+        });
+        expect(vec![Step::IsMissing(of("SCALED", 1), true)], &|_| false);
+        expect(is("ONE", 0, Op::Equal, integer(1)), &|_| true);
+        let both = [
+            is("MAGS", 0, Op::Greater, integer(3)),
+            is("MAGS", 2, Op::Less, integer(20)),
+            vec![Step::And],
+        ];
+        expect(both.concat(), &|i| i > 3 && i < 10);
+        let sum = vec![
+            Term::Column(of("MAGS", 0)),
+            Term::Column(of("MAGS", 1)),
+            Term::Call(Function::Subtract),
+        ];
+        expect(vec![Step::Relate(sum, Op::Greater, vec![Term::Whole(500)])], &|i| {
+            i > 250
+        });
+
+        for wrong in [
+            is("MAGS", 3, Op::Equal, integer(1)),
+            is("BITS", 10, Op::Equal, integer(1)),
+            is("NAMES", 3, Op::Equal, text("rest")),
+            is("ONE", 1, Op::Equal, integer(1)),
+            vec![Step::Holds(of("MAGS", 0))],
+            vec![Step::Holds("FLAGS".into())],
+            is("NOBODY", 0, Op::Equal, integer(1)),
+        ] {
+            let found = find(&wrong, Choice::Span(0, 300));
+            assert!(matches!(found, Err(Error::Argument(_))), "{wrong:?}");
+        }
     }
 }
 

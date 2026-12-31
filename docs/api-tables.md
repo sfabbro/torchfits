@@ -1262,7 +1262,8 @@ it reads the columns that it names, and then gathers only the matching rows, so 
 never imports PyTorch or NumPy, and needs memory only for its result. That holds for
 binary, ASCII and tile-compressed tables. It applies
 inside the requested window (`row_slice=`, `rows=`, and each batch of a scan).
-A predicate on a vector, N-D or variable-length column raises `ValueError`.
+A vector or N-D column takes part [with one of its values](#values-in-cells), and a
+variable-length column raises `ValueError`.
 
 Root `torchfits.read()` has no `where=` parameter.
 
@@ -1283,6 +1284,7 @@ Root `torchfits.read()` has no `where=` parameter.
 | `&` and `\|`, the bits of integers | `where="FLAGS & 4 == 0"` |
 | a function | `where="angsep(RA, DEC, 150.1, 2.2) < 0.5"` |
 | a logical column alone | `where="IS_STAR AND MAG_G < 20"` |
+| one value of a cell with several | `where="MAGS[2] < 20"` |
 
 Keywords are case-insensitive; column names are case-sensitive. `&&`, `||`, and `!` or
 `~` stand for `AND`, `OR` and `NOT`. So do `&` and `|` behind a comparison, as in
@@ -1299,6 +1301,25 @@ detected = torchfits.table.read_torch(
 )
 near = torchfits.table.read("catalog.fits", where="angsep(RA, DEC, 150.1, 2.2) < 0.05")
 ```
+
+<a id="values-in-cells"></a>
+**One value of a cell:** `NAME[2]` stands for a value of a vector column wherever a column
+can stand, and reads nothing else of the cell. It counts as the arrays of `read_torch` do,
+**from 0**, and `-1` is the last one:
+
+```python
+bright = torchfits.table.read("catalog.fits", where="MAGS[2] < 20")  # r of ugriz
+red = torchfits.table.read("catalog.fits", where="MAGS[1] - MAGS[2] > 0.6")
+flagged = torchfits.table.read("catalog.fits", where="FLAG_BITS[0] OR FLAGS[1] & 4 != 0")
+```
+
+For an N-D cell (`TDIMn`), give one place for each axis in the order of `shape_cells=True`,
+as in `IMAGE[1, 2]`, or one that counts through the flat cell, as a plain read returns it.
+In a cell of several texts, `NAMES[1]` is the second text.
+
+!!! warning "CFITSIO counts from 1"
+    `MAGS[3]` in a filter of CFITSIO or `fitsio` is `MAGS[2]` here, and their
+    `IMAGE[3,2]` is `IMAGE[1, 2]`: they have the axes in the order of `TDIMn`.
 
 **Functions:** `abs`, `sqrt`, `exp`, `log` (natural), `log10`, `sin`, `cos`, `tan`,
 `arcsin`, `arccos`, `arctan`, `arctan2(y, x)`, `sinh`, `cosh`, `tanh`, `floor`, `ceil`,

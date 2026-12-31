@@ -165,7 +165,7 @@ def where_mask(table: pa.Table, where: str) -> list[bool]:
         for field in table.schema
         if pa.types.is_integer(field.type) or pa.types.is_floating(field.type)
     ]
-    ast = parse_for(where, table.column_names, lambda: names)
+    ast = parse_for(where, table.column_names, lambda: names, lambda name: ())
     rows = table.select(sorted(_names(ast))).to_pylist()
     types = {field.name: field.type for field in table.schema}
     return [_holds(ast, row, types) is True for row in rows]

@@ -2,7 +2,7 @@
 //! go as the test. Whoever has the file in memory gets them in a simpler way, and both have to be the same.
 
 use torchfits::Fits;
-use torchfits::tables::{Choice, Literal, Op, Plan, Reader, Step, Terms, Test, Values};
+use torchfits::tables::{Choice, Literal, Op, Plan, Reader, Step, Subject, Terms, Test, Values};
 
 use crate::files::Temporary;
 use crate::limits::{USUAL, within};
@@ -10,7 +10,7 @@ use crate::tables::same;
 use crate::{Choices, short};
 
 /// The format of a column, with other cards that it can have, and the bytes of a cell.
-const COLUMNS: [(&str, usize); 14] = [
+const COLUMNS: [(&str, usize); 15] = [
     ("I", 2),
     ("I'\nTZERO?='32768", 2),
     ("E", 4),
@@ -22,6 +22,7 @@ const COLUMNS: [(&str, usize); 14] = [
     ("L", 1),
     ("9X", 2),
     ("5A", 5),
+    ("12A4", 12),
     ("3E", 12),
     ("300A", 300),
     ("5000B", 5000),
@@ -84,14 +85,17 @@ fn rows_of(choices: &mut Choices, rows: usize) -> Vec<usize> {
 fn test(choices: &mut Choices, columns: usize) -> Test {
     let mut steps = Vec::new();
     for number in 0..1 + choices.below(3) {
-        let name = format!("C{}", 1 + choices.below(columns));
+        let subject = Subject {
+            column: format!("C{}", 1 + choices.below(columns)),
+            element: choices.yes().then(|| choices.below(4)),
+        };
         let op = choices.pick(&[Op::Less, Op::Equal, Op::Greater, Op::Different]);
         let literal = match choices.below(4) {
             0 => Literal::Text(b"aaaaa".to_vec()),
             1 => Literal::Bool(true),
             _ => Literal::Integer(i128::from(choices.byte() % 12) - 5),
         };
-        steps.push(Step::Compare(name, op, literal));
+        steps.push(Step::Compare(subject, op, literal));
         if number > 0 {
             steps.push(if choices.yes() { Step::And } else { Step::Or });
         }
