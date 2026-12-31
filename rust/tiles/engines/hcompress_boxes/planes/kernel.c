@@ -16,6 +16,12 @@
 #ifdef __x86_64__
 #include <immintrin.h>
 #endif
+#ifdef _WIN32
+#undef min
+#undef max
+#define aligned_alloc(alignment, bytes) _aligned_malloc(bytes, alignment)
+#define free _aligned_free
+#endif
 
 typedef uint64_t u64;
 

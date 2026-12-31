@@ -175,9 +175,12 @@ def test_a_loader_and_its_prefetcher(many):
 def _a_busy_gpu():
     """Another thread keeps the GPU at work, so that copies have to wait for their turn."""
     done = threading.Event()
+    # A worker of the loader that is forked while a thread draws random numbers waits for
+    # ever: it gets their lock as it is, and PyTorch wants it to set the seed.
+    random_numbers = torch.randn(1024, 1024, device=DEVICE)
 
     def work():
-        numbers = torch.randn(1024, 1024, device=DEVICE)
+        numbers = random_numbers
         other = torch.cuda.Stream() if DEVICE == "cuda" else None
         with torch.cuda.stream(other):
             while not done.is_set():

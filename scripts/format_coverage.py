@@ -135,7 +135,7 @@ FEATURES: tuple[Feature, ...] = (
             "tests/test_table_vla_heap_decode.py::test_logical_cells_and_theap_gap",
             "tests/test_fits_schema.py::test_complex_tform_schema_and_bignum_repeat",
             "tests/test_table_tdim_cells.py::test_write_nd_cells_emits_tform_and_tdim",
-            "tests/test_identity_scaled_tnull.py::test_schema_matches_read_for_identity_scaled_tnull",
+            "tests/test_identity_scaled_tnull.py::test_every_reader_gives_integers",
         ),
     ),
     Feature(
