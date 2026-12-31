@@ -29,6 +29,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import _no_names  # noqa: F401
+
 ETAG = '"fault-v1"'
 
 

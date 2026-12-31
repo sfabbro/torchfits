@@ -80,7 +80,7 @@ def test_failed_table_read_closes_descriptors_without_gc(tmp_path, call):
                 call(path)
             sys.last_exc = sys.last_value = sys.last_traceback = None
             torchfits.clear_all_caches()
-            assert _nfd() == before
+            assert _nfd() <= before  # threads of other tests can close theirs
     finally:
         if was_enabled:
             gc.enable()

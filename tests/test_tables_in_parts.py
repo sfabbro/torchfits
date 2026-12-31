@@ -11,6 +11,7 @@ import itertools
 import os
 import shutil
 import signal
+import sys
 import threading
 import traceback
 from collections import namedtuple
@@ -62,6 +63,14 @@ def url(web: Web, local: Path, monkeypatch) -> str:
     monkeypatch.setattr(remote_partial, "SCAN_WINDOW_BYTES", 40 * KB)
     monkeypatch.setattr(range_cache.RangeCache, "room_for", lambda *_: 200 * KB)
     return web.url("t.fits")
+
+
+@pytest.fixture(autouse=True)
+def _small_holes(monkeypatch):
+    """macOS fills the gaps between what was written to a file where they are small, and
+    this table has only 2 MB. So count what was fetched."""
+    if sys.platform == "darwin":
+        monkeypatch.setattr(_posix, "counts_holes", lambda *_: True)
 
 
 def _on_disk() -> int:

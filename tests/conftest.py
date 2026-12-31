@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import _no_names  # noqa: F401
 from clock_ticks import wait_for_tick
 
 

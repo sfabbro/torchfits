@@ -340,6 +340,9 @@ local tier).
   the number of files. So torchfits finds out when a write fails, and makes room as on a
   full disk. A scan of a large table goes on with fewer rows at a time then, without those
   that it has read.
+- **On macOS**, byte ranges can take more room than was fetched. The system writes zeros to
+  the disk where a gap between them is small: gaps of 8 MB were filled, and those of 20 MB
+  were not. The budget counts what is on the disk.
 - **A shared cache without room or rights.** If the shared cache is full of what cannot be
   evicted, or this user may not write or even look into it, files go into the node-local
   tier only, with a warning in the log.

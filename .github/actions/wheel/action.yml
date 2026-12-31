@@ -6,14 +6,16 @@ description: Get a wheel of this commit
 runs:
   using: composite
   steps:
-    - id: image
+    # hashFiles() would look at the files again after the tests, and has two minutes for
+    # that. It took a busy Mac longer, so the job failed when all of its tests had passed.
+    - id: key
       shell: bash
-      run: echo "name=$ImageOS" >> "$GITHUB_OUTPUT"
+      run: |
+        sources="$(git ls-files -s -- pyproject.toml README.md 'LICENSE*' rust src | git hash-object --stdin)"
+        echo "of=$ImageOS-$sources" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@v6
       with:
         path: .wheel-cache
-        key: >-
-          wheel-${{ runner.arch }}-${{ steps.image.outputs.name }}-${{
-          hashFiles('pyproject.toml', 'README.md', 'LICENSE*', 'rust/**', 'src/**') }}
+        key: wheel-${{ runner.arch }}-${{ steps.key.outputs.of }}
     - shell: bash
       run: bash "$GITHUB_ACTION_PATH/wheel.sh"
