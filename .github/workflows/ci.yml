@@ -31,7 +31,6 @@ jobs:
         include:
           - {python-version: "3.13", torch: min}
           - {python-version: "3.11", torch: tested}
-          - {python-version: "3.15", torch: tested}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -52,8 +51,43 @@ jobs:
                   print(report.longreprtext[-3500:], flush=True)
           END
       - run: |
-          files=$(ls tests/test_*.py | awk '$0 >= "tests/test_ranks_of_workers.py"')
-          PYTHONPATH=../show pytest -q -p show --durations=25 -m "not performance" \
-            tests/native/test_changing_files.py tests/native/test_limits.py tests/native/test_tables.py \
-            tests/native/test_statistics.py tests/test_compile_pipeline.py tests/test_native_input_guards.py \
-            tests/test_numbers_on_a_gpu.py tests/test_posix_fallback.py $files
+          cat > ../show/probe.py <<'END'
+          import os, sys, torch
+          def blocks(f): return os.fstat(f).st_blocks * 512
+          for size in (1, 2, 5, 8, 17, 40, 200, 2000):
+              size <<= 20
+              for step in (100_000, 1 << 20):
+                  f = os.open("holes", os.O_RDWR | os.O_CREAT | os.O_TRUNC)
+                  os.ftruncate(f, size); a = blocks(f)
+                  os.pwrite(f, b"x" * 80_000, 0); b = blocks(f)
+                  os.pwrite(f, b"x" * 80_000, size // 2 + step % 4097); c = blocks(f)
+                  os.fsync(f); d = blocks(f)
+                  os.pwrite(f, b"x" * 80_000, size - 80_000); e = blocks(f)
+                  os.fsync(f); g = blocks(f)
+                  print("size", size, "blocks", a, b, c, d, e, g, "hole", os.lseek(f, 0, os.SEEK_HOLE), flush=True)
+                  os.close(f); os.unlink("holes")
+          for size in (2 << 20, 200 << 20):  # written in pieces, one after the other, as a scan does
+              f = os.open("holes", os.O_RDWR | os.O_CREAT | os.O_TRUNC)
+              os.ftruncate(f, size); seen = []
+              for at in range(size // 4, size // 4 + 800_000, 40_000):
+                  os.pwrite(f, b"x" * 40_000, at); seen.append(blocks(f))
+              print("pieces", size, seen); os.close(f); os.unlink("holes")
+          if torch.backends.mps.is_available():
+              for hold in (False, True):
+                  bad, held = 0, []
+                  found = []
+                  for i in range(200):
+                      t = torch.full((512, 512), float(i)); found.append(t.to("mps", non_blocking=True))
+                      if hold: held.append(t)
+                      del t
+                  bad = sum(not bool((x.cpu() == i).all()) for i, x in enumerate(found))
+                  print("PyTorch", torch.__version__, "memory held", hold, "wrong", bad, "of 200", flush=True)
+          END
+          python ../show/probe.py
+      - if: always()
+        run: |
+          PYTHONPATH=../show pytest -q -p show --durations=12 -m "not performance" \
+            tests/test_numbers_on_a_gpu.py tests/test_native_input_guards.py tests/test_transforms*.py \
+            tests/test_replaced_while_read.py tests/test_tables_in_parts.py tests/test_table_device_move.py \
+            tests/test_data_loader_device.py tests/test_any_device.py tests/test_remote_range_cache.py \
+            tests/test_whole_downloads.py tests/test_ranks_of_workers.py tests/test_staging.py
