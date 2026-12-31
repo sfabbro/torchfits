@@ -25,6 +25,7 @@ def windows_posix(monkeypatch):
     for name in ("pread", "pwrite", "preadv"):
         monkeypatch.delattr(os, name, raising=False)
     monkeypatch.setattr(os, "O_BINARY", 0, raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
     sys.modules.pop("torchfits._posix", None)
     module = importlib.import_module("torchfits._posix")
     yield module

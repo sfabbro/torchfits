@@ -268,10 +268,11 @@ def test_scales_are_rounded_once(tmp_path):
 
 
 def run_alone(lines, *paths):
-    """The lines that a process of its own prints, which has at most 3 GB of memory."""
+    """The lines that a process of its own prints, which has at most 3 GB of memory where the system can say so."""
     start = """
 import resource, sys
-resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
+if sys.platform == "linux":
+    resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
 sys.path.append(sys.argv.pop(1))
 from torchfits import _native
 from most_memory import most

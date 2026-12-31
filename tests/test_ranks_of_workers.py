@@ -42,6 +42,13 @@ def files(tmp_path):
     return names
 
 
+def started(workers):
+    """So many workers for a loader. How they start makes no difference to most of these
+    tests, and with `spawn`, as on macOS, they took forty minutes."""
+    how = "fork" if workers and hasattr(os, "fork") else None
+    return {"num_workers": workers, "multiprocessing_context": how}
+
+
 def numbers(loader):
     return [int(x) for batch in loader for x in batch.reshape(len(batch), -1)[:, 0]]
 
@@ -120,7 +127,7 @@ def test_the_parts_of_all_ranks_are_the_whole(kind, workers, shuffled):
     found = []
     for rank in range(3):
         data = kind(rank=rank, world_size=3, **options)
-        for item in DataLoader(data, batch_size=None, num_workers=workers):
+        for item in DataLoader(data, batch_size=None, **started(workers)):
             while not isinstance(item, torch.Tensor):
                 item = item["flux"] if isinstance(item, dict) else item[0]
             assert len(item.unique()) == 1
@@ -196,7 +203,7 @@ def test_a_seed_repeats_a_run(files, mosaic, name, workers):
         torch.manual_seed(state)
         paths = [mosaic] if name == "windows" else files
         loader = make_loader(
-            datasets_of(paths, seed=seed, **options)[name], 2, num_workers=workers
+            datasets_of(paths, seed=seed, **options)[name], 2, **started(workers)
         )
         return [numbers(loader) for _ in range(3)]
 
@@ -222,7 +229,7 @@ def test_a_job_goes_on_at_an_epoch(files, mosaic, name, workers, seed):
 
     def run(epochs, **options):
         data = datasets_of(paths, seed=seed)[name]
-        loader = make_loader(data, 2, num_workers=workers, **options)
+        loader = make_loader(data, 2, **(started(workers) | options))
         found = []
         for epoch in epochs:
             data.set_epoch(epoch)
@@ -248,7 +255,7 @@ def test_the_rows_of_a_table_repeat(tmp_path, seed):
         found = []
         for epoch in epochs:
             data.set_epoch(epoch)
-            loader = make_loader(data, 25, num_workers=workers)
+            loader = make_loader(data, 25, **started(workers))
             found.append([int(n) for batch in loader for n in batch["A"]])
         return found
 

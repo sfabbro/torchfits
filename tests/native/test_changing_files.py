@@ -241,13 +241,17 @@ def read_while_it_changes(folder, how, kind, start, read, wanted):
     assert (right > 0, wrong) == (True, 0)
 
 
-@pytest.mark.parametrize("how", ["cut", "over"])
+# Only Linux tells that a program is in the middle of a write. Elsewhere, a read can have some of both versions.
+over = pytest.param("over", marks=pytest.mark.skipif(sys.platform != "linux", reason="only Linux tells"))
+
+
+@pytest.mark.parametrize("how", ["cut", over])
 @pytest.mark.parametrize("what", KEPT)
 def test_an_open_file_gives_one_of_the_versions(what, how, tmp_path):
     read_while_it_changes(tmp_path, how, *KEPT[what])
 
 
-@pytest.mark.parametrize("how", ["cut", "over", "name"])
+@pytest.mark.parametrize("how", ["cut", over, "name"])
 @pytest.mark.parametrize("what", BY_NAME)
 def test_a_file_by_name_gives_one_of_the_versions(what, how, tmp_path):
     kind, read, wanted = BY_NAME[what]
@@ -278,6 +282,7 @@ def test_every_change_is_seen_at_once(what, tmp_path):
                 assert is_same(read(kept), wanted[number])
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux tells")
 @pytest.mark.parametrize("stays_open", [False, True])
 def test_a_long_write_is_seen_as_a_whole(stays_open, tmp_path):
     """One call can write a whole image, and that takes some milliseconds. Whoever reads its first and its last rows
