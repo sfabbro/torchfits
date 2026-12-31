@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Container, Iterator
+from collections.abc import Callable, Container, Iterator
 from typing import Any, Mapping, cast
 
 from ._where import (
@@ -187,7 +187,7 @@ def _evaluated(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
             if operator == "!=":
                 return np.asarray([value is not None for value in values], dtype=bool)
             raise ValueError("NULL comparisons only support == and !=")
-        operators = {
+        operators: dict[str, Callable[..., Any]] = {
             "==": np.equal,
             "!=": np.not_equal,
             ">": np.greater,

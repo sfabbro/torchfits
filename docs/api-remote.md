@@ -523,8 +523,7 @@ from torchfits import table
 
 MER = "https://nasa-irsa-euclid-q1.s3.amazonaws.com/q1/MER/102018211/VIS/"
 mosaic = MER + (
-    "EUC_MER_BGSUB-MOSAIC-VIS_"
-    "TILE102018211-ACBD03_20241018T142710.276838Z_00.00.fits"
+    "EUC_MER_BGSUB-MOSAIC-VIS_TILE102018211-ACBD03_20241018T142710.276838Z_00.00.fits"
 )
 stamps = torchfits.read_cutouts(mosaic, 0, [(9000, 9000), (12000, 8000)], 64)
 

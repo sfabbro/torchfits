@@ -1293,7 +1293,9 @@ A number can stand on either side (`20 > MAG_G`), and a formula wherever a colum
 ```python
 clean = torchfits.table.read("catalog.fits", where="FLAGS & 0b110 == 0")
 detected = torchfits.table.read_torch(
-    "catalog.fits", columns=["RA", "DEC"], where="FLUX > 5 * FLUX_ERR AND FLUX IS NOT NULL"
+    "catalog.fits",
+    columns=["RA", "DEC"],
+    where="FLUX > 5 * FLUX_ERR AND FLUX IS NOT NULL",
 )
 near = torchfits.table.read("catalog.fits", where="angsep(RA, DEC, 150.1, 2.2) < 0.05")
 ```

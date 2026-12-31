@@ -6,7 +6,7 @@ State of the branch `torchfits-2.0` on 31 December 2026. For whoever goes on wit
 
 torchfits without CFITSIO and without NumPy. The part that reads and writes FITS is written in Rust, from the standard.
 It takes files, threads, memory and codecs from [bolide](https://github.com/astroai/bolide), a core that knows no format,
-at commit `8983c4bd`. CFITSIO, Astropy and fitsio are only there for comparisons in tests.
+at commit `0f38c1bb`. CFITSIO, Astropy and fitsio are only there for comparisons in tests.
 
 Nothing is released. The version is `2.0.0a0`. The branch contains `main` up to the release of 1.4.2 (`576c0f36`), so it can be
 merged there without conflicts. `main` is not touched, and there is no pull request.
@@ -24,7 +24,8 @@ merged there without conflicts. `main` is not touched, and there is no pull requ
 It needs Rust 1.89 and a C compiler.
 
     pip install maturin && maturin develop --release
-    pytest -n 4 tests                 # some 22,000 tests, 20 minutes on 4 cores
+    pip install numpy pandas polars duckdb astropy fitsio jax pytest pytest-xdist psutil mypy
+    TORCHFITS_EXAMPLE_FAST=1 pytest -n 4 tests     # some 22,000 tests, 20 minutes on 4 cores
     cd rust && cargo clippy --all-targets -- -D warnings && cargo fmt --all --check
 
 `rust/compat/tests` compares with CFITSIO, 3,041 tests, and needs its sources: `CFITSIO_TREE` is the tree of 4.7.0 that
@@ -34,6 +35,10 @@ on Python 3.11 to 3.15, on ARM in an emulator, on a shared network disk, and wit
 
 [torchfits-harness](https://github.com/astroai/torchfits-harness) compares with Astropy, fitsio and fitsverify. Its tests
 run with a wheel of this branch as well as with 1.4: `pixi run subject torchfits-2.0.0a0-*.whl`, then `pixi run test-all`.
+
+Without Astropy and the others, pytest leaves out whole files with an error at the start. `TMPDIR` has to be short: a system
+takes no more than 108 letters for the name of a socket, and with a longer one, the workers of a `DataLoader` give nothing
+back and PyTorch waits for ever. A few tests have limits of seconds, or compile something, and can fail beside other work.
 
 ## What came with 1.4.2
 
