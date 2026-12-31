@@ -33,8 +33,8 @@ on its own: no handle to manage, safe in DataLoader workers.
   comparisons of columns and mathematical functions are written as in CFITSIO, `angsep()`
   included. The differences: `/` of two integers is not rounded, a power is `**` and not
   `^`, integers do not overflow at 32 or 64 bits, the values of a cell count from 0
-  (`MAGS[3]` of fitsio is `MAGS[2]`), and there are no regions (`regfilter`), time
-  intervals (`gtifilter`) or row numbers (`#ROW`)
+  (`MAGS[3]` of fitsio is `MAGS[2]`), `SUM(MAGS < 20)` is `count(MAGS < 20)`, and there
+  are no regions (`regfilter`), time intervals (`gtifilter`) or row numbers (`#ROW`)
   ([Row filters](api-tables.md#row-filters-where)). For tables larger
   than memory, iterate `torchfits.table.scan(path, where=...)`.
 - **Row numbers.** `row_slice=(a, b)` is 0-based and half-open, `rows=[...]`

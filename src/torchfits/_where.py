@@ -219,7 +219,9 @@ _TOKEN = re.compile(
     re.VERBOSE,
 )
 _COMPARISONS = {"=", "==", "!=", "<", "<=", ">", ">="}
-_CALLS_WITH_ANSWERS = {"between", "not_between", "isnull", "isnotnull"}
+# These make one answer of those for each value of a cell.
+_FOLDS = ("any", "all")
+_CALLS_WITH_ANSWERS = {"between", "not_between", "isnull", "isnotnull", *_FOLDS}
 
 # The functions of a formula, and how many numbers each takes.
 _FUNCTIONS = {
@@ -229,7 +231,17 @@ _FUNCTIONS = {
     **dict.fromkeys(("arctan2", "min", "max"), 2),
     "angsep": 4,
 }
+# Those that make one number of all in a cell. ``min`` and ``max`` do so with one argument.
+_OF_CELLS = {
+    "sum": "sum",
+    "mean": "mean",
+    "median": "median",
+    "stddev": "stddev",
+    "min": "cellmin",
+    "max": "cellmax",
+}
 _OTHER_NAMES = {
+    "average": "mean",
     "asin": "arcsin",
     "acos": "arccos",
     "atan": "arctan",
@@ -257,6 +269,10 @@ _TURNED = {"==": "==", "!=": "!=", ">": "<", ">=": "<=", "<": ">", "<=": ">="}
 _NO_ANSWER = (
     "where expects a comparison operator or IN/BETWEEN/IS NULL variants after column "
     "identifier"
+)
+_NO_NUMBER = (
+    "where computes with numbers, and not with answers; count(MAGS < 20) > 2 asks how many "
+    "values of a cell pass"
 )
 
 
@@ -383,7 +399,8 @@ class _Reader:
 
     One value of a column with several is ``("element", name, places)`` instead of its
     name, with a place for each axis. ``shapes`` has the shape of the cells of such a
-    column. The place is a number then, which counts through the whole cell.
+    column. The place is a number then, which counts through the whole cell. And in
+    ``any()``, ``sum()`` and the like, a column is ``("each", name)``: all of its values.
     """
 
     def __init__(
@@ -394,6 +411,7 @@ class _Reader:
         self.shapes = shapes
         self.words: dict[str, None] = {}
         self.vectors: dict[str, None] = {}
+        self.is_in_cells = False
 
     def name(self, node: Any) -> str:
         return str(node.id).removeprefix(self.prefix)
@@ -403,9 +421,10 @@ class _Reader:
         return self.name(node.value if isinstance(node, ast.Subscript) else node)
 
     def subject(self, node: Any) -> Any:
-        """A column, or one value of its cells."""
+        """A column, or one value of its cells, or each of them."""
         if isinstance(node, ast.Name):
-            return self.name(node)
+            name = self.name(node)
+            return ("each", name) if self.is_in_cells else name
         if not isinstance(node.value, ast.Name):
             raise ValueError("where takes a value out of a column only, as in MAGS[0]")
         name = self.name(node.value)
@@ -415,6 +434,24 @@ class _Reader:
         if name in self.shapes:
             return ("element", name, place_in(name, places, self.shapes[name]))
         return ("element", name, places)
+
+    def in_cells(self, read: Callable[[Any], Any], node: ast.Call) -> Any:
+        """What *read* makes of the one argument of a call, where a column stands for
+        each value of its cells."""
+        if len(node.args) != 1 or node.keywords:
+            raise ValueError(f"{self.called(node)}() takes one argument")
+        before, self.is_in_cells = self.is_in_cells, True
+        try:
+            return read(node.args[0])
+        finally:
+            self.is_in_cells = before
+
+    def called(self, node: Any) -> str:
+        """The name of a function that is called, or nothing."""
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            return ""
+        name = self.name(node.func).lower()
+        return _OTHER_NAMES.get(name, name)
 
     @staticmethod
     def place(node: Any) -> int:
@@ -467,6 +504,8 @@ class _Reader:
             return self.comparison(node.left, node.ops[0], node.comparators[0])
         if isinstance(node, (ast.Name, ast.Subscript)):
             return ("holds", self.subject(node))
+        if (name := self.called(node)) in _FOLDS:
+            return (name, self.in_cells(self.answer, node))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             name = node.func.id.removeprefix("_")
             if name in ("between", "not_between"):
@@ -515,7 +554,14 @@ class _Reader:
         return isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
 
     def compared(self, left: Any, sign: str, right: Any) -> tuple[Any, ...]:
-        """The comparison of two formulas."""
+        """The comparison of two formulas, or of a number of values with another one."""
+        for one, other, turned in ((left, right, sign), (right, left, _TURNED[sign])):
+            if self.called(one) == "count":
+                with suppress(ValueError):
+                    number = self.constant(other)
+                    if type(number) is int:
+                        answers = self.in_cells(self.answer, one)
+                        return ("count", answers, turned, number)
         found = ("compare", self.formula(left), sign, self.formula(right))
         if not any(isinstance(n, ast.Name) for x in (left, right) for n in ast.walk(x)):
             raise ValueError(
@@ -557,7 +603,7 @@ class _Reader:
             name = self.name(node)
             if name.upper() in {"NULL", "NONE"}:
                 raise ValueError("where computes nothing with NULL; use IS NULL")
-            return ("column", name)
+            return self.subject(node) if self.is_in_cells else ("column", name)
         if isinstance(node, ast.Subscript):
             return cast("tuple[Any, ...]", self.subject(node))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
@@ -572,11 +618,20 @@ class _Reader:
             if (sign := _SIGNS.get(type(node.op))) is None:
                 raise ValueError(f"where computes with {' '.join(_SIGNS.values())}")
             return (sign, self.formula(node.left), self.formula(node.right))
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            called = node.func.id.lower()
-            name = _OTHER_NAMES.get(called, called)
+        if name := self.called(node):
+            called = self.name(node.func).lower()
+            if name == "count":
+                # The argument can have a fault of its own.
+                self.in_cells(self.answer, node)
+                raise ValueError(
+                    "count() stands beside a whole number, as in count(MAGS < 20) > 2"
+                )
+            if name in _OF_CELLS and (name not in _FUNCTIONS or len(node.args) == 1):
+                return (_OF_CELLS[name], self.in_cells(self.formula, node))
+            if name in _FOLDS:
+                raise ValueError(_NO_NUMBER)
             if name not in _FUNCTIONS:
-                known = ", ".join(_FUNCTIONS)
+                known = ", ".join({**_FUNCTIONS, **_OF_CELLS})
                 raise ValueError(f"where has no function {called}(), only {known}")
             if len(node.args) != _FUNCTIONS[name] or node.keywords:
                 raise ValueError(f"{called}() takes {_FUNCTIONS[name]} numbers")
@@ -585,6 +640,8 @@ class _Reader:
             raise ValueError(
                 f"where computes with numbers, and not with {node.value!r}"
             )
+        if isinstance(node, (ast.Compare, ast.BoolOp)):
+            raise ValueError(_NO_NUMBER)
         raise ValueError("where expects a column identifier before comparison operator")
 
 
@@ -690,7 +747,7 @@ def _where_columns_from_ast(ast: tuple[Any, ...]) -> List[str]:
 
 def subjects_of(ast: tuple[Any, ...]) -> list[Any]:
     """What a condition asks about, each once: names of columns, and the tuples that
-    stand for one value of a cell."""
+    stand for one value of a cell or for each."""
     found: dict[Any, None] = {}
     left = [ast]
     while left:
@@ -698,11 +755,11 @@ def subjects_of(ast: tuple[Any, ...]) -> list[Any]:
         kind = node[0]
         if kind in {"cmp", "in", "between", "isnull", "holds", "column"}:
             found[node[1]] = None
-        elif kind == "element":
+        elif kind in ("element", "each"):
             found[node] = None
         elif kind == "compare":
             left += (node[3], node[1])
-        elif kind in {"not", "undefined"}:
+        elif kind in {"not", "undefined", "any", "all", "count"}:
             left.append(node[1])
         elif kind in {"and", "or"} or kind in _FORMULAS:
             left += reversed(node[1:])
@@ -711,7 +768,7 @@ def subjects_of(ast: tuple[Any, ...]) -> list[Any]:
     return list(found)
 
 
-_FORMULAS = {*_SIGNS.values(), *_FUNCTIONS, "neg"}
+_FORMULAS = {*_SIGNS.values(), *_FUNCTIONS, *_OF_CELLS.values(), "neg"}
 
 # Public aliases used by _table/read.py (WHERE predicate parsing + column extraction).
 parse_where_expression = _parse_where_expression

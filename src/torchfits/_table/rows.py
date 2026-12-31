@@ -241,10 +241,16 @@ class OpenTable:
         widths = widths_of_texts(header)
         for subject in subjects_of(test):
             if isinstance(subject, tuple) and subject[1] in texts:
-                _, name, place = subject
-                cells = _one_of_cells(data[name], place, widths[name])
-                binary = pa.array(map(bytes, cells.tolist()), pa.binary(widths[name]))
-                data[subject] = decode(pa, binary, text, name).to_pylist()
+                name = subject[1]
+                cells = _of_cells(data[name], subject, widths.get(name), True)
+                binary = pa.array(
+                    map(bytes, cells.flatten(0, -2).tolist()),
+                    pa.binary(cells.shape[-1]),
+                )
+                found = decode(pa, binary, text, name).to_pylist()
+                data[subject] = _cells(found, name, False)[0]
+                if subject[0] == "each":
+                    data[subject] = data[subject].unflatten(0, cells.shape[:-1])
         if texts:
             decoded = self.arrow(texts, start, stop, rows=rows, text=text)
             data.update((name, decoded.column(name).to_pylist()) for name in texts)
@@ -427,7 +433,8 @@ def matching_rows(
 
     A tensor of bytes with two axes is text, unless ``header`` says otherwise. The
     header also says which numbers stand for missing values, which counts with ``nulls``.
-    One value of a column with several can be there on its own, with its tuple as key.
+    What a test takes of the cells of a column can be there by itself, with its tuple as
+    key.
     """
     import torch
 
@@ -468,30 +475,35 @@ def matching_rows(
     sentinels = column_null_sentinel_map(header) if nulls else {}
     columns, missing_values = {}, {}
     for subject in subjects_of(test):
-        name, is_whole = subject, True
-        if isinstance(subject, tuple):
-            _, name, place = subject
-            is_whole = subject in data
-        if is_whole:
-            values = comparable(data[subject], name, name in vectors)
-            if name in widths and subject == name and values.dim() == 2:
+        name = subject if isinstance(subject, str) else subject[1]
+        if name == subject:
+            values = comparable(data[name], name, name in vectors)
+            if name in widths and values.dim() == 2:
                 values = blank_byte_ends(values, widths[name])
+        elif subject in data:
+            values = data[subject]
         else:
             values, is_text = cells(name)
-            width = values.shape[-1] if values.dim() > 2 else widths.get(name, 1)
-            values = _one_of_cells(values, place, width if is_text else None)
+            values = _of_cells(values, subject, widths.get(name), is_text)
         columns[subject] = values
         if type(sentinels.get(name)) is int:
             missing_values[subject] = sentinels[name]
     return _native.matching_rows(columns, test, missing_values)
 
 
-def _one_of_cells(values: Any, place: int, width: int | None) -> Any:
-    """One value of each cell of a tensor, or one text with *width* bytes."""
-    values = values.flatten(1)
-    if width is None:
-        return values[:, place]
-    return values[:, place * width : (place + 1) * width]
+def _of_cells(
+    values: Any, subject: tuple[Any, ...], width: int | None, is_text: bool
+) -> Any:
+    """What a test takes of the cells of a tensor: one of the values, or all along one
+    axis. Texts have another axis for their bytes, and *width* of them if the axes of
+    the tensor do not say it."""
+    if not is_text:
+        values = values.reshape(len(values), math.prod(values.shape[1:]))
+    else:
+        width = values.shape[-1] if values.dim() > 2 or width is None else width
+        count = math.prod(values.shape[1:]) // max(width, 1)
+        values = values.flatten(1)[:, : count * width].unflatten(1, (count, width))
+    return values if subject[0] == "each" else values[:, subject[2]]
 
 
 def _cells(value: Any, name: str, is_vector: bool) -> tuple[Any, bool]:
@@ -526,8 +538,9 @@ def comparable(value: Any, name: str, is_vector: bool) -> Any:
         return value[:, 0]
     if value.dim() > (2 if is_text else 1):
         raise ValueError(
-            f"where does not support fixed-size vector column '{name}' as a whole, "
-            f"only one of its values, such as {name}[0]"
+            f"where does not support fixed-size vector column '{name}' by itself: take "
+            f"one of its values, such as {name}[0], or all of them in any(...), "
+            f"all(...), sum({name}) and the like"
         )
     return value
 

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use torchfits::Fits;
 use torchfits::tables::arrow::Encoding;
-use torchfits::tables::filter::{InMemory, matches};
+use torchfits::tables::filter::{InMemory, Part as Pick, matches};
 use torchfits::tables::{Choice, Function, Literal, Op, Plan, Reader, Step, Subject, Term, Terms, Test, Values};
 
 use crate::limits::{USUAL, within};
@@ -295,6 +295,8 @@ fn follow(steps: &[Step], rows: usize, ask: &dyn Fn(Vec<Step>) -> Found) -> Foun
                     compares,
                 }
             }
+            // These are for cells with several values.
+            Step::Any | Step::All | Step::Count(..) => return None,
         };
         parts.push(part);
     }
@@ -344,6 +346,7 @@ fn in_memory(reader: &Reader<'_>, rows: usize, test: &Test, terms: Terms, expect
         subject: column.name[..].into(),
         dtype: array.dtype(),
         text: (column.name == "TEXT").then_some(4),
+        count: 1,
         missing: match column.missing() {
             Some(torchfits::tables::layout::Missing::Integer(number)) => Some(number),
             _ => None,
@@ -357,4 +360,69 @@ fn in_memory(reader: &Reader<'_>, rows: usize, test: &Test, terms: Terms, expect
         expected,
         "in memory: {test:?} {terms:?}"
     );
+    for count in [1, 2, 3, 7] {
+        in_cells(&lent, rows / count, count, test, terms, expected);
+    }
+}
+
+/// The same values as cells of `count`: a cell passes if one of the rows does that it was made of, or all, or so many.
+fn in_cells(
+    columns: &[InMemory<'_>],
+    cells: usize,
+    count: usize,
+    test: &Test,
+    terms: Terms,
+    expected: &BTreeSet<usize>,
+) {
+    let each = |subject: &Subject| Subject {
+        part: Pick::Each,
+        ..subject.clone()
+    };
+    let columns = columns.iter().map(|column| InMemory {
+        subject: each(&column.subject),
+        count,
+        bytes: &column.bytes[..column.text.unwrap_or(1) * column.dtype.size() * cells * count],
+        ..*column
+    });
+    let columns: Vec<_> = columns.collect();
+    let formula = |terms: &[Term]| -> Vec<Term> {
+        let of_each = |term: &Term| match term {
+            Term::Column(subject) => Term::Column(each(subject)),
+            other => other.clone(),
+        };
+        terms.iter().map(of_each).collect()
+    };
+    let steps = test.0.iter().map(|step| match step.clone() {
+        Step::Compare(subject, op, value) => Step::Compare(each(&subject), op, value),
+        Step::OneOf(subject, values, is_other) => Step::OneOf(each(&subject), values, is_other),
+        Step::Between(subject, low, high, is_other) => Step::Between(each(&subject), low, high, is_other),
+        Step::IsMissing(subject, is_other) => Step::IsMissing(each(&subject), is_other),
+        Step::Holds(subject) => Step::Holds(each(&subject)),
+        Step::Relate(left, op, right) => Step::Relate(formula(&left), op, formula(&right)),
+        Step::IsUndefined(terms, is_other) => Step::IsUndefined(formula(&terms), is_other),
+        other => other,
+    });
+    let steps: Vec<_> = steps.collect();
+    let passing = |cell: usize| {
+        (cell * count..(cell + 1) * count)
+            .filter(|row| expected.contains(row))
+            .count()
+    };
+    let has_columns = !test.subjects().is_empty();
+    let folds: [(Step, &dyn Fn(usize) -> bool); 4] = [
+        (Step::Any, &|passing| passing > 0),
+        (Step::All, &|passing| passing == count),
+        (Step::Count(Op::GreaterOrEqual, 2), &|passing| passing >= 2),
+        (Step::Count(Op::Different, 1), &|passing| passing != 1),
+    ];
+    for (fold, passes) in folds {
+        // Without a column, there is one answer for a cell, and no more to count.
+        if !has_columns && matches!(fold, Step::Count(..)) {
+            continue;
+        }
+        let test = Test([&steps[..], &[fold]].concat());
+        let found = matches(&columns, cells, &test, terms, 1).expect("the rows can be asked the same");
+        let expected: Vec<_> = (0..cells).filter(|&cell| passes(passing(cell))).collect();
+        assert_eq!(found, expected, "cells of {count}: {test:?} {terms:?}");
+    }
 }

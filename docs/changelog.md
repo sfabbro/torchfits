@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `where="MAGS[2] < 20"` tests one value of a vector column, and `IMAGE[1, 2]` or
   `NAMES[0]` one of an N-D cell or of several texts. It counts from 0, as the arrays do
   that a read gives. CFITSIO counts from 1.
+- `where="any(MAGS < 20)"` asks for all values of a cell, as do `all(...)` and
+  `count(...) >= 2`. `sum`, `mean`, `median`, `stddev`, `min` and `max` make one number of a
+  cell, as in `max(MAGS) - min(MAGS) < 0.1`.
 - `table.read_torch(where=)` takes every operator of `table.read`: also `OR`, `NOT`,
   `IN` and `IS NULL`, and comparisons of texts.
 - `TORCHFITS_UNPACKED_CACHE_BYTES` limits what stays unpacked in memory of the compressed

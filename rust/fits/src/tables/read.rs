@@ -193,26 +193,22 @@ impl Job {
         }
     }
 
-    /// One of the values of each cell, or one of its texts. It is None if the cells have fewer.
-    pub fn of_one(column: &Column, element: usize) -> Option<Job> {
-        let width = column.split.unwrap_or(1);
-        if element >= column.repeat / width {
-            return None;
-        }
+    /// The part of each cell that has number `at` if all have so many values. The column has to have it.
+    pub fn part(column: &Column, at: usize, values: usize) -> Job {
         let (how, start, size) = match column.element {
-            Element::Bit => (How::Bit(0x80 >> (element % 8)), element / 8, 1),
+            Element::Bit => (How::Bit(0x80 >> (at % 8)), at / 8, 1),
             _ => {
                 // The field of a number in a table of text has as many bytes as the number has letters.
-                let size = column.cell.len() / column.repeat * width;
-                (How::new(column), element * size, size)
+                let size = column.cell.len() / column.repeat.max(1) * values;
+                (How::new(column), at * size, size)
             }
         };
         let start = column.cell.start + start;
-        Some(Job {
+        Job {
             how,
             cell: start..start + size,
-            repeat: width,
-        })
+            repeat: values,
+        }
     }
 }
 

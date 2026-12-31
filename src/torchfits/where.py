@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import math
 from collections.abc import Callable, Container, Iterator
 from typing import Any, Mapping, cast
 
@@ -48,15 +49,15 @@ def evaluate_where(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
     literals; quoted ``'null'``/``'none'`` are ordinary strings.
 
     In ``A > B``, ``B`` is a column if *data* has it and ``A`` holds numbers.
-    ``A[2]`` is one value of each cell of ``A``, counted from 0.
+    ``A[2]`` is one value of each cell of ``A``, counted from 0, and ``any(A > 1)`` asks
+    for all of them.
     """
-    ast, data = _with_values_of_cells(ast, data)
     numbers = _Numbers(data)
     if any(_has_columns(test, numbers) for test in _tests(ast)):
         ast = _with_columns(ast, numbers)
-    has_formula = any(
-        test[0] in ("compare", "undefined", "holds") for test in _tests(ast)
-    )
+    ast, data = _with_values_of_cells(ast, data)
+    kinds = {test[0] for test in _tests(ast)}
+    has_formula = not kinds <= {"cmp", "in", "between", "isnull"}
     mask = _computed(ast, data) if has_formula else _evaluated(ast, data)
     return mask if has_numpy() else array_tensor(mask)
 
@@ -64,13 +65,14 @@ def evaluate_where(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
 def _with_values_of_cells(
     ast: tuple[Any, ...], data: Mapping[Any, Any]
 ) -> tuple[tuple[Any, ...], Mapping[Any, Any]]:
-    """The same with a column for each value of a cell that a condition asks about. Its
-    tuple is the name of that column."""
-    found, more = {}, {}
+    """The same with a column for what a condition takes of cells. Its tuple is the name of
+    that column, which has two axes if it is each of the values."""
+    found: dict[Any, tuple[Any, ...]] = {}
+    more = {}
     for subject in subjects_of(ast):
         if isinstance(subject, str):
             continue
-        _, name, places = subject
+        kind, name, *places = subject
         if name not in data:
             raise ValueError(f"Unknown column: {name}")
         try:
@@ -80,13 +82,18 @@ def _with_values_of_cells(
             is_ragged = True
         if is_ragged:
             raise ValueError(f"where does not support list/VLA column '{name}'")
-        if isinstance(places, tuple):
-            places = place_in(name, places, cells.shape[1:])
-        found[subject] = one = ("element", name, places)
-        more[one] = cells.reshape(len(cells), -1)[:, places]
+        flat = cells.reshape(len(cells), math.prod(cells.shape[1:]))
+        found[subject] = subject
+        if kind == "element":
+            place = places[0]
+            if isinstance(place, tuple):
+                place = place_in(name, place, cells.shape[1:])
+            found[subject] = (kind, name, place)
+            flat = flat[:, place]
+        more[found[subject]] = flat
 
     def renamed(node: tuple[Any, ...]) -> tuple[Any, ...]:
-        if node[0] == "element":
+        if node[0] in ("element", "each"):
             return found[node]
         return tuple(renamed(x) if isinstance(x, tuple) else x for x in node)
 
@@ -94,23 +101,30 @@ def _with_values_of_cells(
 
 
 class _Numbers(Container[Any]):
-    """The names of the columns with numbers. It looks only at those that one asks for."""
+    """The names of the columns with numbers, and the tuples for values of their cells. It
+    looks only at those that one asks for."""
 
     def __init__(self, data: Mapping[Any, Any]) -> None:
         self.data = data
         self.known: dict[Any, bool] = {}
 
     def __contains__(self, name: Any) -> bool:
+        if isinstance(name, tuple):
+            name = name[1]
         if name not in self.data:
             return False
         if name not in self.known:
-            dtype = np.asarray(self.data[name]).dtype
+            try:
+                dtype = np.asarray(self.data[name]).dtype
+            except ValueError:  # the cells have different lengths
+                dtype = np.dtype(object)
             self.known[name] = bool(np.issubdtype(dtype, np.number))
         return self.known[name]
 
 
 def _tests(ast: tuple[Any, ...]) -> Iterator[tuple[Any, ...]]:
-    """The conditions that ``and``, ``or`` and ``not`` join, without those."""
+    """The conditions that ``and``, ``or`` and ``not`` join, without those, and those of
+    each value in a cell with what makes one of them."""
     left = [ast]
     while left:
         node = left.pop()
@@ -118,18 +132,25 @@ def _tests(ast: tuple[Any, ...]) -> Iterator[tuple[Any, ...]]:
             left += node[1:]
         else:
             yield node
+        if node[0] in ("any", "all", "count"):
+            left.append(node[1])
 
 
-def _with_columns(ast: tuple[Any, ...], numbers: Container[Any]) -> tuple[Any, ...]:
-    """The same with a column for each word that stands beside one with numbers."""
+def _with_columns(
+    ast: tuple[Any, ...], numbers: Container[Any], word: str = "column"
+) -> tuple[Any, ...]:
+    """The same with a column for each word that stands beside one with numbers. In a
+    condition for the values of a cell, *word* is ``"each"``."""
     kind, name, *values = ast
     if kind in ("and", "or", "not"):
-        return (kind, *[_with_columns(part, numbers) for part in ast[1:]])
+        return (kind, *[_with_columns(part, numbers, word) for part in ast[1:]])
+    if kind in ("any", "all", "count"):
+        return (kind, _with_columns(name, numbers, "each"), *values)
     if not _has_columns(ast, numbers):
         return ast
 
     def compared(op: str, value: Any) -> tuple[Any, ...]:
-        what = "column" if isinstance(value, str) else "number"
+        what = word if isinstance(value, str) else "number"
         return ("compare", ("column", name), op, (what, value))
 
     if kind == "cmp":
@@ -164,6 +185,7 @@ def _computed(ast: tuple[Any, ...], data: Mapping[Any, Any]) -> np.ndarray:
         if name not in data:
             raise ValueError(f"Unknown column: {name}")
         values: Any = np.asarray(data[name])
+        shape, values = values.shape, values.ravel()
         if values.dtype == object:
             values = values.tolist()
             there = [value for value in values if value is not None]
@@ -179,8 +201,9 @@ def _computed(ast: tuple[Any, ...], data: Mapping[Any, Any]) -> np.ndarray:
             values = [fill if value is None else value for value in values]
         elif values.dtype.kind in "SU":
             values = values.tolist()
-        columns[name] = comparable(values, name, False)
-    rows = len(next(iter(columns.values())))
+        values = comparable(values, name, False)
+        columns[name] = values.reshape(*shape, *values.shape[1:])
+        rows = shape[0]
     mask = np.zeros((rows,), dtype=bool)
     mask[np.asarray(_native.matching_rows(columns, ast, missing))] = True
     return mask

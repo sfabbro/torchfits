@@ -1262,8 +1262,8 @@ it reads the columns that it names, and then gathers only the matching rows, so 
 never imports PyTorch or NumPy, and needs memory only for its result. That holds for
 binary, ASCII and tile-compressed tables. It applies
 inside the requested window (`row_slice=`, `rows=`, and each batch of a scan).
-A vector or N-D column takes part [with one of its values](#values-in-cells), and a
-variable-length column raises `ValueError`.
+A vector or N-D column takes part [with one of its values](#values-in-cells) or
+[with all of them](#whole-cells), and a variable-length column raises `ValueError`.
 
 Root `torchfits.read()` has no `where=` parameter.
 
@@ -1285,6 +1285,9 @@ Root `torchfits.read()` has no `where=` parameter.
 | a function | `where="angsep(RA, DEC, 150.1, 2.2) < 0.5"` |
 | a logical column alone | `where="IS_STAR AND MAG_G < 20"` |
 | one value of a cell with several | `where="MAGS[2] < 20"` |
+| a condition for all values of a cell | `where="any(MAGS < 20)"` |
+| how many of them pass | `where="count(MAGS < 20) >= 2"` |
+| one number of a whole cell | `where="mean(MAGS) < 20"` |
 
 Keywords are case-insensitive; column names are case-sensitive. `&&`, `||`, and `!` or
 `~` stand for `AND`, `OR` and `NOT`. So do `&` and `|` behind a comparison, as in
@@ -1320,6 +1323,38 @@ In a cell of several texts, `NAMES[1]` is the second text.
 !!! warning "CFITSIO counts from 1"
     `MAGS[3]` in a filter of CFITSIO or `fitsio` is `MAGS[2]` here, and their
     `IMAGE[3,2]` is `IMAGE[1, 2]`: they have the axes in the order of `TDIMn`.
+
+<a id="whole-cells"></a>
+**All values of a cell:** inside `any(...)`, `all(...)` and `count(...)`, a condition has an
+answer for each value of a cell. `sum`, `mean` (or `average`), `median`, `stddev`, `min` and
+`max` make one number of a cell or of a formula with it:
+
+```python
+seen = torchfits.table.read("catalog.fits", where="any(MAGS < 20)")
+red = torchfits.table.read("catalog.fits", where="count(MAGS > MAGS[0]) >= 2")
+quiet = torchfits.table.read("catalog.fits", where="max(MAGS) - min(MAGS) < 0.1")
+clean = torchfits.table.read("catalog.fits", where="NOT any(FLAGS & 4 != 0)")
+```
+
+A column with one value in a row goes with each value of the cell, as in
+`any(MAGS < LIMIT)`. Two vector columns go together value by value, and need the same
+number of them. Texts and bits work too: `any(NAMES = 'M31')`, `sum(FLAG_BITS) > 3`.
+
+!!! note "Cells with missing values"
+    - `count` counts the values that pass, so a null or NaN is not among them.
+      `count(MAGS IS NOT NULL)` is how many a cell has.
+    - `sum`, `mean`, `median`, `stddev`, `min` and `max` leave missing values out. They are
+      null if none is left.
+    - `any` and `all` follow SQL: if the values that are there do not decide, the answer is
+      unknown, and neither `any(...)` nor `NOT any(...)` selects the row.
+    - `stddev` divides by n - 1, and is null for a single value. `median` of an even number
+      is the mean of the two in the middle.
+
+!!! note "Names in CFITSIO"
+    `SUM(MAGS < 20)` is `count(MAGS < 20)` here, `NVALID(MAGS)` is
+    `count(MAGS IS NOT NULL)`, and `AVERAGE`, `MEDIAN`, `STDDEV`, `MIN` and `MAX` have the
+    same names. CFITSIO takes the lower one of two values in the middle for its median, and
+    has 0 as the deviation of a single value.
 
 **Functions:** `abs`, `sqrt`, `exp`, `log` (natural), `log10`, `sin`, `cos`, `tan`,
 `arcsin`, `arccos`, `arctan`, `arctan2(y, x)`, `sinh`, `cosh`, `tanh`, `floor`, `ceil`,

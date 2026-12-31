@@ -5,7 +5,7 @@ use bolide_base::{Array, DType};
 use torchfits::Fits;
 use torchfits::tables::arrow::{self, Encoding, Wishes};
 use torchfits::tables::layout::{Element, Missing};
-use torchfits::tables::{Choice, Column, Literal, Op, Plan, Reader, Step, Subject, Table, Terms, Test, Values};
+use torchfits::tables::{Choice, Column, Literal, Op, Part, Plan, Reader, Step, Subject, Table, Terms, Test, Values};
 
 use crate::limits::{USUAL, within};
 use crate::{Choices, short};
@@ -227,7 +227,7 @@ fn find(reader: &Reader<'_>, column: &Column, index: usize, all: &Values, rows: 
     let element = (column.repeat != 1 && choices.yes()).then(|| choices.below(column.repeat.min(300) + 1));
     let subject = Subject {
         column: column.name.clone(),
-        element,
+        part: element.map_or(Part::Cell, Part::One),
     };
     let test = Test(vec![Step::Compare(subject, op, literal)]);
     // Several columns can have the same name, and the first one counts.

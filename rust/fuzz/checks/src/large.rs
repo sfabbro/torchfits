@@ -2,7 +2,7 @@
 //! go as the test. Whoever has the file in memory gets them in a simpler way, and both have to be the same.
 
 use torchfits::Fits;
-use torchfits::tables::{Choice, Literal, Op, Plan, Reader, Step, Subject, Terms, Test, Values};
+use torchfits::tables::{Choice, Literal, Op, Part, Plan, Reader, Step, Subject, Terms, Test, Values};
 
 use crate::files::Temporary;
 use crate::limits::{USUAL, within};
@@ -87,7 +87,11 @@ fn test(choices: &mut Choices, columns: usize) -> Test {
     for number in 0..1 + choices.below(3) {
         let subject = Subject {
             column: format!("C{}", 1 + choices.below(columns)),
-            element: choices.yes().then(|| choices.below(4)),
+            part: if choices.yes() {
+                Part::One(choices.below(4))
+            } else {
+                Part::Cell
+            },
         };
         let op = choices.pick(&[Op::Less, Op::Equal, Op::Greater, Op::Different]);
         let literal = match choices.below(4) {
