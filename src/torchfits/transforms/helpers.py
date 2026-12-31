@@ -157,6 +157,20 @@ def _by_pixel(
     return out
 
 
+_SIGNED = {
+    torch.uint16: torch.int16,
+    torch.uint32: torch.int32,
+    torch.uint64: torch.int64,
+}
+
+
+def _same_bits(t: torch.Tensor) -> torch.Tensor:
+    """*t*, or its memory as signed integers, for operations that only move values:
+    PyTorch 2.12 has no ``where`` and ``gather`` for unsigned ones."""
+    signed = _SIGNED.get(t.dtype)
+    return t if signed is None else t.view(signed)
+
+
 def _where(keep: torch.Tensor, x: torch.Tensor, fill: torch.Tensor) -> torch.Tensor:
     """``torch.where(keep, x, fill)``, which takes ten times as long on the CPU."""
     if _is_plain(keep, x, fill) and keep.shape == x.shape:
@@ -164,6 +178,8 @@ def _where(keep: torch.Tensor, x: torch.Tensor, fill: torch.Tensor) -> torch.Ten
         out = _native.kept_or(x, keep, like_x)
         if out is not None:
             return out  # type: ignore[no-any-return]
+    if x.dtype in _SIGNED and fill.dtype == x.dtype:
+        return torch.where(keep, _same_bits(x), _same_bits(fill)).view(x.dtype)
     return torch.where(keep, x, fill)
 
 

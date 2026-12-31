@@ -144,18 +144,21 @@ class _NotLooked(NamedTuple):
 
 class _Invalid:
     """The field ``invalid`` of a :class:`PayloadView`, which looks at the
-    pixels when somebody asks for it."""
+    pixels when somebody asks for it.
+
+    The view keeps the value as ``_looked``: with the same name, the compiler
+    of PyTorch 2.12 takes what is in the view and does not ask here."""
 
     def __get__(self, view: Any, owner: Any = None) -> torch.Tensor | None:
         if view is None:
             return None  # the default of the field
-        value = view.__dict__["invalid"]
+        value = view.__dict__["_looked"]
         if type(value) is _NotLooked:
-            value = view.__dict__["invalid"] = _with_data(view.flux, value.mask)
+            value = view.__dict__["_looked"] = _with_data(view.flux, value.mask)
         return value  # type: ignore[no-any-return]
 
     def __set__(self, view: Any, value: torch.Tensor | _NotLooked | None) -> None:
-        view.__dict__["invalid"] = value
+        view.__dict__["_looked"] = value
 
 
 @dataclass
@@ -236,7 +239,7 @@ class PayloadView:
         A large image on the CPU is computed and blanked in parts, which takes
         a fraction of the time (see :func:`~.helpers._by_pixel`).
         """
-        looked = self.__dict__["invalid"]
+        looked = self.__dict__["_looked"]
         mask = looked.mask if type(looked) is _NotLooked else looked
         if not _goes_in_parts(self.flux, mask, *others):
             return self.replace(f(self.flux, *others), ivar=ivar, state=state)
@@ -378,7 +381,7 @@ class PayloadView:
         ``None`` if they have nothing for this image: it is not in the memory
         of the CPU, as the tensors among the *others*, or its numbers have
         another type."""
-        looked = self.__dict__["invalid"]
+        looked = self.__dict__["_looked"]
         keep = looked.mask if type(looked) is _NotLooked else looked
         tensors = [v for v in others if isinstance(v, torch.Tensor)]
         if not _is_plain(self.flux, self.ivar, keep, *tensors):

@@ -11,12 +11,19 @@ from test_transforms_gradients import ARGUMENTS
 import torchfits
 from torchfits import transforms as T
 from torchfits.data import FitsImageDataset
+from torchfits.transforms import helpers
 
 # The base class, one for tables, and one that is about the integers of an image.
 OTHERS = {"FITSTransform", "FITSScaleColumns", "TNullToNan"}
 INTEGERS = [
     *(torch.uint8, torch.int16, torch.uint16, torch.int32, torch.uint32, torch.int64),
 ]
+
+
+@pytest.fixture(params=["here", "on a GPU"])
+def by(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whose code does it: that of torchfits for the CPU, or that of PyTorch."""
+    monkeypatch.setattr(helpers, "_ALLOW_HOST_SYNC", request.param == "here")
 
 
 def made(name: str) -> T.FITSTransform:
@@ -37,7 +44,7 @@ ALL = [
 @pytest.mark.filterwarnings("ignore:.*companion 'ivar' is passed")
 @pytest.mark.parametrize("dtype", INTEGERS, ids=str)
 @pytest.mark.parametrize("name", ALL)
-def test_weights_of_integers(name: str, dtype: torch.dtype) -> None:
+def test_weights_of_integers(by: None, name: str, dtype: torch.dtype) -> None:
     """They were multiplied by the square of a factor that was cut to an integer, which
     made 0 of them, "no data"."""
     generator = torch.Generator().manual_seed(5)
@@ -113,7 +120,7 @@ def test_a_dataset_with_a_weight_map_of_integers(tmp_path) -> None:
     [T.RandomFlip(1.0), T.RandomRot90(), T.RandomCrop(3), T.RandomCutout(2)],
 )
 def test_images_of_integers_move(
-    transform: T.FITSTransform, dtype: torch.dtype
+    by: None, transform: T.FITSTransform, dtype: torch.dtype
 ) -> None:
     """PyTorch 2.12 cannot do that with unsigned ones."""
     top = min(torch.iinfo(dtype).max, 2**63 - 1)

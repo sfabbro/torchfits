@@ -36,6 +36,7 @@ from .helpers import (
     _get_valid_mask,
     _is_plain,
     _room,
+    _same_bits,
     _ThreadedAttr,
     _where,
 )
@@ -306,7 +307,9 @@ def _gather_fields(
     for key, t in fields.items():
         flat = _flat(t, flux, bshape, key, name)
         idx = index.to(t.device).unsqueeze(1).expand(flat.shape[0], flat.shape[1], -1)
-        out[key] = torch.gather(flat, 2, idx).reshape(*t.shape[:-2], *out_hw)
+        bits = _same_bits(flat)
+        moved = torch.gather(bits, 2, idx).reshape(*t.shape[:-2], *out_hw)
+        out[key] = moved if bits is flat else moved.view(t.dtype)
     return out
 
 
@@ -609,7 +612,7 @@ class RandomCutout(_RandomAugment):
         regions = regions.to(flux.device)
 
         def put(flat: torch.Tensor, value: torch.Tensor) -> torch.Tensor:
-            return torch.where(regions.reshape(len(regions), 1, -1), value, flat)
+            return _where(~regions.reshape(len(regions), 1, -1), flat, value)
 
         return self._put(x, fields, put)
 

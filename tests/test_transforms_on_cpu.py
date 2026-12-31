@@ -98,11 +98,12 @@ def _image(kind: str) -> Any:
         ivar[0, 0] = 0.0
         mask = torch.rand(2, 64, 64, generator=g) > 0.2
         return {"flux": image(2, 64, 64), "ivar": ivar, "mask": mask}
-    return image(1, 64, 64).to(getattr(torch, kind))
+    whole = image(1, 64, 64)
+    return (whole.abs() if kind.startswith("uint") else whole).to(getattr(torch, kind))
 
 
 KINDS = ("large batch gaps nothing constant turned strided payload").split() + (
-    "float64 float16 bfloat16 int16 int32 int64 uint8 uint16"
+    "float64 float16 bfloat16 int16 int32 int64 uint8 uint16 uint32 uint64"
 ).split()
 
 
