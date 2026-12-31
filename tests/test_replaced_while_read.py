@@ -22,11 +22,11 @@ SECONDS = 0.5
 # Gives one name to different files, 100,000 times a second or more, so that the
 # same file often has it again before a read ends.
 REPLACE = """
-import itertools, os, random, sys
+import itertools, os, random, shutil, sys
 name, *files = sys.argv[1:]
 # macOS can answer "Invalid argument" to a program that opens a symbolic link at
-# the moment when it is replaced.
-link = os.link if sys.platform == "darwin" else os.symlink
+# the moment when it is replaced. (A second name of the file itself changes its times.)
+link = shutil.copyfile if sys.platform == "darwin" else os.symlink
 names = itertools.chain(files[:1], itertools.cycle(random.choices(files, k=1000)))
 for last, file in itertools.pairwise(names):
     if file != last:

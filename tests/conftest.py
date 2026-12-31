@@ -1,5 +1,7 @@
+import http.server
 import os
 import shutil
+import socketserver
 import sys
 import tempfile
 from importlib.machinery import EXTENSION_SUFFIXES
@@ -54,6 +56,16 @@ CACHE = tempfile.mkdtemp(prefix="cache-of-the-tests-")
 for _name in _CACHE_POLICY_ENV:
     os.environ.pop(_name, None)
 os.environ["TORCHFITS_CACHE_DIR"] = CACHE
+
+
+def _bind(server):
+    """As HTTPServer does, but for asking the network for the name of 127.0.0.1. No answer
+    comes for 35 seconds on the Macs of GitHub."""
+    socketserver.TCPServer.server_bind(server)
+    server.server_name, server.server_port = server.server_address[:2]
+
+
+http.server.HTTPServer.server_bind = _bind
 
 
 def pytest_unconfigure():
