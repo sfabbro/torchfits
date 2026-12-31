@@ -1,6 +1,7 @@
 //! Compiles the fastest engines that the gate has accepted into the library, with the flags of their `engine.toml`. So
 //! what runs in it is what was judged. `src/kernels.rs` chooses among them for the processor at hand.
 
+use std::process::Command;
 use std::{env, fs};
 
 /// The `engine.toml` of each in `engines/`, without `.toml`, and the names that their functions get in the library.
@@ -18,18 +19,25 @@ const AARCH64: [(&str, &str); 3] = [
     ("hcompress_boxes/planes/portable", "bl_hcompress_boxes_portable"),
 ];
 
+/// The Clang that takes the place of Microsoft's compiler.
+const CLANG: &str = "clang-cl";
+
 fn main() {
     println!("cargo::rerun-if-changed=engines");
     println!("cargo::rerun-if-changed=include");
+    println!("cargo::rustc-check-cfg=cfg(engines)");
     // The engines are written for GCC and Clang. The kernels in Rust take their place for the compiler of Microsoft.
-    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+    let is_windows = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    if is_windows && Command::new(CLANG).arg("--version").output().is_err() {
+        println!("cargo::warning=without {CLANG}, compressed images take longer to read");
         return;
     }
     let engines = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("x86_64") => &X86_64[..],
         Ok("aarch64") => &AARCH64[..],
-        _ => &[],
+        _ => return,
     };
+    println!("cargo::rustc-cfg=engines");
     for (engine, symbol) in engines {
         let (operation, _) = engine.split_once('/').unwrap();
         let (folder, _) = engine.rsplit_once('/').unwrap();
@@ -38,8 +46,15 @@ fn main() {
             .file(format!("engines/{folder}/kernel.c"))
             .include("include")
             .define(operation, *symbol);
-        for flag in flags(&fs::read_to_string(format!("engines/{engine}.toml")).unwrap()) {
-            build.flag(flag);
+        let about = fs::read_to_string(format!("engines/{engine}.toml")).unwrap();
+        if is_windows {
+            // It takes the words of the compiler of Microsoft, and its own behind this one.
+            build.compiler(CLANG);
+            for flag in flags(&about).filter(|&flag| flag != "-fPIC") {
+                build.flag(format!("/clang:{flag}"));
+            }
+        } else {
+            build.flags(flags(&about));
         }
         build.compile(symbol);
     }

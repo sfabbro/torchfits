@@ -4,10 +4,8 @@
 //! up to the caller. Everything else is checked, and no panic crosses this border.
 
 use std::cell::RefCell;
-use std::ffi::{CStr, CString, OsStr, c_char, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::mem::MaybeUninit;
-use std::os::fd::{AsRawFd, BorrowedFd, RawFd};
-use std::os::unix::ffi::OsStrExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::ptr::{self, NonNull};
@@ -18,6 +16,7 @@ use bolide_base::{recent, steady};
 use bolide_pack::deflate::{Packer, Wrapper};
 
 use crate::blocks;
+use crate::c_files;
 use crate::disk::{Keep, Reading};
 use crate::encode::rice::Writer;
 use crate::hdus::Name;
@@ -116,9 +115,14 @@ fn size(name: &str, value: i64) -> Result<usize> {
 
 /// # Safety
 /// `text` is null or a C string that lives as long as the result.
-unsafe fn path<'a>(text: *const c_char) -> Option<&'a Path> {
+unsafe fn path<'a>(text: *const c_char) -> Result<Option<&'a Path>> {
+    if text.is_null() {
+        return Ok(None);
+    }
     // SAFETY: the caller says so.
-    (!text.is_null()).then(|| Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(text) }.to_bytes())))
+    let name = unsafe { CStr::from_ptr(text) };
+    let not_a_name = || Error::Argument(format!("the name {name:?} is not in UTF-8"));
+    c_files::path(name.to_bytes()).map(Some).ok_or_else(not_a_name)
 }
 
 /// So many things of the caller. There may be nothing at a null pointer.
@@ -206,7 +210,7 @@ unsafe fn open(
             hdu: or_none("hdu", options.hdu, -1)?,
             header: or_none("header", options.header, -1)?.map(|start| start as u64),
             // SAFETY: the caller says so.
-            index: unsafe { path(options.index) },
+            index: unsafe { path(options.index) }?,
             cell_px: or_none("cell_px", options.cell_px, 0)?,
             keep: match options.keep {
                 0 => Keep::Nothing,
@@ -234,7 +238,7 @@ pub unsafe extern "C" fn bl_open(
     // SAFETY: the caller says so.
     unsafe {
         open(options, image, |hdu, options| {
-            let file = given(path(file), "the path")?;
+            let file = given(path(file)?, "the path")?;
             Held::open(file, hdu, options)
         })
     }
@@ -244,7 +248,7 @@ pub unsafe extern "C" fn bl_open(
 /// `file` is an open descriptor, and `options` are as for `open`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bl_open_file(
-    file: RawFd,
+    file: c_int,
     options: Option<&RawOptions>,
     image: Option<&mut MaybeUninit<*mut Held>>,
 ) -> i32 {
@@ -254,9 +258,8 @@ pub unsafe extern "C" fn bl_open_file(
             if file < 0 {
                 return Err(Error::Argument(format!("{file} is no descriptor")));
             }
-            let own = BorrowedFd::borrow_raw(file).try_clone_to_owned();
-            let own = own.map_err(|error| file_error!("the descriptor {file}: {error}"))?;
-            Held::from_file(own.into(), hdu, options)
+            let own = c_files::open(file).map_err(|error| file_error!("the descriptor {file}: {error}"))?;
+            Held::from_file(own, hdu, options)
         })
     }
 }
@@ -298,8 +301,8 @@ pub extern "C" fn bl_close(image: Option<Box<Held>>) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bl_descriptor(image: Option<&Held>) -> RawFd {
-    let descriptor = |image: &Held| image.last().file().map(AsRawFd::as_raw_fd);
+pub extern "C" fn bl_descriptor(image: Option<&Held>) -> c_int {
+    let descriptor = |image: &Held| image.last().file().map(c_files::descriptor);
     image.and_then(descriptor).unwrap_or(-1)
 }
 
@@ -344,10 +347,9 @@ pub extern "C" fn bl_build_index(image: Option<&Held>, threads: i32) -> i32 {
 /// `file` is null or a C string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bl_save_index(image: Option<&Held>, file: *const c_char) -> i32 {
-    // SAFETY: the caller says so.
-    let file = unsafe { path(file) };
     run(|| {
-        let file = given(file, "the path")?;
+        // SAFETY: the caller says so.
+        let file = given(unsafe { path(file) }?, "the path")?;
         let mut tries = 0;
         given(image, "the image")?.with(|image| {
             image.save_index(file)?;

@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::{ptr, slice};
 
 pub use bolide_base::stores::prefetch;
-#[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
+#[cfg(all(engines, target_arch = "x86_64"))]
 use bolide_pack::wide::has_avx2;
 
 use crate::hcompress;
@@ -117,7 +117,7 @@ impl Scaling {
 }
 
 /// Engines that `build.rs` compiles into the library, where the compiler for C knows the language of GCC.
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_env = "msvc")))]
+#[cfg(engines)]
 macro_rules! engines {
     ($($rice_cells:ident)*, $($to_float32:ident)*, $($hcompress_boxes:ident)*) => {
         unsafe extern "C" {
@@ -135,13 +135,13 @@ macro_rules! engines {
         }
     };
 }
-#[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
+#[cfg(all(engines, target_arch = "x86_64"))]
 engines!(
     bl_rice_cells_avx512 bl_rice_cells_avx2,
     bl_to_float32_avx512 bl_to_float32_avx2,
     bl_hcompress_boxes_avx512 bl_hcompress_boxes_avx2
 );
-#[cfg(all(target_arch = "aarch64", not(target_env = "msvc")))]
+#[cfg(all(engines, target_arch = "aarch64"))]
 engines!(bl_rice_cells_neon, bl_to_float32_neon, bl_hcompress_boxes_portable);
 
 /// For fewer cells than this in one call, the scalar kernel is faster than those that decode many cells at once.
@@ -176,7 +176,7 @@ impl Default for Kernels {
             hcompress_boxes,
             guests: Guests::default(),
         };
-        #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
+        #[cfg(all(engines, target_arch = "x86_64"))]
         {
             // The engines for AVX2 are compiled with all that comes with it.
             let has_avx2 = has_avx2();
@@ -202,7 +202,7 @@ impl Default for Kernels {
                 return choose(c"avx2", bl_rice_cells_avx2, bl_to_float32_avx2, bl_hcompress_boxes_avx2);
             }
         }
-        #[cfg(all(target_arch = "aarch64", not(target_env = "msvc")))]
+        #[cfg(all(engines, target_arch = "aarch64"))]
         return choose(
             c"neon",
             bl_rice_cells_neon,

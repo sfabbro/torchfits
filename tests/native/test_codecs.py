@@ -7,7 +7,6 @@ import gzip
 import itertools
 import os
 import re
-import resource
 import struct
 import subprocess
 import sys
@@ -835,6 +834,8 @@ def random_box(rng, sides, most=5000):
 
 def survive(folder, seeds):
     """Read damaged copies of the files in `folder`. This runs in a process that has little memory."""
+    import resource
+
     _, most = resource.getrlimit(resource.RLIMIT_AS)
     in_use = int(Path("/proc/self/statm").read_text().split()[0]) * resource.getpagesize()
     resource.setrlimit(resource.RLIMIT_AS, (in_use + MOST_MEMORY, most))

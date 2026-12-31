@@ -128,11 +128,11 @@ def _patch_descriptors(
 
 def _assert_geometry_rejected_under_memory_limit(path: Path, expected: str) -> None:
     script = """
-import resource
 import sys
 from torchfits import _native
 
 if sys.platform.startswith("linux"):
+    import resource
     status = open("/proc/self/status", encoding="ascii").read().splitlines()
     current_kib = int(
         next(line for line in status if line.startswith("VmSize:")).split()[1]

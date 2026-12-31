@@ -7,7 +7,6 @@ import importlib.util
 import lzma
 import os
 import re
-import resource
 import subprocess
 import sys
 import textwrap
@@ -185,6 +184,8 @@ def test_errors(tmp_path, monkeypatch):
         image.read()
 
     def without_a_free_descriptor():
+        import resource
+
         limits = resource.getrlimit(resource.RLIMIT_NOFILE)
         with open("made.fits") as file:
             resource.setrlimit(resource.RLIMIT_NOFILE, (file.fileno() + 1, limits[1]))

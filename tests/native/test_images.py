@@ -4,7 +4,6 @@ ways through the code. With torchfits 1.4.1 in the place of the second one, it w
 import functools
 import math
 import os
-import resource
 import subprocess
 import sys
 import warnings
@@ -293,8 +292,11 @@ for path in sys.argv[1:]:
 """
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such limit for the memory of a process")
 def test_files_that_are_larger_than_the_memory(tmp_path):
     """Most of each is a hole, which takes no room on the disk. What they claim must not end the process."""
+    import resource
+
     paths = [tmp_path / name for name in ("end.fits", "bytes.fits", "tiles.fits", "damaged.fits")]
     if 0 <= resource.getrlimit(resource.RLIMIT_FSIZE)[0] < 10**12:
         pytest.skip("this process may not make files of that size")

@@ -77,8 +77,11 @@ headers; and servers whose machines name the same version differently (`tests/te
    beginning of 2.0 are none. Nobody can change them without a new history, so whoever merges into `main` has to decide:
    one squashed commit, or a gate that begins later. Other repositories name commits of this branch by their hash, so it has
    to stay in any case.
-3. **Windows.** `torchfits`, `torchfits-tiles` and `torchfits-compat` compile there without the feature `c`, which is what
-   torchvisibility needs. The functions for C and the module for Python do not yet.
+3. **Windows.** On GitHub's Windows, `maturin build --release` makes a wheel with clang-cl for the engines in C (cl has none
+   of the vectors that they use), and it can be imported. Most tests have not passed there yet: four trials so far, by hand
+   with a workflow that is only on the branch `claude/project-thread-2fek3g`. Until they do, the documentation says that
+   Windows is unsupported, and the matrices of `ci.yml` and `build_wheels.yml` leave it out. Whether it becomes a platform for
+   releases is the maintainer's decision.
 4. **float32 images to a GPU** arrive at 13 GB/s, where int16 has 24.5 and the bus 25.5. The reason is not measured.
 
 ## Known limits
