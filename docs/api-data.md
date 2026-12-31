@@ -804,7 +804,7 @@ Use a plain `DataLoader` when you already own `collate_fn` or samplers. See
 | `drop_last` | `bool` | `False` | Drop incomplete batches |
 | `device` | `str`, `torch.device` or `None` | `None` | Keyword-only. Return a [`DevicePrefetcher`](#deviceprefetcher) yielding batches on this device |
 | `device_transform` | `callable` or `None` | `None` | Keyword-only. Applied to each batch on the device after the copy (needs `device`); a `(payload, label)` batch (a tuple, or the two-item list a default-collating `DataLoader` yields) passes only the payload |
-| `non_blocking` | `bool` | `True` | Keyword-only. Asynchronous host-to-device copies |
+| `non_blocking` | `bool` | `True` | Keyword-only. Asynchronous host-to-device copies, but for MPS |
 | `prefetch_depth` | `int` | `1` | Keyword-only. Batches copied ahead of the one in use |
 | `pad` | `bool` | `False` | Keyword-only. Pad variable-shape samples and add a validity mask (see [`fits_collate_fn`](#fits_collate_fn)); needs a `batch_size` |
 | `pad_value` | `float` | `0.0` | Keyword-only. Fill value for padded flux |
@@ -922,14 +922,14 @@ for images, labels in batches:
 | `loader` | iterable | *(required)* | Source of host batches (tensor, dict, tuple, list or `Payload` trees) |
 | `device` | `str` or `torch.device` | *(required)* | `"cuda"`, `"cuda:N"`, `"mps"`, `"cpu"`, or any other device of PyTorch |
 | `transform` | `callable` or `None` | `None` | Keyword-only. Applied to each batch on the device, on the consuming stream; gets the payload of a `(payload, label)` batch |
-| `non_blocking` | `bool` | `True` | Keyword-only. Asynchronous copies |
+| `non_blocking` | `bool` | `True` | Keyword-only. Asynchronous copies, but for MPS |
 | `pin_memory` | `bool` or `None` | `None` | Keyword-only. Pin host tensors the loader did not pin (e.g. `Payload` fields) before a CUDA copy |
 | `depth` | `int` | `1` | Keyword-only. Batches in flight ahead of the one being consumed |
 
 | Device | What happens |
 |---|---|
 | CUDA | Copies on a dedicated stream from pinned memory; each batch waits on its own CUDA event and is recorded against the consuming stream |
-| MPS | Copies issued one batch ahead (MPS queues them asynchronously); float64 becomes float32 with a warning |
+| MPS | Each copy is waited for, as PyTorch does not hold the memory that MPS copies from; float64 becomes float32 with a warning |
 | CPU | Batches pass through; `transform` still applies |
 
 `len()` and DataLoader attributes (`dataset`, `batch_size`, ...) pass

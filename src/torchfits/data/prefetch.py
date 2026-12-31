@@ -107,8 +107,8 @@ class DevicePrefetcher:
       ``k``. Each yielded batch is ordered after its copy on the current
       stream (a CUDA event, no host synchronisation) and its memory is
       recorded against that stream.
-    - **MPS**: copies are issued one batch ahead (MPS queues them
-      asynchronously); float64 is downcast to float32.
+    - **MPS**: each copy is waited for, as PyTorch does not hold the memory
+      that MPS copies from; float64 is downcast to float32.
     - **CPU**: batches pass through unchanged.
 
     ``transform`` runs on the device copy, on the consuming stream, right
@@ -125,7 +125,7 @@ class DevicePrefetcher:
     transform : callable or None
         Applied to each batch on the device.
     non_blocking : bool
-        Issue asynchronous copies (default True).
+        Issue asynchronous copies (default True), but for MPS.
     pin_memory : bool or None
         Pin unpinned host tensors before a CUDA copy. ``None`` (default) pins
         when the target is CUDA.

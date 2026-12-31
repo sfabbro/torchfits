@@ -125,6 +125,8 @@ def test_no_image_gets_the_memory_of_a_copy_that_is_on_its_way(many, way):
     paths, images = many
     if way == "from pinned memory" and DEVICE != "cuda":
         pytest.skip("only CUDA has pinned memory")
+    if way == "by PyTorch" and DEVICE == "mps":
+        pytest.skip("PyTorch does not hold the memory that MPS copies from")
     found = []
     for path in paths * 3:
         if way == "by torchfits":
