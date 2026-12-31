@@ -14,9 +14,9 @@ repository = "https://github.com/astroai/torchfits"
 # bolide is the core that all of our readers stand on: arrays, threads, files, and compression. All crates of one module
 # need the same commit of it, or their arrays are of different types.
 [workspace.dependencies]
-bolide-base = { git = "https://github.com/astroai/bolide", rev = "8ca5861c7400232ad6732adb9f7f406a4c88a452" }
-bolide-map = { git = "https://github.com/astroai/bolide", rev = "8ca5861c7400232ad6732adb9f7f406a4c88a452" }
-bolide-pack = { git = "https://github.com/astroai/bolide", rev = "8ca5861c7400232ad6732adb9f7f406a4c88a452" }
+bolide-base = { git = "https://github.com/astroai/bolide", rev = "952abc6b59bba180ff965654535aaaa657ed3999" }
+bolide-map = { git = "https://github.com/astroai/bolide", rev = "952abc6b59bba180ff965654535aaaa657ed3999" }
+bolide-pack = { git = "https://github.com/astroai/bolide", rev = "952abc6b59bba180ff965654535aaaa657ed3999" }
 pyo3 = { version = "0.30.1", features = ["abi3-py311"] }
 torchfits = { path = "fits" }
 torchfits-compat = { path = "compat", default-features = false }
