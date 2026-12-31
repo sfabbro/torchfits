@@ -719,6 +719,8 @@ def test_cephfs_is_told_apart(tmp_path):
     assert found == [False, True, True, False, False, False]
     assert not _posix.counts_holes(os.makedev(0, 51), str(tmp_path / "none"))
     assert _posix.counts_holes(tmp_path.stat().st_dev) in (True, False)
+    # macOS has negative numbers, which os.major() refuses.
+    assert not _posix.counts_holes(-50331648, str(mounts))
 
 
 def test_a_file_system_that_counts_the_holes(server, tmp_path, monkeypatch):

@@ -369,7 +369,8 @@ def counts_holes(device: int, mounts: str = "/proc/self/mountinfo") -> bool:
                 about, _, source = line.partition(" - ")
                 if about.split(" ", 3)[2:3] == [wanted]:
                     return source.split(" ", 1)[0] in _CEPH
-    except (OSError, AttributeError):  # there is no such list on other systems
+    except (OSError, AttributeError, OverflowError):
+        # Other systems have no such list, and the numbers of macOS can be negative.
         pass
     return False
 
