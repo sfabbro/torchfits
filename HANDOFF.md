@@ -77,6 +77,8 @@ these places, and the tests from `main` say so:
 - `where=` takes one value of a cell (`MAGS[2]`, counted from 0 as in Python, where CFITSIO counts from 1) or all of them
   (`any(MAGS < 20)`, `sum(FLUX) > 5`), but not of variable-length columns. It has none of CFITSIO's regions, time
   intervals and row numbers.
+- A list of HDUs copies those of an opened file by their bytes (`_io_engine/_hdu_copies.py`). A table is still decoded
+  if only a part of it is written, or with another `TNULLn` or `TDIMn`; that refuses columns of zero width.
 - Some choices can still be changed before a release: `read()` without `hdu` takes the first HDU with data, the header of
   a compressed image is that of the image, and `open_image(...).cutouts` takes (y, x) where `read_cutouts` takes (x, y).
 

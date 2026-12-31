@@ -4,6 +4,7 @@
 //! text of cards with 80 characters, see [`text`].
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use bolide_pack::wide::{Work, with_widest_vectors};
 use torchfits_compat::cards::Card;
@@ -268,6 +269,12 @@ impl<'a> Iterator for Cards<'a> {
 }
 
 impl<'a> Raw<'a> {
+    /// Which of the cards in the `text` that [`read`] got these are.
+    pub fn among(&self, text: &str) -> Range<usize> {
+        let first = (self.card.as_ptr().addr() - text.as_ptr().addr()) / CARD;
+        first..first + 1 + self.more.len().div_ceil(CARD)
+    }
+
     /// Where the value and the comment are, for a card that has a value.
     fn field(&self) -> &'a str {
         tail(self.card, self.value)

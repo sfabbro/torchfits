@@ -59,6 +59,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** io: Open only files by name, and fetch every URL with torchfits' own sources
 
 ### Changed
+- `hdul.write()` copies each HDU of an opened file as it is in the file. Of a header, only
+  the cards that somebody has changed are new ones. It read all of them and wrote them
+  again: compressed images came out unpacked, ASCII tables as binary ones, scaled columns
+  as `float64`, and of a keyword that was there twice, one card was left. It refused files
+  with columns of zero width, with tables without columns, and with keywords such as
+  `IRAF-B/P`. `insert_hdu()` and `replace_hdu()` do the same for an HDU of an opened file.
+  `compress="NONE"` writes compressed images unpacked, as before.
 - `~` in a name is the home folder in every function, those that write included.
 - The header of a compressed image or table is the one that it had before, in every
   function. `read_header(..., decompress=False)` and `torchfits header --compressed` give

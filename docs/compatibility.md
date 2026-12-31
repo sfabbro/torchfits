@@ -478,8 +478,9 @@ and `get_num_threads()`, and `transforms.ivar_from()` and `sigma_from()`.
   signed. 1.4.0 stored them as `uint8`, so -1 read back as 255. `uint16`,
   `uint32` and `uint64` cells are written with their offset conventions,
   which 1.4.0 refused.
-- A table HDU read from a file and written again (`write(dst, open(src))`,
-  `HDUList`, `insert_hdu`, `replace_hdu`) keeps its string columns as
+- A table HDU read from a file and written again (`HDUList`, `insert_hdu`,
+  `replace_hdu`; since 2.0 [with all of its bytes](api-core-io.md#copied-hdus),
+  unless only a part of it is written) keeps its string columns as
   strings; 1.4.0 wrote them as byte vectors. It keeps the `TNULL` of a
   variable-length column with 64-bit `Q` descriptors, which it writes with
   `P` descriptors when its heap allows; 1.4.0 dropped it with the `Q`

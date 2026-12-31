@@ -79,24 +79,12 @@ def _copy_remote(src: str, output_path: str) -> None:
         shutil.copyfileobj(response, dest)
 
 
-def _empty_primary() -> bytes:
-    from torchfits._io_engine._hdu_splice import _fixed_card, _pad_header
-
-    return _pad_header(
-        [
-            _fixed_card("SIMPLE", "T", "file does conform to FITS standard"),
-            _fixed_card("BITPIX", "8", "number of bits per data pixel"),
-            _fixed_card("NAXIS", "0", "number of data axes"),
-            _fixed_card("EXTEND", "T", "FITS dataset may contain extensions"),
-        ]
-    )
-
-
 def _copy_hdus(src: str, output_path: str, wanted: list[int]) -> None:
     """Write the HDUs ``wanted`` of local ``src`` (in that order) to output."""
     from torchfits import _native
 
     from torchfits._io_engine._hdu_splice import (
+        empty_primary,
         header_has_card,
         image_extension_as_primary,
         primary_as_image_extension,
@@ -113,7 +101,7 @@ def _copy_hdus(src: str, output_path: str, wanted: list[int]) -> None:
     pieces: list[tuple[bytes, int, int]] = []
     restamp: list[int] = []
     if wanted[0] != 0 and xtension_of(hdus[wanted[0]][3]) != "IMAGE":
-        pieces.append((_empty_primary(), 0, 0))
+        pieces.append((empty_primary(), 0, 0))
     for idx in wanted:
         _start, data_start, end, raw = hdus[idx]
         header = raw

@@ -26,6 +26,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(split_value, module)?)?;
     module.add_function(wrap_pyfunction!(type_value, module)?)?;
     module.add_function(wrap_pyfunction!(parse_header, module)?)?;
+    module.add_function(wrap_pyfunction!(places_of_cards, module)?)?;
     module.add_function(wrap_pyfunction!(read_header, module)?)?;
     module.add_function(wrap_pyfunction!(read_headers, module)?)?;
     module.add_function(wrap_pyfunction!(read_header_dict, module)?)?;
@@ -230,6 +231,15 @@ fn parse_header<'py>(
     // The same number of characters, because cards are counted in them.
     let text: String = text.chars().map(|c| if c.is_ascii() { c } else { ' ' }).collect();
     fill(&text, card, mapping)
+}
+
+/// For each card that [`parse_header`] gives: which cards of the header these are, the first one and the one behind the
+/// last. A long string has several, and some say nothing.
+#[pyfunction]
+fn places_of_cards(header: &[u8]) -> Vec<(usize, usize)> {
+    let text = cards::text(header.as_chunks().0);
+    let places = cards::read(&text).map(|card| card.among(&text));
+    places.map(|place| (place.start, place.end)).collect()
 }
 
 /// Keywords with their values, and all cards.

@@ -58,12 +58,17 @@ def _with_header_on_first(hdus: List[Any], header: HeaderArg) -> List[Any]:
     return hdus
 
 
+def refuse_quantize(quantize: Any) -> None:
+    """Raise if it is given for an :class:`HDUList`."""
+    if quantize is not None:
+        raise QuantizeError(_HDULIST_QUANTIZE)
+
+
 def hdulist_hdus_for_write(
     data: HDUList, header: HeaderArg, quantize: Any
 ) -> List[Any]:
-    """The HDUs of an :class:`HDUList` write (compressed or not)."""
-    if quantize is not None:
-        raise QuantizeError(_HDULIST_QUANTIZE)
+    """The HDUs of an :class:`HDUList` for a write that compresses them."""
+    refuse_quantize(quantize)
     return _with_header_on_first(list(getattr(data, "_hdus", [])), header)
 
 

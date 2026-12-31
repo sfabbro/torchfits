@@ -6,6 +6,7 @@ use bolide_base::{Error, Result};
 use torchfits_compat::cards::{self, Card};
 use torchfits_compat::errors::{self, Done};
 use torchfits_compat::file::{File, Insert};
+use torchfits_compat::storage::Storage;
 use torchfits_compat::structure::{ASCII_TBL, CARD, IMAGE_HDU, RECORD, whole_records};
 use torchfits_compat::{formats, keys};
 
@@ -243,13 +244,16 @@ fn cannot_put(key: &str, fail: errors::Fail) -> Error {
     failed(format_args!("Failed to write FITS header keyword: {key}"), fail)
 }
 
+/// The keyword of a header with texts that go on in the next card.
+const LONGSTRN: &str = "LONGSTRN";
+
 /// A header with a text that goes on in the next card says so, once.
 fn announce_long_texts(file: &mut File) -> Result<()> {
-    if file.find("LONGSTRN", 0).is_some() {
+    if file.find(LONGSTRN, 0).is_some() {
         return Ok(());
     }
     let comment = "The HEASARC Long String Convention may be used.";
-    put(file, "LONGSTRN", &Value::Text("OGIP 1.0".into()), comment, Put::Set)
+    put(file, LONGSTRN, &Value::Text("OGIP 1.0".into()), comment, Put::Set)
 }
 
 /// The digits that give both numbers back, as [`keys::Value`] wants them. Most numbers need no more than 15.
@@ -386,6 +390,34 @@ pub fn put_all<'a>(file: &mut File, entries: impl IntoIterator<Item = &'a Entry>
         }
     }
     Ok(())
+}
+
+/// The bytes of each card as a writer writes it. If its text is too long for one, there are more behind it, and the
+/// header needs [`LONGSTRN`] then.
+pub fn format(entries: &[Entry]) -> Result<Vec<Vec<u8>>> {
+    let cannot = |fail| failed("Failed to write FITS header keywords", fail);
+    let mut header = Vec::new();
+    for text in [
+        "SIMPLE  =                    T",
+        "BITPIX  =                    8",
+        "NAXIS   =                    0",
+        "END",
+    ] {
+        header.extend(format!("{text:80}").bytes());
+    }
+    header.resize(RECORD as usize, b' ');
+    let mut file = File::new(b"", Storage::memory(header), true);
+    file.begin().map_err(cannot)?;
+    announce_long_texts(&mut file)?;
+    let format = |entry @ Entry { key, value, comment }: &Entry| {
+        let first = file.cards().len();
+        match key.as_str() {
+            "" | "HISTORY" | "COMMENT" => put_all(&mut file, [entry])?,
+            _ => put(&mut file, key, value, comment, Put::Add)?,
+        }
+        Ok(file.cards()[first..].as_flattened().to_vec())
+    };
+    entries.iter().map(format).collect()
 }
 
 fn put_comment(file: &mut File, key: &str, text: &str) -> Result<()> {

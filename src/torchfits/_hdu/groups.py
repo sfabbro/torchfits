@@ -246,6 +246,10 @@ class GroupsHDU:
         self._opened: OpenFile | None = None
         self._data: Optional[RandomGroups] = None
 
+    def _place_in(self) -> tuple[Any, int] | None:
+        """The open file, and the number of this HDU when it was opened."""
+        return None if self._opened is None else (self._opened, 0)
+
     @property
     def geometry(self) -> GroupsGeometry:
         return groups_geometry(self.header)

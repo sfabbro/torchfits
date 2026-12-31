@@ -6,7 +6,7 @@ import contextlib
 import os
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -380,21 +380,19 @@ def _prepare_table_hdu_for_payload(hdu: Any) -> Optional[_TableWriteProxy]:
     return None
 
 
-def _write_hdus_uncompressed(
-    path: str, hdus: List[Any], overwrite: bool, *, checksum: bool = False
-) -> None:
+def _write_hdus_uncompressed(path: str, hdus: List[Any], overwrite: bool) -> None:
     """Write an HDU sequence through the uncompressed native writer.
 
     The native writers receive commentary-free header mappings plus the
     full card list (HISTORY/COMMENT included, ``_cards``), which they write
-    in the same handle; ``checksum`` stamps DATASUM/CHECKSUM there too.
+    in the same handle.
     """
     from torchfits import _native
 
     guard_fits_path(path)
     payload = _uncompressed_payload(hdus)
     invalidate_path_caches(path)
-    _native.write_file(path, payload, checksum=checksum)
+    _native.write_file(path, payload)
     invalidate_path_caches(path)
 
 
@@ -666,7 +664,7 @@ def _write_hdus_with_optional_compression(
 def _new_hdu_from_args(data: Any, header: Optional[Dict[str, Any]]) -> Any:
     from ..hdu import TableHDU
 
-    if isinstance(data, (TableHDU, TensorHDU)):
+    if isinstance(data, (TableHDU, TableHDURef, TensorHDU)):
         # Never mutate the caller's HDU: build a header-replaced copy.
         return _hdu_with_header(data, Header(header)) if header is not None else data
     if isinstance(data, dict):
@@ -763,13 +761,15 @@ def _publish_with(
     before: List[Piece],
     after: List[Piece],
     *,
+    at: int,
     compress: Union[bool, str] = False,
     options: Optional[CompressionOptions] = None,
     restamp: Sequence[int] = (),
 ) -> None:
-    """Atomically replace ``path`` with ``new_hdu`` between these pieces.
+    """Atomically replace ``path`` with ``new_hdu`` between these pieces. One of an opened
+    file keeps its bytes.
 
-    ``restamp`` is that of :func:`publish_spliced`.
+    ``restamp`` is that of :func:`publish_spliced`, and ``at`` the number that the HDU gets.
     """
     if _resolve_compression_algorithm(compress) is not None:
         with _scratch_hdu(new_hdu, compress, options) as piece:
@@ -777,15 +777,25 @@ def _publish_with(
             publish_spliced(path, pieces, restamp=restamp)
         return
     from torchfits import _native
+    from ._hdu_copies import with_copy
 
-    payload = _uncompressed_payload([new_hdu])
-    with edited_copy(path) as temp_path:
-        if before:
-            _native.assemble_file(temp_path, before)
-        # Straight to its place, so that no second copy of it is ever made.
-        _native.write_file(temp_path, payload, at_end=bool(before))
-        _native.assemble_file(temp_path, _nonempty(after), at_end=True)
-        restamp_hdus(temp_path, restamp)
+    def publish(
+        copy: Optional[List[Piece]], is_stale: bool, check: Callable[[], None]
+    ) -> None:
+        payload = _uncompressed_payload([new_hdu]) if copy is None else []
+        with edited_copy(path) as temp_path:
+            if before:
+                _native.assemble_file(temp_path, before)
+            # Straight to its place, so that no second copy of it is ever made.
+            if copy is None:
+                _native.write_file(temp_path, payload, at_end=bool(before))
+            else:
+                _native.assemble_file(temp_path, copy, at_end=bool(before))
+            _native.assemble_file(temp_path, _nonempty(after), at_end=True)
+            restamp_hdus(temp_path, {*restamp, at} if is_stale else restamp)
+            check()
+
+    with_copy(new_hdu, publish, is_first=not before)
 
 
 @one_move_at_a_time
@@ -839,7 +849,7 @@ def insert_hdu(
         if header_has_card(old_raw, *_CHECKSUM_KEYS):
             restamp.append(1)
         after: List[Piece] = [converted, (path, old_data, end)]
-        _publish_with(path, new_hdu, [], after, restamp=restamp)
+        _publish_with(path, new_hdu, [], after, at=0, restamp=restamp)
     else:
         cut = hdus[index - 1][2]
         _publish_with(
@@ -847,6 +857,7 @@ def insert_hdu(
             new_hdu,
             [(path, 0, cut)],
             [(path, cut, end)],
+            at=index,
             compress=compress,
             options=options,
             restamp=[index] if stamp else [],
@@ -884,7 +895,7 @@ def replace_hdu(
         int_to_float=int_to_float,
     )
     preserve_header = header is None and not (
-        isinstance(data, TensorHDU) or _is_table_hdu_instance(data)
+        isinstance(data, (TableHDURef, TensorHDU)) or _is_table_hdu_instance(data)
     )
     new_hdu = _new_hdu_from_args(data, header)
     path = edit_path(path)
@@ -912,6 +923,7 @@ def replace_hdu(
         new_hdu,
         [] if target == 0 else [(path, 0, start)],
         [(path, stop, None)],
+        at=target,
         compress=compress,
         options=options,
         restamp=[target] if stamp else [],
