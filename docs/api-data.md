@@ -929,7 +929,7 @@ for images, labels in batches:
 | Device | What happens |
 |---|---|
 | CUDA | Copies on a dedicated stream from pinned memory; each batch waits on its own CUDA event and is recorded against the consuming stream |
-| MPS | Each copy is waited for, as PyTorch does not hold the memory that MPS copies from; float64 becomes float32 with a warning |
+| MPS | Each copy is waited for, as PyTorch 2.12 does not hold the memory that MPS copies from; float64 becomes float32 with a warning |
 | CPU | Batches pass through; `transform` still applies |
 
 `len()` and DataLoader attributes (`dataset`, `batch_size`, ...) pass

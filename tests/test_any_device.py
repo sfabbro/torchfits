@@ -49,7 +49,7 @@ READS = {
 
 
 def test_what_does_not_wait_for_a_copy(monkeypatch):
-    """PyTorch does not hold the memory that MPS copies from, which got other numbers
+    """PyTorch 2.12 does not hold the memory that MPS copies from, which got other numbers
     before they were there. And nothing says when a copy to the CPU has arrived."""
     asked = []
 

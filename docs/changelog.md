@@ -253,7 +253,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Tables and batches arrive on the GPU of a Mac (`"mps"`) with their own numbers.
   `table.read_torch()`, `table.scan_torch()`, `make_loader(device=)` and
-  `DevicePrefetcher` could give those of the rows or images that were read next. PyTorch
+  `DevicePrefetcher` could give those of the rows or images that were read next. PyTorch 2.12
   does not hold the memory that such a copy comes from, so torchfits waits for the copy.
 - Statistics of images with an `ivar` are computed on MPS too, which has no `float64`.
 - `HCOMPRESS_1` takes images of any height by default. It took none with 241 rows, or 257,
