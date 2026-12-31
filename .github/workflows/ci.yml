@@ -38,11 +38,13 @@ jobs:
           git worktree add ../released 576c0f36
           cd ../released && git apply "$GITHUB_WORKSPACE/trial/mps-1.4.3.patch"
           where="$(cd ../show && python -c 'import torchfits; print(torchfits.__path__[0])')"
-          cp "$where"/*.so "$where"/*.dylib src/torchfits/ 2>/dev/null || true
+          files="_io_engine/device.py data/prefetch.py data/__init__.py"
+          put() { for f in $files; do git show "$1:src/torchfits/$f" > "$where/$f" 2>/dev/null || cp "../patched/torchfits/$f" "$where/$f"; done; }
+          mv src ../patched  # its tests would take it before the installed one, which has the compiled part
           for torch in 2.12 2.13 2.14; do
             pip install -q "torch==$torch.*" --index-url https://download.pytorch.org/whl/cpu
             (cd ../show && python -c 'import torch; print(torch.__version__, "MPS", torch.backends.mps.is_available())')
-            echo "=== PyTorch $torch, as released"; (cd ../show && python look.py mps) || true
-            echo "=== PyTorch $torch, repaired"; (cd ../show && PYTHONPATH=../released/src python look.py mps) || true
-            python -m pytest -q tests/test_mps_copies.py tests/test_data_packed_batches.py tests/test_table_device_move.py tests/test_data_loader_device.py || true
+            put 576c0f36; echo "=== PyTorch $torch, as released"; (cd ../show && python look.py mps) || true
+            put none; echo "=== PyTorch $torch, repaired"; (cd ../show && python look.py mps) || true
+            python -m pytest -q -rs -o pythonpath= -o addopts= tests/test_mps_copies.py tests/test_data_packed_batches.py tests/test_table_device_move.py tests/test_data_loader_device.py || true
           done
