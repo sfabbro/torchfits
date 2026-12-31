@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Container, Iterator
 from typing import Any, Mapping, cast
-
 
 from ._where import (
     _normalize_where_syntax as normalize_where_syntax,
@@ -43,9 +44,110 @@ def evaluate_where(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
     ``!=``, ``NOT IN``, ``NOT BETWEEN``), so ``NOT (X == v)`` selects
     exactly the rows of ``X != v``. Bare ``NULL``/``NONE`` words are null
     literals; quoted ``'null'``/``'none'`` are ordinary strings.
+
+    In ``A > B``, ``B`` is a column if *data* has it and ``A`` holds numbers.
     """
-    mask = _evaluated(ast, data)
+    numbers = _Numbers(data)
+    if any(_has_columns(test, numbers) for test in _tests(ast)):
+        ast = _with_columns(ast, numbers)
+    has_formula = any(
+        test[0] in ("compare", "undefined", "holds") for test in _tests(ast)
+    )
+    mask = _computed(ast, data) if has_formula else _evaluated(ast, data)
     return mask if has_numpy() else array_tensor(mask)
+
+
+class _Numbers(Container[Any]):
+    """The names of the columns with numbers. It looks only at those that one asks for."""
+
+    def __init__(self, data: Mapping[str, Any]) -> None:
+        self.data = data
+        self.known: dict[Any, bool] = {}
+
+    def __contains__(self, name: Any) -> bool:
+        if name not in self.data:
+            return False
+        if name not in self.known:
+            dtype = np.asarray(self.data[name]).dtype
+            self.known[name] = bool(np.issubdtype(dtype, np.number))
+        return self.known[name]
+
+
+def _tests(ast: tuple[Any, ...]) -> Iterator[tuple[Any, ...]]:
+    """The conditions that ``and``, ``or`` and ``not`` join, without those."""
+    left = [ast]
+    while left:
+        node = left.pop()
+        if node[0] in ("and", "or", "not"):
+            left += node[1:]
+        else:
+            yield node
+
+
+def _with_columns(ast: tuple[Any, ...], numbers: Container[Any]) -> tuple[Any, ...]:
+    """The same with a column for each word that stands beside one with numbers."""
+    kind, name, *values = ast
+    if kind in ("and", "or", "not"):
+        return (kind, *[_with_columns(part, numbers) for part in ast[1:]])
+    if not _has_columns(ast, numbers):
+        return ast
+
+    def compared(op: str, value: Any) -> tuple[Any, ...]:
+        what = "column" if isinstance(value, str) else "number"
+        return ("compare", ("column", name), op, (what, value))
+
+    if kind == "cmp":
+        return compared(*values)
+    if kind == "between":
+        low, high, negate = values
+        both = ("and", compared(">=", low), compared("<=", high))
+    else:
+        literals, negate = values
+        each = [compared("==", value) for value in literals]
+        both = functools.reduce(lambda found, one: ("or", found, one), each)
+    return ("not", both) if negate else both
+
+
+def _has_columns(ast: tuple[Any, ...], numbers: Container[Any]) -> bool:
+    """Whether a condition compares a column in ``numbers`` with another one there."""
+    kind, name, *values = ast
+    if kind not in ("cmp", "between", "in") or name not in numbers:
+        return False
+    if kind == "in":
+        values = values[0]
+    return any(isinstance(value, str) and value in numbers for value in values)
+
+
+def _computed(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:
+    """The rows that the filter of ``table.read`` finds."""
+    from . import _native
+    from ._table.rows import comparable
+
+    columns, missing = {}, {}
+    for name in where_columns_from_ast(ast):
+        if name not in data:
+            raise ValueError(f"Unknown column: {name}")
+        values: Any = np.asarray(data[name])
+        if values.dtype == object:
+            values = values.tolist()
+            there = [value for value in values if value is not None]
+            if any(isinstance(value, (str, bytes)) for value in there):
+                if len(there) != len(values):
+                    raise ValueError(
+                        f"column {name} has texts and None beside formulas"
+                    )
+            elif all(isinstance(value, int) for value in there):
+                # A number that no row has stands for the missing ones.
+                missing[name] = min(there, default=0) - 1
+            fill = missing.get(name, float("nan"))
+            values = [fill if value is None else value for value in values]
+        elif values.dtype.kind in "SU":
+            values = values.tolist()
+        columns[name] = comparable(values, name, False)
+    rows = len(next(iter(columns.values())))
+    mask = np.zeros((rows,), dtype=bool)
+    mask[np.asarray(_native.matching_rows(columns, ast, missing))] = True
+    return mask
 
 
 def _evaluated(ast: tuple[Any, ...], data: Mapping[str, Any]) -> np.ndarray:

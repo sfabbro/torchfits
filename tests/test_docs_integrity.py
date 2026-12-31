@@ -350,7 +350,17 @@ def test_every_reader_takes_the_operators_of_the_row_filters(tmp_path, kind) -> 
         "MAG_G": numbers,
         "DEC": [None if i % 7 == 0 else i - 10 for i in range(40)],
         "CLASS": ["star" if i % 3 else "galaxy" for i in range(40)],
+        "RA": [150 + i / 100 for i in range(40)],
+        "FLUX": numbers,
+        "FLUX_ERR": [2.0] * 40,
+        "FLAGS": list(range(40)),
+        "PSF_MAG": [20.0] * 40,
+        "AUTO_MAG": numbers,
     }
+    if kind == "ascii":  # it has no truth values
+        examples = [where for where in examples if "IS_STAR" not in where]
+    else:
+        columns["IS_STAR"] = [i % 3 > 0 for i in range(40)]
     options = {
         "binary": {},
         "ascii": {"table_type": "ascii"},

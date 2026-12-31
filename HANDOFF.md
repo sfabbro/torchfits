@@ -61,7 +61,7 @@ these places, and the tests from `main` say so:
   or a quota is full. The error says which bytes are damaged. `atomic=True` avoids it.
 - Whole images, compressed tables, `rows=[…]`, and datasets with `lazy=True` or `cache_layout=` come as whole files from
   servers.
-- `where=` has no bit masks, and compares columns with literals only.
+- `where=` computes with one number per row. It has none of CFITSIO's regions, time intervals and elements of vectors.
 - Some choices can still be changed before a release: `read()` without `hdu` takes the first HDU with data, the header of
   a compressed image is that of the image, and `open_image(...).cutouts` takes (y, x) where `read_cutouts` takes (x, y).
 

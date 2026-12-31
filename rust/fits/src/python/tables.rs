@@ -17,7 +17,7 @@ use super::images::give;
 use super::{VersionTuple, away, from_file, raised, version_tuple};
 use crate::tables::arrow::{self, Encoding, Wishes};
 use crate::tables::filter::{self, InMemory};
-use crate::tables::{self, Choice, Literal, Op, Plan, Reader, Step, Terms, Test, Values};
+use crate::tables::{self, Choice, Function, Literal, Op, Plan, Reader, Step, Term, Terms, Test, Values};
 use crate::{Fits, Held, Which, cards};
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -281,24 +281,15 @@ fn part<'py>(tuple: &Bound<'py, PyTuple>, number: usize) -> PyResult<Bound<'py, 
     tuple.get_item(number).map_err(|_| no_test())
 }
 
-/// What a tuple asks about one column.
+/// What a tuple asks about columns.
 fn read_question(kind: &str, tuple: &Bound<'_, PyTuple>) -> PyResult<Step> {
     let part = |number| part(tuple, number);
     let name = || part(1)?.extract::<String>();
     Ok(match kind {
-        "cmp" => {
-            let op: String = part(2)?.extract()?;
-            let op = match &op[..] {
-                "==" => Op::Equal,
-                "!=" => Op::Different,
-                "<" => Op::Less,
-                "<=" => Op::LessOrEqual,
-                ">" => Op::Greater,
-                ">=" => Op::GreaterOrEqual,
-                _ => return Err(PyValueError::new_err(format!("Unsupported where operator '{op}'"))),
-            };
-            Step::Compare(name()?, op, read_literal(&part(3)?)?)
-        }
+        "cmp" => Step::Compare(name()?, read_op(&part(2)?)?, read_literal(&part(3)?)?),
+        "compare" => Step::Relate(read_formula(part(1)?)?, read_op(&part(2)?)?, read_formula(part(3)?)?),
+        "undefined" => Step::IsUndefined(read_formula(part(1)?)?, part(2)?.extract()?),
+        "holds" => Step::Holds(name()?),
         "in" => {
             let literals = part(2)?;
             let literals = literals.try_iter()?.map(|literal| read_literal(&literal?));
@@ -311,6 +302,48 @@ fn read_question(kind: &str, tuple: &Bound<'_, PyTuple>) -> PyResult<Step> {
         "isnull" => Step::IsMissing(name()?, part(2)?.extract()?),
         _ => return Err(no_test()),
     })
+}
+
+fn read_op(object: &Bound<'_, PyAny>) -> PyResult<Op> {
+    let op: String = object.extract()?;
+    Ok(match &op[..] {
+        "==" => Op::Equal,
+        "!=" => Op::Different,
+        "<" => Op::Less,
+        "<=" => Op::LessOrEqual,
+        ">" => Op::Greater,
+        ">=" => Op::GreaterOrEqual,
+        _ => return Err(PyValueError::new_err(format!("Unsupported where operator '{op}'"))),
+    })
+}
+
+/// A formula from tuples such as `("+", ("column", "A"), ("number", 2))`.
+fn read_formula(tuple: Bound<'_, PyAny>) -> PyResult<Vec<Term>> {
+    // Each function comes with its numbers behind it, the last one first, and so everything is in reverse.
+    let (mut left, mut terms) = (vec![tuple], Vec::new());
+    while let Some(next) = left.pop() {
+        let tuple = next.cast_into::<PyTuple>().map_err(|_| no_test())?;
+        let kind: String = part(&tuple, 0)?.extract().map_err(|_| no_test())?;
+        let term = match &kind[..] {
+            "column" => Term::Column(part(&tuple, 1)?.extract()?),
+            "number" => match read_literal(&part(&tuple, 1)?)? {
+                Literal::Integer(number) => Term::Whole(number),
+                Literal::Real(number) => Term::Real(number),
+                _ => return Err(no_test()),
+            },
+            name => {
+                let function = Function::named(name).ok_or_else(no_test)?;
+                if tuple.len() != 1 + function.takes() {
+                    return Err(no_test());
+                }
+                left.extend(tuple.iter().skip(1));
+                Term::Call(function)
+            }
+        };
+        terms.push(term);
+    }
+    terms.reverse();
+    Ok(terms)
 }
 
 fn read_literal(object: &Bound<'_, PyAny>) -> PyResult<Literal> {

@@ -796,14 +796,15 @@ def _select_columns(
     return picked
 
 
-def where_columns(where: Optional[str]) -> list[str] | None:
-    """Columns a ``where=`` predicate reads; ``None`` if it cannot be parsed."""
+def where_columns(where: Optional[str], known: Sequence[Column]) -> list[str] | None:
+    """Which of the columns *known* a ``where=`` predicate reads; ``None`` if it cannot be
+    parsed."""
     if where is None:
         return []
     try:
-        from torchfits._where import _parse_where_expression, _where_columns_from_ast
+        from torchfits._where import columns_for
 
-        return list(_where_columns_from_ast(_parse_where_expression(where)))
+        return columns_for(where, {column.name for column in known})
     except Exception:  # noqa: BLE001 - the reader reports the real error
         return None
 
@@ -1089,7 +1090,7 @@ def ensure_table_rows(
     all_columns = binary_columns(h)
     names: list[str] | None = None
     if columns:
-        extra = where_columns(where)
+        extra = where_columns(where, all_columns)
         if extra is not None:
             names = [*columns, *extra]
     selected = _select_columns(all_columns, names)
@@ -1128,7 +1129,7 @@ def ensure_ztable_rows(
         return
     names: list[str] | None = None
     if columns:
-        extra = where_columns(where)
+        extra = where_columns(where, all_columns)
         if extra is not None:
             names = [*columns, *extra]
     selected = _select_columns(all_columns, names) or all_columns
@@ -1172,7 +1173,7 @@ def _bytes_of_row(
     if hdu.xtension == "TABLE":
         return rowbytes
     every = binary_columns(hdu)
-    extra = where_columns(where)
+    extra = where_columns(where, every)
     names = [*columns, *extra] if columns and extra is not None else None
     picked = _select_columns(every, names) or every
     width = sum(column.width for column in picked)

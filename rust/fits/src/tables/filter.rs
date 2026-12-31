@@ -15,6 +15,7 @@ use bolide_base::{Array, DType, Element as Number, Error, Result, pool};
 use bolide_pack::wide::{Work, with_wide_vectors};
 
 use super::arrow::{Encoding, blank};
+use super::formula::{Formula, Relation, Term};
 use super::layout::{Column, Element, Missing, Table, range};
 use super::read::{Choice, Job, Near, Reader, Values};
 use super::text;
@@ -46,6 +47,12 @@ pub enum Step {
     Between(String, Literal, Literal, bool),
     /// Whether it is missing, or with `true` whether it is there.
     IsMissing(String, bool),
+    /// Whether the value of the column is TRUE. It has to have truth values.
+    Holds(String),
+    /// Whether the number of the first formula compares like this with that of the second one.
+    Relate(Vec<Term>, Op, Vec<Term>),
+    /// Whether the formula has no number, or with `true` whether it has one.
+    IsUndefined(Vec<Term>, bool),
 }
 
 /// How a value compares with a [`Literal`].
@@ -95,9 +102,9 @@ pub struct Terms {
 const BLOCK: usize = 16;
 
 /// The answers, in this order so that `and` is the least of two, and `or` the largest.
-const NO: u8 = 0;
-const UNKNOWN: u8 = 1;
-const YES: u8 = 2;
+pub(super) const NO: u8 = 0;
+pub(super) const UNKNOWN: u8 = 1;
+pub(super) const YES: u8 = 2;
 
 /// A test of a certain table.
 pub struct Plan {
@@ -114,14 +121,14 @@ pub(super) struct Tested {
     pub name: String,
     /// Bytes of a text.
     width: usize,
-    dtype: DType,
+    pub dtype: DType,
     /// The type that the numbers had before somebody made them wider, because there are no loops for it.
     stored: DType,
-    is_text: bool,
+    pub is_text: bool,
     /// How many characters each text has if a cell has several.
     split: Option<usize>,
     /// The number that stands for a missing value.
-    missing: Option<i128>,
+    pub missing: Option<i128>,
 }
 
 enum Node {
@@ -133,6 +140,8 @@ enum Node {
     Not(Arc<Vec<usize>>),
     Check(usize, Check),
     IsMissing(usize, bool),
+    Relate(Box<Relation>),
+    IsUndefined(Formula, bool),
 }
 
 enum Check {
@@ -183,13 +192,27 @@ impl std::fmt::Display for Literal {
 }
 
 impl Step {
-    /// The column that it asks about.
-    fn column(&self) -> Option<&str> {
-        match self {
-            Step::And | Step::Or | Step::Not => None,
-            Step::Compare(name, ..) | Step::OneOf(name, ..) | Step::Between(name, ..) | Step::IsMissing(name, _) => {
-                Some(name)
+    /// Do something with the name of each column that it asks about.
+    fn each_column<'a>(&'a self, mut work: impl FnMut(&'a str)) {
+        let mut each = |terms: &'a [Term]| {
+            for term in terms {
+                if let Term::Column(name) = term {
+                    work(name);
+                }
             }
+        };
+        match self {
+            Step::And | Step::Or | Step::Not => {}
+            Step::Compare(name, ..)
+            | Step::OneOf(name, ..)
+            | Step::Between(name, ..)
+            | Step::IsMissing(name, _)
+            | Step::Holds(name) => work(name),
+            Step::Relate(left, _, right) => {
+                each(left);
+                each(right);
+            }
+            Step::IsUndefined(terms, _) => each(terms),
         }
     }
 }
@@ -198,10 +221,12 @@ impl Test {
     /// The names of the columns that it needs, each once.
     pub fn columns(&self) -> Vec<&str> {
         let mut names = Vec::new();
-        for name in self.0.iter().filter_map(Step::column) {
-            if !names.contains(&name) {
-                names.push(name);
-            }
+        for step in &self.0 {
+            step.each_column(|name| {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            });
         }
         names
     }
@@ -248,6 +273,12 @@ fn tell_columns(nodes: &mut [Node]) -> Option<()> {
         match node {
             Node::Check(column, _) => parts.push((Arc::new(vec![*column]), true)),
             Node::IsMissing(column, _) => parts.push((Arc::new(vec![*column]), false)),
+            Node::Relate(relation) => {
+                let (mut columns, others) = (relation.left.columns(), relation.right.columns());
+                columns.extend(others);
+                parts.push((Arc::new(columns), true));
+            }
+            Node::IsUndefined(formula, _) => parts.push((Arc::new(formula.columns()), false)),
             Node::And | Node::Or => {
                 let (others, compares) = parts.pop()?;
                 let (columns, also) = parts.last_mut()?;
@@ -340,11 +371,14 @@ impl Plan {
         Ok(plan)
     }
 
-    /// What asks about one column, of which there are the names in the order of the plan.
+    /// What asks about columns, of which there are the names in the order of the plan.
     fn question(&self, step: &Step, names: &[&str]) -> Result<Part> {
-        let at = names.iter().position(|name| step.column() == Some(name)).unwrap_or(0);
+        let place = |name: &str| names.iter().position(|other| *other == name).unwrap_or(0);
+        let mut at = 0;
+        step.each_column(|name| at = place(name));
         let check = |name: &str, op, literal| self.columns[at].check(name, op, literal, self.terms);
         let part = |check| Part::new(Node::Check(at, check));
+        let formula = |terms: &[Term]| Formula::new(terms, &self.columns, place);
         let (part, is_inverse) = match step {
             Step::Compare(name, op, literal) => (part(check(name, *op, literal)?), false),
             Step::OneOf(name, literals, is_inverse) => {
@@ -360,6 +394,17 @@ impl Plan {
                 (low.join(high, Node::And), *is_inverse)
             }
             Step::IsMissing(_, is_inverse) => (Part::new(Node::IsMissing(at, *is_inverse)), false),
+            Step::Holds(name) if self.columns[at].dtype != DType::Bool => {
+                return Err(Error::Argument(format!(
+                    "where needs a comparison for column '{name}', which has no truth values"
+                )));
+            }
+            Step::Holds(_) => (part(Check::Within(1, 1, false)), false),
+            Step::Relate(left, op, right) => {
+                let (left, op, right) = (formula(left)?, *op, formula(right)?);
+                (Part::new(Node::Relate(Box::new(Relation { left, op, right }))), false)
+            }
+            Step::IsUndefined(terms, is_inverse) => (Part::new(Node::IsUndefined(formula(terms)?, *is_inverse)), false),
             Step::And | Step::Or | Step::Not => return Err(Error::Internal("this asks about no column".into())),
         };
         Ok(if is_inverse { part.with(Node::Inverse) } else { part })
@@ -398,7 +443,7 @@ impl Tested {
         }
     }
 
-    fn is_real(&self) -> bool {
+    pub fn is_real(&self) -> bool {
         matches!(self.dtype, DType::Float32 | DType::Float64)
     }
 
@@ -741,8 +786,11 @@ impl Plan {
             values: &values,
             rows,
         })
-        .ok_or_else(|| Error::Internal("an answer is missing".into()))
     }
+}
+
+fn no_answer() -> Error {
+    Error::Internal("an answer is missing".into())
 }
 
 /// Answer a test for so many rows with these values.
@@ -753,16 +801,15 @@ struct Answer<'a> {
 }
 
 impl Work for Answer<'_> {
-    /// None if the plan lacks a part, which no plan does.
-    type Result = Option<Vec<u8>>;
+    type Result = Result<Vec<u8>>;
 
     #[inline(always)]
-    fn run(self) -> Option<Vec<u8>> {
+    fn run(self) -> Result<Vec<u8>> {
         let Answer { plan, values, rows } = self;
         // The first of these wait for somebody who needs them, and nobody needs the others any more.
         let (mut answers, mut waiting): (Vec<Vec<u8>>, usize) = (Vec::new(), 0);
         for node in &plan.nodes {
-            if let Node::Check(..) | Node::IsMissing(..) = node {
+            if !matches!(node, Node::And | Node::Or | Node::Inverse | Node::Not(_)) {
                 if answers.len() == waiting {
                     answers.push(vec![NO; rows]);
                 }
@@ -771,36 +818,58 @@ impl Work for Answer<'_> {
             let out = &mut answers[..waiting];
             match node {
                 Node::And => {
-                    let [out, other] = out.last_chunk_mut()?;
+                    let [out, other] = out.last_chunk_mut().ok_or_else(no_answer)?;
                     out.iter_mut().zip(other).for_each(|(a, b)| *a = (*b).min(*a));
                     waiting -= 1;
                 }
                 Node::Or => {
-                    let [out, other] = out.last_chunk_mut()?;
+                    let [out, other] = out.last_chunk_mut().ok_or_else(no_answer)?;
                     out.iter_mut().zip(other).for_each(|(a, b)| *a = (*b).max(*a));
                     waiting -= 1;
                 }
-                Node::Inverse => out.last_mut()?.iter_mut().for_each(|answer| *answer = YES - *answer),
+                Node::Inverse => out
+                    .last_mut()
+                    .ok_or_else(no_answer)?
+                    .iter_mut()
+                    .for_each(|answer| *answer = YES - *answer),
                 Node::Not(needed) => {
-                    let out = out.last_mut()?;
-                    out.iter_mut()
-                        .for_each(|answer| *answer = if *answer == YES { NO } else { YES });
+                    let out = out.last_mut().ok_or_else(no_answer)?;
+                    // Unknown stays unknown, which is what a formula without a number is.
+                    out.iter_mut().for_each(|answer| *answer = YES - *answer);
                     for &index in &**needed {
                         plan.columns[index].mark_missing(&values[index], out, NO);
                     }
                 }
                 Node::Check(index, check) => {
-                    check.answer(&plan.columns[*index], &values[*index], plan.terms, out.last_mut()?);
+                    check.answer(
+                        &plan.columns[*index],
+                        &values[*index],
+                        plan.terms,
+                        out.last_mut().ok_or_else(no_answer)?,
+                    );
                 }
                 Node::IsMissing(index, is_inverse) => {
                     let (found, other) = if *is_inverse { (NO, YES) } else { (YES, NO) };
-                    let out = out.last_mut()?;
+                    let out = out.last_mut().ok_or_else(no_answer)?;
                     out.fill(other);
                     plan.columns[*index].mark_missing(&values[*index], out, found);
                 }
+                Node::Relate(relation) => {
+                    relation.answer(&plan.columns, values, out.last_mut().ok_or_else(no_answer)?)?;
+                }
+                Node::IsUndefined(formula, is_inverse) => {
+                    let out = out.last_mut().ok_or_else(no_answer)?;
+                    formula.find_missing(&plan.columns, values, out)?;
+                    if *is_inverse {
+                        out.iter_mut().for_each(|answer| *answer = YES - *answer);
+                    }
+                }
             }
         }
-        (waiting == 1).then(|| answers.swap_remove(0))
+        if waiting != 1 {
+            return Err(no_answer());
+        }
+        Ok(answers.swap_remove(0))
     }
 }
 

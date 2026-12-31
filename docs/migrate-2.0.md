@@ -176,7 +176,10 @@ an `hdu`:
 
 ## Tables
 
-- `where=` takes `=` as well as `==`.
+- `where=` takes `=` as well as `==`, compares columns with columns, and computes:
+  `FLAGS & 4 = 0`, `FLUX / FLUX_ERR > 5` and
+  [functions](api-tables.md#row-filters-where). A word without quotes beside a column with
+  numbers is now a column, if the table has it; 1.4 raised an error.
 - `table.write()`, `append_rows()` and the others take NumPy arrays with named fields,
   such as those of fitsio, and a `FITS_rec` of Astropy with its units and nulls. 1.4
   refused them.

@@ -212,6 +212,7 @@ def test_parse_where_expression_placeholder_spelled_word(tmp_path):
 def test_parse_where_expression():
     # Simple comparisons
     assert _parse_where_expression("A > 5") == ("cmp", "A", ">", 5)
+    assert _parse_where_expression("5 > A") == ("cmp", "A", "<", 5)
     assert _parse_where_expression("B == 'hello'") == ("cmp", "B", "==", "hello")
 
     # Logical AND / OR
@@ -275,7 +276,7 @@ def test_parse_where_expression():
     with pytest.raises(ValueError, match="where must be a non-empty string"):
         _parse_where_expression("")
     with pytest.raises(ValueError, match="where expects a column identifier"):
-        _parse_where_expression("5 > A")  # Left side must be a column name
+        _parse_where_expression("5 > 3")  # One side must name a column
     with pytest.raises(
         ValueError, match="(Unbalanced parentheses|Unexpected end of where expression)"
     ):

@@ -391,9 +391,9 @@ def test_vector_column_predicate_is_refused_on_every_backend(tmp_path):
 def test_where_literals_are_taken_literally(expr, expected):
     import warnings
 
-    from torchfits._where import _parse_where_expression
+    from torchfits._where import _read_where
 
-    _parse_where_expression.cache_clear()
+    _read_where.cache_clear()
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # no SyntaxWarning for '\d'
         assert parse_where_expression(expr) == expected

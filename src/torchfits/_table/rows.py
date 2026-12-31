@@ -17,7 +17,12 @@ from .._io_engine._hdu_lookup import call_with_lookup
 from .._io_engine.one_version import Changed, ScanWatch, Watch, until_same
 from .._io_engine.which_hdu import is_auto, which_hdu
 from .._string_decode import column_decode_context, decode_errors_of
-from .._where import parse_where_expression, where_columns_from_ast
+from .._where import (
+    columns_for,
+    parse_for,
+    parse_where_expression,
+    where_columns_from_ast,
+)
 from ._cell_shape import blank_byte_ends, blank_ends, widths_of_texts
 from .utils import _normalize_row_slice
 
@@ -217,7 +222,7 @@ class OpenTable:
         """The same after Python has decoded the text that ``where`` compares."""
         from ..fits_schema import iter_table_columns
 
-        names = where_columns_from_ast(parse_where_expression(where))
+        names = where_columns_from_ast(self._test(where))
         data = self.tensors(names, start, stop, rows=rows)
         header = self.header()
         described = iter_table_columns(header, selected=set(names))
@@ -239,7 +244,7 @@ class OpenTable:
         **options: Any,
     ) -> Any:
         names = list(columns) if columns else None
-        test = None if where is None else parse_where_expression(where)
+        test = None if where is None else self._test(where)
         try:
             return method(names, start, stop, rows=rows, where=test, **options)
         except NotImplementedError as exc:
@@ -252,6 +257,16 @@ class OpenTable:
                 raise
             checked = _row_numbers(rows, self.num_rows)
             return method(names, start, stop, rows=checked, where=test, **options)
+
+    def _test(self, where: str) -> tuple[Any, ...]:
+        """The parts of a condition on the columns of this table."""
+        from ..fits_schema import iter_table_columns
+
+        def numbers() -> list[str]:
+            columns = iter_table_columns(self.header())
+            return [c.name for c in columns if c.tform_info.code not in ("A", "L")]
+
+        return parse_for(where, self.native.columns, numbers)
 
     def _check_names(self, columns: list[str] | None, where: str | None) -> None:
         """Say which columns the table lacks."""
@@ -389,6 +404,8 @@ def matching_rows(
     A tensor of bytes with two axes is text, unless ``header`` says otherwise. The
     header also says which numbers stand for missing values, which counts with ``nulls``.
     """
+    import torch
+
     from ..fits_schema import column_null_sentinel_map, iter_table_columns
 
     test = parse_where_expression(where)
@@ -398,9 +415,10 @@ def matching_rows(
         prefix = f"where={where!r}: "
         raise UnknownColumnError.for_names(missing, list(data), prefix=prefix)
     header = header or {}
+    names = columns_for(where, data)
     described = iter_table_columns(header, selected=set(names))
     vectors = {col.name for col in described if not col.tform_info.is_string}
-    columns = {name: _comparable(data[name], name, name in vectors) for name in names}
+    columns = {name: comparable(data[name], name, name in vectors) for name in names}
     for name, width in widths_of_texts(header).items():
         if name in columns and columns[name].dim() == 2:
             columns[name] = blank_byte_ends(columns[name], width)
@@ -409,10 +427,19 @@ def matching_rows(
         for name, null in column_null_sentinel_map(header).items()
         if nulls and name in columns and type(null) is int
     }
+
+    def numbers() -> list[str]:
+        return [
+            name
+            for name, column in columns.items()
+            if column.dim() == 1 and column.dtype is not torch.bool
+        ]
+
+    test = parse_for(where, columns, numbers)
     return _native.matching_rows(columns, test, missing_values)
 
 
-def _comparable(value: Any, name: str, is_vector: bool) -> Any:
+def comparable(value: Any, name: str, is_vector: bool) -> Any:
     """A column in memory as a tensor with a value for each row, or with text."""
     import torch
 
@@ -431,7 +458,7 @@ def _comparable(value: Any, name: str, is_vector: bool) -> Any:
         return torch.frombuffer(text, dtype=torch.uint8).view(-1, width)
     if not isinstance(value, torch.Tensor):
         if value.dtype.kind in "SUO":
-            return _comparable(value.tolist(), name, is_vector)
+            return comparable(value.tolist(), name, is_vector)
         value = torch.as_tensor(value)
     value = value.detach().cpu()
     is_text = value.dtype == torch.uint8 and not is_vector

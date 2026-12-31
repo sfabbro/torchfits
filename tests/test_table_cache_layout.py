@@ -55,12 +55,13 @@ CASES = [
     {"where": "MAG < 18"},
     {"columns": ["ID"], "where": "MAG < 18", "row_slice": (100, 400)},
     {"where": "NAME == 's7' OR ID > 490"},
+    {"columns": ["MAG"], "where": "ID & 6 == 2 AND ID > MAG"},
 ]
 
 
 @pytest.mark.parametrize("layout", ["blocks", "fits"])
 @pytest.mark.parametrize(
-    "kwargs", CASES, ids=["all", "columns", "where", "mixed", "string-where"]
+    "kwargs", CASES, ids=["all", "columns", "where", "mixed", "string-where", "formula"]
 )
 def test_table_datasets_with_cache_layout_match_plain_reads(table, layout, kwargs):
     for lazy in (False, True):
@@ -334,7 +335,7 @@ def _all_rows(ds) -> list:
 
 
 @pytest.mark.parametrize(
-    "kwargs", CASES, ids=["all", "columns", "where", "mixed", "string-where"]
+    "kwargs", CASES, ids=["all", "columns", "where", "mixed", "string-where", "formula"]
 )
 def test_a_table_blocks_entry_serves_without_the_download(
     tmp_path, monkeypatch, kwargs

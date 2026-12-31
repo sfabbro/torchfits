@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use torchfits::Fits;
 use torchfits::tables::arrow::Encoding;
 use torchfits::tables::filter::{InMemory, matches};
-use torchfits::tables::{Choice, Literal, Op, Plan, Reader, Step, Terms, Test, Values};
+use torchfits::tables::{Choice, Function, Literal, Op, Plan, Reader, Step, Term, Terms, Test, Values};
 
 use crate::limits::{USUAL, within};
 use crate::{Choices, short};
@@ -91,6 +91,36 @@ impl Odd for i32 {
     }
 }
 
+/// A formula with some functions. It can have columns with text, which is an error.
+fn formula(choices: &mut Choices) -> Vec<Term> {
+    let mut terms = Vec::new();
+    let mut waiting = 0;
+    for _ in 0..1 + choices.below(8) {
+        let function = choices.pick(&FUNCTIONS[..]);
+        let function = Function::named(function).unwrap_or_else(|| panic!("there is no {function}"));
+        if waiting >= function.takes() && choices.yes() {
+            waiting -= function.takes();
+            terms.push(Term::Call(function));
+        } else {
+            let real = [0.0, 1.0, -0.5, 1e300, f64::NAN, f64::INFINITY];
+            terms.push(match choices.below(16) {
+                0..=2 => Term::Whole([0, 1, -1, 7, 1 << 40, i64::MIN.into(), 1 << 90, i128::MIN][choices.below(8)]),
+                3 | 4 => Term::Real(choices.pick(&real)),
+                5 => Term::Column(choices.pick(&NAMES[..]).into()),
+                other => Term::Column(["SHORT", "UNSIGNED", "REAL", "YES"][other % 4].into()),
+            });
+        }
+        waiting += 1;
+    }
+    terms.extend(vec![Term::Call(Function::Subtract); waiting - 1]);
+    terms
+}
+
+const FUNCTIONS: [&str; 30] = [
+    "+", "-", "*", "/", "%", "**", "&", "|", "neg", "abs", "sqrt", "exp", "log", "log10", "sin", "cos", "tan",
+    "arcsin", "arccos", "arctan", "arctan2", "sinh", "cosh", "tanh", "floor", "ceil", "round", "min", "max", "angsep",
+];
+
 type Found = Option<BTreeSet<usize>>;
 
 pub fn conditions(bytes: &[u8]) {
@@ -131,6 +161,11 @@ pub fn conditions(bytes: &[u8]) {
             ),
             4 => Step::Between(name.into(), value(choices), value(choices), choices.yes()),
             5 => Step::IsMissing(name.into(), choices.yes()),
+            9 => match choices.below(8) {
+                0 => Step::Holds(name.into()),
+                1 => Step::IsUndefined(formula(choices), choices.yes()),
+                _ => Step::Relate(formula(choices), choices.pick(&op), formula(choices)),
+            },
             _ => Step::Compare(name.into(), choices.pick(&op), value(choices)),
         });
     }
@@ -169,6 +204,17 @@ struct Part {
     compares: bool,
 }
 
+/// The rows in which a column of a formula has no value.
+fn missing_in(formula: &[Term], ask: &dyn Fn(Vec<Step>) -> Found) -> Found {
+    let mut rows = BTreeSet::new();
+    for term in formula {
+        if let Term::Column(name) = term {
+            rows.extend(ask(vec![Step::IsMissing(name.clone(), false)])?);
+        }
+    }
+    Some(rows)
+}
+
 /// The rows that pass, from what each step finds by itself.
 fn follow(steps: &[Step], rows: usize, ask: &dyn Fn(Vec<Step>) -> Found) -> Found {
     let mut parts: Vec<Part> = Vec::new();
@@ -186,13 +232,52 @@ fn follow(steps: &[Step], rows: usize, ask: &dyn Fn(Vec<Step>) -> Found) -> Foun
             Step::Not => {
                 let part = parts.pop()?;
                 let is_missing = |row: &usize| part.compares && part.missing.contains(row);
-                let not = |(row, &answer): (usize, &u8)| if is_missing(&row) || answer == YES { NO } else { YES };
+                let not = |(row, &answer): (usize, &u8)| if is_missing(&row) { NO } else { YES - answer };
                 Part {
                     answers: part.answers.iter().enumerate().map(not).collect(),
                     ..part
                 }
             }
-            Step::IsMissing(name, _) | Step::Compare(name, ..) | Step::OneOf(name, ..) | Step::Between(name, ..) => {
+            Step::Relate(left, op, right) => {
+                let undefined = |formula: &[Term]| ask(vec![Step::IsUndefined(formula.to_vec(), false)]);
+                let unknown = &undefined(left)? | &undefined(right)?;
+                let yes = ask(vec![step.clone()])?;
+                let other = match op {
+                    Op::Equal => Op::Different,
+                    Op::Different => Op::Equal,
+                    Op::Less => Op::GreaterOrEqual,
+                    Op::LessOrEqual => Op::Greater,
+                    Op::Greater => Op::LessOrEqual,
+                    Op::GreaterOrEqual => Op::Less,
+                };
+                let no = ask(vec![Step::Relate(left.clone(), other, right.clone())])?;
+                assert!(yes.is_disjoint(&no), "{step:?}");
+                assert_eq!(&unknown | &(&yes | &no), (0..rows).collect(), "{step:?}");
+                assert!(unknown.is_disjoint(&(&yes | &no)), "{step:?}");
+                let answer = |row| match (yes.contains(&row), no.contains(&row)) {
+                    (true, _) => YES,
+                    (_, true) => NO,
+                    _ => UNKNOWN,
+                };
+                Part {
+                    answers: (0..rows).map(answer).collect(),
+                    missing: &missing_in(left, ask)? | &missing_in(right, ask)?,
+                    compares: true,
+                }
+            }
+            Step::IsUndefined(formula, _) => {
+                let (yes, missing) = (ask(vec![step.clone()])?, missing_in(formula, ask)?);
+                Part {
+                    answers: (0..rows).map(|row| if yes.contains(&row) { YES } else { NO }).collect(),
+                    missing,
+                    compares: false,
+                }
+            }
+            Step::IsMissing(name, _)
+            | Step::Holds(name)
+            | Step::Compare(name, ..)
+            | Step::OneOf(name, ..)
+            | Step::Between(name, ..) => {
                 let compares = !matches!(step, Step::IsMissing(..));
                 let (yes, missing) = (
                     ask(vec![step.clone()])?,

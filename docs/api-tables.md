@@ -1278,28 +1278,49 @@ Root `torchfits.read()` has no `where=` parameter.
 | `NOT IN (...)` | `where="ID NOT IN (4, 5)"` |
 | `BETWEEN ... AND ...` / `NOT BETWEEN` | `where="MAG_G BETWEEN 15 AND 20"` |
 | `IS NULL` / `IS NOT NULL` | `where="DEC IS NOT NULL"` |
+| another column | `where="PSF_MAG < AUTO_MAG"` |
+| `+` `-` `*` `/` `%` `**` | `where="FLUX / FLUX_ERR > 5"` |
+| `&` and `\|`, the bits of integers | `where="FLAGS & 4 == 0"` |
+| a function | `where="angsep(RA, DEC, 150.1, 2.2) < 0.5"` |
+| a logical column alone | `where="IS_STAR AND MAG_G < 20"` |
 
-Keywords are case-insensitive; column names are case-sensitive.
+Keywords are case-insensitive; column names are case-sensitive. `&&`, `||`, and `!` or
+`~` stand for `AND`, `OR` and `NOT`. So do `&` and `|` behind a comparison, as in
+`(MAG_G < 20) & (DEC > 0)`.
 
-The C-style forms `&&` / `&`, `||` / `|` and `~` stand for `AND`, `OR` and `NOT`.
+A number can stand on either side (`20 > MAG_G`), and a formula wherever a column can:
 
-!!! note "Bit masks and arithmetic"
-    `where=` compares a column with a value. It has no arithmetic, no functions and no
-    bitwise `&`. Such a cut takes one more line, on the table or on the tensors:
+```python
+clean = torchfits.table.read("catalog.fits", where="FLAGS & 0b110 == 0")
+detected = torchfits.table.read_torch(
+    "catalog.fits", columns=["RA", "DEC"], where="FLUX > 5 * FLUX_ERR AND FLUX IS NOT NULL"
+)
+near = torchfits.table.read("catalog.fits", where="angsep(RA, DEC, 150.1, 2.2) < 0.05")
+```
 
-    ```python
-    import pyarrow.compute as pc
+**Functions:** `abs`, `sqrt`, `exp`, `log` (natural), `log10`, `sin`, `cos`, `tan`,
+`arcsin`, `arccos`, `arctan`, `arctan2(y, x)`, `sinh`, `cosh`, `tanh`, `floor`, `ceil`,
+`round`, `min(a, b)`, `max(a, b)`, and `angsep(ra1, dec1, ra2, dec2)`, the angle between
+two places on the sky. `asin`, `acos`, `atan` and `atan2` are other names of the arcs. `angsep`
+takes and gives degrees, and all others radians.
 
-    import torchfits
+!!! note "How formulas count"
+    - Integers stay integers with `+`, `-`, `*`, `%`, `abs`, `min` and `max`, and are exact
+      up to 128 bits. A larger one raises `ValueError`. `/`, `**` and the other functions
+      make `float64` numbers, so `1 / 2` is 0.5.
+    - `**` binds closest, then `*`, `/` and `%`, then `+` and `-`, then `&`, then `|`, then
+      a comparison: `FLAGS & 4 == 0` means `(FLAGS & 4) == 0`, as in Python. Behind a
+      comparison, bits need the parentheses: `4 == (FLAGS & 4)`.
+    - `%` has the sign of the first number, as in C, and `round` takes a half up.
+    - Where a number has no result, the formula is null, and no predicate selects the row:
+      with a null or NaN in it, and also for `x / 0`, `x % 0`, `sqrt(-1)`, `log(0)` and
+      `arcsin(2)`. `FLUX / FLUX_ERR IS NULL` finds such rows.
+    - A logical column counts as 1 and 0.
 
-    table = torchfits.table.read("catalog.fits", columns=["RA", "DEC", "FLAGS"])
-    clean = table.filter(pc.equal(pc.bit_wise_and(table["FLAGS"], 0b110), 0))
-
-    columns = torchfits.table.read_torch("catalog.fits", columns=["RA", "FLAGS"])
-    ra = columns["RA"][columns["FLAGS"] & 0b110 == 0]
-    ```
-
-    For a table larger than memory, do the same with each batch of `table.scan()`.
+!!! note "Words and columns"
+    A word without quotes beside a column with numbers is another column, if the table has
+    one with this name. Beside a text or logical column it is a text, as in
+    `CLASS = star`. Quotes always make a text.
 
 !!! note "String literals are literal"
     Quote strings with `'...'` or `"..."`. A doubled quote is one quote

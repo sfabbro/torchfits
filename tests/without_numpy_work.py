@@ -231,6 +231,10 @@ def results(p) -> None:
     print(torchfits.read_cutouts(p("float32.fits"), 0, [(0, 0), (3, 4)], 5))
     test = parse_where_expression("A > 1 AND A != 3 OR A IN (0, 9)")
     print(torch.as_tensor(evaluate_where(test, {"A": COLUMNS["A"]})))
+    where = "A & 1 == 1 OR sqrt(B) * 3 > A"
+    print(table.read(path, where=where, columns=some).to_pydict())
+    test = parse_where_expression("A % 2 == 1 AND A + 1 != 4 OR A IN (A, 9)")
+    print(torch.as_tensor(evaluate_where(test, {"A": COLUMNS["A"]})))
 
 
 if __name__ == "__main__":

@@ -667,12 +667,11 @@ class _TableBlockCache(_LazyLocalPath):
 
     def _where_rows(self, where: str) -> torch.Tensor:
         """0-based table rows selected by *where*."""
-        from .._where import parse_where_expression, where_columns_from_ast
-
-        pred_cols = where_columns_from_ast(parse_where_expression(where))
         mapped = None
         if self.blocks is not None:
-            mapped = _mapped_columns(self.blocks, self.hdu, pred_cols)
+            tested = _tested_columns(self.blocks, self.hdu, where)
+            if tested is not None:
+                mapped = _mapped_columns(self.blocks, self.hdu, tested)
         if mapped is None:
             found: torch.Tensor = self._ask("find", where, self.first, self.stop)
             return found
@@ -817,6 +816,22 @@ def _mapped_columns(entry: str, hdu: Any, names: Any) -> dict[str, Any] | None:
     return None
 
 
+def _tested_columns(entry: str, hdu: Any, where: str) -> list[str] | None:
+    """The columns of a table in the blocks *entry* that ``where=`` needs, or None if
+    the entry is gone, damaged, or without this table. It can lack some of them."""
+    from torchfits import _decoded
+
+    from .._where import columns_for
+
+    try:
+        table = _decoded.open_blocks(entry).table(hdu)
+    except (ValueError, OSError):  # who maps the columns next drops a damaged one
+        return None
+    if table is None:
+        return None
+    return columns_for(where, table.get("column_order") or table.get("columns") or {})
+
+
 def _blocks_cover(entry: str, hdu: Any, columns: Any, where: Any) -> bool:
     """The blocks *entry* holds every column a read of *columns* (``None``:
     all) with ``where=`` needs from table HDU *hdu*, and passes its check (a
@@ -824,12 +839,10 @@ def _blocks_cover(entry: str, hdu: Any, columns: Any, where: Any) -> bool:
     from torchfits import _decoded
     from .._sources.base import IntegrityError
 
-    predicate: list[str] = []
+    predicate: list[str] | None = []
     if where is not None:
-        from .._where import parse_where_expression, where_columns_from_ast
-
         try:
-            predicate = where_columns_from_ast(parse_where_expression(where))
+            predicate = _tested_columns(entry, hdu, where)
         except Exception:  # the file read reports a bad predicate
             return False
     try:
@@ -842,7 +855,9 @@ def _blocks_cover(entry: str, hdu: Any, columns: Any, where: Any) -> bool:
         return False
     except OSError:  # gone since it was resolved
         return False
-    if table is None or (not columns and not table.get("complete")):
+    if table is None or predicate is None:
+        return False
+    if not columns and not table.get("complete"):
         return False
     stored = table.get("columns") or {}
     return all(name in stored for name in [*(columns or []), *predicate])
@@ -892,9 +907,10 @@ def _blocks_table_columns(
     pred_cols: list[str] = []
     names = list(columns) if columns else None
     if where is not None:
-        from .._where import parse_where_expression, where_columns_from_ast
-
-        pred_cols = where_columns_from_ast(parse_where_expression(where))
+        tested = _tested_columns(entry, hdu, where)
+        if tested is None:
+            return None
+        pred_cols = tested
         if names is not None:
             names = list(dict.fromkeys(names + pred_cols))
     mapped = _mapped_columns(entry, hdu, names)

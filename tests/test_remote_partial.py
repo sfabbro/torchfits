@@ -1549,5 +1549,10 @@ def test_compressed_table_window_fetches_only_its_tiles(server, ztable):
     assert where.equals(
         T.read(str(ztable), hdu=1, columns=["ID"], where="MAG < 12", row_slice=window)
     )
+    # MAG is a column here, and has to come from the server as well.
+    where = "FLUX * 20 > MAG AND ID % 3 == 1"
+    found = T.read(url, hdu=1, columns=["ID"], where=where, row_slice=window)
+    want = T.read(str(ztable), hdu=1, columns=["ID"], where=where, row_slice=window)
+    assert found.equals(want) and 0 < found.num_rows < 334
     # A whole-table read still matches.
     assert T.read(url, hdu=1).equals(T.read(str(ztable), hdu=1))

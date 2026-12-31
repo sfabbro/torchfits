@@ -8,7 +8,7 @@ use made::{Described, all_kinds, all_kinds_in, ragged, table};
 use pack::pack;
 use torchfits::Fits;
 use torchfits::tables::arrow::{self, Encoding, Wishes};
-use torchfits::tables::{Choice, Literal, Op, Plan, Step, Table, Terms, Test, Values};
+use torchfits::tables::{Choice, Function, Literal, Op, Plan, Step, Table, Term, Terms, Test, Values};
 use torchfits::writing::packed::unpack;
 
 mod common;
@@ -627,6 +627,88 @@ fn rows_that_pass_a_test() {
         [good().0, good().0].concat(),
     ] {
         assert!(matches!(find(&Test(lacking)), Err(Error::Internal(_))));
+    }
+}
+
+/// Numbers that a test computes. Rows 7 of SHORT and 0 of UNSIGNED have no value.
+#[test]
+fn rows_that_pass_a_test_with_formulas() {
+    let (fits, table) = open(all_kinds());
+    let find = |test: &Test| {
+        let plan = Plan::new(&table, test, TERMS)?;
+        fits.reader(&table, 1).matches(Choice::Span(0, 500), &plan)
+    };
+    let expect = |steps: Vec<Step>, passes: &dyn Fn(usize) -> bool| {
+        let expected: Vec<_> = (0..500).filter(|&i| passes(i)).collect();
+        assert_eq!(find(&Test(steps.clone())).unwrap(), expected, "{steps:?}");
+    };
+    // SHORT is the number of the row.
+    let short = || Term::Column("SHORT".into());
+    let call = |mut terms: Vec<Term>, name| {
+        terms.push(Term::Call(Function::named(name).unwrap()));
+        terms
+    };
+    let with = |number, name| call(vec![short(), Term::Whole(number)], name);
+    let is = |left, op, number| Step::Relate(left, op, vec![Term::Whole(number)]);
+    let is_there = |i: usize| i != 7;
+
+    expect(vec![is(with(4, "&"), Op::Equal, 4)], &|i| is_there(i) && i & 4 != 0);
+    expect(vec![is(with(1, "|"), Op::Equal, 5)], &|i| i == 4 || i == 5);
+    expect(vec![is(with(-10, "+"), Op::Less, -5)], &|i| i < 5);
+    expect(vec![is(with(7, "%"), Op::Equal, 3)], &|i| i % 7 == 3);
+    expect(vec![is(call(vec![short()], "neg"), Op::Greater, -3)], &|i| i < 3);
+    expect(vec![is(call(vec![short()], "sqrt"), Op::GreaterOrEqual, 3)], &|i| {
+        i >= 9
+    });
+    // In 64 bits these would start again from below.
+    let large = i128::from(i64::MAX);
+    expect(vec![is(with(large, "*"), Op::Greater, large)], &|i| {
+        i > 1 && is_there(i)
+    });
+    expect(vec![is(with(large, "*"), Op::LessOrEqual, large)], &|i| i < 2);
+    let square = vec![short(), short(), Term::Call(Function::Multiply)];
+    expect(vec![Step::Relate(square, Op::Equal, vec![short()])], &|i| i < 2);
+    let real = vec![Term::Column("REAL".into())];
+    expect(vec![Step::Relate(real, Op::Less, vec![short()])], &|i| {
+        i > 0 && is_there(i)
+    });
+
+    // A number that is missing passes no comparison, and not the opposite either.
+    let inverse = || call(vec![Term::Whole(100), short()], "/");
+    let is_small = || is(inverse(), Op::Less, 10);
+    expect(vec![is_small()], &|i| i > 10);
+    expect(vec![is_small(), Step::Not], &|i| (1..=10).contains(&i) && is_there(i));
+    expect(vec![Step::IsUndefined(inverse(), false)], &|i| i == 0 || i == 7);
+    expect(vec![Step::IsUndefined(inverse(), true)], &|i| i != 0 && i != 7);
+    let is_first = Step::Compare("SHORT".into(), Op::Less, Literal::Integer(3));
+    expect(vec![is_small(), is_first.clone(), Step::Or], &|i| {
+        !(3..=10).contains(&i)
+    });
+    expect(vec![is_small(), is_first, Step::Or, Step::Not], &|i| {
+        (3..=10).contains(&i) && is_there(i)
+    });
+
+    expect(vec![Step::Holds("FLAG".into())], &|i| i % 3 == 0);
+    expect(vec![Step::Holds("FLAG".into()), Step::Not], &|i| i % 3 != 0);
+
+    let column = |name: &str| vec![Term::Column(name.into())];
+    let wrong = [
+        Step::Holds("SHORT".into()),
+        is(column("NAME"), Op::Equal, 1),
+        is(column("PAIR"), Op::Equal, 1),
+        is(column("NOBODY"), Op::Equal, 1),
+        is(vec![], Op::Equal, 1),
+        is(vec![short(), short()], Op::Equal, 1),
+        is(call(vec![short()], "+"), Op::Equal, 1),
+        is(call(vec![short(), Term::Real(1.0)], "&"), Op::Equal, 1),
+        is(call(vec![short(), Term::Column("FLAG".into())], "&"), Op::Equal, 1),
+        is(with(i128::MAX, "*"), Op::Equal, 1),
+    ];
+    for step in wrong {
+        assert!(
+            matches!(find(&Test(vec![step.clone()])), Err(Error::Argument(_))),
+            "{step:?}"
+        );
     }
 }
 

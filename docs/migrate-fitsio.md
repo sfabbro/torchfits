@@ -29,7 +29,12 @@ on its own: no handle to manage, safe in DataLoader workers.
 - **Row filters return rows.** fitsio's `where()` takes CFITSIO's row-filter
   syntax and returns indices; torchfits' `where=` takes a SQL-style predicate
   (`AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `IS NULL`; `&&` and `||` are
-  accepted too) and returns the matching rows in one call. For tables larger
+  accepted too) and returns the matching rows in one call. Arithmetic, bit masks,
+  comparisons of columns and mathematical functions are written as in CFITSIO, `angsep()`
+  included. The differences: `/` of two integers is not rounded, a power is `**` and not
+  `^`, integers do not overflow at 32 or 64 bits, and there are no regions (`regfilter`),
+  time intervals (`gtifilter`), row numbers (`#ROW`) or elements of vectors
+  ([Row filters](api-tables.md#row-filters-where)). For tables larger
   than memory, iterate `torchfits.table.scan(path, where=...)`.
 - **Row numbers.** `row_slice=(a, b)` is 0-based and half-open, `rows=[...]`
   takes explicit indices, and `read_torch(start_row=, num_rows=)` is 1-based,

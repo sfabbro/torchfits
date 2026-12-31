@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `FitsStagedCutoutIterableDataset` use it.
 - `FitsCutoutDataset(fill=)` takes windows that reach over the edges of an image.
 - `where=` takes the `=` of SQL as well as `==`.
+- `where=` compares columns with each other, and computes: `FLAGS & 4 == 0`,
+  `FLUX / FLUX_ERR > 5`, `angsep(RA, DEC, 150.1, 2.2) < 0.05`, with 21 functions as in
+  the row filters of CFITSIO. A logical column is a condition by itself, a number can stand
+  on the left side, and columns with names such as `class` need nothing special.
 - `table.read_torch(where=)` takes every operator of `table.read`: also `OR`, `NOT`,
   `IN` and `IS NULL`, and comparisons of texts.
 - `TORCHFITS_UNPACKED_CACHE_BYTES` limits what stays unpacked in memory of the compressed
