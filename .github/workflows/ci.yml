@@ -20,63 +20,29 @@ env:
   TORCHFITS_EXAMPLE_FAST: "1"
 
 jobs:
-  # Whether the released 1.4.2 gives wrong numbers on the GPU of a Mac. Not for any other
-  # branch.
+  # The repair for 1.4.2, on the GPU of a Mac. Not for any other branch.
   test:
-    name: Numbers on a Mac's GPU
+    name: Repair of 1.4.2
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: |
-          pip install "torch==2.12.*" --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy
-          mkdir ../show && cat > ../show/look.py <<'END'
-          import sys, tempfile, warnings
-          import torch, torchfits
-          from torchfits import table
-          from torchfits.data import FitsImageDataset, make_loader
-
-          dev = sys.argv[1]
-          print("torchfits", torchfits.__version__, "PyTorch", torch.__version__, dev, flush=True)
-          with tempfile.TemporaryDirectory() as d:
-              for side in (64, 512, 1500):
-                  n = 120
-                  paths = [f"{d}/{side}-{i}.fits" for i in range(n)]
-                  for i, p in enumerate(paths):
-                      torchfits.write(p, torch.full((side, side), float(i + 1)))
-                  def wrong(tensors, values):
-                      return sum(not bool((t.cpu() == v).all()) for t, v in zip(tensors, values, strict=True))
-                  for size in (1, 8):
-                      loader = make_loader(FitsImageDataset(paths, return_label=False), batch_size=size, shuffle=False, device=dev)
-                      got = [x for b in loader for x in (b["flux"] if isinstance(b, dict) else b)]
-                      print("loader ", side, "batch", size, "wrong", wrong(got, range(1, n + 1)), "of", n, flush=True)
-                  if hasattr(torchfits, "read_batch"):
-                      got = [x for k in range(0, n, 8) for x in torchfits.read_batch(paths[k:k + 8], device=dev)]
-                      print("batches", side, "wrong", wrong(got, range(1, n + 1)), "of", n, flush=True)
-                  got = [torchfits.read(p, device=dev) for p in paths]
-                  print("read   ", side, "wrong", wrong(got, range(1, n + 1)), "of", n, flush=True)
-              rows = 4_000_000
-              x = torch.arange(rows, dtype=torch.int32)
-              table.write(f"{d}/t.fits", {"A": x, "B": x.float()}, overwrite=True)
-              for chunk in (10_000, 200_000):
-                  bad = seen = 0
-                  got = list(table.scan_torch(f"{d}/t.fits", batch_size=chunk, device=dev))
-                  at = 0
-                  for part in got:
-                      for name in ("A", "B"):
-                          c = part[name].cpu(); seen += 1
-                          bad += not bool((c == x[at:at + len(c)].to(c.dtype)).all())
-                      at += len(c)
-                  print("scan   ", chunk, "rows: wrong", bad, "of", seen, "rows", at, flush=True)
-          END
-      - run: |
-          pip install torchfits==1.4.2
-          cd ../show && python look.py mps
-      - uses: ./.github/actions/wheel
-      - run: |
-          pip install --force-reinstall --no-deps .wheel-cache/torchfits-*.whl
-          cd ../show && python look.py mps
+          pip install numpy pytest torchfits==1.4.2
+          mkdir ../show && cp trial/look.py ../show/
+          git worktree add ../released 576c0f36
+          cd ../released && git apply "$GITHUB_WORKSPACE/trial/mps-1.4.3.patch"
+          where="$(cd ../show && python -c 'import torchfits; print(torchfits.__path__[0])')"
+          cp "$where"/*.so "$where"/*.dylib src/torchfits/ 2>/dev/null || true
+          for torch in 2.12 2.13 2.14; do
+            pip install -q "torch==$torch.*" --index-url https://download.pytorch.org/whl/cpu
+            (cd ../show && python -c 'import torch; print(torch.__version__, "MPS", torch.backends.mps.is_available())')
+            echo "=== PyTorch $torch, as released"; (cd ../show && python look.py mps) || true
+            echo "=== PyTorch $torch, repaired"; (cd ../show && PYTHONPATH=../released/src python look.py mps) || true
+            python -m pytest -q tests/test_mps_copies.py tests/test_data_packed_batches.py tests/test_table_device_move.py tests/test_data_loader_device.py || true
+          done
