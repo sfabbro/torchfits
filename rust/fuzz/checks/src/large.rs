@@ -58,7 +58,7 @@ fn table(choices: &mut Choices) -> (Vec<u8>, usize, usize) {
             match format.as_bytes()[0] {
                 b'E' => file[first..].copy_from_slice(&((state % 9) as f32 - 4.0).to_be_bytes()),
                 b'D' => file[first..].copy_from_slice(&((state % 9) as f64 - 4.0).to_be_bytes()),
-                b'I' | b'J' | b'K' => {
+                b'I'..=b'K' => {
                     file[first..].copy_from_slice(&((state % 9) as i64 - 4).to_be_bytes()[8 - size..]);
                 }
                 b'L' => file[first] = b"TF\0"[(state % 3) as usize],
